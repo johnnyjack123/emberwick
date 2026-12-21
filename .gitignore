@@ -33,3 +33,7 @@ desktop.ini
 *.pfx
 *.p12
 *.cer
+
+# Claude Code: Agent-Worktrees und lokale Einstellungen
+.claude/worktrees/
+.claude/settings.local.json
