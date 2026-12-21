@@ -7,6 +7,7 @@
 //!   effects, Desktop Duplication, measurements, clipboard and links.
 //! - [`widget`] + [`host`]: input model, focus routing, the frame loop and
 //!   offscreen rendering.
+//! - [`widgets`]: buttons, text field, scroll view and the Markdown view.
 
 pub mod acrylic;
 pub mod anim;
@@ -20,6 +21,7 @@ pub mod surface;
 pub mod text;
 pub mod theme;
 pub mod widget;
+pub mod widgets;
 pub mod window;
 
 use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
