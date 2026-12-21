@@ -11,6 +11,8 @@
 
 #![windows_subsystem = "windows"]
 
+mod assist;
+mod circle;
 mod daemon;
 mod process;
 mod win;

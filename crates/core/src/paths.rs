@@ -53,6 +53,12 @@ pub fn attachments_dir() -> PathBuf {
     data_dir().join("attachments")
 }
 
+/// Where the circle worker leaves a selection for the assistant
+/// ([`crate::ipc::Command::AskAbout`]); the assistant deletes it after reading.
+pub fn handoff_dir() -> PathBuf {
+    data_dir().join("handoff")
+}
+
 pub fn logs_dir() -> PathBuf {
     data_dir().join("logs")
 }

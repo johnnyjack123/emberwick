@@ -74,6 +74,10 @@ pub enum Command {
     Quit,
     /// Worker → daemon: my IPC window (the `wParam` of the message) is ready.
     WorkerReady(WorkerMode),
+    /// Circle worker → daemon: open the assistant with the selection the
+    /// circle worker left in [`crate::paths::handoff_dir`]. The payload does
+    /// not fit the three-byte wire format, hence the files.
+    AskAbout,
 }
 
 impl Command {
@@ -89,6 +93,7 @@ impl Command {
             Command::Quit => (8, 0),
             Command::WorkerReady(WorkerMode::Circle) => (9, 1),
             Command::WorkerReady(WorkerMode::Assist) => (9, 2),
+            Command::AskAbout => (10, 0),
         };
         [PROTOCOL_VERSION, code, arg]
     }
@@ -115,6 +120,7 @@ impl Command {
                 2 => Command::WorkerReady(WorkerMode::Assist),
                 _ => return None,
             },
+            10 => Command::AskAbout,
             _ => return None,
         })
     }
@@ -254,7 +260,8 @@ mod tests {
     };
     use windows::core::w;
 
-    const ALL: [Command; 10] = [
+    const ALL: [Command; 11] = [
+        Command::AskAbout,
         Command::OpenCircle,
         Command::OpenAssist,
         Command::CopilotTap,
