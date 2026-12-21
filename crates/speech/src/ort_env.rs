@@ -1,23 +1,14 @@
-//! ONNX Runtime bootstrap shared by Silero VAD and Parakeet.
+//! ONNX Runtime bootstrap for Silero VAD and Parakeet.
 //!
-//! `ort` allows exactly one environment per process lifetime: a second
-//! `build()` fails even after the first environment was dropped, and `ort`
-//! offers no way to look up an existing one. The assist process also runs
-//! OCR (cts-ocr) on the same DLL, so the environment is created lazily once,
-//! kept in a process-wide slot, and can be injected from outside:
+//! The environment itself comes from cts-ort, which OCR uses too, because
+//! `ort` allows only one per process:
 //!
-//! - [`OrtRuntime::Shared`] / [`share`]: use an environment another
-//!   component created (e.g. cts-ocr). It is also stored in the slot, so
-//!   every later [`OrtRuntime::Dll`] request in this crate reuses it.
-//! - [`OrtRuntime::Dll`]: create it on first use (idempotent), for a process
-//!   that only does speech.
-//! - [`current`]: hand ours to another component.
-//!
-//! Everything about the environment lives in this module so it can move
-//! into a shared crate unchanged.
+//! - [`OrtRuntime::Dll`]: get the shared environment, creating it on first
+//!   use.
+//! - [`OrtRuntime::Shared`] / [`share`]: register one created elsewhere.
+//! - [`current`]: the shared environment, if one exists.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
 
 use ort::environment::Environment;
 use ort::session::Session;
@@ -59,53 +50,13 @@ impl From<PathBuf> for OrtRuntime {
     }
 }
 
-/// A `Mutex` rather than a `OnceLock`: initialisation can fail and must be
-/// retried on the next call (`OnceLock::get_or_try_init` is unstable).
-static ENV: Mutex<Option<Environment>> = Mutex::new(None);
-
-/// Registers an environment created elsewhere, so this crate never tries to
-/// build its own. The first registered or created environment wins.
-pub fn share(env: Environment) {
-    let mut slot = ENV.lock().unwrap_or_else(PoisonError::into_inner);
-    if slot.is_none() {
-        *slot = Some(env);
-    }
-}
-
-/// The environment this crate created or was given, if any.
-pub fn current() -> Option<Environment> {
-    ENV.lock().unwrap_or_else(PoisonError::into_inner).clone()
-}
+/// The process-wide slot lives in cts-ort, shared with OCR.
+pub use cts_ort::{current, share};
 
 /// Loads the DLL and creates the process-wide environment, or returns the
-/// one created or shared earlier.
+/// one created or shared earlier (also by OCR).
 pub fn environment_from_dll(dll: &Path) -> Result<Environment, SpeechError> {
-    let mut slot = ENV.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(env) = slot.as_ref() {
-        return Ok(env.clone());
-    }
-    let missing = |detail: String| SpeechError::RuntimeMissing {
-        path: dll.to_path_buf(),
-        detail,
-    };
-    if !dll.is_file() {
-        return Err(missing("Datei fehlt".into()));
-    }
-    let env = ort::init_from(dll)
-        .map_err(|e| missing(e.to_string()))?
-        .with_name("cts")
-        .with_telemetry(false)
-        .build()
-        .map_err(|e| {
-            // Another component built one without sharing it; `ort` cannot
-            // hand it out, so the caller has to pass it in.
-            SpeechError::Engine(format!(
-                "ONNX-Runtime-Umgebung: {e} (bereits von einer anderen Komponente erstellt? Dann per \
-                 OrtRuntime::Shared bzw. ort_env::share übergeben)"
-            ))
-        })?;
-    *slot = Some(env.clone());
-    Ok(env)
+    cts_ort::environment(dll).map_err(|e| SpeechError::RuntimeMissing { path: e.path, detail: e.detail })
 }
 
 #[derive(Debug, Clone, Copy)]
