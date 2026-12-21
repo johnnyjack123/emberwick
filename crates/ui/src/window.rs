@@ -121,7 +121,13 @@ pub enum WinEvent {
         height: u32,
     },
     Close,
+    /// Another thread has new data for the scene (see [`crate::host::Waker`]).
+    Wake,
 }
+
+/// Posted by [`crate::host::Waker`]. Kept well away from WM_APP + 1, which the
+/// daemon uses for the Copilot key fast path.
+pub const WM_CTS_WAKE: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 0x40;
 
 /// Per-window behaviour switches.
 #[derive(Clone, Copy, Debug)]
@@ -640,6 +646,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             WM_ERASEBKGND => LRESULT(1),
             WM_CLOSE => {
                 push(hwnd, WinEvent::Close);
+                LRESULT(0)
+            }
+            WM_CTS_WAKE => {
+                push(hwnd, WinEvent::Wake);
                 LRESULT(0)
             }
             WM_DESTROY => {

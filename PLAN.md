@@ -46,8 +46,8 @@ Der Arbeitsprozess beendet sich nach jeder Nutzung. So gibt Windows garantiert a
 | Phase | Inhalt | Status |
 |---|---|---|
 | 0 – Prototypen | siehe unten | fast fertig (Test der Copilot-Taste offen) |
-| 1 – Fundament | Workspace, Einstellungen, Secret-Speicher, SQLite-Verlauf, Hintergrundprozess, IPC | offen |
-| 2 – UI-Baukasten | Animationen, Hell/Dunkel/Akzent, Textfeld, Scrollen, Markdown-Darstellung | offen |
+| 1 – Fundament | Workspace, Einstellungen, Secret-Speicher, SQLite-Verlauf, Hintergrundprozess, IPC; Engines als Crates (`cts-ocr`, `cts-net`, `cts-speech`, gemeinsame ONNX-Runtime-Umgebung in `cts-ort`) | ✅ Hintergrundprozess 2,1 MB privat im Ruhezustand; Tray-Menü und Explorer-Neustart noch nicht von Hand geprüft |
+| 2 – UI-Baukasten | Animationen, Hell/Dunkel/Akzent, Textfeld, Scrollen, Markdown-Darstellung | ✅ Pille 17–20 MB privat, erstes Bild nach 61 ms, 60 fps ohne Aussetzer, Markdown-Neulayout ~0,04 ms pro Token. Tastatur/IME noch nicht live getestet |
 | 3 – Circle to Search | Aufnahme, Glow-Overlay, Einkreisen, OCR mit Wortauswahl, Aktionsleiste, Lens | offen |
 | 4 – Pille | Live-Transkript, Bildschirm-Bestätigung (Text/Bild), Streaming, Rückfragen, Verlauf | offen |
 | 5 – Client-App | Verlauf, Einstellungen, Modell-Downloads | offen |
@@ -74,4 +74,7 @@ Code, der sich bewährt, wandert in Phase 1 in die echten Crates.
 - **Spracherkennung:** Mikrofon sofort beim Tastendruck starten, Modell währenddessen laden (1–1,3 s). Stille zweistufig: Segment nach 600 ms schließen, erst nach ~1,2 s Stille an die KI senden. Assistent während des Diktats mit erhöhter Priorität.
 - **Bildschirmaufnahme:** erstes Bild kann schwarz sein (wiederholen); auf Sperrbildschirm/UAC schlägt sie mit `E_ACCESSDENIED` fehl.
 - **Abbrechen eines Streams:** Der Worker-Thread wacht erst beim nächsten Byte auf. Die UI wartet nie auf ihn; Schließen der Pille beendet den Prozess.
+- **Adreno-Treiber:** Swap-Chain-Größen auf 16 px runden (sonst einmalig +64 MB und 300–400 ms Hänger beim ersten Text). Linien/Pfade kosten auf Flächen ab ~1 MP trotzdem +66 MB → das Lasso im Overlay in eine kleine Ebene (≤ 0,5 MP, z. B. die Glow-Ebene in Viertelauflösung) zeichnen.
+- **Diktat im echten Crate:** Parakeet fertiger Satz ~0,8 s nach Sprechende (inkl. 600 ms Stille), Whisper small ~1,5 s; nach dem Diktat bleiben ~16 MB privat. Was in den ersten 100–180 ms vor dem Mikrofonstart gesagt wird, fehlt → Aufnahme schon beim Tastendruck öffnen.
+- **Hintergrund-Threads wecken die UI** über `Host::waker()` (eine zusammengefasste Fenstermeldung), statt dass die UI pollt.
 - **Werkzeuge:** Clang (nur für whisper.cpp) liegt derzeit unter `spikes/stt-bench/.toolchain` (5,8 GB) und zieht in Phase 1 nach `third_party/`, falls Whisper bleibt.
