@@ -1,0 +1,2 @@
+# Local LLVM/clang toolchain (needed to build whisper.cpp for ARM64, see RESULTS.md)
+.toolchain/

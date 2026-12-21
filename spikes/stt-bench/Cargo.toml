@@ -1,0 +1,33 @@
+[package]
+name = "stt-bench"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Standalone spike: other spikes build in parallel with their own target dirs.
+[workspace]
+
+[dependencies]
+anyhow = "1"
+# Optional so the ORT side can be built without clang (whisper.cpp needs it on ARM64).
+whisper-rs = { version = "0.16", optional = true }
+# load-dynamic: no import lib, the DLL is mapped only when VAD/Parakeet is used.
+# api-24 is plenty for CPU inference and works with any ORT >= 1.24 (we ship 1.32).
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-24"] }
+hound = "3.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+windows-sys = { version = "0.61", features = ["Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_Foundation"] }
+
+[features]
+default = ["whisper"]
+whisper = ["dep:whisper-rs"]
+
+[[bin]]
+name = "stt-bench"
+path = "src/bin/stt-bench/main.rs"
+
+[profile.release]
+debug = false
+lto = "thin"
+codegen-units = 1
