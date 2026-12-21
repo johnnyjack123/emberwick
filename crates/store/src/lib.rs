@@ -19,7 +19,10 @@ pub enum StoreError {
     /// A Windows API call failed.
     Windows(windows::core::Error),
     /// The database was written by a newer version of the app.
-    SchemaTooNew { found: u32, supported: u32 },
+    SchemaTooNew {
+        found: u32,
+        supported: u32,
+    },
     /// Input the store refuses, e.g. an oversized secret.
     Invalid(String),
 }

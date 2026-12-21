@@ -168,12 +168,23 @@ pub struct NewMessage<'a> {
 impl<'a> NewMessage<'a> {
     /// A finished message without metadata.
     pub fn new(role: Role, content: &'a str) -> Self {
-        NewMessage { role, content, reasoning: None, model: None, usage: Usage::default(), status: MessageStatus::Done }
+        NewMessage {
+            role,
+            content,
+            reasoning: None,
+            model: None,
+            usage: Usage::default(),
+            status: MessageStatus::Done,
+        }
     }
 
     /// An empty assistant answer that is about to stream in.
     pub fn streaming(model: Option<&'a str>) -> Self {
-        NewMessage { model, status: MessageStatus::Streaming, ..NewMessage::new(Role::Assistant, "") }
+        NewMessage {
+            model,
+            status: MessageStatus::Streaming,
+            ..NewMessage::new(Role::Assistant, "")
+        }
     }
 }
 
@@ -304,7 +315,9 @@ fn migration_2_fts(tx: &rusqlite::Transaction) -> rusqlite::Result<()> {
 }
 
 fn fts5_compiled(conn: &Connection) -> rusqlite::Result<bool> {
-    conn.query_row("SELECT sqlite_compileoption_used('ENABLE_FTS5')", [], |r| r.get(0))
+    conn.query_row("SELECT sqlite_compileoption_used('ENABLE_FTS5')", [], |r| {
+        r.get(0)
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -320,12 +333,16 @@ pub struct History {
 const CONVERSATION_COLUMNS: &str = "c.id, c.title, c.source, c.model, c.created_at, c.updated_at";
 const MESSAGE_COLUMNS: &str = "id, conversation_id, role, content, reasoning, model, prompt_tokens, \
      completion_tokens, reasoning_tokens, cost, status, created_at, updated_at";
-const ATTACHMENT_COLUMNS: &str = "id, conversation_id, message_id, kind, path, mime, size, created_at";
+const ATTACHMENT_COLUMNS: &str =
+    "id, conversation_id, message_id, kind, path, mime, size, created_at";
 
 impl History {
     /// Opens the user's history in the data folder.
     pub fn open_default() -> Result<History> {
-        Self::open(&cts_core::paths::history_db(), &cts_core::paths::attachments_dir())
+        Self::open(
+            &cts_core::paths::history_db(),
+            &cts_core::paths::attachments_dir(),
+        )
     }
 
     /// Opens (and creates or upgrades) a history database.
@@ -340,10 +357,18 @@ impl History {
         conn.execute_batch("PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;")?;
         migrate(&mut conn)?;
         let fts = conn
-            .query_row("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'messages_fts'", [], |_| Ok(()))
+            .query_row(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'messages_fts'",
+                [],
+                |_| Ok(()),
+            )
             .optional()?
             .is_some();
-        Ok(History { conn, attachments_dir: attachments_dir.to_path_buf(), fts })
+        Ok(History {
+            conn,
+            attachments_dir: attachments_dir.to_path_buf(),
+            fts,
+        })
     }
 
     /// Whether search uses the full-text index (otherwise a slower LIKE scan).
@@ -353,7 +378,12 @@ impl History {
 
     // -- conversations ------------------------------------------------------
 
-    pub fn create_conversation(&self, source: Source, title: &str, model: Option<&str>) -> Result<i64> {
+    pub fn create_conversation(
+        &self,
+        source: Source,
+        title: &str,
+        model: Option<&str>,
+    ) -> Result<i64> {
         let now = now_ms();
         self.conn.execute(
             "INSERT INTO conversations (title, source, model, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)",
@@ -363,13 +393,19 @@ impl History {
     }
 
     pub fn set_title(&self, id: i64, title: &str) -> Result<()> {
-        self.conn.execute("UPDATE conversations SET title = ?2 WHERE id = ?1", params![id, title])?;
+        self.conn.execute(
+            "UPDATE conversations SET title = ?2 WHERE id = ?1",
+            params![id, title],
+        )?;
         Ok(())
     }
 
     pub fn conversation(&self, id: i64) -> Result<Option<Conversation>> {
         let sql = format!("SELECT {CONVERSATION_COLUMNS} FROM conversations c WHERE c.id = ?1");
-        Ok(self.conn.query_row(&sql, [id], conversation_from_row).optional()?)
+        Ok(self
+            .conn
+            .query_row(&sql, [id], conversation_from_row)
+            .optional()?)
     }
 
     /// Newest first. Pass the previous page's `next` to continue.
@@ -406,7 +442,10 @@ impl History {
     /// Returns whether it existed.
     pub fn delete_conversation(&self, id: i64) -> Result<bool> {
         let files = self.attachment_paths(id)?;
-        let deleted = self.conn.execute("DELETE FROM conversations WHERE id = ?1", [id])? > 0;
+        let deleted = self
+            .conn
+            .execute("DELETE FROM conversations WHERE id = ?1", [id])?
+            > 0;
         self.remove_files(id, &files);
         Ok(deleted)
     }
@@ -502,7 +541,9 @@ impl History {
 
     /// Messages of a conversation in order.
     pub fn messages(&self, conversation_id: i64) -> Result<Vec<Message>> {
-        let sql = format!("SELECT {MESSAGE_COLUMNS} FROM messages WHERE conversation_id = ?1 ORDER BY id");
+        let sql = format!(
+            "SELECT {MESSAGE_COLUMNS} FROM messages WHERE conversation_id = ?1 ORDER BY id"
+        );
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map([conversation_id], message_from_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -510,7 +551,10 @@ impl History {
 
     pub fn message(&self, id: i64) -> Result<Option<Message>> {
         let sql = format!("SELECT {MESSAGE_COLUMNS} FROM messages WHERE id = ?1");
-        Ok(self.conn.query_row(&sql, [id], message_from_row).optional()?)
+        Ok(self
+            .conn
+            .query_row(&sql, [id], message_from_row)
+            .optional()?)
     }
 
     // -- attachments --------------------------------------------------------
@@ -533,14 +577,21 @@ impl History {
             params![conversation_id, message_id, kind, mime, bytes.len() as i64, now],
         )?;
         let id = tx.last_insert_rowid();
-        let rel = format!("{conversation_id}/{id}-{}.{}", kind.as_str(), extension_for(mime));
+        let rel = format!(
+            "{conversation_id}/{id}-{}.{}",
+            kind.as_str(),
+            extension_for(mime)
+        );
         let abs = self.attachment_path(&rel);
         if let Some(dir) = abs.parent() {
             std::fs::create_dir_all(dir)?;
         }
         std::fs::write(&abs, bytes)?;
         let committed = tx
-            .execute("UPDATE attachments SET path = ?2 WHERE id = ?1", params![id, rel])
+            .execute(
+                "UPDATE attachments SET path = ?2 WHERE id = ?1",
+                params![id, rel],
+            )
             .and_then(|_| tx.commit());
         if let Err(e) = committed {
             let _ = std::fs::remove_file(&abs);
@@ -559,7 +610,9 @@ impl History {
     }
 
     pub fn attachments(&self, conversation_id: i64) -> Result<Vec<Attachment>> {
-        let sql = format!("SELECT {ATTACHMENT_COLUMNS} FROM attachments WHERE conversation_id = ?1 ORDER BY id");
+        let sql = format!(
+            "SELECT {ATTACHMENT_COLUMNS} FROM attachments WHERE conversation_id = ?1 ORDER BY id"
+        );
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map([conversation_id], attachment_from_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -571,7 +624,9 @@ impl History {
     }
 
     fn attachment_paths(&self, conversation_id: i64) -> Result<Vec<String>> {
-        let mut stmt = self.conn.prepare("SELECT path FROM attachments WHERE conversation_id = ?1")?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT path FROM attachments WHERE conversation_id = ?1")?;
         let rows = stmt.query_map([conversation_id], |r| r.get(0))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -594,7 +649,11 @@ impl History {
         if words.is_empty() {
             return Ok(Vec::new());
         }
-        let mut hits = if self.fts { self.search_fts(&words, limit)? } else { self.search_like(query.trim(), limit)? };
+        let mut hits = if self.fts {
+            self.search_fts(&words, limit)?
+        } else {
+            self.search_like(query.trim(), limit)?
+        };
         // Title-only matches come after content matches.
         let like = like_pattern(query.trim());
         let sql = format!(
@@ -606,7 +665,11 @@ impl History {
             let conv = conv?;
             if !hits.iter().any(|h| h.conversation.id == conv.id) {
                 let snippet = mark(&conv.title, query.trim());
-                hits.push(SearchHit { conversation: conv, message_id: None, snippet });
+                hits.push(SearchHit {
+                    conversation: conv,
+                    message_id: None,
+                    snippet,
+                });
             }
         }
         hits.truncate(limit);
@@ -642,7 +705,10 @@ impl History {
         let mut hits: Vec<SearchHit> = Vec::new();
         for hit in rows {
             let hit = hit?;
-            if !hits.iter().any(|h| h.conversation.id == hit.conversation.id) {
+            if !hits
+                .iter()
+                .any(|h| h.conversation.id == hit.conversation.id)
+            {
                 hits.push(hit);
             }
         }
@@ -669,7 +735,10 @@ impl History {
         let mut hits: Vec<SearchHit> = Vec::new();
         for hit in rows {
             let hit = hit?;
-            if !hits.iter().any(|h| h.conversation.id == hit.conversation.id) {
+            if !hits
+                .iter()
+                .any(|h| h.conversation.id == hit.conversation.id)
+            {
                 hits.push(hit);
             }
         }
@@ -680,16 +749,23 @@ impl History {
 
     /// The conversation as a Markdown document (German headings).
     pub fn export_markdown(&self, conversation_id: i64) -> Result<String> {
-        let conv = self
-            .conversation(conversation_id)?
-            .ok_or_else(|| StoreError::Invalid(format!("Unterhaltung {conversation_id} gibt es nicht")))?;
+        let conv = self.conversation(conversation_id)?.ok_or_else(|| {
+            StoreError::Invalid(format!("Unterhaltung {conversation_id} gibt es nicht"))
+        })?;
         let messages = self.messages(conversation_id)?;
         let attachments = self.attachments(conversation_id)?;
 
         let mut out = String::new();
-        let title = if conv.title.trim().is_empty() { "Unterhaltung" } else { conv.title.trim() };
+        let title = if conv.title.trim().is_empty() {
+            "Unterhaltung"
+        } else {
+            conv.title.trim()
+        };
         let _ = writeln!(out, "# {title}\n");
-        let mut meta = vec![conv.source.label().to_string(), LocalTime::from_unix_ms(conv.created_at).german()];
+        let mut meta = vec![
+            conv.source.label().to_string(),
+            LocalTime::from_unix_ms(conv.created_at).german(),
+        ];
         if let Some(model) = conv.model.as_deref().filter(|m| !m.is_empty()) {
             meta.push(format!("`{model}`"));
         }
@@ -734,7 +810,10 @@ fn migrate(conn: &mut Connection) -> Result<()> {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version: u32 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if version > supported {
-            return Err(StoreError::SchemaTooNew { found: version, supported });
+            return Err(StoreError::SchemaTooNew {
+                found: version,
+                supported,
+            });
         }
         if version == supported {
             return Ok(());
@@ -746,14 +825,20 @@ fn migrate(conn: &mut Connection) -> Result<()> {
 }
 
 fn touch(conn: &Connection, conversation_id: i64, now: i64) -> rusqlite::Result<()> {
-    conn.execute("UPDATE conversations SET updated_at = ?2 WHERE id = ?1", params![conversation_id, now])?;
+    conn.execute(
+        "UPDATE conversations SET updated_at = ?2 WHERE id = ?1",
+        params![conversation_id, now],
+    )?;
     Ok(())
 }
 
 fn paginate(mut items: Vec<ConversationSummary>, limit: usize) -> Page {
     let next = if items.len() > limit {
         items.truncate(limit);
-        items.last().map(|s| Cursor { updated_at: s.conversation.updated_at, id: s.conversation.id })
+        items.last().map(|s| Cursor {
+            updated_at: s.conversation.updated_at,
+            id: s.conversation.id,
+        })
     } else {
         None
     };
@@ -816,7 +901,10 @@ fn extension_for(mime: &str) -> &'static str {
 }
 
 fn like_pattern(query: &str) -> String {
-    let escaped = query.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+    let escaped = query
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
     format!("%{escaped}%")
 }
 
@@ -850,7 +938,10 @@ fn mark(text: &str, query: &str) -> String {
     }
     let needle: Vec<char> = query.to_lowercase().chars().collect();
     let chars: Vec<char> = text.chars().collect();
-    let lower: Vec<char> = chars.iter().map(|c| c.to_lowercase().next().unwrap_or(*c)).collect();
+    let lower: Vec<char> = chars
+        .iter()
+        .map(|c| c.to_lowercase().next().unwrap_or(*c))
+        .collect();
     let mut out = String::with_capacity(text.len() + 8);
     let mut i = 0;
     while i < chars.len() {
@@ -869,7 +960,9 @@ fn mark(text: &str, query: &str) -> String {
 
 fn human_size(bytes: u64) -> String {
     match bytes {
-        b if b >= 1024 * 1024 => format!("{:.1} MB", b as f64 / (1024.0 * 1024.0)).replace('.', ","),
+        b if b >= 1024 * 1024 => {
+            format!("{:.1} MB", b as f64 / (1024.0 * 1024.0)).replace('.', ",")
+        }
         b if b >= 1024 => format!("{} KB", b.div_ceil(1024)),
         b => format!("{b} B"),
     }
@@ -901,9 +994,13 @@ mod tests {
     }
 
     fn conversation_with(h: &History, title: &str, user: &str, answer: &str) -> i64 {
-        let id = h.create_conversation(Source::Assist, title, Some("m/x")).unwrap();
-        h.append_message(id, &NewMessage::new(Role::User, user)).unwrap();
-        h.append_message(id, &NewMessage::new(Role::Assistant, answer)).unwrap();
+        let id = h
+            .create_conversation(Source::Assist, title, Some("m/x"))
+            .unwrap();
+        h.append_message(id, &NewMessage::new(Role::User, user))
+            .unwrap();
+        h.append_message(id, &NewMessage::new(Role::Assistant, answer))
+            .unwrap();
         id
     }
 
@@ -913,9 +1010,15 @@ mod tests {
         {
             let h = dir.open();
             assert!(h.has_full_text_search(), "bundled SQLite must have FTS5");
-            let version: u32 = h.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+            let version: u32 = h
+                .conn
+                .query_row("PRAGMA user_version", [], |r| r.get(0))
+                .unwrap();
             assert_eq!(version, MIGRATIONS.len() as u32);
-            let mode: String = h.conn.query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
+            let mode: String = h
+                .conn
+                .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+                .unwrap();
             assert_eq!(mode, "wal");
             conversation_with(&h, "a", "b", "c");
         }
@@ -926,24 +1029,55 @@ mod tests {
     #[test]
     fn newer_schema_is_refused() {
         let dir = TempDir::new("newer");
-        dir.open().conn.pragma_update(None, "user_version", 99).unwrap();
-        let err = History::open(&dir.0.join("history.db"), &dir.0).err().unwrap();
-        assert!(matches!(err, StoreError::SchemaTooNew { found: 99, .. }), "{err}");
+        dir.open()
+            .conn
+            .pragma_update(None, "user_version", 99)
+            .unwrap();
+        let err = History::open(&dir.0.join("history.db"), &dir.0)
+            .err()
+            .unwrap();
+        assert!(
+            matches!(err, StoreError::SchemaTooNew { found: 99, .. }),
+            "{err}"
+        );
     }
 
     #[test]
     fn streaming_updates_and_usage() {
         let dir = TempDir::new("stream");
         let h = dir.open();
-        let conv = h.create_conversation(Source::Assist, "", Some("deepseek/deepseek-v4.1-flash")).unwrap();
-        h.append_message(conv, &NewMessage::new(Role::User, "Wie spät ist es?")).unwrap();
-        let answer = h.append_message(conv, &NewMessage::streaming(Some("deepseek/deepseek-v4.1-flash"))).unwrap();
+        let conv = h
+            .create_conversation(Source::Assist, "", Some("deepseek/deepseek-v4.1-flash"))
+            .unwrap();
+        h.append_message(conv, &NewMessage::new(Role::User, "Wie spät ist es?"))
+            .unwrap();
+        let answer = h
+            .append_message(
+                conv,
+                &NewMessage::streaming(Some("deepseek/deepseek-v4.1-flash")),
+            )
+            .unwrap();
 
-        h.update_message(answer, &MessageUpdate { content: Some("Es ist"), ..Default::default() }).unwrap();
+        h.update_message(
+            answer,
+            &MessageUpdate {
+                content: Some("Es ist"),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         let m = h.message(answer).unwrap().unwrap();
-        assert_eq!((m.content.as_str(), m.status), ("Es ist", MessageStatus::Streaming));
+        assert_eq!(
+            (m.content.as_str(), m.status),
+            ("Es ist", MessageStatus::Streaming)
+        );
 
-        let usage = Usage { prompt_tokens: Some(12), completion_tokens: Some(5), reasoning_tokens: None, cost: Some(0.0001) };
+        let usage = Usage {
+            prompt_tokens: Some(12),
+            completion_tokens: Some(5),
+            reasoning_tokens: None,
+            cost: Some(0.0001),
+        };
         h.update_message(
             answer,
             &MessageUpdate {
@@ -961,12 +1095,22 @@ mod tests {
         assert_eq!(m.status, MessageStatus::Done);
 
         // A later partial update keeps what it does not mention.
-        h.update_message(answer, &MessageUpdate { status: Some(MessageStatus::Cancelled), ..Default::default() }).unwrap();
+        h.update_message(
+            answer,
+            &MessageUpdate {
+                status: Some(MessageStatus::Cancelled),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         let m = h.message(answer).unwrap().unwrap();
         assert_eq!((m.content.as_str(), m.usage), ("Es ist 12 Uhr.", usage));
 
         let all = h.messages(conv).unwrap();
-        assert_eq!(all.iter().map(|m| m.role).collect::<Vec<_>>(), [Role::User, Role::Assistant]);
+        assert_eq!(
+            all.iter().map(|m| m.role).collect::<Vec<_>>(),
+            [Role::User, Role::Assistant]
+        );
         assert!(h.update_message(9999, &MessageUpdate::default()).is_err());
     }
 
@@ -974,16 +1118,39 @@ mod tests {
     fn list_paginates_newest_first() {
         let dir = TempDir::new("list");
         let h = dir.open();
-        let ids: Vec<i64> = (0..5).map(|i| conversation_with(&h, &format!("T{i}"), "frage", &format!("antwort {i}"))).collect();
+        let ids: Vec<i64> = (0..5)
+            .map(|i| conversation_with(&h, &format!("T{i}"), "frage", &format!("antwort {i}")))
+            .collect();
         // Same-millisecond timestamps are likely here; the id breaks the tie.
         let first = h.list(None, 2).unwrap();
-        assert_eq!(first.items.iter().map(|s| s.conversation.id).collect::<Vec<_>>(), [ids[4], ids[3]]);
+        assert_eq!(
+            first
+                .items
+                .iter()
+                .map(|s| s.conversation.id)
+                .collect::<Vec<_>>(),
+            [ids[4], ids[3]]
+        );
         assert_eq!(first.items[0].message_count, 2);
         assert_eq!(first.items[0].preview, "antwort 4");
         let second = h.list(first.next, 2).unwrap();
-        assert_eq!(second.items.iter().map(|s| s.conversation.id).collect::<Vec<_>>(), [ids[2], ids[1]]);
+        assert_eq!(
+            second
+                .items
+                .iter()
+                .map(|s| s.conversation.id)
+                .collect::<Vec<_>>(),
+            [ids[2], ids[1]]
+        );
         let third = h.list(second.next, 2).unwrap();
-        assert_eq!(third.items.iter().map(|s| s.conversation.id).collect::<Vec<_>>(), [ids[0]]);
+        assert_eq!(
+            third
+                .items
+                .iter()
+                .map(|s| s.conversation.id)
+                .collect::<Vec<_>>(),
+            [ids[0]]
+        );
         assert!(third.next.is_none());
     }
 
@@ -991,21 +1158,36 @@ mod tests {
     fn full_text_search_finds_words_and_titles() {
         let dir = TempDir::new("search");
         let h = dir.open();
-        let rechnung = conversation_with(&h, "Steuer", "Was steht auf der Rechnung?", "Die Größe der Rechnung beträgt 42 Euro.");
+        let rechnung = conversation_with(
+            &h,
+            "Steuer",
+            "Was steht auf der Rechnung?",
+            "Die Größe der Rechnung beträgt 42 Euro.",
+        );
         let wetter = conversation_with(&h, "Wetter morgen", "Regnet es?", "Ja, ab mittags.");
 
         let hits = h.search("rechn", 10).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].conversation.id, rechnung);
-        assert!(hits[0].snippet.contains(MARK_START), "{:?}", hits[0].snippet);
+        assert!(
+            hits[0].snippet.contains(MARK_START),
+            "{:?}",
+            hits[0].snippet
+        );
 
         // Accent-insensitive and multi-word (AND).
-        assert_eq!(h.search("betragt euro", 10).unwrap()[0].conversation.id, rechnung);
+        assert_eq!(
+            h.search("betragt euro", 10).unwrap()[0].conversation.id,
+            rechnung
+        );
         assert!(h.search("rechnung regnet", 10).unwrap().is_empty());
 
         // Title-only match.
         let hits = h.search("wetter", 10).unwrap();
-        assert_eq!((hits[0].conversation.id, hits[0].message_id), (wetter, None));
+        assert_eq!(
+            (hits[0].conversation.id, hits[0].message_id),
+            (wetter, None)
+        );
 
         // FTS syntax in user input is literal, not an error.
         assert!(h.search("\"AND -* (", 10).unwrap().is_empty());
@@ -1013,13 +1195,26 @@ mod tests {
 
         // The index follows updates and deletes.
         let msgs = h.messages(wetter).unwrap();
-        h.update_message(msgs[1].id, &MessageUpdate { content: Some("Sonnenschein"), ..Default::default() }).unwrap();
-        assert_eq!(h.search("sonnensch", 10).unwrap()[0].conversation.id, wetter);
+        h.update_message(
+            msgs[1].id,
+            &MessageUpdate {
+                content: Some("Sonnenschein"),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            h.search("sonnensch", 10).unwrap()[0].conversation.id,
+            wetter
+        );
         assert!(h.search("mittags", 10).unwrap().is_empty());
         h.delete_conversation(rechnung).unwrap();
         assert!(h.search("rechnung", 10).unwrap().is_empty());
         h.conn
-            .execute("INSERT INTO messages_fts (messages_fts) VALUES ('integrity-check')", [])
+            .execute(
+                "INSERT INTO messages_fts (messages_fts) VALUES ('integrity-check')",
+                [],
+            )
             .unwrap();
     }
 
@@ -1031,8 +1226,14 @@ mod tests {
         h.fts = false;
         let hits = h.search("100%", 10).unwrap();
         assert_eq!(hits[0].conversation.id, id);
-        assert_eq!(hits[0].snippet, format!("Die {MARK_START}100%{MARK_END} sichere Antwort"));
-        assert!(h.search("10_", 10).unwrap().is_empty(), "underscore must not be a wildcard");
+        assert_eq!(
+            hits[0].snippet,
+            format!("Die {MARK_START}100%{MARK_END} sichere Antwort")
+        );
+        assert!(
+            h.search("10_", 10).unwrap().is_empty(),
+            "underscore must not be a wildcard"
+        );
     }
 
     #[test]
@@ -1040,12 +1241,34 @@ mod tests {
         let dir = TempDir::new("attach");
         let h = dir.open();
         let conv = conversation_with(&h, "Bild", "Was ist das?", "Ein Hund.");
-        let shot = h.add_attachment(conv, None, AttachmentKind::Screenshot, "image/png", b"\x89PNG fake").unwrap();
-        let text = h.add_attachment(conv, Some(1), AttachmentKind::OcrText, "text/plain", "Hund".as_bytes()).unwrap();
+        let shot = h
+            .add_attachment(
+                conv,
+                None,
+                AttachmentKind::Screenshot,
+                "image/png",
+                b"\x89PNG fake",
+            )
+            .unwrap();
+        let text = h
+            .add_attachment(
+                conv,
+                Some(1),
+                AttachmentKind::OcrText,
+                "text/plain",
+                "Hund".as_bytes(),
+            )
+            .unwrap();
         assert!(shot.path.ends_with(".png") && text.path.ends_with(".txt"));
         assert!(!Path::new(&shot.path).is_absolute());
-        assert_eq!(std::fs::read(h.attachment_path(&shot.path)).unwrap(), b"\x89PNG fake");
-        assert_eq!(h.attachments(conv).unwrap(), vec![shot.clone(), text.clone()]);
+        assert_eq!(
+            std::fs::read(h.attachment_path(&shot.path)).unwrap(),
+            b"\x89PNG fake"
+        );
+        assert_eq!(
+            h.attachments(conv).unwrap(),
+            vec![shot.clone(), text.clone()]
+        );
 
         assert!(h.delete_conversation(conv).unwrap());
         assert!(!h.attachment_path(&shot.path).exists());
@@ -1062,9 +1285,16 @@ mod tests {
         let h = dir.open();
         let old = conversation_with(&h, "alt", "a", "b");
         let fresh = conversation_with(&h, "neu", "c", "d");
-        let file = h.add_attachment(old, None, AttachmentKind::Crop, "image/png", b"x").unwrap();
+        let file = h
+            .add_attachment(old, None, AttachmentKind::Crop, "image/png", b"x")
+            .unwrap();
         let long_ago = now_ms() - 40 * 86_400_000;
-        h.conn.execute("UPDATE conversations SET updated_at = ?2 WHERE id = ?1", params![old, long_ago]).unwrap();
+        h.conn
+            .execute(
+                "UPDATE conversations SET updated_at = ?2 WHERE id = ?1",
+                params![old, long_ago],
+            )
+            .unwrap();
 
         assert_eq!(h.purge_older_than(0).unwrap(), 0, "0 means keep forever");
         assert_eq!(h.purge_older_than(30).unwrap(), 1);
@@ -1077,15 +1307,40 @@ mod tests {
     fn exports_markdown() {
         let dir = TempDir::new("export");
         let h = dir.open();
-        let conv = h.create_conversation(Source::Circle, "Pflanze bestimmen", Some("deepseek/deepseek-v4.1-flash")).unwrap();
-        h.append_message(conv, &NewMessage::new(Role::System, "geheim")).unwrap();
-        h.append_message(conv, &NewMessage::new(Role::User, "Welche Pflanze ist das?")).unwrap();
-        let a = h.append_message(conv, &NewMessage::streaming(None)).unwrap();
-        h.update_message(a, &MessageUpdate { content: Some("Eine **Monstera**."), status: Some(MessageStatus::Done), ..Default::default() }).unwrap();
-        h.add_attachment(conv, None, AttachmentKind::Crop, "image/png", &[0u8; 2048]).unwrap();
+        let conv = h
+            .create_conversation(
+                Source::Circle,
+                "Pflanze bestimmen",
+                Some("deepseek/deepseek-v4.1-flash"),
+            )
+            .unwrap();
+        h.append_message(conv, &NewMessage::new(Role::System, "geheim"))
+            .unwrap();
+        h.append_message(
+            conv,
+            &NewMessage::new(Role::User, "Welche Pflanze ist das?"),
+        )
+        .unwrap();
+        let a = h
+            .append_message(conv, &NewMessage::streaming(None))
+            .unwrap();
+        h.update_message(
+            a,
+            &MessageUpdate {
+                content: Some("Eine **Monstera**."),
+                status: Some(MessageStatus::Done),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        h.add_attachment(conv, None, AttachmentKind::Crop, "image/png", &[0u8; 2048])
+            .unwrap();
 
         let md = h.export_markdown(conv).unwrap();
-        assert!(md.starts_with("# Pflanze bestimmen\n\n*Circle to Search · "), "{md}");
+        assert!(
+            md.starts_with("# Pflanze bestimmen\n\n*Circle to Search · "),
+            "{md}"
+        );
         assert!(md.contains("`deepseek/deepseek-v4.1-flash`"));
         assert!(md.contains("## Du\n\nWelche Pflanze ist das?\n"));
         assert!(md.contains("## Assistent\n\nEine **Monstera**.\n"));
@@ -1096,7 +1351,10 @@ mod tests {
 
     #[test]
     fn helpers() {
-        assert_eq!(mark("Hallo Welt", "welt"), format!("Hallo {MARK_START}Welt{MARK_END}"));
+        assert_eq!(
+            mark("Hallo Welt", "welt"),
+            format!("Hallo {MARK_START}Welt{MARK_END}")
+        );
         assert_eq!(excerpt("kurz", "kurz"), "kurz");
         let long = format!("{}Treffer{}", "a".repeat(100), "b".repeat(100));
         let e = excerpt(&long, "treffer");

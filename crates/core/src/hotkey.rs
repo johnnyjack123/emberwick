@@ -92,7 +92,12 @@ fn parse_key(lower: &str) -> Option<u32> {
 impl fmt::Display for Chord {
     /// Canonical German spelling, e.g. „Strg+Alt+K“.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (bit, name) in [(MOD_CONTROL, "Strg"), (MOD_ALT, "Alt"), (MOD_SHIFT, "Umschalt"), (MOD_WIN, "Win")] {
+        for (bit, name) in [
+            (MOD_CONTROL, "Strg"),
+            (MOD_ALT, "Alt"),
+            (MOD_SHIFT, "Umschalt"),
+            (MOD_WIN, "Win"),
+        ] {
             if self.modifiers & bit != 0 {
                 write!(f, "{name}+")?;
             }
@@ -117,7 +122,13 @@ mod tests {
         let a = Chord::parse("Strg+Alt+Leertaste").unwrap();
         let b = Chord::parse("ctrl + alt + space").unwrap();
         assert_eq!(a, b);
-        assert_eq!(a, Chord { modifiers: MOD_CONTROL | MOD_ALT, vk: 0x20 });
+        assert_eq!(
+            a,
+            Chord {
+                modifiers: MOD_CONTROL | MOD_ALT,
+                vk: 0x20
+            }
+        );
         assert_eq!(Chord::parse("Win+Umschalt+s").unwrap().vk, 'S' as u32);
         assert_eq!(Chord::parse("Shift+F12").unwrap().vk, 0x7B);
     }
@@ -129,23 +140,40 @@ mod tests {
         assert!(Chord::parse("Strg+Alt").is_err());
         assert!(Chord::parse("Strg+A+B").is_err());
         assert!(Chord::parse("Strg+Hyper").is_err());
-        assert!(Chord::parse("A").is_err(), "a bare letter would block typing");
+        assert!(
+            Chord::parse("A").is_err(),
+            "a bare letter would block typing"
+        );
         assert!(Chord::parse("F25").is_err());
     }
 
     #[test]
     fn rare_keys_work_without_modifier() {
-        assert_eq!(Chord::parse("F23").unwrap(), Chord { modifiers: 0, vk: 0x86 });
+        assert_eq!(
+            Chord::parse("F23").unwrap(),
+            Chord {
+                modifiers: 0,
+                vk: 0x86
+            }
+        );
         assert!(Chord::parse("Pause").is_ok());
     }
 
     #[test]
     fn display_is_canonical_and_reparsable() {
-        for text in ["Strg+Alt+Leertaste", "Umschalt+Win+F5", "Alt+7", "Strg+Entf"] {
+        for text in [
+            "Strg+Alt+Leertaste",
+            "Umschalt+Win+F5",
+            "Alt+7",
+            "Strg+Entf",
+        ] {
             let chord = Chord::parse(text).unwrap();
             let shown = chord.to_string();
             assert_eq!(Chord::parse(&shown).unwrap(), chord, "{shown}");
         }
-        assert_eq!(Chord::parse("alt+ctrl+k").unwrap().to_string(), "Strg+Alt+K");
+        assert_eq!(
+            Chord::parse("alt+ctrl+k").unwrap().to_string(),
+            "Strg+Alt+K"
+        );
     }
 }

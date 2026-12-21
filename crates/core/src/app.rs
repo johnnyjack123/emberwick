@@ -38,19 +38,23 @@ name_pair!(
     /// Hidden top-level window of the resident process. Top-level (not message-only)
     /// because the shell looks up the Copilot fast-path property on it and
     /// `FindWindowW` only sees top-level windows.
-    DAEMON_WINDOW_CLASS, DAEMON_WINDOW_CLASS_W = "CircleToSearch.Daemon"
+    DAEMON_WINDOW_CLASS,
+    DAEMON_WINDOW_CLASS_W = "CircleToSearch.Daemon"
 );
 name_pair!(
     /// IPC window of the `--circle` worker.
-    CIRCLE_WINDOW_CLASS, CIRCLE_WINDOW_CLASS_W = "CircleToSearch.Worker.Circle"
+    CIRCLE_WINDOW_CLASS,
+    CIRCLE_WINDOW_CLASS_W = "CircleToSearch.Worker.Circle"
 );
 name_pair!(
     /// IPC window of the `--assist` worker.
-    ASSIST_WINDOW_CLASS, ASSIST_WINDOW_CLASS_W = "CircleToSearch.Worker.Assist"
+    ASSIST_WINDOW_CLASS,
+    ASSIST_WINDOW_CLASS_W = "CircleToSearch.Worker.Assist"
 );
 name_pair!(
     /// Single-instance guard of the resident process, per session.
-    DAEMON_MUTEX, DAEMON_MUTEX_W = "Local\\CircleToSearch.Daemon"
+    DAEMON_MUTEX,
+    DAEMON_MUTEX_W = "Local\\CircleToSearch.Daemon"
 );
 
 /// Message the shell sends for the Copilot key ("fast path"), stored as a window

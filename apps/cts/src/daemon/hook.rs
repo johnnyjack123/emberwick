@@ -12,12 +12,12 @@ use std::cell::RefCell;
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
-    SendInput, VIRTUAL_KEY,
+    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
+    KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, HC_ACTION, HHOOK, KBDLLHOOKSTRUCT, KillTimer, LLKHF_EXTENDED, LLKHF_UP, PostMessageW,
-    SetTimer, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL,
+    CallNextHookEx, HC_ACTION, HHOOK, KBDLLHOOKSTRUCT, KillTimer, LLKHF_EXTENDED, LLKHF_UP,
+    PostMessageW, SetTimer, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL,
 };
 
 use cts_core::app::{COPILOT_HOLD_START, COPILOT_HOLD_STOP, COPILOT_TAP, WM_COPILOT_KEY};
@@ -52,11 +52,18 @@ struct KeyEvent {
 enum Phase {
     Idle,
     /// LWin (and maybe LShift) arrived; held back until we know whether F23 follows.
-    Pending { buffered: Vec<KeyEvent> },
+    Pending {
+        buffered: Vec<KeyEvent>,
+    },
     /// F23 is down: the Copilot key is physically held.
-    CopilotDown { hold_fired: bool },
+    CopilotDown {
+        hold_fired: bool,
+    },
     /// F23 is up; swallow the trailing LShift/LWin key-ups of the chord.
-    Releasing { lwin_up: bool, lshift_up: bool },
+    Releasing {
+        lwin_up: bool,
+        lshift_up: bool,
+    },
 }
 
 struct State {
@@ -77,8 +84,15 @@ pub fn installed() -> bool {
 pub fn install(hwnd: HWND) -> windows::core::Result<()> {
     // SAFETY: the hook procedure is a plain function of this module; the thread
     // pumps messages, which LL hooks require.
-    let hook = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook_proc), Some(win::instance()), 0)? };
-    STATE.with(|s| *s.borrow_mut() = Some(State { hwnd, hook, phase: Phase::Idle }));
+    let hook =
+        unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook_proc), Some(win::instance()), 0)? };
+    STATE.with(|s| {
+        *s.borrow_mut() = Some(State {
+            hwnd,
+            hook,
+            phase: Phase::Idle,
+        })
+    });
     Ok(())
 }
 
@@ -110,7 +124,9 @@ pub fn on_timer(id: usize) -> bool {
         let _ = unsafe { KillTimer(Some(state.hwnd), id) };
         match (id, &mut state.phase) {
             (TIMER_PENDING, Phase::Pending { .. }) => {
-                if let Phase::Pending { buffered } = std::mem::replace(&mut state.phase, Phase::Idle) {
+                if let Phase::Pending { buffered } =
+                    std::mem::replace(&mut state.phase, Phase::Idle)
+                {
                     replay(&buffered);
                 }
             }
@@ -135,7 +151,11 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
                 up: info.flags.contains(LLKHF_UP),
                 extended: info.flags.contains(LLKHF_EXTENDED),
             };
-            let swallow = STATE.with(|s| s.borrow_mut().as_mut().is_some_and(|state| state.handle(ev)));
+            let swallow = STATE.with(|s| {
+                s.borrow_mut()
+                    .as_mut()
+                    .is_some_and(|state| state.handle(ev))
+            });
             if swallow {
                 return LRESULT(1);
             }
@@ -187,8 +207,18 @@ impl State {
                 if ev.vk == VK_F23 && ev.up {
                     let fired = *hold_fired;
                     self.kill_timer(TIMER_HOLD);
-                    post(self.hwnd, if fired { COPILOT_HOLD_STOP } else { COPILOT_TAP });
-                    self.phase = Phase::Releasing { lwin_up: false, lshift_up: false };
+                    post(
+                        self.hwnd,
+                        if fired {
+                            COPILOT_HOLD_STOP
+                        } else {
+                            COPILOT_TAP
+                        },
+                    );
+                    self.phase = Phase::Releasing {
+                        lwin_up: false,
+                        lshift_up: false,
+                    };
                     true
                 } else {
                     // F23 / modifier auto-repeat, or modifiers released first.

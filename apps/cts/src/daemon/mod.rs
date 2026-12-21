@@ -17,15 +17,21 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, WAIT_OBJECT_0, WPARAM};
-use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx};
+use windows::Win32::Foundation::{
+    ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, WAIT_OBJECT_0, WPARAM,
+};
+use windows::Win32::System::Com::{
+    COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx,
+};
 use windows::Win32::System::Threading::{CreateMutexW, INFINITE};
-use windows::Win32::UI::Input::KeyboardAndMouse::{HOT_KEY_MODIFIERS, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    HOT_KEY_MODIFIERS, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey,
+};
 use windows::Win32::UI::Shell::NIN_SELECT;
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, DefWindowProcW, DestroyWindow, DispatchMessageW, KillTimer,
-    MSG, MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, PM_REMOVE,
-    PeekMessageW, PostQuitMessage, QS_ALLINPUT, RegisterWindowMessageW, SetTimer, TranslateMessage, WM_APP,
+    MSG, MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, PM_REMOVE, PeekMessageW,
+    PostQuitMessage, QS_ALLINPUT, RegisterWindowMessageW, SetTimer, TranslateMessage, WM_APP,
     WM_CLOSE, WM_CONTEXTMENU, WM_COPYDATA, WM_DESTROY, WM_ENDSESSION, WM_HOTKEY, WM_QUIT, WM_TIMER,
     WS_EX_TOOLWINDOW, WS_POPUP,
 };
@@ -57,8 +63,15 @@ const HOTKEY_ID: i32 = 1;
 const NIN_KEYSELECT: u32 = NIN_SELECT | 0x1;
 
 enum Event {
-    Command { cmd: Command, sender: Option<HWND>, via: Via },
-    TrayMenu { x: i32, y: i32 },
+    Command {
+        cmd: Command,
+        sender: Option<HWND>,
+        via: Via,
+    },
+    TrayMenu {
+        x: i32,
+        y: i32,
+    },
     TaskbarCreated,
     Timer(usize),
     Hotkey,
@@ -87,7 +100,9 @@ pub fn run(opts: Options) -> i32 {
         app::DISPLAY_NAME,
         env!("CARGO_PKG_VERSION"),
         std::process::id(),
-        process::package_full_name().as_deref().unwrap_or("keine Paket-Identität")
+        process::package_full_name()
+            .as_deref()
+            .unwrap_or("keine Paket-Identität")
     );
     if !opts.ignored.is_empty() {
         warn!("Unbekannte Argumente ignoriert: {:?}", opts.ignored);
@@ -127,7 +142,10 @@ pub fn run(opts: Options) -> i32 {
         }
     };
     // SAFETY: constant string.
-    TASKBAR_CREATED.store(unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) }, Ordering::Relaxed);
+    TASKBAR_CREATED.store(
+        unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) },
+        Ordering::Relaxed,
+    );
 
     match copilot::register_fast_path(hwnd) {
         Ok(()) => info!("Copilot-Taste: Fast-Path am Fenster registriert"),
@@ -158,7 +176,11 @@ pub fn run(opts: Options) -> i32 {
 
     if let Some(cmd) = opts.initial {
         info!("Per Protokoll gestartet: {cmd:?}");
-        push(Event::Command { cmd, sender: None, via: Via::Ipc });
+        push(Event::Command {
+            cmd,
+            sender: None,
+            via: Via::Ipc,
+        });
     }
 
     let code = daemon.run_loop();
@@ -210,7 +232,14 @@ impl Daemon {
             // Waiting on the worker handles here replaces a reaper thread.
             let handles = self.workers.handles();
             // SAFETY: the handles stay open until reaped below.
-            let wait = unsafe { MsgWaitForMultipleObjectsEx(Some(&handles), INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
+            let wait = unsafe {
+                MsgWaitForMultipleObjectsEx(
+                    Some(&handles),
+                    INFINITE,
+                    QS_ALLINPUT,
+                    MWMO_INPUTAVAILABLE,
+                )
+            };
             let index = wait.0.wrapping_sub(WAIT_OBJECT_0.0) as usize;
             if index < handles.len()
                 && let Some(mode) = self.workers.reap(handles[index])
@@ -279,7 +308,10 @@ impl Daemon {
 
     fn on_command(&mut self, cmd: Command, sender: Option<HWND>, via: Via) {
         info!("Befehl {cmd:?} (via {})", via.as_str());
-        let copilot = matches!(cmd, Command::CopilotTap | Command::CopilotHoldStart | Command::CopilotHoldStop);
+        let copilot = matches!(
+            cmd,
+            Command::CopilotTap | Command::CopilotHoldStart | Command::CopilotHoldStop
+        );
         if copilot && !self.config.hotkeys.copilot_key {
             info!("Copilot-Taste ist in den Einstellungen ausgeschaltet");
             return;
@@ -402,8 +434,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     match msg {
         WM_COPILOT_KEY => {
             if let Some(cmd) = Command::from_copilot_wparam(wparam.0) {
-                let via = if cmd == Command::CopilotTap { Via::Tap } else { Via::Hold };
-                push(Event::Command { cmd, sender: None, via });
+                let via = if cmd == Command::CopilotTap {
+                    Via::Tap
+                } else {
+                    Via::Hold
+                };
+                push(Event::Command {
+                    cmd,
+                    sender: None,
+                    via,
+                });
             }
             LRESULT(0)
         }
@@ -412,7 +452,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             match unsafe { ipc::decode_copydata(lparam) } {
                 Some(cmd) => {
                     let sender = (wparam.0 != 0).then_some(HWND(wparam.0 as *mut _));
-                    push(Event::Command { cmd, sender, via: Via::Ipc });
+                    push(Event::Command {
+                        cmd,
+                        sender,
+                        via: Via::Ipc,
+                    });
                     LRESULT(1)
                 }
                 None => LRESULT(0),
@@ -447,7 +491,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         WM_CLOSE => {
-            push(Event::Command { cmd: Command::Quit, sender: None, via: Via::Ipc });
+            push(Event::Command {
+                cmd: Command::Quit,
+                sender: None,
+                via: Via::Ipc,
+            });
             LRESULT(0)
         }
         WM_DESTROY => {

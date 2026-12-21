@@ -51,12 +51,21 @@ pub fn init(name: &str) {
 pub fn init_at(dir: &Path, name: &str, max: u64) {
     let _ = std::fs::create_dir_all(dir);
     let path = dir.join(format!("{name}.log"));
-    let sink = open(&path).map(|(file, written)| Sink { file: Some(file), path, written, max });
+    let sink = open(&path).map(|(file, written)| Sink {
+        file: Some(file),
+        path,
+        written,
+        max,
+    });
     *SINK.lock().unwrap_or_else(|e| e.into_inner()) = sink;
 }
 
 fn open(path: &Path) -> Option<(File, u64)> {
-    let file = OpenOptions::new().create(true).append(true).open(path).ok()?;
+    let file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .ok()?;
     let len = file.metadata().map(|m| m.len()).unwrap_or(0);
     Some((file, len))
 }

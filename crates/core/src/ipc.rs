@@ -176,7 +176,9 @@ impl std::error::Error for IpcError {}
 /// Finds a top-level window by class name.
 pub fn find_window(class: PCWSTR) -> Option<HWND> {
     // SAFETY: `class` is a valid null-terminated string.
-    unsafe { FindWindowW(class, PCWSTR::null()) }.ok().filter(|h| !h.is_invalid())
+    unsafe { FindWindowW(class, PCWSTR::null()) }
+        .ok()
+        .filter(|h| !h.is_invalid())
 }
 
 /// The resident process' window, if it is running.
@@ -236,7 +238,8 @@ pub unsafe fn decode_copydata(lparam: LPARAM) -> Option<Command> {
         return None;
     }
     // SAFETY: the system guarantees `cbData` readable bytes at `lpData`.
-    let payload = unsafe { std::slice::from_raw_parts(data.lpData as *const u8, data.cbData as usize) };
+    let payload =
+        unsafe { std::slice::from_raw_parts(data.lpData as *const u8, data.cbData as usize) };
     Command::decode(payload)
 }
 
@@ -246,8 +249,8 @@ mod tests {
     use std::sync::atomic::{AtomicU8, Ordering};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, MSG, PM_REMOVE, PeekMessageW,
-        RegisterClassW, WINDOW_EX_STYLE, WNDCLASSW, WS_OVERLAPPED,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, MSG, PM_REMOVE,
+        PeekMessageW, RegisterClassW, WINDOW_EX_STYLE, WNDCLASSW, WS_OVERLAPPED,
     };
     use windows::core::w;
 
@@ -282,10 +285,22 @@ mod tests {
 
     #[test]
     fn copilot_uris_parse() {
-        assert_eq!(command_from_uri("cts-copilotkey://?state=Tap"), Some(Command::CopilotTap));
-        assert_eq!(command_from_uri("CTS-COPILOTKEY://?state=down"), Some(Command::CopilotHoldStart));
-        assert_eq!(command_from_uri("\"cts-copilotkey://?state=Up/\""), Some(Command::CopilotHoldStop));
-        assert_eq!(command_from_uri("cts-copilotkey:?foo=1&state=Tap"), Some(Command::CopilotTap));
+        assert_eq!(
+            command_from_uri("cts-copilotkey://?state=Tap"),
+            Some(Command::CopilotTap)
+        );
+        assert_eq!(
+            command_from_uri("CTS-COPILOTKEY://?state=down"),
+            Some(Command::CopilotHoldStart)
+        );
+        assert_eq!(
+            command_from_uri("\"cts-copilotkey://?state=Up/\""),
+            Some(Command::CopilotHoldStop)
+        );
+        assert_eq!(
+            command_from_uri("cts-copilotkey:?foo=1&state=Tap"),
+            Some(Command::CopilotTap)
+        );
         assert_eq!(command_from_uri("cts-copilotkey://?state=Sideways"), None);
         assert_eq!(command_from_uri("https://example.com/?state=Tap"), None);
         assert_eq!(command_from_uri("--circle"), None);
@@ -294,14 +309,25 @@ mod tests {
     #[test]
     fn copilot_wparams_map() {
         assert_eq!(Command::from_copilot_wparam(0), Some(Command::CopilotTap));
-        assert_eq!(Command::from_copilot_wparam(1), Some(Command::CopilotHoldStart));
-        assert_eq!(Command::from_copilot_wparam(2), Some(Command::CopilotHoldStop));
+        assert_eq!(
+            Command::from_copilot_wparam(1),
+            Some(Command::CopilotHoldStart)
+        );
+        assert_eq!(
+            Command::from_copilot_wparam(2),
+            Some(Command::CopilotHoldStop)
+        );
         assert_eq!(Command::from_copilot_wparam(3), None);
     }
 
     static RECEIVED: AtomicU8 = AtomicU8::new(0);
 
-    unsafe extern "system" fn test_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> windows::Win32::Foundation::LRESULT {
+    unsafe extern "system" fn test_wndproc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> windows::Win32::Foundation::LRESULT {
         if msg == WM_COPYDATA {
             return match unsafe { decode_copydata(lparam) } {
                 Some(Command::Quit) => windows::Win32::Foundation::LRESULT(0),
@@ -349,7 +375,10 @@ mod tests {
             // Sent from another thread, so this thread must pump to receive it.
             let sender = std::thread::spawn(move || {
                 let target = HWND(target as *mut _);
-                (send(target, None, Command::ShowApp), send(target, None, Command::Quit))
+                (
+                    send(target, None, Command::ShowApp),
+                    send(target, None, Command::Quit),
+                )
             });
             let mut msg = MSG::default();
             while !sender.is_finished() {
@@ -361,7 +390,10 @@ mod tests {
             let (shown, quit) = sender.join().unwrap();
             assert_eq!(shown, Ok(()));
             assert_eq!(quit, Err(IpcError::Rejected), "receiver returned 0");
-            assert_eq!(RECEIVED.load(Ordering::SeqCst), Command::ShowApp.encode()[1]);
+            assert_eq!(
+                RECEIVED.load(Ordering::SeqCst),
+                Command::ShowApp.encode()[1]
+            );
             let _ = DestroyWindow(hwnd);
         }
         assert_eq!(find_window(class), None);

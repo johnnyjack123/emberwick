@@ -11,12 +11,12 @@ use std::path::Path;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND};
 use windows::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-    JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
-    SetInformationJobObject,
+    JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JobObjectExtendedLimitInformation, SetInformationJobObject,
 };
 use windows::Win32::System::Threading::{
-    CREATE_SUSPENDED, CreateProcessW, GetExitCodeProcess, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION,
-    ResumeThread, STARTUPINFOW,
+    CREATE_SUSPENDED, CreateProcessW, GetExitCodeProcess, PROCESS_CREATION_FLAGS,
+    PROCESS_INFORMATION, ResumeThread, STARTUPINFOW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, GetWindowThreadProcessId};
 use windows::core::{PCWSTR, PWSTR};
@@ -71,7 +71,12 @@ impl Workers {
         }
         match self.spawn(mode, via) {
             Ok(worker) => {
-                info!("Worker {} gestartet (PID {}, via {})", mode.name(), worker.pid, via.as_str());
+                info!(
+                    "Worker {} gestartet (PID {}, via {})",
+                    mode.name(),
+                    worker.pid,
+                    via.as_str()
+                );
                 self.running.push(worker);
             }
             Err(e) => error!("Worker {} konnte nicht starten: {e}", mode.name()),
@@ -97,8 +102,15 @@ impl Workers {
         let mut pid = 0u32;
         // SAFETY: plain query; an invalid window yields pid 0.
         unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
-        let Some(worker) = self.running.iter_mut().find(|w| w.mode == mode && w.pid == pid) else {
-            warn!("Anmeldung eines unbekannten Workers ({}, PID {pid}) ignoriert", mode.name());
+        let Some(worker) = self
+            .running
+            .iter_mut()
+            .find(|w| w.mode == mode && w.pid == pid)
+        else {
+            warn!(
+                "Anmeldung eines unbekannten Workers ({}, PID {pid}) ignoriert",
+                mode.name()
+            );
             return;
         };
         worker.hwnd = Some(hwnd);
@@ -148,8 +160,12 @@ impl Workers {
         let job = self.job().map_err(|e| format!("Job-Objekt: {e}"))?;
         let exe = std::env::current_exe().map_err(|e| format!("eigener Pfad: {e}"))?;
         // Suspended until it is in the job, so it cannot start anything outside it first.
-        let pi = create_process(&exe, &[mode.arg(), app::ARG_VIA, via.as_str()], CREATE_SUSPENDED)
-            .map_err(|e| format!("CreateProcess: {e}"))?;
+        let pi = create_process(
+            &exe,
+            &[mode.arg(), app::ARG_VIA, via.as_str()],
+            CREATE_SUSPENDED,
+        )
+        .map_err(|e| format!("CreateProcess: {e}"))?;
         // SAFETY: handles from CreateProcessW; the thread handle is closed here.
         unsafe {
             if let Err(e) = AssignProcessToJobObject(job, pi.hProcess) {
@@ -159,7 +175,13 @@ impl Workers {
             let _ = CloseHandle(pi.hThread);
             let _ = AllowSetForegroundWindow(pi.dwProcessId);
         }
-        Ok(Worker { mode, process: pi.hProcess, pid: pi.dwProcessId, hwnd: None, pending: Vec::new() })
+        Ok(Worker {
+            mode,
+            process: pi.hProcess,
+            pid: pi.dwProcessId,
+            hwnd: None,
+            pending: Vec::new(),
+        })
     }
 }
 
@@ -194,7 +216,11 @@ pub fn launch_client() {
     }
 }
 
-fn create_process(exe: &Path, args: &[&str], flags: PROCESS_CREATION_FLAGS) -> windows::core::Result<PROCESS_INFORMATION> {
+fn create_process(
+    exe: &Path,
+    args: &[&str],
+    flags: PROCESS_CREATION_FLAGS,
+) -> windows::core::Result<PROCESS_INFORMATION> {
     let application = cts_core::wide(exe);
     // The command line must be writable and starts with the quoted program path.
     let mut line = OsString::from("\"");
@@ -205,7 +231,10 @@ fn create_process(exe: &Path, args: &[&str], flags: PROCESS_CREATION_FLAGS) -> w
         line.push(arg);
     }
     let mut line: Vec<u16> = line.encode_wide().chain(std::iter::once(0)).collect();
-    let startup = STARTUPINFOW { cb: size_of::<STARTUPINFOW>() as u32, ..Default::default() };
+    let startup = STARTUPINFOW {
+        cb: size_of::<STARTUPINFOW>() as u32,
+        ..Default::default()
+    };
     let mut pi = PROCESS_INFORMATION::default();
     // SAFETY: all buffers outlive the call; `line` is mutable as CreateProcessW requires.
     unsafe {

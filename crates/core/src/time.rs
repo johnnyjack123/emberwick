@@ -51,7 +51,10 @@ impl LocalTime {
         // FILETIME counts 100 ns ticks since 1601-01-01.
         const EPOCH_DIFF_MS: i64 = 11_644_473_600_000;
         let ticks = (ms.max(0) + EPOCH_DIFF_MS) as u64 * 10_000;
-        let ft = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
+        let ft = FILETIME {
+            dwLowDateTime: ticks as u32,
+            dwHighDateTime: (ticks >> 32) as u32,
+        };
         let mut utc = SYSTEMTIME::default();
         let mut local = SYSTEMTIME::default();
         // SAFETY: both out-pointers are valid; on failure we fall back to UTC.
@@ -91,12 +94,28 @@ mod tests {
     fn unix_conversion_matches_the_clock() {
         let now = LocalTime::now();
         let converted = LocalTime::from_unix_ms(now_ms());
-        assert_eq!((now.year, now.month, now.day, now.hour), (converted.year, converted.month, converted.day, converted.hour));
+        assert_eq!(
+            (now.year, now.month, now.day, now.hour),
+            (
+                converted.year,
+                converted.month,
+                converted.day,
+                converted.hour
+            )
+        );
     }
 
     #[test]
     fn formats() {
-        let t = LocalTime { year: 2026, month: 3, day: 4, hour: 5, minute: 6, second: 7, millis: 8 };
+        let t = LocalTime {
+            year: 2026,
+            month: 3,
+            day: 4,
+            hour: 5,
+            minute: 6,
+            second: 7,
+            millis: 8,
+        };
         assert_eq!(t.iso_millis(), "2026-03-04 05:06:07.008");
         assert_eq!(t.german(), "04.03.2026, 05:06");
     }

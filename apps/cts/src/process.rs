@@ -1,10 +1,13 @@
 //! Process-wide settings and measurements.
 
 use windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
-use windows::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX};
+use windows::Win32::System::ProcessStatus::{
+    K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
+};
 use windows::Win32::System::Threading::{
-    GetCurrentProcess, PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
-    PROCESS_POWER_THROTTLING_STATE, ProcessPowerThrottling, SetProcessInformation,
+    GetCurrentProcess, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+    PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE,
+    ProcessPowerThrottling, SetProcessInformation,
 };
 use windows::core::PWSTR;
 
@@ -15,7 +18,11 @@ pub fn set_eco_qos(enabled: bool) -> windows::core::Result<()> {
     let state = PROCESS_POWER_THROTTLING_STATE {
         Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
         ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
-        StateMask: if enabled { PROCESS_POWER_THROTTLING_EXECUTION_SPEED } else { 0 },
+        StateMask: if enabled {
+            PROCESS_POWER_THROTTLING_EXECUTION_SPEED
+        } else {
+            0
+        },
     };
     // SAFETY: `state` is a valid PROCESS_POWER_THROTTLING_STATE of the given size.
     unsafe {
@@ -79,5 +86,6 @@ pub fn package_full_name() -> Option<String> {
     let mut buf = vec![0u16; len as usize];
     // SAFETY: `buf` holds `len` characters.
     let rc = unsafe { GetCurrentPackageFullName(&mut len, Some(PWSTR(buf.as_mut_ptr()))) };
-    rc.is_ok().then(|| String::from_utf16_lossy(&buf[..len.saturating_sub(1) as usize]))
+    rc.is_ok()
+        .then(|| String::from_utf16_lossy(&buf[..len.saturating_sub(1) as usize]))
 }

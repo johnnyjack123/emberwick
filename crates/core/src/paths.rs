@@ -30,9 +30,8 @@ pub const ENV_ORT_DLL: &str = "CTS_ORT_DLL";
 
 /// `%APPDATA%\CircleToSearch`.
 pub fn config_dir() -> PathBuf {
-    env_path(ENV_CONFIG_DIR).unwrap_or_else(|| {
-        known_folder(&FOLDERID_RoamingAppData, "APPDATA").join(APP_ID)
-    })
+    env_path(ENV_CONFIG_DIR)
+        .unwrap_or_else(|| known_folder(&FOLDERID_RoamingAppData, "APPDATA").join(APP_ID))
 }
 
 pub fn config_file() -> PathBuf {
@@ -83,7 +82,12 @@ pub fn ort_dll() -> PathBuf {
         return p.clone();
     }
     dev_checkout()
-        .map(|root| root.join("third_party").join(ORT_DIST_DIR).join("lib").join(ORT_DLL))
+        .map(|root| {
+            root.join("third_party")
+                .join(ORT_DIST_DIR)
+                .join("lib")
+                .join(ORT_DLL)
+        })
         .filter(|p| p.is_file())
         .or(shipped)
         .unwrap_or_else(|| PathBuf::from(ORT_DLL))
@@ -91,7 +95,10 @@ pub fn ort_dll() -> PathBuf {
 
 /// Folder of the running executable.
 pub fn exe_dir() -> Option<PathBuf> {
-    std::env::current_exe().ok()?.parent().map(Path::to_path_buf)
+    std::env::current_exe()
+        .ok()?
+        .parent()
+        .map(Path::to_path_buf)
 }
 
 /// `cts-app.exe` next to the running executable.
@@ -165,7 +172,10 @@ mod tests {
     #[test]
     fn worktree_suffix_is_stripped() {
         let wt = Path::new(r"C:\src\circle_to_search\.claude\worktrees\agent-1");
-        assert_eq!(strip_worktree(wt), PathBuf::from(r"C:\src\circle_to_search"));
+        assert_eq!(
+            strip_worktree(wt),
+            PathBuf::from(r"C:\src\circle_to_search")
+        );
         let plain = Path::new(r"C:\src\circle_to_search");
         assert_eq!(strip_worktree(plain), plain.to_path_buf());
     }

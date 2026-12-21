@@ -126,7 +126,11 @@ impl Default for Assistant {
 impl Assistant {
     /// Model for requests that carry an image.
     pub fn effective_vision_model(&self) -> &str {
-        if self.vision_model.trim().is_empty() { &self.model } else { &self.vision_model }
+        if self.vision_model.trim().is_empty() {
+            &self.model
+        } else {
+            &self.vision_model
+        }
     }
 }
 
@@ -142,7 +146,10 @@ pub struct ProviderPrivacy {
 
 impl Default for ProviderPrivacy {
     fn default() -> Self {
-        Self { data_collection: DataCollection::Deny, zdr: false }
+        Self {
+            data_collection: DataCollection::Deny,
+            zdr: false,
+        }
     }
 }
 
@@ -183,7 +190,10 @@ pub struct Ocr {
 
 impl Default for Ocr {
     fn default() -> Self {
-        Self { engine: OcrEngineKind::Paddle, charset: Charset::Latin }
+        Self {
+            engine: OcrEngineKind::Paddle,
+            charset: Charset::Latin,
+        }
     }
 }
 
@@ -197,7 +207,9 @@ pub struct Circle {
 
 impl Default for Circle {
     fn default() -> Self {
-        Self { lens_handoff: LensHandoff::File }
+        Self {
+            lens_handoff: LensHandoff::File,
+        }
     }
 }
 
@@ -215,7 +227,11 @@ pub struct History {
 
 impl Default for History {
     fn default() -> Self {
-        Self { enabled: true, store_screenshots: false, retention_days: 90 }
+        Self {
+            enabled: true,
+            store_screenshots: false,
+            retention_days: 90,
+        }
     }
 }
 
@@ -229,7 +245,9 @@ pub struct Ui {
 
 impl Default for Ui {
     fn default() -> Self {
-        Self { theme: Theme::System }
+        Self {
+            theme: Theme::System,
+        }
     }
 }
 
@@ -400,14 +418,24 @@ impl Config {
                 let (config, problems) = Self::from_toml(&text);
                 (config, false, problems)
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Config::default(), true, Vec::new()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                (Config::default(), true, Vec::new())
+            }
             Err(e) => (
                 Config::default(),
                 false,
-                vec![ConfigProblem { key: String::new(), message: format!("Datei nicht lesbar: {e}") }],
+                vec![ConfigProblem {
+                    key: String::new(),
+                    message: format!("Datei nicht lesbar: {e}"),
+                }],
             ),
         };
-        Loaded { config, path: path.to_path_buf(), missing, problems }
+        Loaded {
+            config,
+            path: path.to_path_buf(),
+            missing,
+            problems,
+        }
     }
 
     /// Parses TOML leniently; see the module docs.
@@ -483,7 +511,10 @@ impl Config {
 }
 
 fn problem(key: &str, message: impl Into<String>) -> ConfigProblem {
-    ConfigProblem { key: key.into(), message: message.into() }
+    ConfigProblem {
+        key: key.into(),
+        message: message.into(),
+    }
 }
 
 /// Upgrades a file written by an older schema in place. Version 1 is the first.
@@ -514,14 +545,21 @@ where
         trial.insert(key.clone(), v.clone());
         match toml::Value::Table(trial.clone()).try_into::<T>() {
             Ok(_) => merged = trial,
-            Err(e) => problems.push(problem(&format!("{name}.{key}"), first_line(&e.to_string()))),
+            Err(e) => problems.push(problem(
+                &format!("{name}.{key}"),
+                first_line(&e.to_string()),
+            )),
         }
     }
     toml::Value::Table(merged).try_into().unwrap_or_default()
 }
 
 fn first_line(s: &str) -> String {
-    s.lines().find(|l| !l.trim().is_empty()).unwrap_or(s).trim().to_string()
+    s.lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or(s)
+        .trim()
+        .to_string()
 }
 
 #[cfg(test)]
@@ -574,7 +612,13 @@ mod tests {
     fn saved_file_is_human_readable() {
         let text = Config::default().to_toml();
         assert!(text.starts_with("# Einstellungen von Circle to Search"));
-        for header in ["[hotkeys]", "[assistant]", "[assistant.provider]", "[speech]", "[general]"] {
+        for header in [
+            "[hotkeys]",
+            "[assistant]",
+            "[assistant.provider]",
+            "[speech]",
+            "[general]",
+        ] {
             assert!(text.contains(header), "{header} missing");
         }
         assert!(text.contains("tap_action = \"assistant\""));
@@ -591,7 +635,8 @@ mod tests {
 
     #[test]
     fn unknown_keys_are_ignored() {
-        let text = "future_top = 1\n[ui]\ntheme = \"dark\"\nfuture_key = true\n[future_section]\nx = 1\n";
+        let text =
+            "future_top = 1\n[ui]\ntheme = \"dark\"\nfuture_key = true\n[future_section]\nx = 1\n";
         let (c, problems) = Config::from_toml(text);
         assert!(problems.is_empty(), "{problems:?}");
         assert_eq!(c.ui.theme, Theme::Dark);

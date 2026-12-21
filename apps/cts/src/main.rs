@@ -43,8 +43,15 @@ impl Via {
 
 #[derive(Debug, PartialEq)]
 enum Launch {
-    Daemon { initial: Option<Command>, run_for: Option<u32>, ignored: Vec<String> },
-    Worker { mode: WorkerMode, via: String },
+    Daemon {
+        initial: Option<Command>,
+        run_for: Option<u32>,
+        ignored: Vec<String>,
+    },
+    Worker {
+        mode: WorkerMode,
+        via: String,
+    },
     Send(Option<Command>),
 }
 
@@ -85,7 +92,11 @@ impl Launch {
         match (mode, send) {
             (Some(mode), _) => Launch::Worker { mode, via },
             (None, Some(cmd)) => Launch::Send(cmd),
-            (None, None) => Launch::Daemon { initial, run_for, ignored },
+            (None, None) => Launch::Daemon {
+                initial,
+                run_for,
+                ignored,
+            },
         }
     }
 }
@@ -100,7 +111,15 @@ fn main() {
             Err(ipc::IpcError::NotRunning) if cmd == Command::Quit => 0,
             Err(_) => 1,
         },
-        Launch::Daemon { initial, run_for, ignored } => daemon::run(daemon::Options { initial, run_for, ignored }),
+        Launch::Daemon {
+            initial,
+            run_for,
+            ignored,
+        } => daemon::run(daemon::Options {
+            initial,
+            run_for,
+            ignored,
+        }),
     };
     std::process::exit(code);
 }
@@ -115,23 +134,57 @@ mod tests {
 
     #[test]
     fn parses_launch_modes() {
-        assert_eq!(parse(&[]), Launch::Daemon { initial: None, run_for: None, ignored: vec![] });
+        assert_eq!(
+            parse(&[]),
+            Launch::Daemon {
+                initial: None,
+                run_for: None,
+                ignored: vec![]
+            }
+        );
         assert_eq!(
             parse(&["--for", "15"]),
-            Launch::Daemon { initial: None, run_for: Some(15), ignored: vec![] }
+            Launch::Daemon {
+                initial: None,
+                run_for: Some(15),
+                ignored: vec![]
+            }
         );
         assert_eq!(
             parse(&["cts-copilotkey://?state=Down"]),
-            Launch::Daemon { initial: Some(Command::CopilotHoldStart), run_for: None, ignored: vec![] }
+            Launch::Daemon {
+                initial: Some(Command::CopilotHoldStart),
+                run_for: None,
+                ignored: vec![]
+            }
         );
-        assert_eq!(parse(&["--circle", "--via", "hold"]), Launch::Worker { mode: WorkerMode::Circle, via: "hold".into() });
-        assert_eq!(parse(&["--assist"]), Launch::Worker { mode: WorkerMode::Assist, via: "ipc".into() });
+        assert_eq!(
+            parse(&["--circle", "--via", "hold"]),
+            Launch::Worker {
+                mode: WorkerMode::Circle,
+                via: "hold".into()
+            }
+        );
+        assert_eq!(
+            parse(&["--assist"]),
+            Launch::Worker {
+                mode: WorkerMode::Assist,
+                via: "ipc".into()
+            }
+        );
         assert_eq!(parse(&["--quit"]), Launch::Send(Some(Command::Quit)));
-        assert_eq!(parse(&["--send", "reload"]), Launch::Send(Some(Command::ConfigChanged)));
+        assert_eq!(
+            parse(&["--send", "reload"]),
+            Launch::Send(Some(Command::ConfigChanged))
+        );
         assert_eq!(parse(&["--send", "nonsense"]), Launch::Send(None));
         assert_eq!(
             parse(&["--bogus"]),
-            Launch::Daemon { initial: None, run_for: None, ignored: vec!["--bogus".into()] }
+            Launch::Daemon {
+                initial: None,
+                run_for: None,
+                ignored: vec!["--bogus".into()]
+            }
         );
     }
 }

@@ -4,8 +4,9 @@
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, HWND_MESSAGE, MSG, PostQuitMessage, SetTimer,
-    TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_COPYDATA, WM_DESTROY, WM_TIMER,
+    DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, HWND_MESSAGE, MSG,
+    PostQuitMessage, SetTimer, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_COPYDATA,
+    WM_DESTROY, WM_TIMER,
 };
 use windows::core::w;
 
@@ -20,7 +21,11 @@ const TIMER_EXIT: usize = 1;
 
 pub fn run(mode: WorkerMode, via: &str) -> i32 {
     cts_core::log::init(mode.name());
-    info!("Worker {} gestartet (PID {}, via {via})", mode.name(), std::process::id());
+    info!(
+        "Worker {} gestartet (PID {}, via {via})",
+        mode.name(),
+        std::process::id()
+    );
     if let Err(e) = process::set_eco_qos(false) {
         warn!("EcoQoS ließ sich nicht abschalten: {e}");
     }

@@ -108,7 +108,12 @@ pub fn delete_openrouter_api_key() -> Result<bool> {
 fn decode_blob(bytes: &[u8]) -> String {
     let utf16 = bytes.len().is_multiple_of(2) && bytes.iter().skip(1).step_by(2).any(|b| *b == 0);
     if utf16 {
-        let units: Vec<u16> = bytes.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
+        let units: Vec<u16> = bytes
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
+            .collect();
         return String::from_utf16_lossy(&units);
     }
     String::from_utf8_lossy(bytes).into_owned()
@@ -141,7 +146,10 @@ mod tests {
 
         assert_eq!(get(&name).unwrap(), None);
         set(&name, "sk-or-v1-placeholder-äöü").unwrap();
-        assert_eq!(get(&name).unwrap().as_deref(), Some("sk-or-v1-placeholder-äöü"));
+        assert_eq!(
+            get(&name).unwrap().as_deref(),
+            Some("sk-or-v1-placeholder-äöü")
+        );
         set(&name, "replaced").unwrap();
         assert_eq!(get(&name).unwrap().as_deref(), Some("replaced"));
         assert!(delete(&name).unwrap());
@@ -152,12 +160,18 @@ mod tests {
     #[test]
     fn oversized_values_are_rejected() {
         let big = "x".repeat(MAX_BLOB_BYTES);
-        assert!(matches!(set("test-too-big", &big), Err(StoreError::Invalid(_))));
+        assert!(matches!(
+            set("test-too-big", &big),
+            Err(StoreError::Invalid(_))
+        ));
     }
 
     #[test]
     fn blobs_decode_from_utf16_and_utf8() {
-        let utf16: Vec<u8> = "abc-123".encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+        let utf16: Vec<u8> = "abc-123"
+            .encode_utf16()
+            .flat_map(|u| u.to_le_bytes())
+            .collect();
         assert_eq!(decode_blob(&utf16), "abc-123");
         assert_eq!(decode_blob(b"abcd"), "abcd");
         assert_eq!(decode_blob(b"abc"), "abc");

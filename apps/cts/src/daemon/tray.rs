@@ -3,17 +3,19 @@
 use std::sync::Once;
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
+use windows::Win32::System::LibraryLoader::{
+    GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+};
 use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi};
 use windows::Win32::UI::Shell::{
-    NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_SETVERSION, NOTIFYICON_VERSION_4,
-    NOTIFYICONDATAW, Shell_NotifyIconW,
+    NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_SETVERSION,
+    NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyIcon, DestroyMenu, GetSystemMetrics, HICON, IMAGE_ICON, LR_DEFAULTCOLOR,
-    LoadImageW, MF_SEPARATOR, MF_STRING, PostMessageW, SM_CXSMICON, SM_MENUDROPALIGNMENT, SetForegroundWindow,
-    TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTALIGN, TPM_RIGHTBUTTON,
-    TrackPopupMenu, WM_NULL,
+    AppendMenuW, CreatePopupMenu, DestroyIcon, DestroyMenu, GetSystemMetrics, HICON, IMAGE_ICON,
+    LR_DEFAULTCOLOR, LoadImageW, MF_SEPARATOR, MF_STRING, PostMessageW, SM_CXSMICON,
+    SM_MENUDROPALIGNMENT, SetForegroundWindow, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY,
+    TPM_RETURNCMD, TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TrackPopupMenu, WM_NULL,
 };
 use windows::core::{PCSTR, PCWSTR, w};
 
@@ -46,7 +48,12 @@ pub struct Tray {
 
 impl Tray {
     pub fn new(hwnd: HWND, callback: u32) -> Tray {
-        Tray { hwnd, callback, icon: load_icon(), added: false }
+        Tray {
+            hwnd,
+            callback,
+            icon: load_icon(),
+            added: false,
+        }
     }
 
     fn data(&self) -> NOTIFYICONDATAW {
@@ -59,7 +66,11 @@ impl Tray {
             hIcon: self.icon,
             ..Default::default()
         };
-        for (dst, src) in nid.szTip.iter_mut().zip(DISPLAY_NAME.encode_utf16().take(127)) {
+        for (dst, src) in nid
+            .szTip
+            .iter_mut()
+            .zip(DISPLAY_NAME.encode_utf16().take(127))
+        {
             *dst = src;
         }
         nid
@@ -146,7 +157,11 @@ pub fn show_menu(hwnd: HWND, x: i32, y: i32) -> Option<MenuChoice> {
 
         // Without this the menu does not close when the user clicks elsewhere.
         let _ = SetForegroundWindow(hwnd);
-        let align = if GetSystemMetrics(SM_MENUDROPALIGNMENT) != 0 { TPM_RIGHTALIGN } else { TPM_LEFTALIGN };
+        let align = if GetSystemMetrics(SM_MENUDROPALIGNMENT) != 0 {
+            TPM_RIGHTALIGN
+        } else {
+            TPM_LEFTALIGN
+        };
         let chosen = TrackPopupMenu(
             menu,
             TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN | align,
@@ -178,7 +193,8 @@ fn allow_dark_menus() {
     // SAFETY: the ordinals have these signatures on all supported Windows versions;
     // if the exports are missing we simply keep light menus.
     unsafe {
-        let Ok(uxtheme) = LoadLibraryExW(w!("uxtheme.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) else {
+        let Ok(uxtheme) = LoadLibraryExW(w!("uxtheme.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32)
+        else {
             return;
         };
         if let Some(f) = GetProcAddress(uxtheme, PCSTR(135 as *const u8)) {
