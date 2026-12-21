@@ -1,0 +1,29 @@
+[package]
+name = "ocr-paddle"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Standalone spike: not part of any parent workspace, own target dir.
+[workspace]
+
+[lib]
+name = "ocr_paddle"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ocr-paddle"
+path = "src/bin/ocr-paddle.rs"
+
+[dependencies]
+# load-dynamic: onnxruntime.dll is loaded at runtime from an explicit path, so the
+# app never picks up the older Windows ML copy in System32 and needs no build-time ORT.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-31"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+windows-sys = { version = "0.61", features = ["Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_Foundation"] }
+
+[profile.release]
+debug = "line-tables-only"

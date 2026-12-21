@@ -1,0 +1,367 @@
+@@ menu
+Datei
+Bearbeiten
+Ansicht
+Einfügen
+Format
+Extras
+Fenster
+Hilfe
+Verlauf
+Lesezeichen
+
+@@ title
+Einstellungen – System
+Über uns | Beispiel Straße GmbH
+Posteingang (12) – Jürgen Weiß
+Größentabelle für Damen und Herren
+Übersicht: Fahrplanänderungen ab 14. Dezember
+Bürgerbüro München – Terminvereinbarung
+Wetter für Köln, Düsseldorf und Mönchengladbach
+Rezept: Käsespätzle mit Röstzwiebeln
+Rückgabe und Umtausch – Hilfe
+Öffnungszeiten der Stadtbücherei Füssen
+
+@@ heading
+Übersicht der Änderungen
+Größere Schrift für bessere Lesbarkeit
+Datenschutz und Sicherheit
+Häufig gestellte Fragen
+Bestätigung Ihrer Bestellung
+Öffnungszeiten über die Feiertage
+Neuigkeiten aus der Straßenbahnwerkstatt
+Gemütliche Abende im Grünen
+Systemsteuerung und Geräteverwaltung
+Ergebnisse für „Fußgängerzone Würzburg“
+Rückblick auf das Jahr 2026
+Tipps für den Umzug in eine größere Wohnung
+
+@@ nav
+Startseite
+System
+Bluetooth und Geräte
+Netzwerk und Internet
+Personalisierung
+Apps
+Konten
+Zeit und Sprache
+Spielen
+Barrierefreiheit
+Datenschutz und Sicherheit
+Windows Update
+Downloads
+Dokumente
+Bilder
+Musik
+Zuletzt geöffnet
+Freigegeben für mich
+Papierkorb
+Favoriten
+Entwürfe
+Gesendete Elemente
+Gelöschte Elemente
+Archiv
+Junk-E-Mail
+Aufgaben
+Kalender
+Notizen
+Übersicht
+Kontakte
+
+@@ label
+Benachrichtigungen aktivieren
+Bildschirmhelligkeit
+Schriftgröße
+Konto verwalten
+Häufig verwendete Apps anzeigen
+Nächste Synchronisierung
+Speicherplatz belegt
+Standardbrowser auswählen
+Tastenkombinationen
+Energiesparmodus nach
+Bildschirmauflösung
+Skalierung und Layout
+Mausbewegung glätten
+Größe der Zeigerdarstellung
+Ruhezustand nach
+Akkustand
+Letzte Überprüfung
+Region und Format
+Bevorzugte Sprache
+Überwachte Ordner
+
+@@ hint
+Passt die Helligkeit an das Umgebungslicht an.
+Wird für Menüs, Titelleisten und Dialogfelder verwendet.
+Größere Elemente sind auf kleinen Bildschirmen leichter zu treffen.
+Änderungen werden nach einem Neustart wirksam.
+Hier finden Sie alle Geräte, die mit diesem PC gekoppelt sind.
+Spart Energie, wenn der Akkustand unter 20 % fällt.
+Zuletzt geprüft: heute, 09:41 Uhr
+Dateien werden über WLAN und mobile Daten synchronisiert.
+
+@@ value
+Ein
+Aus
+150 % (empfohlen)
+2560 × 1600
+Automatisch
+Deutsch (Österreich)
+21.12.2026
+20:52 Uhr
+12,99 €
+3,5 GB von 512 GB
+nie
+nach 15 Minuten
+87 %
+heute, 09:41
+Schweiz, Zürich
+gestern um 18:30
+Ungültig
+
+@@ button
+Übernehmen
+Abbrechen
+Jetzt kaufen
+In den Warenkorb
+Weiter …
+Zurücksetzen
+Änderungen speichern
+Später erinnern
+Alle löschen
+Anmelden
+
+@@ link
+https://www.beispiel-straße.de/über-uns
+www.müller-bäckerei.de/öffnungszeiten
+support@beispiel-straße.de
+https://docs.beispiel.de/anleitung/schritt-3?lang=de
+anna.köhler@posteo.de
+Mehr erfahren
+Datenschutzerklärung
+Impressum
+Allgemeine Geschäftsbedingungen
+Hilfe und Kontakt
+
+@@ mail
+Jürgen Weiß | Rückmeldung zum Angebot für die Küche | 09:41
+Märta Öztürk | Fotos vom Ausflug an den Bodensee | 08:15
+Björn Müller | Re: Übergabe der Schlüssel am Freitag | gestern
+Stadtwerke Lübeck | Ihre Jahresabrechnung 2026 ist verfügbar | gestern
+Deutsche Bahn | Ihre Reiseverbindung: Köln Hbf nach Görlitz | Mo.
+Sophie Krämer | Kuchen für Sonntag? Ich bringe Äpfel mit | So.
+Lukas Gößling | Protokoll der Sitzung vom 18.12.2026 | Sa.
+Bücherei Füssen | Erinnerung: Rückgabe bis 23.12.2026 | Fr.
+Jörg Schäfer | Kostenvoranschlag für die Dachsanierung | Do.
+Zoë Hübner | Grüße aus Österreich und ein kleines Rätsel | Mi.
+
+@@ shop
+Bio-Äpfel aus dem Alten Land, 1 kg | 3,49 €
+Vollkornbrötchen, 6 Stück | 2,19 €
+Bürostuhl „Ergo Plus“, höhenverstellbar | 249,00 €
+Wärmflasche mit Strickbezug | 12,99 €
+Kühlschrank, 312 Liter, Edelstahl | 649,90 €
+Fußmatte „Willkommen“ | 19,95 €
+Gewürzmühle aus Edelstahl | 24,50 €
+Thermoskanne, 1,5 l, grün | 29,99 €
+Schlüsselbrett aus Eiche | 34,00 €
+Süßkartoffeln, 500 g | 1,79 €
+
+@@ table
+Produkt | Menge | Preis
+Käse aus dem Allgäu | 250 g | 4,29 €
+Frische Brötchen | 6 Stück | 2,40 €
+Spülmittel, Zitrone | 1 Flasche | 1,15 €
+Müsli mit Nüssen | 750 g | 3,99 €
+Gesamtsumme | 4 Artikel | 11,83 €
+
+@@ files
+Präsentation Übersicht.pptx | 21.12.2026 20:52 | PowerPoint-Präsentation | 2.481 KB
+Bewerbung Jürgen Weiß.pdf | 20.12.2026 18:03 | PDF-Dokument | 356 KB
+Steuererklärung 2025.xlsx | 19.12.2026 09:14 | Excel-Arbeitsmappe | 88 KB
+Fotos Bodensee | 18.12.2026 16:47 | Dateiordner | 4 Elemente
+Mietvertrag Wohnung Köln.pdf | 17.12.2026 11:30 | PDF-Dokument | 1.204 KB
+Einkaufsliste für Samstag.txt | 16.12.2026 07:58 | Textdokument | 1 KB
+Rechnung Nr. 2026-0815.pdf | 15.12.2026 14:22 | PDF-Dokument | 97 KB
+Urlaubsplanung Österreich.docx | 14.12.2026 21:05 | Word-Dokument | 42 KB
+Zeugnis Grundschule.pdf | 12.12.2026 10:11 | PDF-Dokument | 612 KB
+Kündigung Fitnessstudio.docx | 11.12.2026 19:40 | Word-Dokument | 18 KB
+Backup Fotos 2025.zip | 10.12.2026 23:59 | ZIP-komprimierter Ordner | 3,4 GB
+Bastelanleitung Sterne.pdf | 09.12.2026 16:20 | PDF-Dokument | 2.006 KB
+Übungsblatt Mathe 7b.pdf | 08.12.2026 08:05 | PDF-Dokument | 131 KB
+Präsentation Gärtnerei.pptx | 07.12.2026 13:37 | PowerPoint-Präsentation | 5.920 KB
+Notizen Besprechung.txt | 06.12.2026 09:00 | Textdokument | 3 KB
+Haushaltsbuch Dezember.xlsx | 05.12.2026 22:18 | Excel-Arbeitsmappe | 64 KB
+
+@@ tabs
+main.rs
+bericht.txt
+Cargo.toml
+README.md
+
+@@ status
+Zeile 12, Spalte 5
+Leerzeichen: 4
+UTF-8
+CRLF
+Rust
+Keine Probleme
+
+@@ code
+use std::fs;
+fn main() -> std::io::Result<()> {
+    let pfad = "C:/Daten/bericht.txt";
+    let inhalt = fs::read_to_string(pfad)?;
+    // Größe in Pixeln prüfen
+    const MAX_BREITE: u32 = 2560;
+    for zeile in inhalt.lines() {
+        if zeile.starts_with("#") { continue; }
+        let faktor = 1.5 * zeile.len() as f32;
+        println!("{}: {}", faktor, zeile.trim());
+    }
+    // Ergebnis zurückgeben
+    Ok(())
+}
+def berechne_summe(werte):
+    return sum(w for w in werte if w > 0)
+SELECT name, preis FROM artikel WHERE preis < 20;
+let ergebnis = werte.iter().filter(|w| **w > 0).count();
+
+@@ terminal
+cargo build --release
+   Compiling ocr-paddle v0.1.0
+    Finished release [optimized] target(s) in 12.84s
+git status
+Auf Branch main
+Änderungen, die nicht zum Commit vorgemerkt sind:
+    geändert: src/main.rs
+git commit -m "Fehler beim Speichern behoben"
+npm install --save-dev typescript@5
+
+@@ prose
+Die Straßenbahn fährt heute wegen Bauarbeiten nur bis zur Haltestelle Brückenstraße.
+Bitte überprüfen Sie Ihre Angaben, bevor Sie die Bestellung endgültig abschließen.
+Für größere Änderungen empfehlen wir, zuerst eine Sicherungskopie anzulegen.
+Am Wochenende öffnet der Wochenmarkt bereits um 7:30 Uhr auf dem Rathausplatz.
+Die Temperaturen steigen am Nachmittag auf bis zu 14 °C, später zieht Regen auf.
+Wir möchten Sie darüber informieren, dass sich unsere Öffnungszeiten ändern.
+Ab dem 1. Januar gelten neue Gebühren für die Müllabfuhr in Göttingen.
+Der Bäcker an der Ecke verkauft sonntags frische Brezeln und süße Teilchen.
+Größe, Farbe und Gewicht des Geräts können vom Foto leicht abweichen.
+Schließen Sie alle Fenster, bevor Sie das Update installieren.
+Über 80 % der Befragten gaben an, häufiger mit dem Fahrrad zu fahren.
+Die Gebühr beträgt 12,99 € pro Monat und ist jederzeit kündbar.
+Unser Kundenservice ist werktags von 8 bis 18 Uhr für Sie erreichbar.
+Nach dem Neustart übernimmt das System die geänderten Einstellungen automatisch.
+Im Frühjahr blühen die Obstbäume entlang der Weinstraße besonders schön.
+Die Präsentation wurde auf Montag, den 21.12.2026, um 10:15 Uhr verschoben.
+Für Rückfragen wenden Sie sich bitte an support@beispiel-straße.de.
+„Das hätte ich nicht gedacht“, sagte die Försterin und lächelte.
+Die Brücke über die Isar bleibt bis Ende März für Fußgänger gesperrt.
+Wählen Sie eine Schriftgröße, die sich auf Ihrem Bildschirm angenehm lesen lässt.
+Gemüse aus der Region schmeckt frischer und spart lange Transportwege.
+Die Prüfung der Unterlagen dauert in der Regel zwei bis drei Wochen.
+Öffnen Sie die Datei erneut, falls die Vorschau nicht vollständig geladen wurde.
+Während der Fahrt ist das Telefonieren ohne Freisprecheinrichtung verboten.
+Der Schlüssel liegt wie besprochen im Briefkasten neben der Haustür.
+Viele Grüße aus Düsseldorf und bis nächste Woche …
+Ärzte empfehlen, täglich mindestens anderthalb Liter Wasser zu trinken.
+Übrigens: Die Bibliothek verleiht jetzt auch Nähmaschinen und Bohrhämmer.
+Die Lösung für das Rätsel findest du auf Seite 42 – viel Spaß!
+Bei Störungen im Betriebsablauf informieren wir Sie per Push-Nachricht.
+Unsere Grundschule feiert im Juni ihr 125-jähriges Jubiläum mit einem großen Fest.
+Mit der neuen Funktion lässt sich Text direkt aus Bildern kopieren.
+Die Größe des Arbeitsspeichers bestimmt, wie viele Programme gleichzeitig laufen.
+Zwölf Boxkämpfer jagen Viktor quer über den großen Sylter Deich.
+Falsches Üben von Xylophonmusik quält jeden größeren Zwerg.
+Früher war der Weg zur Schule weiter, behauptet Großvater jedes Mal.
+Die Rechnung Nr. 2026-0815 ist bis zum 15.01.2027 fällig.
+Im Kühlschrank stehen noch Joghurt, Butter und ein Glas Gurken.
+Das Wörterbuch enthält über 50.000 Einträge mit Beispielsätzen.
+Bitte stellen Sie sicher, dass die Größe der Datei 25 MB nicht überschreitet.
+Am Flughafen kam es wegen Nebels zu Verspätungen von bis zu 45 Minuten.
+Die Ausstellung im Museum für Völkerkunde läuft noch bis Ostern.
+Wir haben Ihre Zahlung über 249,00 € erhalten, vielen Dank!
+Die Straße ist nach dem Unwetter wieder für den Verkehr freigegeben.
+Möchten Sie die Änderungen speichern, bevor Sie das Dokument schließen?
+Der Zug nach Österreich fährt heute ausnahmsweise von Gleis 7 ab.
+Für die Anmeldung benötigen Sie Ihre Kundennummer und ein gültiges Passwort.
+Im Süden Bayerns ist mit Schneefall oberhalb von 800 Metern zu rechnen.
+Die Übersetzung wurde von einer muttersprachlichen Fachkraft geprüft.
+Jeder Fußweg zählt: Schon 30 Minuten Bewegung am Tag stärken das Herz.
+Ihr Paket wird voraussichtlich morgen zwischen 10:00 und 14:00 Uhr zugestellt.
+Die Gemeinde lädt alle Bürgerinnen und Bürger zur Versammlung ins Rathaus ein.
+Hätten Sie gedacht, dass Hummeln auch bei kühlem Wetter fliegen können?
+Das Café am Marktplatz bietet glutenfreien Käsekuchen und heiße Schokolade an.
+Mit einem Klick auf „Übernehmen“ werden alle Änderungen dauerhaft gespeichert.
+Die Höhe der Förderung richtet sich nach der Größe des Haushalts.
+Nach längerer Pause öffnet das Freibad am 15. Mai wieder seine Türen.
+Grüße auch an Frau Schröder aus der Buchhaltung!
+Der Akku ist zu 87 % geladen und reicht noch für etwa fünf Stunden.
+Bitte prüfen Sie Ihr Postfach; wir haben Ihnen einen Bestätigungslink geschickt.
+Die Gärtnerei verkauft Weihnachtsbäume aus nachhaltiger Forstwirtschaft.
+Unser Büro bleibt vom 24.12. bis zum 01.01. geschlossen – ab dem 2. Januar sind wir wieder da.
+Die Messwerte schwanken zwischen 0,5 und 1,25 Millimetern.
+Beim Öffnen der Anlage ist ein Fehler aufgetreten (Code 0x80070005).
+Überall in der Altstadt duftet es nach gebrannten Mandeln und Glühwein.
+Ein Abonnement kostet 4,99 € im Monat oder 49,90 € im Jahr.
+Die Fähre zur Insel verkehrt im Winter nur zweimal täglich.
+Zum Schluss wird der Teig mit Puderzucker bestäubt und warm serviert.
+Laut Wetterbericht wird es am Wochenende sonnig, aber frostig.
+Sie können den Vorgang jederzeit über die Schaltfläche „Abbrechen“ beenden.
+Weitere Informationen finden Sie unter https://www.beispiel-straße.de/über-uns.
+Der Hausmeister kümmert sich um die Reparatur der Außenbeleuchtung.
+In der Küche fehlen noch zwei Stühle, die Lieferung erfolgt nächste Woche.
+Die Teilnehmerzahl ist auf 24 Personen begrenzt, eine Anmeldung ist erforderlich.
+Bitte geben Sie bei Überweisungen immer die Rechnungsnummer an.
+
+@@ folders
+Posteingang
+Entwürfe
+Gesendete Elemente
+Gelöschte Elemente
+Archiv
+Junk-E-Mail
+Favoriten
+Kalender
+Kontakte
+Aufgaben
+
+@@ shopnav
+Startseite
+Angebote
+Küche und Haushalt
+Büro
+Lebensmittel
+Hilfe und Kontakt
+
+@@ footer
+Impressum
+Datenschutzerklärung
+Allgemeine Geschäftsbedingungen
+support@beispiel-straße.de
+
+@@ filehead
+Name
+Änderungsdatum
+Typ
+Größe
+
+@@ byline
+Von Märta Öztürk, 21.12.2026, 20:52 Uhr
+
+@@ faq
+Häufig gestellte Fragen
+
+@@ url
+https://www.beispiel-straße.de/über-uns/neuigkeiten?seite=2
+
+@@ bookmarks
+Startseite
+Nachrichten
+Wetter
+Bürgerbüro
+Fahrplan
+Rezepte
+Öffnungszeiten
+Kontakt
