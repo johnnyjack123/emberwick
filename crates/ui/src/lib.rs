@@ -5,6 +5,8 @@
 //!   swap chain, Win32 window, DirectWrite, Fluent tokens, motion.
 //! - [`acrylic`], [`glow`], [`capture`], [`metrics`], [`clipboard`]: materials,
 //!   effects, Desktop Duplication, measurements, clipboard and links.
+//! - [`widget`] + [`host`]: input model, focus routing, the frame loop and
+//!   offscreen rendering.
 
 pub mod acrylic;
 pub mod anim;
@@ -12,10 +14,12 @@ pub mod capture;
 pub mod clipboard;
 pub mod gfx;
 pub mod glow;
+pub mod host;
 pub mod metrics;
 pub mod surface;
 pub mod text;
 pub mod theme;
+pub mod widget;
 pub mod window;
 
 use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
