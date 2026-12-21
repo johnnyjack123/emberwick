@@ -1,0 +1,66 @@
+[package]
+name = "openrouter-lens"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Spike: blocking OpenRouter client (SSE streaming) + Google Lens browser handoff"
+
+# Standalone package: other spikes build in parallel with their own target dirs.
+[workspace]
+
+[lib]
+name = "openrouter_lens"
+path = "src/lib.rs"
+
+[[bin]]
+name = "openrouter-lens"
+path = "src/main.rs"
+
+[features]
+default = ["tls-native"]
+# SChannel via native-tls; roots come from the Windows certificate store.
+tls-native = ["ureq/native-tls-no-default"]
+# rustls with the ring provider and the embedded Mozilla root list.
+# NOTE: ring needs clang to build for aarch64-pc-windows-msvc.
+tls-rustls = ["ureq/rustls-no-provider", "ureq/rustls-webpki-roots", "dep:rustls", "rustls/ring"]
+# Measurement stand-in for rustls that builds without clang (pure-Rust
+# RustCrypto provider; marked "not for production" by its authors).
+tls-rustls-rustcrypto = ["ureq/rustls-no-provider", "ureq/rustls-webpki-roots", "dep:rustls", "dep:rustls-rustcrypto"]
+# gzip for the ~1 MB model list (87 KB compressed); +49 KB binary.
+gzip = ["ureq/gzip"]
+
+[dependencies]
+ureq = { version = "3.6", default-features = false }
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12"], optional = true }
+rustls-rustcrypto = { version = "0.1.0-pre.0", optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The COM `#[implement]` macro expands to `windows_core::` paths.
+windows-core = "0.101"
+
+[dependencies.windows]
+version = "0.101"
+features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
+    "Win32_Security_Cryptography",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Console",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+]
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

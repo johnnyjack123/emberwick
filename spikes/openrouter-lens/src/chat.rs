@@ -1,0 +1,733 @@
+//! Chat Completions request model and the streaming response decoder.
+//!
+//! The decoder is pure (bytes in, events out) so that it can be tested with
+//! recorded or synthetic streams and reused with any transport.
+
+use serde::ser::{SerializeMap, SerializeStruct};
+use serde::{Deserialize, Serialize, Serializer};
+
+use crate::sse::{SseDecoder, SseError, SseItem};
+
+// ---------------------------------------------------------------------------
+// Request
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    System,
+    User,
+    Assistant,
+}
+
+#[derive(Debug, Clone)]
+pub enum Part {
+    Text(String),
+    /// `data:image/jpeg;base64,...` or an https URL.
+    ImageUrl(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct Message {
+    pub role: Role,
+    pub parts: Vec<Part>,
+}
+
+impl Message {
+    pub fn text(role: Role, text: impl Into<String>) -> Self {
+        Message { role, parts: vec![Part::Text(text.into())] }
+    }
+
+    /// OpenRouter recommends the text prompt before the image, so the image
+    /// part always goes last.
+    pub fn user_with_image(text: impl Into<String>, image_url: String) -> Self {
+        Message { role: Role::User, parts: vec![Part::Text(text.into()), Part::ImageUrl(image_url)] }
+    }
+}
+
+impl Serialize for Message {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        struct Parts<'a>(&'a [Part]);
+        impl Serialize for Parts<'_> {
+            fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                use serde::ser::SerializeSeq;
+                let mut seq = s.serialize_seq(Some(self.0.len()))?;
+                for p in self.0 {
+                    seq.serialize_element(&PartJson(p))?;
+                }
+                seq.end()
+            }
+        }
+        struct PartJson<'a>(&'a Part);
+        impl Serialize for PartJson<'_> {
+            fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                let mut m = s.serialize_map(Some(2))?;
+                match self.0 {
+                    Part::Text(t) => {
+                        m.serialize_entry("type", "text")?;
+                        m.serialize_entry("text", t)?;
+                    }
+                    Part::ImageUrl(u) => {
+                        m.serialize_entry("type", "image_url")?;
+                        m.serialize_entry("image_url", &UrlObj { url: u })?;
+                    }
+                }
+                m.end()
+            }
+        }
+        #[derive(Serialize)]
+        struct UrlObj<'a> {
+            url: &'a str,
+        }
+
+        let mut st = s.serialize_struct("Message", 2)?;
+        st.serialize_field("role", &self.role)?;
+        // A plain string keeps text-only requests compatible with providers
+        // that reject the array form.
+        match self.parts.as_slice() {
+            [Part::Text(t)] => st.serialize_field("content", t)?,
+            parts => st.serialize_field("content", &Parts(parts))?,
+        }
+        st.end()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DataCollection {
+    Allow,
+    Deny,
+}
+
+/// OpenRouter's `provider` routing object (subset that matters for privacy
+/// and determinism). Field names follow
+/// <https://openrouter.ai/docs/features/provider-routing>.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct ProviderPrefs {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data_collection: Option<DataCollection>,
+    /// Only route to Zero-Data-Retention endpoints. Fewer providers qualify,
+    /// so requests can fail with 404 "no endpoints" for some models.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zdr: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allow_fallbacks: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub require_parameters: Option<bool>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub order: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub only: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ignore: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort: Option<String>,
+}
+
+impl ProviderPrefs {
+    /// Default for the app: never route to providers that may train on or
+    /// store prompts. Screen content is sensitive by nature.
+    pub fn private() -> Self {
+        ProviderPrefs { data_collection: Some(DataCollection::Deny), ..Default::default() }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.data_collection.is_none()
+            && self.zdr.is_none()
+            && self.allow_fallbacks.is_none()
+            && self.require_parameters.is_none()
+            && self.order.is_empty()
+            && self.only.is_empty()
+            && self.ignore.is_empty()
+            && self.sort.is_none()
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct ReasoningOpts {
+    /// `max`, `xhigh`, `high`, `medium`, `low`, `minimal` or `none`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_tokens: Option<u32>,
+    /// Model still reasons (and bills) but the text is not sent to us.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exclude: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ChatRequest {
+    pub model: String,
+    pub messages: Vec<Message>,
+    pub stream: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_tokens: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<ReasoningOpts>,
+    #[serde(skip_serializing_if = "ProviderPrefs::is_empty")]
+    pub provider: ProviderPrefs,
+}
+
+impl ChatRequest {
+    pub fn new(model: impl Into<String>) -> Self {
+        ChatRequest {
+            model: model.into(),
+            messages: Vec::new(),
+            stream: true,
+            temperature: None,
+            max_tokens: None,
+            reasoning: None,
+            provider: ProviderPrefs::private(),
+        }
+    }
+
+    pub fn to_json(&self) -> Vec<u8> {
+        serde_json::to_vec(self).expect("request serialization cannot fail")
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Response chunks
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(untagged)]
+pub enum ErrorCode {
+    Num(i64),
+    Text(String),
+}
+
+impl std::fmt::Display for ErrorCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ErrorCode::Num(n) => write!(f, "{n}"),
+            ErrorCode::Text(t) => f.write_str(t),
+        }
+    }
+}
+
+/// Error object, both in error bodies and in mid-stream chunks. The code is a
+/// number in current docs but was a string (`"server_error"`) in older
+/// streams, so both are accepted.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ApiError {
+    #[serde(default)]
+    pub code: Option<ErrorCode>,
+    #[serde(default)]
+    pub message: String,
+    #[serde(default)]
+    pub metadata: Option<serde_json::Value>,
+}
+
+impl std::fmt::Display for ApiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.code {
+            Some(c) => write!(f, "[{c}] {}", self.message)?,
+            None => f.write_str(&self.message)?,
+        }
+        if let Some(m) = &self.metadata {
+            write!(f, " ({m})")?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct ErrorEnvelope {
+    pub error: ApiError,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct PromptTokensDetails {
+    #[serde(default)]
+    pub cached_tokens: Option<u64>,
+    #[serde(default)]
+    pub cache_write_tokens: Option<u64>,
+    #[serde(default)]
+    pub audio_tokens: Option<u64>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct CompletionTokensDetails {
+    #[serde(default)]
+    pub reasoning_tokens: Option<u64>,
+    #[serde(default)]
+    pub image_tokens: Option<u64>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct CostDetails {
+    #[serde(default)]
+    pub upstream_inference_cost: Option<f64>,
+    #[serde(default)]
+    pub upstream_inference_prompt_cost: Option<f64>,
+    #[serde(default)]
+    pub upstream_inference_completions_cost: Option<f64>,
+}
+
+/// Usage is sent automatically in the last chunk before `[DONE]`.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Usage {
+    #[serde(default)]
+    pub prompt_tokens: Option<u64>,
+    #[serde(default)]
+    pub completion_tokens: Option<u64>,
+    #[serde(default)]
+    pub total_tokens: Option<u64>,
+    /// Credits charged, in USD.
+    #[serde(default)]
+    pub cost: Option<f64>,
+    #[serde(default)]
+    pub is_byok: Option<bool>,
+    #[serde(default)]
+    pub prompt_tokens_details: Option<PromptTokensDetails>,
+    #[serde(default)]
+    pub completion_tokens_details: Option<CompletionTokensDetails>,
+    #[serde(default)]
+    pub cost_details: Option<CostDetails>,
+}
+
+impl Usage {
+    pub fn reasoning_tokens(&self) -> Option<u64> {
+        self.completion_tokens_details.as_ref()?.reasoning_tokens
+    }
+    pub fn cached_tokens(&self) -> Option<u64> {
+        self.prompt_tokens_details.as_ref()?.cached_tokens
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct Chunk {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    provider: Option<String>,
+    #[serde(default)]
+    choices: Vec<Choice>,
+    #[serde(default)]
+    usage: Option<Usage>,
+    #[serde(default)]
+    error: Option<ApiError>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct Choice {
+    #[serde(default)]
+    delta: Option<Delta>,
+    /// Non-streaming fallback: some error paths return a full message.
+    #[serde(default)]
+    message: Option<Delta>,
+    #[serde(default)]
+    finish_reason: Option<String>,
+    #[serde(default)]
+    native_finish_reason: Option<String>,
+    #[serde(default)]
+    error: Option<ApiError>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct Delta {
+    #[serde(default)]
+    content: Option<String>,
+    #[serde(default)]
+    reasoning: Option<String>,
+    // Kept as a separate field instead of a serde alias: an alias would make
+    // a chunk carrying both names fail with "duplicate field".
+    #[serde(default)]
+    reasoning_content: Option<String>,
+    #[serde(default)]
+    reasoning_details: Option<Vec<ReasoningDetail>>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ReasoningDetail {
+    #[serde(rename = "type", default)]
+    pub kind: String,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub data: Option<String>,
+}
+
+// ---------------------------------------------------------------------------
+// Stream decoding
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+pub enum StreamEvent {
+    /// First parsed chunk: tells the UI which model/provider actually serves
+    /// the request (fallbacks can change it).
+    Started { id: Option<String>, model: Option<String>, provider: Option<String> },
+    /// SSE comment such as `OPENROUTER PROCESSING`; proves the connection is
+    /// alive while the model queues or thinks.
+    KeepAlive(String),
+    Reasoning(String),
+    Content(String),
+    Finish { reason: String, native_reason: Option<String> },
+    Usage(Usage),
+    /// Error reported after HTTP 200 was already sent.
+    Error(ApiError),
+    Done,
+    /// A data line that is not valid chunk JSON. Not fatal.
+    Malformed(String),
+}
+
+/// How the stream ended, as seen by the transport loop.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum StreamEnd {
+    #[default]
+    Running,
+    /// `data: [DONE]` received.
+    Done,
+    /// Connection closed without `[DONE]`; the answer may be truncated.
+    Eof,
+    Cancelled,
+    /// No bytes (not even keep-alives) within the idle timeout.
+    IdleTimeout,
+    /// Transport error mid-stream.
+    Broken(String),
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct StreamSummary {
+    pub id: Option<String>,
+    pub model: Option<String>,
+    pub provider: Option<String>,
+    pub content_chars: usize,
+    pub reasoning_chars: usize,
+    pub encrypted_reasoning_parts: usize,
+    pub keepalives: u32,
+    pub malformed: u32,
+    pub finish_reason: Option<String>,
+    pub usage: Option<Usage>,
+    pub error: Option<ApiError>,
+    pub end: StreamEnd,
+}
+
+impl StreamSummary {
+    /// A 200 stream can still be a failure: OpenRouter may send only an error
+    /// chunk, or the provider may die before `[DONE]`.
+    pub fn is_success(&self) -> bool {
+        self.error.is_none()
+            && self.end == StreamEnd::Done
+            && self.finish_reason.as_deref() != Some("error")
+    }
+}
+
+#[derive(Default)]
+pub struct ChatStreamDecoder {
+    sse: SseDecoder,
+    started: bool,
+    pub summary: StreamSummary,
+}
+
+impl ChatStreamDecoder {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn feed(&mut self, bytes: &[u8], out: &mut dyn FnMut(StreamEvent)) -> Result<(), SseError> {
+        let Self { sse, started, summary } = self;
+        sse.feed(bytes, &mut |item| handle_item(item, started, summary, out))
+    }
+
+    pub fn finish(&mut self, out: &mut dyn FnMut(StreamEvent)) {
+        let Self { sse, started, summary } = self;
+        sse.finish(&mut |item| handle_item(item, started, summary, out));
+        if summary.end == StreamEnd::Running {
+            summary.end = StreamEnd::Eof;
+        }
+    }
+}
+
+fn handle_item(item: SseItem, started: &mut bool, sum: &mut StreamSummary, out: &mut dyn FnMut(StreamEvent)) {
+    let data = match item {
+        SseItem::Comment(c) => {
+            sum.keepalives += 1;
+            out(StreamEvent::KeepAlive(c));
+            return;
+        }
+        SseItem::Event { data, .. } => data,
+    };
+    if data.trim() == "[DONE]" {
+        sum.end = StreamEnd::Done;
+        out(StreamEvent::Done);
+        return;
+    }
+    let chunk: Chunk = match serde_json::from_str(&data) {
+        Ok(c) => c,
+        Err(_) => {
+            sum.malformed += 1;
+            out(StreamEvent::Malformed(data));
+            return;
+        }
+    };
+
+    if !*started {
+        *started = true;
+        sum.id = chunk.id.clone();
+        sum.model = chunk.model.clone();
+        sum.provider = chunk.provider.clone();
+        out(StreamEvent::Started { id: chunk.id, model: chunk.model, provider: chunk.provider });
+    }
+
+    // n > 1 is never requested, so only the first choice matters.
+    if let Some(choice) = chunk.choices.into_iter().next() {
+        if let Some(delta) = choice.delta.or(choice.message) {
+            emit_reasoning(&delta, sum, out);
+            if let Some(c) = delta.content.filter(|c| !c.is_empty()) {
+                sum.content_chars += c.chars().count();
+                out(StreamEvent::Content(c));
+            }
+        }
+        // The usage chunk repeats the finish reason; report it only once.
+        if let Some(reason) = choice.finish_reason
+            && sum.finish_reason.is_none()
+        {
+            sum.finish_reason = Some(reason.clone());
+            out(StreamEvent::Finish { reason, native_reason: choice.native_finish_reason });
+        }
+        if let Some(e) = choice.error {
+            report_error(e, sum, out);
+        }
+    }
+    if let Some(u) = chunk.usage {
+        sum.usage = Some(u.clone());
+        out(StreamEvent::Usage(u));
+    }
+    if let Some(e) = chunk.error {
+        report_error(e, sum, out);
+    }
+}
+
+fn report_error(e: ApiError, sum: &mut StreamSummary, out: &mut dyn FnMut(StreamEvent)) {
+    if sum.error.is_none() {
+        sum.error = Some(e.clone());
+    }
+    out(StreamEvent::Error(e));
+}
+
+fn emit_reasoning(delta: &Delta, sum: &mut StreamSummary, out: &mut dyn FnMut(StreamEvent)) {
+    // `reasoning` (string) and `reasoning_details` usually carry the same
+    // text. Use the plain string when present and fall back to the details so
+    // the text is never shown twice.
+    let plain = delta
+        .reasoning
+        .as_deref()
+        .filter(|r| !r.is_empty())
+        .or(delta.reasoning_content.as_deref().filter(|r| !r.is_empty()));
+    let details = delta.reasoning_details.as_deref().unwrap_or(&[]);
+    sum.encrypted_reasoning_parts += details.iter().filter(|d| d.kind == "reasoning.encrypted").count();
+    if let Some(r) = plain {
+        sum.reasoning_chars += r.chars().count();
+        out(StreamEvent::Reasoning(r.to_owned()));
+        return;
+    }
+    for d in details {
+        let text = match d.kind.as_str() {
+            "reasoning.text" => d.text.as_deref(),
+            "reasoning.summary" => d.summary.as_deref(),
+            _ => None,
+        };
+        if let Some(t) = text.filter(|t| !t.is_empty()) {
+            sum.reasoning_chars += t.chars().count();
+            out(StreamEvent::Reasoning(t.to_owned()));
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// Collected result of decoding a stream in arbitrary pieces.
+    #[derive(Debug, Default, PartialEq)]
+    struct Collected {
+        content: String,
+        reasoning: String,
+        finishes: Vec<String>,
+        errors: Vec<String>,
+        keepalives: usize,
+        usage_cost: Option<String>,
+        done: bool,
+        malformed: usize,
+        started: usize,
+    }
+
+    fn run(chunks: &[&[u8]]) -> (Collected, StreamSummary) {
+        let mut d = ChatStreamDecoder::new();
+        let mut c = Collected::default();
+        let mut sink = |e: StreamEvent| match e {
+            StreamEvent::Started { .. } => c.started += 1,
+            StreamEvent::KeepAlive(_) => c.keepalives += 1,
+            StreamEvent::Reasoning(r) => c.reasoning.push_str(&r),
+            StreamEvent::Content(t) => c.content.push_str(&t),
+            StreamEvent::Finish { reason, .. } => c.finishes.push(reason),
+            StreamEvent::Usage(u) => c.usage_cost = u.cost.map(|x| format!("{x:.8}")),
+            StreamEvent::Error(e) => c.errors.push(e.to_string()),
+            StreamEvent::Done => c.done = true,
+            StreamEvent::Malformed(_) => c.malformed += 1,
+        };
+        for ch in chunks {
+            d.feed(ch, &mut sink).unwrap();
+        }
+        d.finish(&mut sink);
+        (c, d.summary)
+    }
+
+    /// Shaped like a real OpenRouter DeepSeek stream: keep-alive comments,
+    /// reasoning deltas carrying both `reasoning` and `reasoning_details`,
+    /// German text, the usage chunk repeating finish_reason, then [DONE].
+    pub(crate) const DEEPSEEK_STREAM: &str = concat!(
+        ": OPENROUTER PROCESSING\n\n",
+        ": OPENROUTER PROCESSING\n\n",
+        r#"data: {"id":"gen-1766000000-abc","provider":"DeepInfra","model":"deepseek/deepseek-v4.1-flash","object":"chat.completion.chunk","created":1766000000,"choices":[{"index":0,"delta":{"role":"assistant","content":"","reasoning":"Der Nutzer fragt nach ","reasoning_details":[{"type":"reasoning.text","text":"Der Nutzer fragt nach ","format":"unknown","index":0}]},"finish_reason":null,"native_finish_reason":null,"logprobs":null}]}"#,
+        "\n\n",
+        r#"data: {"id":"gen-1766000000-abc","provider":"DeepInfra","model":"deepseek/deepseek-v4.1-flash","object":"chat.completion.chunk","created":1766000000,"choices":[{"index":0,"delta":{"role":"assistant","content":"","reasoning":"Größen.","reasoning_details":[{"type":"reasoning.text","text":"Größen.","format":"unknown","index":0}]},"finish_reason":null,"native_finish_reason":null,"logprobs":null}]}"#,
+        "\n\n",
+        r#"data: {"id":"gen-1766000000-abc","provider":"DeepInfra","model":"deepseek/deepseek-v4.1-flash","object":"chat.completion.chunk","created":1766000000,"choices":[{"index":0,"delta":{"role":"assistant","content":"Die Größe beträgt "},"finish_reason":null,"native_finish_reason":null,"logprobs":null}]}"#,
+        "\n\n",
+        r#"data: {"id":"gen-1766000000-abc","provider":"DeepInfra","model":"deepseek/deepseek-v4.1-flash","object":"chat.completion.chunk","created":1766000000,"choices":[{"index":0,"delta":{"role":"assistant","content":"42 cm – schön übersichtlich. 🙂"},"finish_reason":null,"native_finish_reason":null,"logprobs":null}]}"#,
+        "\n\n",
+        r#"data: {"id":"gen-1766000000-abc","provider":"DeepInfra","model":"deepseek/deepseek-v4.1-flash","object":"chat.completion.chunk","created":1766000000,"choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":"stop","native_finish_reason":"stop","logprobs":null}]}"#,
+        "\n\n",
+        r#"data: {"id":"gen-1766000000-abc","provider":"DeepInfra","model":"deepseek/deepseek-v4.1-flash","object":"chat.completion.chunk","created":1766000000,"choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":"stop","native_finish_reason":"stop","logprobs":null}],"usage":{"prompt_tokens":1312,"completion_tokens":57,"total_tokens":1369,"cost":0.00020427,"is_byok":false,"prompt_tokens_details":{"cached_tokens":0,"cache_write_tokens":0,"audio_tokens":0},"cost_details":{"upstream_inference_cost":null,"upstream_inference_prompt_cost":0.00017056,"upstream_inference_completions_cost":0.00003363},"completion_tokens_details":{"reasoning_tokens":21,"image_tokens":0}}}"#,
+        "\n\n",
+        "data: [DONE]\n\n",
+    );
+
+    fn expected_deepseek() -> Collected {
+        Collected {
+            content: "Die Größe beträgt 42 cm – schön übersichtlich. 🙂".into(),
+            reasoning: "Der Nutzer fragt nach Größen.".into(),
+            finishes: vec!["stop".into()],
+            errors: vec![],
+            keepalives: 2,
+            usage_cost: Some("0.00020427".into()),
+            done: true,
+            malformed: 0,
+            started: 1,
+        }
+    }
+
+    #[test]
+    fn deepseek_stream_whole() {
+        let (c, s) = run(&[DEEPSEEK_STREAM.as_bytes()]);
+        assert_eq!(c, expected_deepseek());
+        assert!(s.is_success());
+        assert_eq!(s.provider.as_deref(), Some("DeepInfra"));
+        let u = s.usage.unwrap();
+        assert_eq!(u.prompt_tokens, Some(1312));
+        assert_eq!(u.reasoning_tokens(), Some(21));
+    }
+
+    #[test]
+    fn deepseek_stream_every_single_split() {
+        // Covers splits inside "data:", inside JSON, inside umlauts, inside
+        // the 4-byte emoji and between the two newlines of an event end.
+        let b = DEEPSEEK_STREAM.as_bytes();
+        for i in 0..=b.len() {
+            let (c, _) = run(&[&b[..i], &b[i..]]);
+            assert_eq!(c, expected_deepseek(), "split at byte {i}");
+        }
+    }
+
+    #[test]
+    fn deepseek_stream_tiny_chunks_with_crlf() {
+        let crlf = DEEPSEEK_STREAM.replace('\n', "\r\n");
+        for size in [1usize, 2, 3, 5, 7, 13, 64] {
+            let chunks: Vec<&[u8]> = crlf.as_bytes().chunks(size).collect();
+            let (c, _) = run(&chunks);
+            assert_eq!(c, expected_deepseek(), "chunk size {size}");
+        }
+    }
+
+    #[test]
+    fn mid_stream_error_numeric_code() {
+        let s = concat!(
+            r#"data: {"id":"gen-x","provider":"Chutes","model":"deepseek/deepseek-v4-pro","choices":[{"index":0,"delta":{"content":"Teil"},"finish_reason":null}]}"#,
+            "\n\n",
+            r#"data: {"id":"gen-x","object":"chat.completion.chunk","created":1,"model":"deepseek/deepseek-v4-pro","provider":"Chutes","error":{"code":502,"message":"Provider disconnected unexpectedly"},"choices":[{"index":0,"delta":{"content":""},"finish_reason":"error"}]}"#,
+            "\n\n",
+        );
+        let (c, sum) = run(&[s.as_bytes()]);
+        assert_eq!(c.content, "Teil");
+        assert_eq!(c.finishes, vec!["error"]);
+        assert_eq!(c.errors, vec!["[502] Provider disconnected unexpectedly"]);
+        assert!(!c.done);
+        assert_eq!(sum.end, StreamEnd::Eof);
+        assert!(!sum.is_success());
+    }
+
+    #[test]
+    fn mid_stream_error_string_code_only_event() {
+        // Error as the only event of a 200 response (legacy string code).
+        let s = r#"data: {"error":{"code":"server_error","message":"No endpoints found matching your data policy","metadata":{"provider_name":null}},"choices":[{"index":0,"delta":{"content":""},"finish_reason":"error"}]}
+
+data: [DONE]
+
+"#;
+        let (c, sum) = run(&[s.as_bytes()]);
+        assert_eq!(c.errors.len(), 1);
+        assert!(c.errors[0].starts_with("[server_error] No endpoints"));
+        assert!(c.done);
+        assert!(!sum.is_success(), "error-only stream must not count as success");
+    }
+
+    #[test]
+    fn reasoning_only_in_details_and_encrypted_parts() {
+        let s = concat!(
+            r#"data: {"choices":[{"delta":{"content":null,"reasoning_details":[{"type":"reasoning.summary","summary":"Plan: "},{"type":"reasoning.encrypted","data":"[REDACTED]"}]}}]}"#,
+            "\n\n",
+            r#"data: {"choices":[{"delta":{"reasoning_content":"native field"}}]}"#,
+            "\n\n",
+            "data: [DONE]\n\n"
+        );
+        let (c, sum) = run(&[s.as_bytes()]);
+        assert_eq!(c.reasoning, "Plan: native field");
+        assert_eq!(sum.encrypted_reasoning_parts, 1);
+    }
+
+    #[test]
+    fn garbage_line_is_reported_not_fatal() {
+        let s = "data: {not json\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n";
+        let (c, _) = run(&[s.as_bytes()]);
+        assert_eq!(c.malformed, 1);
+        assert_eq!(c.content, "ok");
+    }
+
+    #[test]
+    fn truncated_stream_reports_eof() {
+        let s = "data: {\"choices\":[{\"delta\":{\"content\":\"abgeschnit";
+        let (c, sum) = run(&[s.as_bytes()]);
+        // Incomplete JSON at EOF is malformed, and the end state says so.
+        assert_eq!(c.malformed, 1);
+        assert_eq!(sum.end, StreamEnd::Eof);
+    }
+
+    #[test]
+    fn request_json_shapes() {
+        let mut r = ChatRequest::new("deepseek/deepseek-v4.1-flash");
+        r.messages.push(Message::text(Role::System, "kurz"));
+        r.messages.push(Message::user_with_image("Was ist das?", "data:image/jpeg;base64,AAAA".into()));
+        r.temperature = Some(0.3);
+        r.reasoning = Some(ReasoningOpts { effort: Some("low".into()), ..Default::default() });
+        let v: serde_json::Value = serde_json::from_slice(&r.to_json()).unwrap();
+        assert_eq!(v["stream"], true);
+        assert_eq!(v["messages"][0]["content"], "kurz");
+        assert_eq!(v["messages"][1]["content"][0]["type"], "text");
+        assert_eq!(v["messages"][1]["content"][1]["image_url"]["url"], "data:image/jpeg;base64,AAAA");
+        assert_eq!(v["provider"]["data_collection"], "deny");
+        assert!(v["provider"].get("zdr").is_none());
+        assert_eq!(v["reasoning"]["effort"], "low");
+        assert!(v.get("max_tokens").is_none());
+    }
+}
