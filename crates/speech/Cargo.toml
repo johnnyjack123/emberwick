@@ -6,3 +6,32 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+# load-dynamic: onnxruntime.dll is mapped only once dictation starts, from an
+# absolute path (System32 ships an older copy for Windows ML). Same version and
+# API level as cts-ocr, so both share one DLL and one environment per process.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-31"] }
+hound = "3.5"
+# whisper.cpp only compiles with clang on ARM64, hence opt-in (see cargo-whisper.ps1).
+whisper-rs = { version = "0.16", optional = true }
+
+[dependencies.windows]
+version = "0.101"
+features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Media_Audio",
+    "Win32_Media_KernelStreaming",
+    "Win32_Media_Multimedia",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_Devices_FunctionDiscovery",
+    "Win32_System_Threading",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Memory",
+]
+
+[features]
+default = []
+whisper = ["dep:whisper-rs"]
