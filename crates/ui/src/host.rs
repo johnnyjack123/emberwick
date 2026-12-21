@@ -3,6 +3,9 @@
 //! sleeps completely while nothing animates. [`render_offscreen`] runs the
 //! same scene against a simulated clock for snapshots.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::Graphics::Dwm::DwmFlush;
@@ -264,7 +267,10 @@ impl InputTranslator {
             WinEvent::ImeCommit(s) => Input::ImeCommit(s.clone()),
             WinEvent::ImeEnd => Input::ImeEnd,
             WinEvent::Focus(f) => Input::WindowFocus(*f),
-            WinEvent::DpiChanged { .. } | WinEvent::Resized { .. } | WinEvent::Close => {
+            WinEvent::DpiChanged { .. }
+            | WinEvent::Resized { .. }
+            | WinEvent::Close
+            | WinEvent::Wake => {
                 return None;
             }
         })
@@ -285,6 +291,49 @@ pub struct Host {
     /// every frame.
     rect: RECT,
     destroyed: bool,
+    /// Shared with every [`Waker`]: set while a wake message is in flight, so
+    /// a chatty producer (token stream, audio level) posts at most one.
+    wake_pending: Arc<AtomicBool>,
+}
+
+/// Lets a worker thread (network, OCR, audio) schedule a frame. The host
+/// sleeps completely while idle, so without this the scene would only see
+/// new data on the next input event.
+#[derive(Clone)]
+pub struct Waker {
+    // HWND is not Send; the raw handle is only ever passed to PostMessageW,
+    // which is safe to call from any thread (and fails harmlessly once the
+    // window is gone).
+    hwnd: isize,
+    pending: Arc<AtomicBool>,
+}
+
+impl Waker {
+    pub fn wake(&self) {
+        if !self.pending.swap(true, Ordering::AcqRel) {
+            let hwnd = HWND(self.hwnd as *mut core::ffi::c_void);
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                    Some(hwnd),
+                    window::WM_CTS_WAKE,
+                    windows::Win32::Foundation::WPARAM(0),
+                    windows::Win32::Foundation::LPARAM(0),
+                );
+            }
+        }
+    }
+
+    /// For APIs that take `Box<dyn Fn() + Send + Sync>` (cts-ocr, cts-net).
+    pub fn boxed(&self) -> Box<dyn Fn() + Send + Sync> {
+        let w = self.clone();
+        Box::new(move || w.wake())
+    }
+
+    /// For APIs that take `Arc<dyn Fn() + Send + Sync>` (cts-speech).
+    pub fn shared(&self) -> Arc<dyn Fn() + Send + Sync> {
+        let w = self.clone();
+        Arc::new(move || w.wake())
+    }
 }
 
 /// Buffers grow in steps of this many DIPs.
@@ -330,7 +379,16 @@ impl Host {
             anchor: spec.anchor,
             rect: spec.rect,
             destroyed: false,
+            wake_pending: Arc::new(AtomicBool::new(false)),
         })
+    }
+
+    /// A handle other threads use to request a frame; see [`Waker`].
+    pub fn waker(&self) -> Waker {
+        Waker {
+            hwnd: self.hwnd.0 as isize,
+            pending: self.wake_pending.clone(),
+        }
     }
 
     pub fn scale(&self) -> f32 {
@@ -461,6 +519,12 @@ impl Host {
                     WinEvent::Close => {
                         let mut cx = self.cx(&mut out, now, 0.0);
                         scene.close_requested(&mut cx);
+                    }
+                    WinEvent::Wake => {
+                        // Cleared before the scene drains its channels, so data
+                        // arriving during this frame posts a fresh wake.
+                        self.wake_pending.store(false, Ordering::Release);
+                        out.redraw = true;
                     }
                     WinEvent::DpiChanged { dpi, suggested } => {
                         self.dpi = *dpi as f32;
@@ -766,5 +830,30 @@ pub fn to_px(r: Rect, scale: f32) -> RECT {
         top: (r.top * scale).floor() as i32,
         right: (r.right * scale).ceil() as i32,
         bottom: (r.bottom * scale).ceil() as i32,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A null HWND makes PostMessageW target this thread's own queue, so the
+    /// test touches no other window.
+    #[test]
+    fn waker_posts_once_until_the_host_consumes_it() {
+        let pending = Arc::new(AtomicBool::new(false));
+        let waker = Waker {
+            hwnd: 0,
+            pending: pending.clone(),
+        };
+        waker.wake();
+        assert!(pending.load(Ordering::Acquire));
+        // Further wakes while one is in flight must not post again.
+        waker.boxed()();
+        waker.shared()();
+        assert!(pending.load(Ordering::Acquire));
+        pending.store(false, Ordering::Release);
+        waker.wake();
+        assert!(pending.load(Ordering::Acquire));
     }
 }
