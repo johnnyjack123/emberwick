@@ -6,3 +6,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+cts-core = { path = "../core" }
+# `bundled` compiles SQLite (with FTS5) using MSVC's cl.exe; no clang or bindgen.
+rusqlite = { version = "0.40", default-features = false, features = ["bundled"] }
+windows = { version = "0.101", features = ["Win32_Foundation", "Win32_Security_Credentials"] }
