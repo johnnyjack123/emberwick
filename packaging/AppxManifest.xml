@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Sparse package ("packaged with external location"): it holds only this manifest,
+  the logos and the Public folder; cts.exe stays in the external folder. That gives
+  the exe package identity, which the Copilot key provider extension requires.
+
+  Name and Publisher must match the <msix> element in apps/cts/app.manifest and
+  PACKAGE_NAME / PACKAGE_PUBLISHER in crates/core/src/app.rs.
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+  xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap3 uap10 rescap">
+
+  <Identity Name="CircleToSearch.App" Publisher="CN=CircleToSearchDev" Version="0.1.0.0" ProcessorArchitecture="arm64" />
+
+  <Properties>
+    <DisplayName>Circle to Search</DisplayName>
+    <PublisherDisplayName>Circle to Search</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+    <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
+  </Properties>
+
+  <Resources>
+    <Resource Language="de-de" />
+  </Resources>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.22621.0" MaxVersionTested="10.0.26300.0" />
+  </Dependencies>
+
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+    <rescap:Capability Name="unvirtualizedResources" />
+  </Capabilities>
+
+  <Applications>
+    <Application Id="App" Executable="cts.exe" uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
+      <uap:VisualElements
+        DisplayName="Circle to Search"
+        Description="Assistent und Circle to Search für Windows"
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png" />
+      <Extensions>
+        <!-- Used by Windows when no instance is running (otherwise it sends the
+             fast-path window message to the running daemon). -->
+        <uap:Extension Category="windows.protocol">
+          <uap:Protocol Name="cts-copilotkey">
+            <uap:DisplayName>Circle to Search Copilot-Taste</uap:DisplayName>
+          </uap:Protocol>
+        </uap:Extension>
+        <uap3:Extension Category="windows.appExtension">
+          <uap3:AppExtension Name="com.microsoft.windows.copilotkeyprovider"
+            Id="CircleToSearch"
+            DisplayName="Circle to Search"
+            Description="Tippen: Assistent. Halten: Circle to Search."
+            PublicFolder="Public">
+            <uap3:Properties>
+              <SingleTap MessageWParam="0">cts-copilotkey://?state=Tap</SingleTap>
+              <PressAndHoldStart MessageWParam="1">cts-copilotkey://?state=Down</PressAndHoldStart>
+              <PressAndHoldStop MessageWParam="2">cts-copilotkey://?state=Up</PressAndHoldStop>
+            </uap3:Properties>
+          </uap3:AppExtension>
+        </uap3:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+</Package>
