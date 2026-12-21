@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
+  <assemblyIdentity version="0.1.0.0" name="CircleToSearch.Cts" type="win32" processorArchitecture="arm64" />
+  <!-- Ties the unpackaged exe to the sparse package (packaging/AppxManifest.xml), which
+       gives it package identity once registered. Without a registered package it runs normally. -->
+  <msix xmlns="urn:schemas-microsoft-com:msix.v1"
+        publisher="CN=CircleToSearchDev"
+        packageName="CircleToSearch.App"
+        applicationId="App" />
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>
+      <longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>
+    </windowsSettings>
+  </application>
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+    <application>
+      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}" />
+    </application>
+  </compatibility>
+</assembly>

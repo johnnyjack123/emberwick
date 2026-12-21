@@ -1,0 +1,513 @@
+//! The resident process. Kept deliberately small (target: < 5 MB private bytes):
+//! one thread, one hidden window, a tray icon, and nothing loaded that it does not need.
+//!
+//! Everything arrives as a window message: the Copilot key (shell fast path or the
+//! hook fallback), IPC (`WM_COPYDATA`), the tray, hotkeys and timers. The window
+//! procedure only queues [`Event`]s; the loop handles them after dispatch, so the
+//! handlers may freely call APIs that pump messages (menus, cross-process sends)
+//! without re-entering themselves.
+
+mod autostart;
+mod copilot;
+mod hook;
+mod tray;
+mod workers;
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use windows::Win32::Foundation::{
+    ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, WAIT_OBJECT_0, WPARAM,
+};
+use windows::Win32::System::Com::{
+    COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx,
+};
+use windows::Win32::System::Threading::{CreateMutexW, INFINITE};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    HOT_KEY_MODIFIERS, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey,
+};
+use windows::Win32::UI::Shell::NIN_SELECT;
+use windows::Win32::UI::WindowsAndMessaging::{
+    ASFW_ANY, AllowSetForegroundWindow, DefWindowProcW, DestroyWindow, DispatchMessageW, KillTimer,
+    MSG, MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, PM_REMOVE, PeekMessageW,
+    PostQuitMessage, QS_ALLINPUT, RegisterWindowMessageW, SetTimer, TranslateMessage, WM_APP,
+    WM_CLOSE, WM_CONTEXTMENU, WM_COPYDATA, WM_DESTROY, WM_ENDSESSION, WM_HOTKEY, WM_QUIT, WM_TIMER,
+    WS_EX_TOOLWINDOW, WS_POPUP,
+};
+use windows::core::w;
+
+use cts_core::app::{self, WM_COPILOT_KEY};
+use cts_core::config::{Config, KeyAction};
+use cts_core::hotkey::Chord;
+use cts_core::ipc::{self, Command, WorkerMode};
+use cts_core::{error, info, warn};
+
+use crate::win::{self, OwnedHandle};
+use crate::{Via, process};
+
+pub struct Options {
+    /// From a protocol activation that started this process.
+    pub initial: Option<Command>,
+    /// Debug: exit after this many seconds.
+    pub run_for: Option<u32>,
+    pub ignored: Vec<String>,
+}
+
+const WM_TRAY: u32 = WM_APP + 2;
+const TIMER_EXIT: usize = 1;
+const TIMER_MEMORY: usize = 2;
+const MEMORY_REPORT_MS: u32 = 10_000;
+const HOTKEY_ID: i32 = 1;
+/// NIN_SELECT | NINF_KEY: the icon was activated with the keyboard.
+const NIN_KEYSELECT: u32 = NIN_SELECT | 0x1;
+
+enum Event {
+    Command {
+        cmd: Command,
+        sender: Option<HWND>,
+        via: Via,
+    },
+    TrayMenu {
+        x: i32,
+        y: i32,
+    },
+    TaskbarCreated,
+    Timer(usize),
+    Hotkey,
+    EndSession,
+}
+
+thread_local! {
+    static EVENTS: RefCell<VecDeque<Event>> = const { RefCell::new(VecDeque::new()) };
+}
+
+/// Registered message the shell broadcasts when Explorer (and the taskbar) restarts.
+static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
+
+fn push(event: Event) {
+    EVENTS.with(|q| q.borrow_mut().push_back(event));
+}
+
+fn pop() -> Option<Event> {
+    EVENTS.with(|q| q.borrow_mut().pop_front())
+}
+
+pub fn run(opts: Options) -> i32 {
+    cts_core::log::init("daemon");
+    info!(
+        "Start {} {} (PID {}), Paket: {}",
+        app::DISPLAY_NAME,
+        env!("CARGO_PKG_VERSION"),
+        std::process::id(),
+        process::package_full_name()
+            .as_deref()
+            .unwrap_or("keine Paket-Identität")
+    );
+    if !opts.ignored.is_empty() {
+        warn!("Unbekannte Argumente ignoriert: {:?}", opts.ignored);
+    }
+
+    // SAFETY: plain call; ERROR_ALREADY_EXISTS is read right after it.
+    let mutex = unsafe { CreateMutexW(None, false, app::DAEMON_MUTEX_W) };
+    let already_running = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+    let _mutex = mutex.ok().map(OwnedHandle);
+    if already_running {
+        return forward_to_running(opts.initial.unwrap_or(Command::ShowApp));
+    }
+
+    if let Err(e) = process::set_eco_qos(true) {
+        warn!("EcoQoS nicht verfügbar: {e}");
+    }
+    // SAFETY: once per thread, before any COM use (the window property store is COM).
+    let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
+
+    let loaded = Config::load();
+    for problem in &loaded.problems {
+        warn!("Einstellungen: {problem}");
+    }
+
+    let hwnd = match win::create_window(
+        app::DAEMON_WINDOW_CLASS_W,
+        w!("Circle to Search"),
+        Some(wndproc),
+        WS_EX_TOOLWINDOW,
+        WS_POPUP,
+        None,
+    ) {
+        Ok(h) => h,
+        Err(e) => {
+            error!("Fenster fehlgeschlagen: {e}");
+            return 1;
+        }
+    };
+    // SAFETY: constant string.
+    TASKBAR_CREATED.store(
+        unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) },
+        Ordering::Relaxed,
+    );
+
+    match copilot::register_fast_path(hwnd) {
+        Ok(()) => info!("Copilot-Taste: Fast-Path am Fenster registriert"),
+        Err(e) => warn!("Copilot-Taste: Fast-Path-Registrierung fehlgeschlagen: {e}"),
+    }
+
+    let mut daemon = Daemon {
+        hwnd,
+        config: loaded.config,
+        tray: tray::Tray::new(hwnd, WM_TRAY),
+        workers: workers::Workers::default(),
+        hold_target: None,
+        hotkey: None,
+    };
+    if !daemon.tray.add() {
+        warn!("Tray-Symbol konnte nicht angelegt werden (Explorer läuft nicht?)");
+    }
+    daemon.apply_config();
+
+    // SAFETY: timers on our own window.
+    unsafe {
+        if let Some(secs) = opts.run_for {
+            info!("Beendet sich nach {secs} s (--for)");
+            SetTimer(Some(hwnd), TIMER_EXIT, secs.saturating_mul(1000), None);
+        }
+        SetTimer(Some(hwnd), TIMER_MEMORY, MEMORY_REPORT_MS, None);
+    }
+
+    if let Some(cmd) = opts.initial {
+        info!("Per Protokoll gestartet: {cmd:?}");
+        push(Event::Command {
+            cmd,
+            sender: None,
+            via: Via::Ipc,
+        });
+    }
+
+    let code = daemon.run_loop();
+    daemon.shutdown();
+    info!("Beendet");
+    code
+}
+
+/// Another instance owns the mutex: hand the command over and exit.
+fn forward_to_running(cmd: Command) -> i32 {
+    // A protocol activation may carry the right to take the foreground; pass it on.
+    // SAFETY: plain call.
+    let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+    // The running instance may still be creating its window.
+    for _ in 0..40 {
+        if let Some(hwnd) = ipc::find_daemon() {
+            return match ipc::send(hwnd, None, cmd) {
+                Ok(()) => {
+                    info!("An laufenden Hintergrundprozess weitergegeben: {cmd:?}");
+                    0
+                }
+                Err(e) => {
+                    warn!("Weitergabe von {cmd:?} fehlgeschlagen: {e}");
+                    1
+                }
+            };
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    warn!("Hintergrundprozess läuft, aber sein Fenster fehlt; {cmd:?} verworfen");
+    1
+}
+
+struct Daemon {
+    hwnd: HWND,
+    config: Config,
+    tray: tray::Tray,
+    workers: workers::Workers,
+    /// Worker started by the current Copilot hold; receives the hold stop.
+    hold_target: Option<WorkerMode>,
+    /// The registered extra hotkey and its action.
+    hotkey: Option<(Chord, KeyAction)>,
+}
+
+impl Daemon {
+    fn run_loop(&mut self) -> i32 {
+        let mut msg = MSG::default();
+        loop {
+            // Waiting on the worker handles here replaces a reaper thread.
+            let handles = self.workers.handles();
+            // SAFETY: the handles stay open until reaped below.
+            let wait = unsafe {
+                MsgWaitForMultipleObjectsEx(
+                    Some(&handles),
+                    INFINITE,
+                    QS_ALLINPUT,
+                    MWMO_INPUTAVAILABLE,
+                )
+            };
+            let index = wait.0.wrapping_sub(WAIT_OBJECT_0.0) as usize;
+            if index < handles.len()
+                && let Some(mode) = self.workers.reap(handles[index])
+                && self.hold_target == Some(mode)
+            {
+                self.hold_target = None;
+            }
+            // SAFETY: standard message pump on the window's thread.
+            unsafe {
+                while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                    if msg.message == WM_QUIT {
+                        return msg.wParam.0 as i32;
+                    }
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            }
+            while let Some(event) = pop() {
+                self.handle(event);
+            }
+        }
+    }
+
+    fn handle(&mut self, event: Event) {
+        match event {
+            Event::Command { cmd, sender, via } => self.on_command(cmd, sender, via),
+            Event::TrayMenu { x, y } => {
+                let cmd = match tray::show_menu(self.hwnd, x, y) {
+                    Some(tray::MenuChoice::Circle) => Command::OpenCircle,
+                    Some(tray::MenuChoice::Assist) => Command::OpenAssist,
+                    Some(tray::MenuChoice::App) => Command::ShowApp,
+                    Some(tray::MenuChoice::Quit) => Command::Quit,
+                    None => return,
+                };
+                self.on_command(cmd, None, Via::Menu);
+            }
+            Event::TaskbarCreated => {
+                info!("Explorer neu gestartet, Tray-Symbol wird neu angelegt");
+                self.tray.readd();
+            }
+            Event::Timer(TIMER_EXIT) => {
+                info!("Zeitlimit erreicht");
+                self.quit();
+            }
+            Event::Timer(TIMER_MEMORY) => {
+                // SAFETY: own timer.
+                let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_MEMORY) };
+                if let Some(mem) = process::memory() {
+                    info!("Speicher im Leerlauf: {mem}");
+                }
+            }
+            Event::Timer(_) => {}
+            Event::Hotkey => {
+                if let Some((_, action)) = self.hotkey {
+                    let cmd = match action {
+                        KeyAction::Assistant => Command::OpenAssist,
+                        KeyAction::Circle => Command::OpenCircle,
+                        KeyAction::None => return,
+                    };
+                    self.on_command(cmd, None, Via::Hotkey);
+                }
+            }
+            Event::EndSession => self.shutdown(),
+        }
+    }
+
+    fn on_command(&mut self, cmd: Command, sender: Option<HWND>, via: Via) {
+        info!("Befehl {cmd:?} (via {})", via.as_str());
+        let copilot = matches!(
+            cmd,
+            Command::CopilotTap | Command::CopilotHoldStart | Command::CopilotHoldStop
+        );
+        if copilot && !self.config.hotkeys.copilot_key {
+            info!("Copilot-Taste ist in den Einstellungen ausgeschaltet");
+            return;
+        }
+        match cmd {
+            Command::CopilotTap => {
+                if let Some(mode) = mode_for(self.config.hotkeys.tap_action) {
+                    self.trigger(mode, cmd, Via::Tap);
+                }
+            }
+            Command::CopilotHoldStart => {
+                self.hold_target = mode_for(self.config.hotkeys.hold_action);
+                if let Some(mode) = self.hold_target {
+                    self.trigger(mode, cmd, Via::Hold);
+                }
+            }
+            Command::CopilotHoldStop => match self.hold_target.take() {
+                Some(mode) => self.workers.forward(mode, cmd, self.hwnd),
+                None => info!("Halten beendet, aber kein Worker wartet darauf"),
+            },
+            Command::OpenCircle => self.trigger(WorkerMode::Circle, cmd, via),
+            Command::OpenAssist => self.trigger(WorkerMode::Assist, cmd, via),
+            Command::ConfigChanged => self.reload_config(),
+            Command::ShowApp => workers::launch_client(),
+            Command::Quit => self.quit(),
+            Command::WorkerReady(mode) => match sender {
+                Some(hwnd) => self.workers.on_ready(mode, hwnd, self.hwnd),
+                None => warn!("Anmeldung ohne Absenderfenster ignoriert"),
+            },
+        }
+    }
+
+    fn trigger(&mut self, mode: WorkerMode, cmd: Command, via: Via) {
+        // We were just handed user input (key, menu, hotkey); let the worker take
+        // the foreground with its overlay or pill.
+        // SAFETY: plain call.
+        let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+        self.workers.trigger(mode, cmd, via, self.hwnd);
+    }
+
+    fn reload_config(&mut self) {
+        let loaded = Config::load();
+        for problem in &loaded.problems {
+            warn!("Einstellungen: {problem}");
+        }
+        self.config = loaded.config;
+        self.apply_config();
+        self.workers.forward_all(Command::ConfigChanged, self.hwnd);
+        info!("Einstellungen neu geladen");
+    }
+
+    /// Brings hook, hotkey and autostart in line with the config.
+    fn apply_config(&mut self) {
+        let keys = self.config.hotkeys.clone();
+        let want_hook = keys.copilot_key && keys.hook_fallback;
+        if want_hook && !hook::installed() {
+            match hook::install(self.hwnd) {
+                Ok(()) => info!("Tastatur-Hook für die Copilot-Taste aktiv"),
+                Err(e) => warn!("Tastatur-Hook fehlgeschlagen: {e}"),
+            }
+        } else if !want_hook && hook::installed() {
+            hook::uninstall();
+            info!("Tastatur-Hook entfernt");
+        }
+
+        self.unregister_hotkey();
+        let text = keys.extra_hotkey.trim();
+        if !text.is_empty() && keys.extra_hotkey_action != KeyAction::None {
+            match Chord::parse(text) {
+                Ok(chord) => {
+                    // SAFETY: own window; MOD_NOREPEAT stops auto-repeat from re-triggering.
+                    let mods = HOT_KEY_MODIFIERS(chord.modifiers) | MOD_NOREPEAT;
+                    match unsafe { RegisterHotKey(Some(self.hwnd), HOTKEY_ID, mods, chord.vk) } {
+                        Ok(()) => {
+                            info!("Tastenkürzel {chord} aktiv");
+                            self.hotkey = Some((chord, keys.extra_hotkey_action));
+                        }
+                        Err(e) => warn!("Tastenkürzel {chord} ist bereits belegt: {e}"),
+                    }
+                }
+                Err(e) => warn!("Tastenkürzel ungültig: {e}"),
+            }
+        }
+
+        autostart::sync(self.config.general.autostart);
+    }
+
+    fn unregister_hotkey(&mut self) {
+        if self.hotkey.take().is_some() {
+            // SAFETY: registered on this window above.
+            let _ = unsafe { UnregisterHotKey(Some(self.hwnd), HOTKEY_ID) };
+        }
+    }
+
+    fn quit(&mut self) {
+        self.shutdown();
+        // SAFETY: own window; WM_DESTROY posts WM_QUIT.
+        let _ = unsafe { DestroyWindow(self.hwnd) };
+    }
+
+    /// Idempotent cleanup of everything visible or system-wide.
+    fn shutdown(&mut self) {
+        self.tray.remove();
+        if hook::installed() {
+            hook::uninstall();
+        }
+        self.unregister_hotkey();
+    }
+}
+
+fn mode_for(action: KeyAction) -> Option<WorkerMode> {
+    match action {
+        KeyAction::Assistant => Some(WorkerMode::Assist),
+        KeyAction::Circle => Some(WorkerMode::Circle),
+        KeyAction::None => None,
+    }
+}
+
+unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match msg {
+        WM_COPILOT_KEY => {
+            if let Some(cmd) = Command::from_copilot_wparam(wparam.0) {
+                let via = if cmd == Command::CopilotTap {
+                    Via::Tap
+                } else {
+                    Via::Hold
+                };
+                push(Event::Command {
+                    cmd,
+                    sender: None,
+                    via,
+                });
+            }
+            LRESULT(0)
+        }
+        WM_COPYDATA => {
+            // SAFETY: lparam belongs to the WM_COPYDATA being handled.
+            match unsafe { ipc::decode_copydata(lparam) } {
+                Some(cmd) => {
+                    let sender = (wparam.0 != 0).then_some(HWND(wparam.0 as *mut _));
+                    push(Event::Command {
+                        cmd,
+                        sender,
+                        via: Via::Ipc,
+                    });
+                    LRESULT(1)
+                }
+                None => LRESULT(0),
+            }
+        }
+        WM_TRAY => {
+            // NOTIFYICON_VERSION_4: the event is in LOWORD(lParam), the anchor point in wParam.
+            let event = win::loword(lparam.0 as usize);
+            if event == WM_CONTEXTMENU || event == NIN_SELECT || event == NIN_KEYSELECT {
+                let (x, y) = win::point_from(wparam.0);
+                push(Event::TrayMenu { x, y });
+            }
+            LRESULT(0)
+        }
+        WM_HOTKEY => {
+            if wparam.0 as i32 == HOTKEY_ID {
+                push(Event::Hotkey);
+            }
+            LRESULT(0)
+        }
+        WM_TIMER => {
+            // The hook's timers must fire on time; they bypass the event queue.
+            if !hook::on_timer(wparam.0) {
+                push(Event::Timer(wparam.0));
+            }
+            LRESULT(0)
+        }
+        WM_ENDSESSION => {
+            if wparam.0 != 0 {
+                push(Event::EndSession);
+            }
+            LRESULT(0)
+        }
+        WM_CLOSE => {
+            push(Event::Command {
+                cmd: Command::Quit,
+                sender: None,
+                via: Via::Ipc,
+            });
+            LRESULT(0)
+        }
+        WM_DESTROY => {
+            // SAFETY: plain call.
+            unsafe { PostQuitMessage(0) };
+            LRESULT(0)
+        }
+        m if m != 0 && m == TASKBAR_CREATED.load(Ordering::Relaxed) => {
+            push(Event::TaskbarCreated);
+            LRESULT(0)
+        }
+        // SAFETY: default handling for everything else.
+        _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
