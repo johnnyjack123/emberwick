@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use ort::environment::Environment;
 use ort::ep;
@@ -114,27 +114,10 @@ impl PaddleConfig {
     }
 }
 
-/// ORT allows exactly one environment per process lifetime, even after the
-/// first one is dropped, so it is created once and kept.
-static ENVIRONMENT: Mutex<Option<Environment>> = Mutex::new(None);
-
+/// ORT allows one environment per process, and the assist worker also runs
+/// speech recognition, so the environment comes from the shared crate.
 fn environment(dylib: &Path) -> Result<Environment, OcrError> {
-    let mut slot = ENVIRONMENT.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(env) = slot.as_ref() {
-        return Ok(env.clone());
-    }
-    let fail = |detail: String| OcrError::Runtime { path: dylib.to_path_buf(), detail };
-    if !dylib.is_file() {
-        return Err(fail("Datei nicht gefunden".into()));
-    }
-    let env = ort::init_from(dylib)
-        .map_err(|e| fail(e.to_string()))?
-        .with_name("cts-ocr")
-        .with_telemetry(false)
-        .build()
-        .map_err(|e| fail(e.to_string()))?;
-    *slot = Some(env.clone());
-    Ok(env)
+    cts_ort::environment(dylib).map_err(|e| OcrError::Runtime { path: e.path, detail: e.detail })
 }
 
 pub struct PaddleOcr {

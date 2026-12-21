@@ -190,15 +190,24 @@ dependencies = [
 name = "cts-ocr"
 version = "0.1.0"
 dependencies = [
+ "cts-ort",
  "image",
  "ort",
  "windows",
 ]
 
 [[package]]
+name = "cts-ort"
+version = "0.1.0"
+dependencies = [
+ "ort",
+]
+
+[[package]]
 name = "cts-speech"
 version = "0.1.0"
 dependencies = [
+ "cts-ort",
  "hound",
  "ort",
  "whisper-rs",
