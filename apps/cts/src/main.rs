@@ -1,3 +1,137 @@
 //! Resident process (hotkey, tray) plus the short-lived Circle to Search and assistant modes.
+//!
+//! - `cts.exe`: resident process (see `daemon`).
+//! - `cts.exe cts-copilotkey://?state=Tap`: protocol activation; forwarded to the
+//!   running daemon, or this process becomes it.
+//! - `cts.exe --circle | --assist [--via x]`: worker, started by the daemon.
+//! - `cts.exe --quit`: stops the running daemon.
+//! - `cts.exe --send <circle|assist|reload|app|quit>`: sends a command to the running
+//!   daemon (scripts, shortcuts, tests).
+//! - `--for <seconds>`: hidden debug flag, the daemon exits by itself.
 
-fn main() {}
+#![windows_subsystem = "windows"]
+
+mod daemon;
+mod process;
+mod win;
+mod worker;
+
+use cts_core::app;
+use cts_core::ipc::{self, Command, WorkerMode};
+
+/// What triggered a worker; passed on as `--via`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Via {
+    Tap,
+    Hold,
+    Menu,
+    Hotkey,
+    Ipc,
+}
+
+impl Via {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Via::Tap => "tap",
+            Via::Hold => "hold",
+            Via::Menu => "menu",
+            Via::Hotkey => "hotkey",
+            Via::Ipc => "ipc",
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum Launch {
+    Daemon { initial: Option<Command>, run_for: Option<u32>, ignored: Vec<String> },
+    Worker { mode: WorkerMode, via: String },
+    Send(Option<Command>),
+}
+
+fn command_by_name(name: &str) -> Option<Command> {
+    match name {
+        "circle" => Some(Command::OpenCircle),
+        "assist" => Some(Command::OpenAssist),
+        "reload" => Some(Command::ConfigChanged),
+        "app" => Some(Command::ShowApp),
+        "quit" => Some(Command::Quit),
+        _ => None,
+    }
+}
+
+impl Launch {
+    fn parse(args: &[String]) -> Launch {
+        let mut initial = None;
+        let mut run_for = None;
+        let mut via = String::from("ipc");
+        let mut mode = None;
+        let mut send = None;
+        let mut ignored = Vec::new();
+        let mut it = args.iter();
+        while let Some(arg) = it.next() {
+            match arg.as_str() {
+                a if a == app::ARG_CIRCLE => mode = Some(WorkerMode::Circle),
+                a if a == app::ARG_ASSIST => mode = Some(WorkerMode::Assist),
+                a if a == app::ARG_VIA => via = it.next().cloned().unwrap_or(via),
+                "--for" => run_for = it.next().and_then(|v| v.parse().ok()),
+                "--quit" => send = Some(Some(Command::Quit)),
+                "--send" => send = Some(it.next().and_then(|n| command_by_name(n))),
+                a => match ipc::command_from_uri(a) {
+                    Some(cmd) => initial = Some(cmd),
+                    None => ignored.push(a.to_string()),
+                },
+            }
+        }
+        match (mode, send) {
+            (Some(mode), _) => Launch::Worker { mode, via },
+            (None, Some(cmd)) => Launch::Send(cmd),
+            (None, None) => Launch::Daemon { initial, run_for, ignored },
+        }
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let code = match Launch::parse(&args) {
+        Launch::Worker { mode, via } => worker::run(mode, &via),
+        Launch::Send(None) => 2,
+        Launch::Send(Some(cmd)) => match ipc::send_to_daemon(cmd) {
+            Ok(()) => 0,
+            Err(ipc::IpcError::NotRunning) if cmd == Command::Quit => 0,
+            Err(_) => 1,
+        },
+        Launch::Daemon { initial, run_for, ignored } => daemon::run(daemon::Options { initial, run_for, ignored }),
+    };
+    std::process::exit(code);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Launch {
+        Launch::parse(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn parses_launch_modes() {
+        assert_eq!(parse(&[]), Launch::Daemon { initial: None, run_for: None, ignored: vec![] });
+        assert_eq!(
+            parse(&["--for", "15"]),
+            Launch::Daemon { initial: None, run_for: Some(15), ignored: vec![] }
+        );
+        assert_eq!(
+            parse(&["cts-copilotkey://?state=Down"]),
+            Launch::Daemon { initial: Some(Command::CopilotHoldStart), run_for: None, ignored: vec![] }
+        );
+        assert_eq!(parse(&["--circle", "--via", "hold"]), Launch::Worker { mode: WorkerMode::Circle, via: "hold".into() });
+        assert_eq!(parse(&["--assist"]), Launch::Worker { mode: WorkerMode::Assist, via: "ipc".into() });
+        assert_eq!(parse(&["--quit"]), Launch::Send(Some(Command::Quit)));
+        assert_eq!(parse(&["--send", "reload"]), Launch::Send(Some(Command::ConfigChanged)));
+        assert_eq!(parse(&["--send", "nonsense"]), Launch::Send(None));
+        assert_eq!(
+            parse(&["--bogus"]),
+            Launch::Daemon { initial: None, run_for: None, ignored: vec!["--bogus".into()] }
+        );
+    }
+}
