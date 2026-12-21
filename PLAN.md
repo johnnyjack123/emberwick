@@ -16,11 +16,11 @@ Zielgerät: Snapdragon X Elite (X1E80100), 16 GB RAM, Windows 11 ARM64.
 | Overlay + Pille | eigenes UI mit Direct2D / DirectWrite / DirectComposition, kein UI-Framework |
 | Markdown | Parser `pulldown-cmark`, eigenes Layout (DirectWrite) für die Pille |
 | Client-App | Slint (Fluent-Stil); Markdown dort über Slint-Elemente bzw. `StyledText` |
-| Auslöser | Copilot-Taste (LWin+LShift+F23) per Low-Level-Hook: Tippen = Assistent, Halten = Circle to Search |
+| Auslöser | Copilot-Taste, bevorzugt über die offizielle Schnittstelle „Copilot hardware key provider“ (Sparse-Paket, Tippen / Halten-Start / Halten-Ende als Fenstermeldung an den laufenden Hintergrundprozess); Rückfallebene: Low-Level-Hook auf LWin+LShift+F23. Tippen = Assistent, Halten = Circle to Search |
 | OCR | PaddleOCR PP-OCRv5 (Erkennung + Latin-Modell für Deutsch) über ONNX Runtime auf der CPU; austauschbar (`OcrEngine`) |
 | OCR-Ablauf | einmal den ganzen Screenshot erkennen, danach markiert man Text direkt im Screenshot (Wortauswahl) |
 | Handschrift | nicht lokal; Aktion „Mit KI lesen“ schickt den Ausschnitt an ein Bildmodell (DeepSeek V4.1 Flash, vom Nutzer getestet: stark) |
-| Spracherkennung | lokal; Silero VAD (erkennt, *wann* gesprochen wird) + Whisper (macht daraus Text) als Start, Parakeet als möglicher Nachfolger; austauschbar (`SpeechEngine`), Vergleich in `spikes/stt-bench` |
+| Spracherkennung | lokal; Silero VAD (erkennt, *wann* gesprochen wird) + Erkenner (macht daraus Text); austauschbar (`SpeechEngine`). Empfehlung nach Benchmark: Parakeet TDT 0.6B v3 als Standard, Whisper small-q8_0 als sparsame Alternative (Entscheidung des Nutzers offen). Rückfallidee: Push-to-Talk |
 | Markdown in der Client-App | Slint-Elemente bzw. `StyledText`; gemeinsamer Parser mit der Pille |
 | LLM | OpenRouter, hauptsächlich DeepSeek. Bildschirm wird als Text (lokale OCR) oder als Bild (nur Bildmodelle) gesendet, jedes Mal bestätigt |
 | Google Lens | lokale HTML-Seite sendet das Bild aus dem eigenen Browser in einem neuen Tab (`lens.google.com/v3/upload`, Feld `encoded_image`) |
@@ -45,7 +45,7 @@ Der Arbeitsprozess beendet sich nach jeder Nutzung. So gibt Windows garantiert a
 
 | Phase | Inhalt | Status |
 |---|---|---|
-| 0 – Prototypen | siehe unten | läuft |
+| 0 – Prototypen | siehe unten | fast fertig (Test der Copilot-Taste offen) |
 | 1 – Fundament | Workspace, Einstellungen, Secret-Speicher, SQLite-Verlauf, Hintergrundprozess, IPC | offen |
 | 2 – UI-Baukasten | Animationen, Hell/Dunkel/Akzent, Textfeld, Scrollen, Markdown-Darstellung | offen |
 | 3 – Circle to Search | Aufnahme, Glow-Overlay, Einkreisen, OCR mit Wortauswahl, Aktionsleiste, Lens | offen |
@@ -61,8 +61,17 @@ Code, der sich bewährt, wandert in Phase 1 in die echten Crates.
 
 | # | Prototyp | Frage | Ergebnis |
 |---|---|---|---|
-| 1 | `copilot-key` | Kommt die Copilot-Taste per Hook an? Lässt sich Tippen von Halten unterscheiden? | offen (braucht einen Test an der echten Taste) |
-| 2 | `ocr-paddle` | PP-OCRv5 + Latin-Modell in Rust: Bildschirmtext, Scans, Umlaute, Wortboxen, Tempo, RAM | offen |
-| 3 | `stt-bench` | Whisper (mehrere Größen) vs. Parakeet v3, jeweils mit Silero VAD: Wortfehlerrate Deutsch, Tempo, RAM | offen |
-| 4 | `openrouter-lens` | DeepSeek-Streaming, Modellfähigkeiten aus `/api/v1/models`, Bildanfrage; Lens-HTML im Standardbrowser | offen |
-| 5 | `overlay-ui` | Transparentes Overlay mit Glow-Animation + Einkreisen, Acryl-Pille; flüssig? RAM? | offen |
+| 1a | `copilot-key` | Kommt die Copilot-Taste per Hook an? Lässt sich Tippen von Halten unterscheiden? | gebaut; Test an der echten Taste offen |
+| 1b | `copilot-provider` | Offizieller Weg: Sparse-Paket als Copilot-Tasten-Anbieter, Tippen/Halten als Fenstermeldung | Paket-Identität ✅, im Anbieter-Katalog ✅; ob die unsignierte Dev-Version in den Einstellungen auswählbar ist, prüft der Nutzer |
+| 2 | `ocr-paddle` | PP-OCRv5 + Latin-Modell in Rust: Bildschirmtext, Scans, Umlaute, Wortboxen, Tempo, RAM | ✅ Zeichenfehler 0,06–0,56 %, Umlaute 99,5 %, Wortboxen gut; Spitze ~260 MB. Ganzer Bildschirm 3–7 s (unter Last gemessen, Nachmessung läuft) → Auswahl zuerst erkennen |
+| 3 | `stt-bench` | Whisper (mehrere Größen) vs. Parakeet v3, jeweils mit Silero VAD: Wortfehlerrate Deutsch, Tempo, RAM | ✅ Parakeet: 5,1 % WER, fertiger Text ~0,2 s nach Sprechende, ~0,8 GB RAM beim Diktat. Whisper small-q8_0: 10,3 % WER, ~1,2 s, ~0,45 GB. Turbo/medium zu langsam (5–9 s pro Satz). whisper.cpp braucht Clang auf ARM64 |
+| 4 | `openrouter-lens` | DeepSeek-Streaming, Modellfähigkeiten aus `/api/v1/models`, Bildanfrage; Lens-HTML im Standardbrowser | ✅ Client 805 KB / ~4 MB RAM (SChannel). V4.1 Flash nimmt Bilder, V4 Pro nur Text; Denkmodus standardmäßig „hoch“ → für die Pille niedrig. Lens akzeptiert `file://`-Seiten (Origin `null`). Echter Chat braucht noch den API-Key des Nutzers |
+| 5 | `overlay-ui` | Transparentes Overlay mit Glow-Animation + Einkreisen, Acryl-Pille; flüssig? RAM? | ✅ Overlay 110–183 ms bis zum ersten Bild, 60 fps; ~56 MB, nach dem ersten Zeichnen einmalig +64 MB vom Adreno-Treiber. Pille 63–70 ms, ~20 MB. Offizielles Acryl nur mit Fokus → undokumentierte Accent-API |
+
+### Erkenntnisse für die nächsten Phasen
+
+- **OCR-Ablauf:** Overlay sofort zeigen, Textstellen nach ~0,8 s, eingekreisten Bereich zuerst erkennen, Rest im Hintergrund.
+- **Spracherkennung:** Mikrofon sofort beim Tastendruck starten, Modell währenddessen laden (1–1,3 s). Stille zweistufig: Segment nach 600 ms schließen, erst nach ~1,2 s Stille an die KI senden. Assistent während des Diktats mit erhöhter Priorität.
+- **Bildschirmaufnahme:** erstes Bild kann schwarz sein (wiederholen); auf Sperrbildschirm/UAC schlägt sie mit `E_ACCESSDENIED` fehl.
+- **Abbrechen eines Streams:** Der Worker-Thread wacht erst beim nächsten Byte auf. Die UI wartet nie auf ihn; Schließen der Pille beendet den Prozess.
+- **Werkzeuge:** Clang (nur für whisper.cpp) liegt derzeit unter `spikes/stt-bench/.toolchain` (5,8 GB) und zieht in Phase 1 nach `third_party/`, falls Whisper bleibt.
