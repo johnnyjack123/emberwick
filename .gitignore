@@ -1,0 +1,35 @@
+# Build-Artefakte
+target/
+**/target/
+
+# Heruntergeladene Abhängigkeiten und Modelle (groß, reproduzierbar)
+third_party/
+models/
+
+# Testdaten und Messergebnisse der Prototypen
+spikes/**/testdata/
+spikes/**/out/
+
+# Lokale Konfiguration und Geheimnisse
+.env
+.env.*
+*.local.toml
+
+# Laufzeitdaten
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.log
+
+# Editor und Betriebssystem
+.idea/
+.vscode/
+Thumbs.db
+desktop.ini
+
+# Signier-Material (nie committen)
+*.pfx
+*.p12
+*.cer
