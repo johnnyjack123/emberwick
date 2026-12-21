@@ -139,7 +139,8 @@ impl PaddleOcr {
             register_shared_arena(&env)?;
         }
 
-        let dict = CharDict::load(&cfg.rec_dict)?;
+        let mut dict = CharDict::load(&cfg.rec_dict)?;
+        dict.restrict(cfg.rec.charset);
 
         // Building a session is mostly single-threaded graph optimization and
         // weight prepacking, so sessions are built in parallel. Rec sessions

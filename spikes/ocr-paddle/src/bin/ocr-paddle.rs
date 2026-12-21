@@ -16,7 +16,8 @@
 //!   --arena 0|1|shared --mem-pattern 0|1 --strip N --strip-overlap N
 //!   --spin 0|1 --opt all|basic|none --batch-budget N --max-batch N
 //!   --min-width N --min-conf F --ctc-offset F --thresh F --box-thresh F --unclip F
-//!   --models DIR --ort onnxruntime.dll
+//!   --charset all|latin|de --models DIR --ort onnxruntime.dll
+//! Process option (any command): --high-qos 0|1  (opt out of EcoQoS)
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -26,6 +27,7 @@ use std::time::Instant;
 use anyhow::{Context, bail};
 use image::{Rgb, RgbImage};
 use ocr_paddle::det::DetParams;
+use ocr_paddle::dict::Charset;
 use ocr_paddle::eval::{EvalResult, GroundTruth, evaluate};
 use ocr_paddle::mem::{self, MemSnapshot};
 use ocr_paddle::rec::RecParams;
@@ -128,6 +130,13 @@ fn engine_config(a: &Args) -> anyhow::Result<PaddleConfig> {
             max_batch: a.num("max-batch", rd.max_batch)?,
             min_confidence: a.num("min-conf", rd.min_confidence)?,
             ctc_peak_offset: a.num("ctc-offset", rd.ctc_peak_offset)?,
+            charset: match a.get("charset") {
+                None => rd.charset,
+                Some("all") => Charset::All,
+                Some("latin") => Charset::Latin,
+                Some("de") => Charset::German,
+                Some(v) => bail!("--charset must be all, latin or de, got {v}"),
+            },
             ..rd
         },
         runtime: RuntimeOptions {
@@ -160,6 +169,11 @@ fn main() -> anyhow::Result<()> {
     let mut raw = std::env::args().skip(1);
     let cmd = raw.next().unwrap_or_default();
     let a = Args::parse(raw)?;
+    // Off by default so the measurements stay comparable with the earlier
+    // runs; `--high-qos 1` is what the app's worker should do.
+    if a.flag("high-qos", false)? && !ocr_paddle::power::opt_out_of_power_throttling() {
+        eprintln!("warning: SetProcessInformation(ProcessPowerThrottling) failed");
+    }
     match cmd.as_str() {
         "run" => cmd_run(&a),
         "select" => cmd_select(&a),
@@ -703,6 +717,10 @@ fn cmd_dict(a: &Args) -> anyhow::Result<()> {
     println!("{}: {} classes (blank + {} chars + space)", cfg.rec_dict.display(), d.num_classes(), d.num_classes() - 2);
     for c in ["ä", "ö", "ü", "ß", "Ä", "Ö", "Ü", "ẞ", "€", "„", "“", "–", "—", "…", "§", "°", "@", "\\"] {
         println!("  {c:>2}  {}", if d.contains(c) { "ja" } else { "FEHLT" });
+    }
+    for cs in [Charset::All, Charset::Latin, Charset::German] {
+        let n = d.clone().restrict(cs);
+        println!("  --charset {cs:?}: {n} von {} Klassen erlaubt", d.num_classes());
     }
     Ok(())
 }

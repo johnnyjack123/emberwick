@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use crate::dict::CharDict;
+use crate::dict::{CharDict, Charset};
 use crate::engine::{Quad, TextLine, Word};
 use crate::geom::SquareToQuad;
 use crate::imgops::quad_size;
@@ -31,6 +31,8 @@ pub struct RecParams {
     /// inside on both sides (no one-sided shift), so 0 is right for PP-OCRv5;
     /// kept as a knob for other rec models.
     pub ctc_peak_offset: f32,
+    /// Characters the decoder may emit, see `Charset`.
+    pub charset: Charset,
 }
 
 impl Default for RecParams {
@@ -46,6 +48,11 @@ impl Default for RecParams {
             max_batch: 8,
             min_confidence: 0.5,
             ctc_peak_offset: 0.0,
+            // Identical CER to `All` on every test set (it only fired on 2 of
+            // 1476 lines), but keeps Greek/math/roman-numeral confusions out
+            // of copied text for free. `German` would also mangle Polish or
+            // Czech names, so the default stops at Latin.
+            charset: Charset::Latin,
         }
     }
 }
@@ -107,14 +114,14 @@ struct Emission {
 
 /// Greedy CTC: argmax per step, collapse repeats, drop blanks. Keeps the
 /// time step of every emitted character for word positioning.
-fn ctc_greedy(probs: &[f32], steps: usize, classes: usize) -> Vec<Emission> {
+fn ctc_greedy(probs: &[f32], steps: usize, classes: usize, allowed: &[bool]) -> Vec<Emission> {
     let mut out = Vec::new();
     let mut prev = 0usize;
     for t in 0..steps {
         let row = &probs[t * classes..(t + 1) * classes];
         let (mut best, mut best_p) = (0usize, f32::MIN);
-        for (c, &v) in row.iter().enumerate() {
-            if v > best_p {
+        for ((c, &v), &ok) in row.iter().enumerate().zip(allowed) {
+            if ok && v > best_p {
                 best = c;
                 best_p = v;
             }
@@ -143,7 +150,7 @@ pub fn decode_line(
     // Steps beyond the content only see zero padding; stop shortly after it so
     // a stray emission there cannot add garbage characters.
     let valid_steps = ((crop.dst_w as f32 / stride).ceil() as usize + 1).min(steps);
-    let emissions = ctc_greedy(probs, valid_steps, classes);
+    let emissions = ctc_greedy(probs, valid_steps, classes, dict.allowed());
 
     // Character centers in crop-normalized coordinates (0 = left edge of the
     // quad, 1 = right edge).

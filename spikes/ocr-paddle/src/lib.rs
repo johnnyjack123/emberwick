@@ -15,6 +15,7 @@ pub mod geom;
 pub mod imgops;
 pub mod mem;
 pub mod paddle;
+pub mod power;
 pub mod rec;
 pub mod synth;
 
