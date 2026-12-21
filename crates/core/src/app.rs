@@ -1,0 +1,69 @@
+//! App identity. "cts" is a working name; everything visible or shared between
+//! processes is defined here so a rename touches one file (plus the package manifest).
+
+use windows::core::{PCWSTR, w};
+
+/// Defines a `&str` constant and its UTF-16 twin from one literal, so the two can
+/// never drift apart.
+macro_rules! name_pair {
+    ($(#[$meta:meta])* $name:ident, $wide:ident = $lit:literal) => {
+        $(#[$meta])*
+        pub const $name: &str = $lit;
+        $(#[$meta])*
+        pub const $wide: PCWSTR = w!($lit);
+    };
+}
+
+/// Name shown to the user (tray tooltip, window titles, exported files).
+pub const DISPLAY_NAME: &str = "Circle to Search";
+
+/// Folder name under %APPDATA% / %LOCALAPPDATA%, credential prefix, autostart value name.
+pub const APP_ID: &str = "CircleToSearch";
+
+/// The resident process and its worker modes.
+pub const EXE_NAME: &str = "cts.exe";
+
+/// The client app with history and settings.
+pub const CLIENT_EXE_NAME: &str = "cts-app.exe";
+
+/// Identity of the sparse package; must match `packaging/AppxManifest.xml` and the
+/// `<msix>` element in `apps/cts/app.manifest`.
+pub const PACKAGE_NAME: &str = "CircleToSearch.App";
+pub const PACKAGE_PUBLISHER: &str = "CN=CircleToSearchDev";
+
+/// Scheme Windows uses to launch us for the Copilot key when no instance is running.
+pub const COPILOT_PROTOCOL: &str = "cts-copilotkey";
+
+name_pair!(
+    /// Hidden top-level window of the resident process. Top-level (not message-only)
+    /// because the shell looks up the Copilot fast-path property on it and
+    /// `FindWindowW` only sees top-level windows.
+    DAEMON_WINDOW_CLASS, DAEMON_WINDOW_CLASS_W = "CircleToSearch.Daemon"
+);
+name_pair!(
+    /// IPC window of the `--circle` worker.
+    CIRCLE_WINDOW_CLASS, CIRCLE_WINDOW_CLASS_W = "CircleToSearch.Worker.Circle"
+);
+name_pair!(
+    /// IPC window of the `--assist` worker.
+    ASSIST_WINDOW_CLASS, ASSIST_WINDOW_CLASS_W = "CircleToSearch.Worker.Assist"
+);
+name_pair!(
+    /// Single-instance guard of the resident process, per session.
+    DAEMON_MUTEX, DAEMON_MUTEX_W = "Local\\CircleToSearch.Daemon"
+);
+
+/// Message the shell sends for the Copilot key ("fast path"), stored as a window
+/// property on the daemon window. WM_APP + 1, as in Microsoft's sample.
+pub const WM_COPILOT_KEY: u32 = 0x8001;
+
+/// `wParam` values of [`WM_COPILOT_KEY`], as declared in the package manifest.
+pub const COPILOT_TAP: usize = 0;
+pub const COPILOT_HOLD_START: usize = 1;
+pub const COPILOT_HOLD_STOP: usize = 2;
+
+/// Command-line switches of `cts.exe`.
+pub const ARG_CIRCLE: &str = "--circle";
+pub const ARG_ASSIST: &str = "--assist";
+/// How a worker was triggered (`tap`, `hold`, `menu`, `hotkey`, `ipc`).
+pub const ARG_VIA: &str = "--via";
