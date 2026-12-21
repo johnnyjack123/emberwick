@@ -70,7 +70,10 @@ impl Workers {
             return;
         }
         match self.spawn(mode, via) {
-            Ok(worker) => {
+            Ok(mut worker) => {
+                // The worker learns what started it (OpenCircle, CopilotHoldStart,
+                // AskAbout, ...) as its first command once it reports in.
+                worker.pending.push(cmd);
                 info!(
                     "Worker {} gestartet (PID {}, via {})",
                     mode.name(),

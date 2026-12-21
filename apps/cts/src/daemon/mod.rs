@@ -333,7 +333,7 @@ impl Daemon {
                 None => info!("Halten beendet, aber kein Worker wartet darauf"),
             },
             Command::OpenCircle => self.trigger(WorkerMode::Circle, cmd, via),
-            Command::OpenAssist => self.trigger(WorkerMode::Assist, cmd, via),
+            Command::OpenAssist | Command::AskAbout => self.trigger(WorkerMode::Assist, cmd, via),
             Command::ConfigChanged => self.reload_config(),
             Command::ShowApp => workers::launch_client(),
             Command::Quit => self.quit(),
