@@ -47,6 +47,7 @@ version = "0.1.0"
 name = "cts-ui"
 version = "0.1.0"
 dependencies = [
+ "cts-markdown",
  "windows",
  "windows-numerics",
 ]
