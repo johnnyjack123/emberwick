@@ -11,9 +11,7 @@ use std::collections::VecDeque;
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, HWND_MESSAGE, KillTimer, MSG,
-    PostQuitMessage, SetTimer, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_COPYDATA,
-    WM_TIMER,
+    DefWindowProcW, DestroyWindow, HWND_MESSAGE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_COPYDATA,
 };
 use windows::core::w;
 
@@ -132,39 +130,4 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         // SAFETY: default handling for everything else.
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }
-}
-
-/// Placeholder UI for a mode that is not built yet: stays alive while
-/// commands keep arriving and exits `lifetime_ms` after the last one.
-pub fn placeholder_loop(ipc: &Ipc, lifetime_ms: u32) -> i32 {
-    const TIMER_EXIT: usize = 1;
-    // A thread timer (no window): WM_TIMER arrives in GetMessageW below.
-    // SAFETY: plain calls on this thread.
-    let timer = unsafe { SetTimer(None, TIMER_EXIT, lifetime_ms, None) };
-    ipc.on_command(move || {
-        if INBOX.with(|q| q.borrow().contains(&Command::Quit)) {
-            // SAFETY: plain call on the UI thread.
-            unsafe { PostQuitMessage(0) };
-        } else {
-            // SAFETY: re-arms the thread timer created above.
-            unsafe { SetTimer(None, timer, lifetime_ms, None) };
-        }
-    });
-    let mut msg = MSG::default();
-    // SAFETY: standard message loop on the thread that owns the IPC window.
-    unsafe {
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            if msg.message == WM_TIMER && msg.hwnd.is_invalid() {
-                let _ = KillTimer(None, timer);
-                PostQuitMessage(0);
-                continue;
-            }
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-    }
-    if ipc.take_commands().contains(&Command::Quit) {
-        info!("Beendet auf Anweisung");
-    }
-    0
 }
