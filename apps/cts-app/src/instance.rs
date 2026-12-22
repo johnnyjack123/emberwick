@@ -68,7 +68,7 @@ fn acquire_named(name: &HSTRING) -> Option<Instance> {
 pub fn mark(hwnd: HWND) {
     // SAFETY: valid window; the property value is a non-zero marker, not a handle.
     unsafe {
-        let _ = SetPropW(hwnd, &property_name(), Some(HANDLE(1 as *mut _)));
+        let _ = SetPropW(hwnd, &property_name(), Some(HANDLE(std::ptr::without_provenance_mut(1))));
     }
 }
 

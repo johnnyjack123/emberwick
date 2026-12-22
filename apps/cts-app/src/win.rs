@@ -6,8 +6,7 @@ use std::path::{Path, PathBuf};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::{HWND, LPARAM, RPC_E_CHANGED_MODE, WPARAM};
 use windows::Win32::Graphics::Dwm::{
-    DWMSBT_MAINWINDOW, DWMWA_CAPTION_COLOR, DWMWA_SYSTEMBACKDROP_TYPE,
-    DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute,
+    DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute,
 };
 use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 use windows::Win32::System::Com::{
@@ -54,7 +53,8 @@ pub fn set_icon(hwnd: HWND) {
             let size = GetSystemMetrics(metric);
             if let Ok(icon) = LoadImageW(
                 Some(module.into()),
-                PCWSTR(1 as *const u16),
+                // MAKEINTRESOURCE(1): the resource id travels as a pointer value.
+                PCWSTR(std::ptr::without_provenance(1)),
                 IMAGE_ICON,
                 size,
                 size,
@@ -91,23 +91,6 @@ pub fn style_title_bar(hwnd: HWND, dark: bool) {
             &caption as *const u32 as *const _,
             size_of::<u32>() as u32,
         );
-    }
-}
-
-/// Mica behind the window. Only visible where the renderer leaves the window
-/// transparent, so it is opt-in (see README).
-#[allow(dead_code)]
-pub fn enable_mica(hwnd: HWND) -> bool {
-    let kind = DWMSBT_MAINWINDOW;
-    // SAFETY: as above.
-    unsafe {
-        DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_SYSTEMBACKDROP_TYPE,
-            &kind as *const _ as *const _,
-            size_of_val(&kind) as u32,
-        )
-        .is_ok()
     }
 }
 

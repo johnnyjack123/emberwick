@@ -77,10 +77,10 @@ fn parse_options() -> Options {
                 })
             }
             "--theme" => {
-                o.theme = args.next().and_then(|v| match v.as_str() {
-                    "hell" | "light" => Some(Theme::Light),
-                    "dunkel" | "dark" => Some(Theme::Dark),
-                    _ => Some(Theme::System),
+                o.theme = args.next().map(|v| match v.as_str() {
+                    "hell" | "light" => Theme::Light,
+                    "dunkel" | "dark" => Theme::Dark,
+                    _ => Theme::System,
                 })
             }
             "--select" => o.select = args.next().and_then(|v| v.parse().ok()),
@@ -198,7 +198,7 @@ fn main() {
     }
     history::purge_in_background(&ui, config.history.retention_days);
 
-    let _quit_timer = options.run_for.map(|secs| quit_after(secs));
+    let _quit_timer = options.run_for.map(quit_after);
     if !options.script.is_empty() {
         script::run(&ui, options.script.clone());
     }

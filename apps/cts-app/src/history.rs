@@ -344,9 +344,12 @@ fn short_time(ms: i64, now: &LocalTime) -> String {
     }
 }
 
+/// Title, meta line, messages and attachments of one conversation.
+type Loaded = (String, String, Vec<ChatMsg>, Vec<AttachmentRow>);
+
 fn select(ui: &AppWindow, id: i64) {
     let state = ui.global::<HistoryState>();
-    let loaded = with(|c| -> Result<Option<(String, String, Vec<ChatMsg>, Vec<AttachmentRow>)>, String> {
+    let loaded = with(|c| -> Result<Option<Loaded>, String> {
         let Some(db) = &c.db else { return Ok(None) };
         let Some(conv) = db.conversation(id).map_err(|e| e.to_string())? else {
             c.selected = None;
