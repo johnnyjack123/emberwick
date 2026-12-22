@@ -1,0 +1,374 @@
+// Verlauf: conversation list with search, and the selected conversation.
+
+import { ListView, LineEdit, Button } from "std-widgets.slint";
+import { Theme, Glyph } from "theme.slint";
+import { Icon, IconButton, InfoBar, PageTitle } from "widgets.slint";
+import { MarkdownView, MdBlock } from "markdown.slint";
+
+// kind: 0 date header, 1 conversation, 2 "load more".
+export struct ConvRow {
+    kind: int,
+    id: int,
+    title: string,
+    snippet: styled-text,
+    time: string,
+    // 0 assistant, 1 Circle to Search.
+    source: int,
+}
+
+export struct ChatMsg {
+    id: int,
+    user: bool,
+    blocks: [MdBlock],
+    meta: string,
+    // Empty when the message is complete.
+    status: string,
+}
+
+export struct AttachmentRow {
+    id: int,
+    label: string,
+    image: bool,
+}
+
+export global HistoryState {
+    in property <[ConvRow]> rows;
+    in-out property <string> query;
+    in property <int> selected-id: -1;
+    in property <string> title;
+    in property <string> meta;
+    in property <[ChatMsg]> messages;
+    in property <[AttachmentRow]> attachments;
+    in property <string> empty-text;
+    in property <bool> disabled;
+    in property <bool> busy;
+    in property <int> total;
+    in property <string> error;
+
+    callback search(string);
+    callback select(int);
+    callback load-more();
+    callback delete-current();
+    callback export-current();
+    callback clear-all();
+    callback copy-message(int);
+    callback copy-text(string);
+    callback open-link(string);
+    callback open-attachment(int);
+}
+
+component ConvItem inherits Rectangle {
+    in property <ConvRow> entry;
+    in property <bool> selected;
+    callback clicked();
+
+    height: 68px;
+    border-radius: Theme.radius;
+    background: touch.pressed ? Theme.subtle-pressed : selected ? Theme.selected : touch.has-hover ? Theme.subtle-hover : transparent;
+    accessible-role: list-item;
+    accessible-label: entry.title;
+    accessible-item-selected: selected;
+    accessible-action-default => { clicked(); }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    Rectangle {
+        x: 0;
+        y: (parent.height - self.height) / 2;
+        width: 3px;
+        height: root.selected ? 16px : 0px;
+        border-radius: 1.5px;
+        background: Theme.accent;
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 10px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 10px;
+        Icon {
+            glyph: entry.source == 1 ? Glyph.crop : Glyph.chat;
+            color: Theme.text-secondary;
+            width: 18px;
+            vertical-alignment: top;
+            font-size: 14px;
+        }
+        VerticalLayout {
+            spacing: 2px;
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: entry.title;
+                    overflow: elide;
+                    color: Theme.text;
+                    font-weight: 600;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: entry.time;
+                    font-size: 12px;
+                    color: Theme.text-tertiary;
+                    horizontal-stretch: 0;
+                }
+            }
+            StyledText {
+                text: entry.snippet;
+                max-lines: 2;
+                default-color: Theme.text-secondary;
+                default-font-size: 12px;
+                vertical-stretch: 1;
+            }
+        }
+    }
+}
+
+component MessageView inherits VerticalLayout {
+    in property <ChatMsg> msg;
+    in property <length> available-width;
+
+    spacing: 4px;
+    padding-bottom: 12px;
+
+    if msg.user: HorizontalLayout {
+        alignment: end;
+        Rectangle {
+            max-width: root.available-width * 0.85;
+            background: Theme.bubble;
+            border-radius: 8px;
+            HorizontalLayout {
+                padding: 10px;
+                padding-left: 14px;
+                padding-right: 14px;
+                MarkdownView {
+                    blocks: msg.blocks;
+                    link(url) => { HistoryState.open-link(url); }
+                    copy-code(code) => { HistoryState.copy-text(code); }
+                }
+            }
+        }
+    }
+    if !msg.user: MarkdownView {
+        blocks: msg.blocks;
+        link(url) => { HistoryState.open-link(url); }
+        copy-code(code) => { HistoryState.copy-text(code); }
+    }
+    HorizontalLayout {
+        alignment: msg.user ? end : start;
+        spacing: 6px;
+        if msg.status != "": Text {
+            text: msg.status;
+            font-size: 12px;
+            color: Theme.caution;
+            vertical-alignment: center;
+        }
+        Text {
+            text: msg.meta;
+            font-size: 12px;
+            color: Theme.text-tertiary;
+            vertical-alignment: center;
+        }
+        IconButton {
+            glyph: Glyph.copy;
+            tooltip: "Nachricht kopieren";
+            height: 28px;
+            width: 28px;
+            clicked => { HistoryState.copy-message(msg.id); }
+        }
+    }
+}
+
+export component HistoryPage inherits HorizontalLayout {
+    // List pane.
+    Rectangle {
+        width: 340px;
+        VerticalLayout {
+            padding: 16px;
+            padding-top: 24px;
+            spacing: 12px;
+            HorizontalLayout {
+                padding-left: 8px;
+                PageTitle {
+                    text: "Verlauf";
+                }
+                IconButton {
+                    glyph: Glyph.delete;
+                    tooltip: "Verlauf leeren";
+                    enabled: HistoryState.total > 0;
+                    width: 36px;
+                    height: 36px;
+                    clicked => { HistoryState.clear-all(); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 4px;
+                search := LineEdit {
+                    placeholder-text: "Verlauf durchsuchen";
+                    text <=> HistoryState.query;
+                    edited(text) => { HistoryState.search(text); }
+                    accessible-label: "Verlauf durchsuchen";
+                }
+                if HistoryState.query != "": IconButton {
+                    glyph: Glyph.cancel;
+                    tooltip: "Suche löschen";
+                    width: 32px;
+                    clicked => {
+                        HistoryState.query = "";
+                        HistoryState.search("");
+                    }
+                }
+            }
+            if HistoryState.disabled: InfoBar {
+                severity: 2;
+                message: "Der Verlauf ist ausgeschaltet. Neue Unterhaltungen werden nicht gespeichert.";
+            }
+            if HistoryState.error != "": InfoBar {
+                severity: 3;
+                message: HistoryState.error;
+            }
+            if HistoryState.rows.length == 0: Text {
+                text: HistoryState.empty-text;
+                wrap: word-wrap;
+                color: Theme.text-secondary;
+                horizontal-alignment: center;
+                vertical-stretch: 1;
+                vertical-alignment: top;
+            }
+            if HistoryState.rows.length > 0: ListView {
+                vertical-stretch: 1;
+                for entry in HistoryState.rows: VerticalLayout {
+                    if entry.kind == 0: Text {
+                        height: 36px;
+                        text: entry.title;
+                        font-size: 12px;
+                        font-weight: 600;
+                        color: Theme.text-secondary;
+                        vertical-alignment: bottom;
+                        accessible-role: text;
+                    }
+                    if entry.kind == 1: ConvItem {
+                        entry: entry;
+                        selected: entry.id == HistoryState.selected-id;
+                        clicked => { HistoryState.select(entry.id); }
+                    }
+                    if entry.kind == 2: HorizontalLayout {
+                        padding: 8px;
+                        alignment: center;
+                        Button {
+                            text: "Weitere laden";
+                            enabled: !HistoryState.busy;
+                            clicked => { HistoryState.load-more(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        width: 1px;
+        background: Theme.divider;
+    }
+
+    // Conversation pane.
+    Rectangle {
+        horizontal-stretch: 1;
+        if HistoryState.selected-id < 0: VerticalLayout {
+            alignment: center;
+            spacing: 8px;
+            Icon {
+                glyph: Glyph.history;
+                font-size: 40px;
+                color: Theme.text-tertiary;
+            }
+            Text {
+                text: "Wähle links eine Unterhaltung aus.";
+                horizontal-alignment: center;
+                color: Theme.text-secondary;
+            }
+        }
+        if HistoryState.selected-id >= 0: VerticalLayout {
+            padding-top: 24px;
+            HorizontalLayout {
+                padding-left: 32px;
+                padding-right: 24px;
+                padding-bottom: 12px;
+                spacing: 8px;
+                VerticalLayout {
+                    spacing: 4px;
+                    Text {
+                        text: HistoryState.title;
+                        font-size: 20px;
+                        font-weight: 600;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: HistoryState.meta;
+                        font-size: 12px;
+                        color: Theme.text-secondary;
+                    }
+                }
+                IconButton {
+                    glyph: Glyph.save;
+                    text: "Exportieren";
+                    height: 32px;
+                    horizontal-stretch: 0;
+                    clicked => { HistoryState.export-current(); }
+                }
+                IconButton {
+                    glyph: Glyph.delete;
+                    text: "Löschen";
+                    danger: true;
+                    height: 32px;
+                    horizontal-stretch: 0;
+                    clicked => { HistoryState.delete-current(); }
+                }
+            }
+            Rectangle {
+                height: 1px;
+                background: Theme.divider;
+            }
+            list := ListView {
+                vertical-stretch: 1;
+                for m in HistoryState.messages: HorizontalLayout {
+                    padding-left: 32px;
+                    padding-right: 32px;
+                    padding-top: 12px;
+                    MessageView {
+                        msg: m;
+                        available-width: list.visible-width - 64px;
+                    }
+                }
+            }
+            if HistoryState.attachments.length > 0: VerticalLayout {
+                Rectangle {
+                    height: 1px;
+                    background: Theme.divider;
+                }
+                HorizontalLayout {
+                    padding-left: 28px;
+                    padding-right: 24px;
+                    padding-top: 6px;
+                    padding-bottom: 6px;
+                    spacing: 4px;
+                    alignment: start;
+                    Text {
+                        text: "Anhänge:";
+                        color: Theme.text-secondary;
+                        vertical-alignment: center;
+                    }
+                    for a in HistoryState.attachments: IconButton {
+                        glyph: a.image ? Glyph.photo : Glyph.document;
+                        text: a.label;
+                        height: 32px;
+                        clicked => { HistoryState.open-attachment(a.id); }
+                    }
+                }
+            }
+        }
+    }
+}

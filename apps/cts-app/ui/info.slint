@@ -1,0 +1,102 @@
+// Info: version and the folders the app uses.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Glyph } from "theme.slint";
+import { Icon, IconButton, PageTitle, Card } from "widgets.slint";
+
+export struct InfoPath {
+    id: string,
+    label: string,
+    path: string,
+    exists: bool,
+}
+
+export global InfoState {
+    in property <string> version;
+    in property <string> details;
+    in property <[InfoPath]> paths;
+    callback open-path(string);
+}
+
+export component InfoPage inherits ScrollView {
+    VerticalLayout {
+        padding: 32px;
+        padding-top: 24px;
+        spacing: 4px;
+        alignment: start;
+        PageTitle {
+            text: "Info";
+        }
+        Card {
+            HorizontalLayout {
+                padding: 16px;
+                spacing: 16px;
+                Icon {
+                    glyph: Glyph.info;
+                    width: 20px;
+                }
+                VerticalLayout {
+                    spacing: 2px;
+                    Text {
+                        text: "Circle to Search";
+                        font-weight: 600;
+                        color: Theme.text;
+                    }
+                    Text {
+                        text: "Version " + InfoState.version;
+                        color: Theme.text-secondary;
+                    }
+                    Text {
+                        text: InfoState.details;
+                        font-size: 12px;
+                        color: Theme.text-tertiary;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+        Text {
+            text: "Ordner";
+            font-weight: 600;
+            color: Theme.text;
+            height: 48px;
+            vertical-alignment: bottom;
+        }
+        for p in InfoState.paths: VerticalLayout {
+            padding-bottom: 4px;
+            Card {
+                HorizontalLayout {
+                    padding: 12px;
+                    padding-left: 16px;
+                    spacing: 16px;
+                    Icon {
+                        glyph: Glyph.folder;
+                        width: 20px;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 2px;
+                        Text {
+                            text: p.label;
+                            color: Theme.text;
+                        }
+                        Text {
+                            text: p.path + (p.exists ? "" : "  (noch nicht angelegt)");
+                            font-size: 12px;
+                            color: Theme.text-secondary;
+                            wrap: word-wrap;
+                        }
+                    }
+                    IconButton {
+                        glyph: Glyph.open;
+                        text: "Öffnen";
+                        enabled: p.exists;
+                        height: 32px;
+                        horizontal-stretch: 0;
+                        clicked => { InfoState.open-path(p.id); }
+                    }
+                }
+            }
+        }
+    }
+}

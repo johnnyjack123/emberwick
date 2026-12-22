@@ -1,0 +1,316 @@
+//! The settings page's field list, derived from the config source (see `build.rs`)
+//! plus the hand-written refinements in [`super::overrides`].
+
+use super::overrides::{self, Control};
+
+pub struct StructDef {
+    pub name: &'static str,
+    pub doc: &'static str,
+    pub fields: &'static [FieldDef],
+}
+
+pub struct FieldDef {
+    pub name: &'static str,
+    pub ty: &'static str,
+    pub doc: &'static str,
+}
+
+pub struct ChoiceDef {
+    pub name: &'static str,
+    #[allow(dead_code)]
+    pub doc: &'static str,
+    pub options: &'static [(&'static str, &'static str)],
+}
+
+include!(concat!(env!("OUT_DIR"), "/config_schema.rs"));
+
+/// One editable value.
+#[derive(Clone, Debug)]
+pub struct Field {
+    /// Dotted TOML path, e.g. `assistant.provider.zdr`.
+    pub path: String,
+    pub label: String,
+    pub help: String,
+    pub glyph: &'static str,
+    pub control: Control,
+}
+
+/// What the page shows, in order.
+#[derive(Clone, Debug)]
+pub enum Item {
+    Section { key: String, title: String, help: String },
+    SubSection { title: String },
+    Field(Field),
+    ApiKey,
+}
+
+pub fn find_struct(name: &str) -> Option<&'static StructDef> {
+    STRUCTS.iter().find(|s| s.name == name)
+}
+
+pub fn find_choice(name: &str) -> Option<&'static ChoiceDef> {
+    CHOICES.iter().find(|c| c.name == name)
+}
+
+/// All items of the settings page, following the order of the config structs.
+pub fn items() -> Vec<Item> {
+    let mut out = Vec::new();
+    let Some(root) = find_struct("Config") else {
+        return out;
+    };
+    for section in root.fields {
+        // Top-level scalars (the schema version) are maintained by the app.
+        let Some(def) = find_struct(section.ty) else {
+            continue;
+        };
+        let (title, help) = overrides::section(section.name)
+            .map(|(t, h)| (t.to_string(), h.to_string()))
+            .unwrap_or_else(|| split_doc(def.doc));
+        out.push(Item::Section {
+            key: section.name.to_string(),
+            title,
+            help,
+        });
+        if section.name == "assistant" {
+            out.push(Item::ApiKey);
+        }
+        push_fields(def, section.name, &mut out);
+    }
+    out
+}
+
+fn push_fields(def: &StructDef, prefix: &str, out: &mut Vec<Item>) {
+    for f in def.fields {
+        let path = format!("{prefix}.{}", f.name);
+        if let Some(nested) = find_struct(f.ty) {
+            let title = overrides::section(&path)
+                .map(|(t, _)| t.to_string())
+                .unwrap_or_else(|| split_doc(nested.doc).0);
+            out.push(Item::SubSection { title });
+            push_fields(nested, &path, out);
+            continue;
+        }
+        let ov = overrides::field(&path);
+        if ov.hidden {
+            continue;
+        }
+        let Some(control) = ov.control.clone().or_else(|| infer_control(f.ty)) else {
+            cts_core::warn!("Einstellung {path} hat einen Typ ohne Eingabefeld: {}", f.ty);
+            continue;
+        };
+        let (doc_label, doc_help) = split_doc(f.doc);
+        let label = ov
+            .label
+            .map(str::to_string)
+            .unwrap_or_else(|| if doc_label.is_empty() { humanize(f.name) } else { doc_label.clone() });
+        let help = ov.help.map(str::to_string).unwrap_or_else(|| {
+            // Without a label override the first sentence already is the label.
+            if ov.label.is_some() { f.doc.trim().to_string() } else { doc_help }
+        });
+        out.push(Item::Field(Field {
+            path,
+            label,
+            help,
+            glyph: ov.glyph,
+            control,
+        }));
+    }
+}
+
+fn infer_control(ty: &str) -> Option<Control> {
+    match ty {
+        "bool" => Some(Control::Switch),
+        "String" => Some(Control::Text {
+            placeholder: "",
+            multiline: false,
+        }),
+        "u8" | "u16" | "u32" | "u64" | "usize" => Some(Control::Number {
+            min: 0,
+            max: u32::MAX as i64,
+            unit: "",
+        }),
+        "i8" | "i16" | "i32" | "i64" | "isize" => Some(Control::Number {
+            min: i32::MIN as i64,
+            max: i32::MAX as i64,
+            unit: "",
+        }),
+        other => find_choice(other).map(|c| Control::Choice(c.name)),
+    }
+}
+
+/// Splits a doc comment into its first sentence (without the full stop) and the rest.
+pub fn split_doc(doc: &str) -> (String, String) {
+    let doc = doc.trim();
+    let chars: Vec<char> = doc.chars().collect();
+    for i in 0..chars.len() {
+        if chars[i] != '.' || chars.get(i + 1) != Some(&' ') {
+            continue;
+        }
+        let before: String = chars[..i].iter().collect();
+        let word = before.rsplit([' ', '(']).next().unwrap_or("");
+        // "z. B.", "bzw.", "ca." and other abbreviations do not end a sentence.
+        let abbreviation = word.chars().count() <= 2
+            || ["bzw", "ca", "usw", "evtl", "inkl", "ggf", "vgl", "Nr", "max", "min"].contains(&word);
+        if abbreviation {
+            continue;
+        }
+        let rest: String = chars[i + 1..].iter().collect();
+        return (before.trim().to_string(), rest.trim().to_string());
+    }
+    (doc.trim_end_matches('.').trim().to_string(), String::new())
+}
+
+fn humanize(name: &str) -> String {
+    let spaced = name.replace('_', " ");
+    let mut chars = spaced.chars();
+    match chars.next() {
+        Some(c) => c.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cts_core::config::{self, Config};
+
+    // Relative to the inline module `tests` of settings/schema.rs.
+    #[path = "../../../../build/schema.rs"]
+    #[allow(dead_code)]
+    mod parser;
+
+    fn default_table() -> toml::Table {
+        match toml::Value::try_from(Config::default()).unwrap() {
+            toml::Value::Table(t) => t,
+            _ => unreachable!(),
+        }
+    }
+
+    fn lookup<'a>(table: &'a toml::Table, path: &str) -> Option<&'a toml::Value> {
+        let mut parts = path.split('.');
+        let mut value = table.get(parts.next()?)?;
+        for part in parts {
+            value = value.as_table()?.get(part)?;
+        }
+        Some(value)
+    }
+
+    #[test]
+    fn every_field_exists_in_the_serialized_config() {
+        let table = default_table();
+        let fields: Vec<Field> = items()
+            .into_iter()
+            .filter_map(|i| match i {
+                Item::Field(f) => Some(f),
+                _ => None,
+            })
+            .collect();
+        assert!(fields.len() >= 20, "only {} fields", fields.len());
+        for f in &fields {
+            let value = lookup(&table, &f.path).unwrap_or_else(|| panic!("{} missing", f.path));
+            let ok = match &f.control {
+                Control::Switch => value.is_bool(),
+                Control::Number { .. } => value.is_integer(),
+                Control::Choice(_)
+                | Control::Text { .. }
+                | Control::Hotkey
+                | Control::Model { .. }
+                | Control::Language => value.is_str(),
+            };
+            assert!(ok, "{}: control {:?} does not fit {value:?}", f.path, f.control);
+            assert!(!f.label.is_empty(), "{} has no label", f.path);
+        }
+    }
+
+    #[test]
+    fn every_serialized_value_has_a_field() {
+        // Catches fields the parser missed, e.g. after a change in config.rs' layout.
+        let table = default_table();
+        let paths: Vec<String> = items()
+            .into_iter()
+            .filter_map(|i| match i {
+                Item::Field(f) => Some(f.path),
+                _ => None,
+            })
+            .collect();
+        fn walk(prefix: &str, t: &toml::Table, out: &mut Vec<String>) {
+            for (k, v) in t {
+                let path = if prefix.is_empty() { k.clone() } else { format!("{prefix}.{k}") };
+                match v {
+                    toml::Value::Table(inner) => walk(&path, inner, out),
+                    _ => out.push(path),
+                }
+            }
+        }
+        let mut all = Vec::new();
+        walk("", &table, &mut all);
+        for path in all.iter().filter(|p| p.contains('.')) {
+            let hidden = overrides::field(path).hidden;
+            assert!(hidden || paths.contains(path), "{path} has no settings field");
+        }
+    }
+
+    #[test]
+    fn choices_match_the_real_enums() {
+        fn check<T: Copy + std::fmt::Debug>(name: &str, all: &[T], toml: fn(T) -> &'static str, label: fn(T) -> &'static str) {
+            let def = find_choice(name).unwrap_or_else(|| panic!("{name} not parsed"));
+            let real: Vec<(&str, &str)> = all.iter().map(|v| (toml(*v), label(*v))).collect();
+            assert_eq!(def.options, real.as_slice(), "{name}");
+        }
+        check("KeyAction", config::KeyAction::ALL, config::KeyAction::as_str, config::KeyAction::label);
+        check("ReasoningEffort", config::ReasoningEffort::ALL, config::ReasoningEffort::as_str, config::ReasoningEffort::label);
+        check("ScreenContext", config::ScreenContext::ALL, config::ScreenContext::as_str, config::ScreenContext::label);
+        check("DataCollection", config::DataCollection::ALL, config::DataCollection::as_str, config::DataCollection::label);
+        check("SpeechEngineKind", config::SpeechEngineKind::ALL, config::SpeechEngineKind::as_str, config::SpeechEngineKind::label);
+        check("OcrEngineKind", config::OcrEngineKind::ALL, config::OcrEngineKind::as_str, config::OcrEngineKind::label);
+        check("Charset", config::Charset::ALL, config::Charset::as_str, config::Charset::label);
+        check("LensHandoff", config::LensHandoff::ALL, config::LensHandoff::as_str, config::LensHandoff::label);
+        check("Theme", config::Theme::ALL, config::Theme::as_str, config::Theme::label);
+    }
+
+    #[test]
+    fn parser_reads_structs_fields_and_choices() {
+        let src = r#"
+/// Abschnitt.
+#[derive(Debug)]
+#[serde(default)]
+pub struct Demo {
+    /// Erster Satz. Zweiter Satz,
+    /// über zwei Zeilen.
+    pub flag: bool,
+    pub count: u32,
+    pub mode: Mode,
+}
+
+impl Default for Demo { fn default() -> Self { todo!() } }
+
+choice!(
+    /// Modus.
+    Mode {
+        Fast = "fast" / "Schnell",
+        Slow = "slow" / "Langsam (genau)",
+    }
+);
+"#;
+        let s = parser::parse(src);
+        assert_eq!(s.structs.len(), 1);
+        let demo = &s.structs[0];
+        assert_eq!((demo.name.as_str(), demo.doc.as_str()), ("Demo", "Abschnitt."));
+        assert_eq!(demo.fields.len(), 3);
+        assert_eq!(demo.fields[0].doc, "Erster Satz. Zweiter Satz, über zwei Zeilen.");
+        assert_eq!(demo.fields[1].doc, "");
+        assert_eq!(demo.fields[2].ty, "Mode");
+        assert_eq!(s.choices[0].options[1], ("slow".to_string(), "Langsam (genau)".to_string()));
+        let code = parser::to_rust(&s);
+        assert!(code.contains("pub static STRUCTS"));
+    }
+
+    #[test]
+    fn doc_sentences_split_at_real_sentence_ends() {
+        assert_eq!(
+            split_doc("Zusätzliches Tastenkürzel, z. B. „Strg+Alt+Leertaste“. Leer = aus."),
+            ("Zusätzliches Tastenkürzel, z. B. „Strg+Alt+Leertaste“".into(), "Leer = aus.".into())
+        );
+        assert_eq!(split_doc("Mit Windows starten."), ("Mit Windows starten".into(), String::new()));
+    }
+}

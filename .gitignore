@@ -9,6 +9,7 @@ models/
 # Testdaten und Messergebnisse der Prototypen
 spikes/**/testdata/
 spikes/**/out/
+apps/**/out/
 
 # Lokale Konfiguration und Geheimnisse
 .env

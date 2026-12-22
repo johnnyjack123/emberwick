@@ -1,0 +1,615 @@
+// Einstellungen. The rows are generated in Rust from the config schema, so a new
+// config field needs no change here unless it wants a new kind of control.
+
+import { ScrollView, ListView, LineEdit, Button, Switch, ComboBox, TextEdit, Spinner } from "std-widgets.slint";
+import { Theme, Glyph } from "theme.slint";
+import { Icon, IconButton, InfoBar, PageTitle, Card, Badge } from "widgets.slint";
+
+// kind: 0 section, 1 switch, 2 choice, 3 text, 4 multi-line text, 5 number,
+// 6 hotkey, 7 model, 8 sub-section, 9 API key card.
+export struct SettingRow {
+    kind: int,
+    key: string,
+    label: string,
+    help: string,
+    glyph: string,
+    checked: bool,
+    text: string,
+    choice: int,
+    choices: [string],
+    error: string,
+    // Extra line under the control, e.g. whether a model takes images.
+    note: string,
+    // 0 neutral, 1 good, 2 warning.
+    note-kind: int,
+    placeholder: string,
+    unit: string,
+}
+
+export struct ModelRow {
+    id: string,
+    name: string,
+    image: bool,
+    price: string,
+}
+
+export global SettingsState {
+    in property <[SettingRow]> rows;
+    in property <bool> dirty;
+    in property <bool> has-errors;
+    in property <string> problems;
+    in property <string> save-error;
+
+    callback toggled(string, bool);
+    callback edited(string, string);
+    callback chosen(string, int);
+    callback save();
+    callback discard();
+    callback reset-defaults();
+    // Turns a key press into "Strg+Alt+K"; empty while only modifiers are down.
+    pure callback chord-from-key(string, bool, bool, bool, bool) -> string;
+
+    // Model picker.
+    in property <[ModelRow]> models;
+    in property <string> catalog-status;
+    in property <bool> catalog-busy;
+    callback filter-models(string, bool);
+    callback refresh-models();
+
+    // API key (never the key itself, only the masked tail).
+    in property <bool> key-stored;
+    in property <string> key-masked;
+    in property <string> key-status;
+    // 0 neutral, 1 valid, 2 problem.
+    in property <int> key-status-kind;
+    in property <bool> key-busy;
+    callback key-save(string);
+    callback key-remove();
+    callback key-check();
+}
+
+component RowText inherits VerticalLayout {
+    in property <SettingRow> entry;
+    spacing: 2px;
+    alignment: center;
+    Text {
+        text: entry.label;
+        color: Theme.text;
+        wrap: word-wrap;
+    }
+    if entry.help != "": Text {
+        text: entry.help;
+        font-size: 12px;
+        color: Theme.text-secondary;
+        wrap: word-wrap;
+    }
+    if entry.error != "": HorizontalLayout {
+        spacing: 6px;
+        Icon {
+            glyph: Glyph.error;
+            font-size: 12px;
+            color: Theme.critical;
+            width: 14px;
+        }
+        Text {
+            text: entry.error;
+            font-size: 12px;
+            color: Theme.critical;
+            wrap: word-wrap;
+            accessible-role: text;
+        }
+    }
+    if entry.note != "" && entry.error == "": Text {
+        text: entry.note;
+        font-size: 12px;
+        color: entry.note-kind == 1 ? Theme.success : entry.note-kind == 2 ? Theme.caution : Theme.text-secondary;
+        wrap: word-wrap;
+    }
+}
+
+component HotkeyField inherits HorizontalLayout {
+    in property <SettingRow> entry;
+    property <bool> recording;
+    spacing: 6px;
+
+    Rectangle {
+        width: 180px;
+        height: 32px;
+        border-radius: Theme.radius;
+        border-width: 1px;
+        border-color: recording ? Theme.accent : Theme.divider;
+        background: Theme.dark ? #ffffff0f : #ffffffb3;
+        accessible-role: text;
+        accessible-label: entry.label + ": " + (entry.text == "" ? "kein Kürzel" : entry.text);
+        Text {
+            x: 10px;
+            width: parent.width - 20px;
+            text: recording ? "Tasten drücken …" : entry.text == "" ? "Kein Kürzel" : entry.text;
+            color: recording || entry.text == "" ? Theme.text-secondary : Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        keys := FocusScope {
+            enabled: recording;
+            key-pressed(event) => {
+                if (event.text == Key.Escape) {
+                    recording = false;
+                    return accept;
+                }
+                if (event.text == Key.Tab) {
+                    return reject;
+                }
+                let chord = SettingsState.chord-from-key(event.text, event.modifiers.control, event.modifiers.alt, event.modifiers.shift, event.modifiers.meta);
+                if (chord != "") {
+                    SettingsState.edited(entry.key, chord);
+                    recording = false;
+                }
+                accept
+            }
+            focus-lost(reason) => { recording = false; }
+        }
+    }
+    Button {
+        text: recording ? "Abbrechen" : "Aufnehmen";
+        clicked => {
+            recording = !recording;
+            if (recording) {
+                keys.focus();
+            }
+        }
+    }
+    IconButton {
+        glyph: Glyph.delete;
+        tooltip: "Kürzel entfernen";
+        enabled: entry.text != "";
+        width: 32px;
+        clicked => { SettingsState.edited(entry.key, ""); }
+    }
+}
+
+component ModelPicker inherits PopupWindow {
+    in property <bool> vision;
+    callback picked(string);
+    close-policy: close-on-click-outside;
+
+    Rectangle {
+        background: Theme.dark ? #2c2c2c : #f9f9f9;
+        border-radius: Theme.radius-large;
+        border-width: 1px;
+        border-color: Theme.dark ? #ffffff1a : #00000024;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #00000050;
+        drop-shadow-offset-y: 6px;
+        clip: true;
+
+        VerticalLayout {
+            padding: 12px;
+            spacing: 8px;
+            filter := LineEdit {
+                placeholder-text: root.vision ? "Bildmodelle durchsuchen" : "Modelle durchsuchen";
+                edited(text) => { SettingsState.filter-models(text, root.vision); }
+                accessible-label: "Modelle durchsuchen";
+            }
+            if SettingsState.models.length == 0: Text {
+                text: SettingsState.catalog-busy ? "Modellliste wird geladen …" : "Keine passenden Modelle.";
+                color: Theme.text-secondary;
+                horizontal-alignment: center;
+                vertical-stretch: 1;
+                vertical-alignment: center;
+            }
+            if SettingsState.models.length > 0: ListView {
+                vertical-stretch: 1;
+                for m in SettingsState.models: Rectangle {
+                    height: 48px;
+                    border-radius: Theme.radius;
+                    background: ta.has-hover ? Theme.subtle-hover : transparent;
+                    accessible-role: list-item;
+                    accessible-label: m.name + (m.image ? ", versteht Bilder" : "");
+                    ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.picked(m.id);
+                            root.close();
+                        }
+                    }
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 8px;
+                        VerticalLayout {
+                            alignment: center;
+                            Text {
+                                text: m.name;
+                                color: Theme.text;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: m.id + (m.price != "" ? "  ·  " + m.price : "");
+                                font-size: 12px;
+                                color: Theme.text-secondary;
+                                overflow: elide;
+                            }
+                        }
+                        if m.image: VerticalLayout {
+                            alignment: center;
+                            Badge {
+                                text: "Bilder";
+                            }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: SettingsState.catalog-status;
+                    font-size: 12px;
+                    color: Theme.text-secondary;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if SettingsState.catalog-busy: Spinner {
+                    width: 16px;
+                    height: 16px;
+                    indeterminate: true;
+                }
+                IconButton {
+                    glyph: Glyph.refresh;
+                    tooltip: "Modellliste aktualisieren";
+                    enabled: !SettingsState.catalog-busy;
+                    width: 32px;
+                    clicked => { SettingsState.refresh-models(); }
+                }
+            }
+        }
+    }
+
+    init => { filter.focus(); }
+}
+
+component ModelField inherits HorizontalLayout {
+    in property <SettingRow> entry;
+    in property <bool> vision;
+    spacing: 6px;
+
+    edit := LineEdit {
+        width: 240px;
+        text: entry.text;
+        placeholder-text: entry.placeholder;
+        edited(text) => { SettingsState.edited(entry.key, text); }
+        accessible-label: entry.label;
+    }
+    Button {
+        text: "Auswählen …";
+        clicked => {
+            SettingsState.filter-models("", root.vision);
+            picker.show();
+        }
+    }
+    picker := ModelPicker {
+        vision: root.vision;
+        // The LineEdit's binding to the row is gone once the user typed, so the
+        // pick is written into it directly.
+        picked(id) => {
+            edit.text = id;
+            SettingsState.edited(entry.key, id);
+        }
+        x: edit.x - 160px;
+        y: edit.y + edit.height + 4px;
+        width: 520px;
+        height: 420px;
+    }
+}
+
+component ApiKeyCard inherits Card {
+    property <bool> entering;
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 16px;
+            Icon {
+                glyph: Glyph.key;
+                width: 20px;
+            }
+            VerticalLayout {
+                spacing: 2px;
+                alignment: center;
+                Text {
+                    text: "OpenRouter-API-Schlüssel";
+                    color: Theme.text;
+                }
+                Text {
+                    text: SettingsState.key-stored ? "Hinterlegt: " + SettingsState.key-masked : "Kein Schlüssel hinterlegt. Ohne Schlüssel kann der Assistent nicht antworten.";
+                    font-size: 12px;
+                    color: Theme.text-secondary;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: "Wird nur in der Windows-Anmeldeinformationsverwaltung gespeichert, nie in einer Datei.";
+                    font-size: 12px;
+                    color: Theme.text-tertiary;
+                    wrap: word-wrap;
+                }
+            }
+            if !entering: HorizontalLayout {
+                spacing: 6px;
+                alignment: end;
+                Button {
+                    text: SettingsState.key-stored ? "Ersetzen …" : "Eingeben …";
+                    primary: !SettingsState.key-stored;
+                    clicked => { entering = true; }
+                }
+                Button {
+                    text: "Prüfen";
+                    enabled: SettingsState.key-stored && !SettingsState.key-busy;
+                    clicked => { SettingsState.key-check(); }
+                }
+                IconButton {
+                    glyph: Glyph.delete;
+                    tooltip: "Schlüssel entfernen";
+                    enabled: SettingsState.key-stored && !SettingsState.key-busy;
+                    width: 32px;
+                    clicked => { SettingsState.key-remove(); }
+                }
+            }
+        }
+        if entering: HorizontalLayout {
+            spacing: 6px;
+            padding-left: 36px;
+            key-input := LineEdit {
+                input-type: password;
+                placeholder-text: "sk-or-v1-…";
+                accessible-label: "Neuer API-Schlüssel";
+                accepted(text) => {
+                    SettingsState.key-save(text);
+                    self.text = "";
+                    entering = false;
+                }
+                init => { self.focus(); }
+            }
+            Button {
+                text: "Speichern";
+                primary: true;
+                enabled: key-input.text != "";
+                clicked => {
+                    SettingsState.key-save(key-input.text);
+                    key-input.text = "";
+                    entering = false;
+                }
+            }
+            Button {
+                text: "Abbrechen";
+                clicked => {
+                    key-input.text = "";
+                    entering = false;
+                }
+            }
+        }
+        if SettingsState.key-status != "" || SettingsState.key-busy: HorizontalLayout {
+            padding-left: 36px;
+            spacing: 8px;
+            if SettingsState.key-busy: Spinner {
+                width: 16px;
+                height: 16px;
+                indeterminate: true;
+            }
+            if !SettingsState.key-busy: Icon {
+                glyph: SettingsState.key-status-kind == 1 ? Glyph.check : SettingsState.key-status-kind == 2 ? Glyph.error : Glyph.info;
+                color: SettingsState.key-status-kind == 1 ? Theme.success : SettingsState.key-status-kind == 2 ? Theme.critical : Theme.text-secondary;
+                font-size: 14px;
+                width: 16px;
+            }
+            Text {
+                text: SettingsState.key-busy ? "Wird bei OpenRouter geprüft …" : SettingsState.key-status;
+                color: Theme.text;
+                wrap: word-wrap;
+                vertical-alignment: center;
+                accessible-role: text;
+            }
+        }
+    }
+}
+
+component SettingCard inherits Card {
+    in property <SettingRow> entry;
+    border-color: entry.error != "" ? Theme.critical.with-alpha(0.6) : Theme.card-stroke;
+
+    VerticalLayout {
+        padding: 16px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 16px;
+            min-height: 40px;
+            Icon {
+                glyph: entry.glyph;
+                width: 20px;
+                color: entry.glyph == "" ? transparent : Theme.text;
+            }
+            RowText {
+                entry: root.entry;
+                horizontal-stretch: 1;
+            }
+            if entry.kind == 1: HorizontalLayout {
+                alignment: end;
+                horizontal-stretch: 0;
+                Switch {
+                    text: entry.checked ? "Ein" : "Aus";
+                    checked: entry.checked;
+                    toggled => { SettingsState.toggled(entry.key, self.checked); }
+                    accessible-label: entry.label;
+                }
+            }
+            if entry.kind == 2: VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                ComboBox {
+                    min-width: 240px;
+                    model: entry.choices;
+                    current-index: entry.choice;
+                    selected(value) => { SettingsState.chosen(entry.key, self.current-index); }
+                    accessible-label: entry.label;
+                }
+            }
+            if entry.kind == 3: VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                LineEdit {
+                    width: 240px;
+                    text: entry.text;
+                    placeholder-text: entry.placeholder;
+                    edited(text) => { SettingsState.edited(entry.key, text); }
+                    accessible-label: entry.label;
+                }
+            }
+            if entry.kind == 5: HorizontalLayout {
+                alignment: end;
+                horizontal-stretch: 0;
+                spacing: 8px;
+                VerticalLayout {
+                    alignment: center;
+                    LineEdit {
+                        width: 110px;
+                        text: entry.text;
+                        input-type: number;
+                        horizontal-alignment: right;
+                        edited(text) => { SettingsState.edited(entry.key, text); }
+                        accessible-label: entry.label;
+                    }
+                }
+                Text {
+                    text: entry.unit;
+                    min-width: 40px;
+                    color: Theme.text-secondary;
+                    vertical-alignment: center;
+                }
+            }
+            if entry.kind == 6: VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                HotkeyField {
+                    entry: root.entry;
+                }
+            }
+            if entry.kind == 7: VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                ModelField {
+                    entry: root.entry;
+                    vision: entry.unit == "vision";
+                }
+            }
+        }
+        if entry.kind == 4: HorizontalLayout {
+            padding-left: 36px;
+            TextEdit {
+                height: 120px;
+                text: entry.text;
+                wrap: word-wrap;
+                edited(text) => { SettingsState.edited(entry.key, text); }
+                accessible-label: entry.label;
+            }
+        }
+    }
+}
+
+export component SettingsPage inherits VerticalLayout {
+    ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding: 32px;
+            padding-top: 24px;
+            padding-bottom: 24px;
+            spacing: 4px;
+            alignment: start;
+            PageTitle {
+                text: "Einstellungen";
+            }
+            if SettingsState.problems != "": InfoBar {
+                severity: 2;
+                title: "Einige Werte waren ungültig";
+                message: SettingsState.problems;
+            }
+            for entry in SettingsState.rows: VerticalLayout {
+                if entry.kind == 0: VerticalLayout {
+                    padding-top: 24px;
+                    padding-bottom: 6px;
+                    spacing: 2px;
+                    Text {
+                        text: entry.label;
+                        font-size: 14px;
+                        font-weight: 600;
+                        color: Theme.text;
+                        accessible-role: text;
+                    }
+                    if entry.help != "": Text {
+                        text: entry.help;
+                        font-size: 12px;
+                        color: Theme.text-secondary;
+                        wrap: word-wrap;
+                    }
+                }
+                if entry.kind == 8: VerticalLayout {
+                    padding-top: 12px;
+                    padding-bottom: 4px;
+                    padding-left: 4px;
+                    Text {
+                        text: entry.label;
+                        font-size: 13px;
+                        font-weight: 600;
+                        color: Theme.text-secondary;
+                    }
+                }
+                if entry.kind == 9: ApiKeyCard { }
+                if entry.kind != 0 && entry.kind != 8 && entry.kind != 9: SettingCard {
+                    entry: entry;
+                }
+            }
+            HorizontalLayout {
+                padding-top: 24px;
+                alignment: start;
+                Button {
+                    text: "Alle Einstellungen zurücksetzen";
+                    clicked => { SettingsState.reset-defaults(); }
+                }
+            }
+        }
+    }
+
+    // Save bar; appears while there are unsaved changes.
+    if SettingsState.dirty || SettingsState.save-error != "": Rectangle {
+        background: Theme.dark ? #2b2b2b : #ffffff;
+        Rectangle {
+            y: 0;
+            height: 1px;
+            background: Theme.divider;
+        }
+        HorizontalLayout {
+            padding: 12px;
+            padding-left: 32px;
+            padding-right: 32px;
+            spacing: 8px;
+            Text {
+                text: SettingsState.save-error != "" ? SettingsState.save-error : SettingsState.has-errors ? "Bitte zuerst die markierten Eingaben korrigieren." : "Es gibt ungespeicherte Änderungen.";
+                color: SettingsState.save-error != "" || SettingsState.has-errors ? Theme.critical : Theme.text-secondary;
+                vertical-alignment: center;
+                wrap: word-wrap;
+                accessible-role: text;
+            }
+            Button {
+                text: "Speichern";
+                primary: true;
+                enabled: SettingsState.dirty && !SettingsState.has-errors;
+                clicked => { SettingsState.save(); }
+            }
+            Button {
+                text: "Verwerfen";
+                enabled: SettingsState.dirty;
+                clicked => { SettingsState.discard(); }
+            }
+        }
+    }
+}
