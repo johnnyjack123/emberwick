@@ -154,10 +154,14 @@ name = "cts"
 version = "0.1.0"
 dependencies = [
  "cts-core",
+ "cts-markdown",
  "cts-net",
  "cts-ocr",
+ "cts-speech",
+ "cts-store",
  "cts-ui",
  "embed-resource",
+ "serde_json",
  "windows",
  "windows-numerics",
 ]

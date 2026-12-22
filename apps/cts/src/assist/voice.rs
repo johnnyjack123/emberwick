@@ -1,0 +1,222 @@
+//! Dictation for the pill: one [`Voice`] per recording, polled by the UI
+//! after the waker fired.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::mpsc::Receiver;
+use std::time::Instant;
+
+use cts_core::config::{Speech, SpeechEngineKind};
+use cts_core::{info, warn};
+use cts_speech::{
+    AudioInput, Dictation, DictationConfig, DictationEvent, DictationSettings, EngineChoice,
+    EngineKind, Mode, ModelPaths, OrtRuntime, SpeechError,
+};
+
+use super::now_ms;
+
+/// Where the audio comes from.
+pub enum Source {
+    Microphone,
+    /// Test audio (16 kHz mono), never the user's voice.
+    Samples { pcm: Vec<f32>, realtime: bool },
+}
+
+impl Source {
+    /// Loads a WAV and appends silence, so the recogniser's pause detection
+    /// ends the session the way it does after real speech.
+    pub fn wav(path: &Path, realtime: bool) -> Result<Source, String> {
+        let mut pcm = cts_speech::wav::load_16k_mono(path).map_err(|e| e.to_string())?;
+        let mut seed = 0x5eed;
+        pcm.extend(cts_speech::wav::comfort_noise(
+            cts_speech::SAMPLE_RATE * 3,
+            &mut seed,
+        ));
+        Ok(Source::Samples { pcm, realtime })
+    }
+}
+
+/// What changed since the last poll.
+#[derive(Debug, PartialEq)]
+pub enum VoiceEvent {
+    /// The microphone records; `ms` since process start.
+    Listening { ms: f64 },
+    Transcript,
+    /// Dictation finished with this text; the models are already unloaded.
+    Ready(String),
+    NoSpeech,
+    Notice(String),
+    Failed(String),
+    /// Microphone closed and engine released. Always last.
+    Ended,
+}
+
+pub struct Voice {
+    dictation: Dictation,
+    events: Receiver<DictationEvent>,
+    pub mode: Mode,
+    /// Finished segments.
+    pub committed: String,
+    /// Live preview of the open segment.
+    pub partial: String,
+    pub listening: bool,
+    stopping: bool,
+    /// When the last final segment's speech ended, for the send latency.
+    pub speech_end: Option<Instant>,
+}
+
+impl Voice {
+    /// Starts recording at once; the engine loads in parallel.
+    pub fn start(
+        cfg: &Speech,
+        mode: Mode,
+        source: Source,
+        notify: Option<Arc<dyn Fn() + Send + Sync>>,
+    ) -> Result<Voice, SpeechError> {
+        let models = ModelPaths::new(cts_core::paths::models_dir());
+        let mut kind = match cfg.engine {
+            SpeechEngineKind::Parakeet => EngineKind::Parakeet,
+            SpeechEngineKind::Whisper => EngineKind::Whisper,
+        };
+        if !kind.is_available() {
+            // The settings may offer Whisper although this build lacks it;
+            // a working dictation beats an error message.
+            warn!("Spracherkennung {kind} nicht enthalten, nehme Parakeet");
+            kind = EngineKind::Parakeet;
+        }
+        let input = match source {
+            Source::Microphone => AudioInput::Microphone(Default::default()),
+            Source::Samples { pcm, realtime } => AudioInput::Samples { pcm, realtime },
+        };
+        let mut dc = DictationConfig::new(
+            EngineChoice::recommended(kind, &models),
+            models.silero_vad(),
+            OrtRuntime::Dll(cts_core::paths::ort_dll()),
+        );
+        dc.input = input;
+        dc.notify = notify;
+        let silence = cfg.silence_ms.clamp(200, 5000);
+        dc.settings = DictationSettings {
+            mode,
+            segment_silence_ms: silence,
+            send_silence_ms: cfg.send_after_ms.clamp(silence, 10_000),
+            ..DictationSettings::default()
+        };
+        let (dictation, events) = Dictation::start(dc)?;
+        info!(
+            "Diktat gestartet ({kind}, {mode:?}) nach {:.0} ms",
+            now_ms()
+        );
+        Ok(Voice {
+            dictation,
+            events,
+            mode,
+            committed: String::new(),
+            partial: String::new(),
+            listening: false,
+            stopping: false,
+            speech_end: None,
+        })
+    }
+
+    pub fn poll(&mut self) -> Vec<VoiceEvent> {
+        let mut out = Vec::new();
+        while let Ok(ev) = self.events.try_recv() {
+            match ev {
+                DictationEvent::Listening { .. } => {
+                    self.listening = true;
+                    out.push(VoiceEvent::Listening { ms: now_ms() });
+                }
+                DictationEvent::EngineReady { engine, load_ms } => {
+                    info!("Spracherkennung {engine} geladen in {load_ms} ms");
+                }
+                DictationEvent::Level(_) | DictationEvent::SpeechStarted => {}
+                DictationEvent::Partial { text, .. } => {
+                    self.partial = text;
+                    out.push(VoiceEvent::Transcript);
+                }
+                DictationEvent::Final {
+                    transcript, timing, ..
+                } => {
+                    self.committed = transcript;
+                    self.partial.clear();
+                    if let Some(ms) = timing.latency_ms {
+                        self.speech_end =
+                            Instant::now().checked_sub(std::time::Duration::from_millis(ms as u64));
+                    }
+                    info!(
+                        "Segment fertig: {} ms Audio, Dekodieren {} ms, Latenz {:?} ms",
+                        timing.audio_ms, timing.decode_ms, timing.latency_ms
+                    );
+                    out.push(VoiceEvent::Transcript);
+                }
+                DictationEvent::ReadyToSend(text) => out.push(VoiceEvent::Ready(text)),
+                DictationEvent::NoSpeech => out.push(VoiceEvent::NoSpeech),
+                DictationEvent::Warning(w) => out.push(VoiceEvent::Notice(w.to_string())),
+                DictationEvent::Error(e) => {
+                    warn!("Diktat fehlgeschlagen: {e}");
+                    out.push(VoiceEvent::Failed(e.to_string()));
+                }
+                DictationEvent::Ended => out.push(VoiceEvent::Ended),
+            }
+        }
+        out
+    }
+
+    /// Transcribes what was recorded so far, then `Ready` or `NoSpeech`.
+    pub fn stop(&mut self) {
+        if !self.stopping {
+            self.stopping = true;
+            self.dictation.stop();
+        }
+    }
+
+    /// Smoothed input level, 0..=1.
+    pub fn level(&self) -> f32 {
+        self.dictation.level().level
+    }
+
+    /// The full text heard so far, finished or not.
+    pub fn heard(&self) -> String {
+        join_words(&self.committed, &self.partial)
+    }
+}
+
+pub fn join_words(a: &str, b: &str) -> String {
+    match (a.trim(), b.trim()) {
+        ("", b) => b.to_string(),
+        (a, "") => a.to_string(),
+        (a, b) => format!("{a} {b}"),
+    }
+}
+
+/// German hint for a dictation that cannot start; the keyboard still works.
+pub fn start_error_text(e: &SpeechError) -> String {
+    match e {
+        SpeechError::ModelMissing(_) => "Die Spracherkennung ist nicht installiert. \
+            Du kannst tippen oder die Modelle in der App herunterladen."
+            .into(),
+        SpeechError::RuntimeMissing { .. } => {
+            "Die Spracherkennung kann nicht starten (ONNX Runtime fehlt). Du kannst tippen.".into()
+        }
+        other => other.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn words_join_with_one_space() {
+        assert_eq!(join_words("Wie wird", "das Wetter"), "Wie wird das Wetter");
+        assert_eq!(join_words("", " das "), "das");
+        assert_eq!(join_words("fertig ", ""), "fertig");
+    }
+
+    #[test]
+    fn missing_models_give_a_keyboard_hint() {
+        let t = start_error_text(&SpeechError::ModelMissing("x".into()));
+        assert!(t.contains("tippen"));
+    }
+}

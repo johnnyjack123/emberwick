@@ -49,7 +49,7 @@ Der Arbeitsprozess beendet sich nach jeder Nutzung. So gibt Windows garantiert a
 | 1 – Fundament | Workspace, Einstellungen, Secret-Speicher, SQLite-Verlauf, Hintergrundprozess, IPC; Engines als Crates (`cts-ocr`, `cts-net`, `cts-speech`, gemeinsame ONNX-Runtime-Umgebung in `cts-ort`) | ✅ Hintergrundprozess 2,1 MB privat im Ruhezustand; Tray-Menü und Explorer-Neustart noch nicht von Hand geprüft |
 | 2 – UI-Baukasten | Animationen, Hell/Dunkel/Akzent, Textfeld, Scrollen, Markdown-Darstellung | ✅ Pille 17–20 MB privat, erstes Bild nach 61 ms, 60 fps ohne Aussetzer, Markdown-Neulayout ~0,04 ms pro Token. Tastatur/IME noch nicht live getestet |
 | 3 – Circle to Search | Aufnahme, Glow-Overlay, Einkreisen, OCR mit Wortauswahl, Aktionsleiste, Lens | offen |
-| 4 – Pille | Live-Transkript, Bildschirm-Bestätigung (Text/Bild), Streaming, Rückfragen, Verlauf | offen |
+| 4 – Pille | Live-Transkript, Bildschirm-Bestätigung (Text/Bild), Streaming, Rückfragen, Verlauf | ✅ mit Testaudio, Testbild und Test-Server durchgespielt: erstes Bild nach 56–88 ms, Pille 17,5–21 MB privat, Diktat bis ~775 MB, danach 33 MB (ONNX Runtime bleibt bis Prozessende), OCR bis 183 MB; Sprechende → Anfrage ~1,0–1,25 s, Halten loslassen → Anfrage 0,23 s. Schließt bei Fokusverlust nur, wenn nichts offen ist. Eigene Stimme, echter Schlüssel und Fokus nach der Copilot-Taste noch von Hand prüfen |
 | 5 – Client-App | Verlauf, Einstellungen, Modell-Downloads | offen |
 | 6 – Feinschliff | RAM-Ziele messen, mehrere Monitore/DPI, Admin-Fenster, Installer | offen |
 | später | NPU-Experimente, Windows-OCR als zweite Engine | offen |
