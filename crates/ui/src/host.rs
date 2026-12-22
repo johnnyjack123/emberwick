@@ -17,7 +17,9 @@ use windows_numerics::Vector2;
 
 use crate::acrylic::{Backdrop, Corners, style_window};
 use crate::gfx::{Gfx, Rect, v2};
-use crate::metrics::{FrameStats, MemInfo, mem_info, ms_since_process_start, now_s, refresh_hz};
+use crate::metrics::{
+    FrameStats, MemInfo, display_refresh_count, mem_info, ms_since_process_start, now_s, refresh_hz,
+};
 use crate::surface::WindowSurface;
 use crate::text::Fonts;
 use crate::theme::{Theme, rgba};
@@ -127,10 +129,19 @@ pub struct RunReport {
     pub frame_count: u64,
     /// Process start to the first frame being on screen.
     pub first_frame_ms: f64,
+    /// Process start to the first frame being handed to DWM. The gap to
+    /// `first_frame_ms` is DWM's: about one refresh normally, far more while
+    /// the display is off or the session locked.
+    pub first_present_ms: f64,
     pub mem_first_frame: MemInfo,
     pub mem_peak: MemInfo,
     pub mem_end: MemInfo,
     pub refresh_hz: f64,
+    /// Display refreshes counted by DWM during the run, and the run's length:
+    /// far fewer than `refresh_hz` per second means the display was off or
+    /// the session locked, and the frame timings are meaningless.
+    pub display_refreshes: Option<u64>,
+    pub run_seconds: f64,
 }
 
 /// Rapid clicks at one spot count as double/triple clicks.
@@ -465,6 +476,7 @@ impl Host {
         };
         let mut translator = InputTranslator::new();
         let start = now_s();
+        let refreshes_at_start = display_refresh_count();
         let mut last_update = start;
         let mut out = CxOut {
             redraw: true,
@@ -653,6 +665,7 @@ impl Host {
                 report.frames.frame_cpu(((now_s() - t_cpu) * 1000.0) as f32);
             }
             if frame == 0 {
+                report.first_present_ms = ms_since_process_start();
                 unsafe {
                     self.gfx.dcomp.Commit()?;
                     let _ = ShowWindow(
@@ -687,6 +700,10 @@ impl Host {
         }
         report.frame_count = frame;
         report.mem_end = mem_info();
+        report.run_seconds = now_s() - start;
+        report.display_refreshes = refreshes_at_start
+            .zip(display_refresh_count())
+            .map(|(a, b)| b.saturating_sub(a));
         Ok(report)
     }
 

@@ -14,7 +14,7 @@ use cts_ocr::{LineBox, LineResult, OcrEvent, OcrSession, RegionId};
 use cts_ui::acrylic::AcrylicSurface;
 use cts_ui::anim::{self, FLUENT_DECELERATE, ease_in_out_cubic, ease_out_cubic, lerp, progress, smoothstep};
 use cts_ui::clipboard;
-use cts_ui::gfx::{Gfx, Rect, RectExt, Shadow, catmull_rom, get_transform, inflate, rect, rrect, v2};
+use cts_ui::gfx::{Gfx, Rect, RectExt, Shadow, catmull_rom, get_transform, inflate, rect, rrect, snap, v2};
 use cts_ui::glow::GlowLayer;
 use cts_ui::host::{Presence, Scene};
 use cts_ui::metrics::ms_since_process_start;
@@ -60,7 +60,10 @@ pub enum Outcome {
 /// Timings of one session, in ms since process start (UI thread view).
 #[derive(Clone, Debug, Default)]
 pub struct Stats {
+    /// When the UI saw the engine ready; `ocr_load_ms` is how long loading
+    /// itself took on the OCR thread.
     pub ocr_ready_ms: Option<f64>,
+    pub ocr_load_ms: Option<f64>,
     pub boxes_ms: Option<f64>,
     pub boxes: usize,
     pub all_read_ms: Option<f64>,
@@ -125,21 +128,30 @@ struct Region {
 }
 
 /// Resources not needed for the first frame (which shows only the shot).
+/// Built one stage per frame in the order they are first seen (see
+/// [`Overlay::prepare_step`]); what a frame lacks is skipped in it.
 struct Deferred {
-    acrylic: AcrylicSurface,
     glow: GlowLayer,
     ink: InkLayer,
     cycle: ID2D1LinearGradientBrush,
-    wash: Vec<ID2D1RadialGradientBrush>,
-    sweep: ID2D1LinearGradientBrush,
     round: ID2D1StrokeStyle,
     edge_caps: [ID2D1StrokeStyle; 4],
-    sparkle: ID2D1PathGeometry1,
-    sparkle_brush: ID2D1LinearGradientBrush,
-    hint: Label,
-    hint_shadow: Shadow,
+    /// Empty until built; the aurora starts invisibly faint.
+    wash: Vec<ID2D1RadialGradientBrush>,
+    sweep: Option<ID2D1LinearGradientBrush>,
+    sparkle: Option<(ID2D1PathGeometry1, ID2D1LinearGradientBrush)>,
+    /// Needed by everything on an acrylic surface: hint, buttons, bar, toast.
+    acrylic: Option<AcrylicSurface>,
+    hint: Option<(Label, Shadow)>,
+    brackets: Option<BracketSprite>,
     bar_shadow: Option<(f32, f32, Shadow)>,
     toast: Option<(String, Label, Label, Shadow)>,
+}
+
+impl Deferred {
+    fn complete(&self) -> bool {
+        self.hint.is_some()
+    }
 }
 
 pub struct Overlay<'a> {
@@ -645,7 +657,10 @@ impl<'a> Overlay<'a> {
     fn on_ocr(&mut self, e: OcrEvent, now: f64) {
         let ms = ms_since_process_start();
         match e {
-            OcrEvent::Ready { .. } => self.stats.ocr_ready_ms = Some(ms),
+            OcrEvent::Ready { load } => {
+                self.stats.ocr_ready_ms = Some(ms);
+                self.stats.ocr_load_ms = Some(load.as_secs_f64() * 1000.0);
+            }
             OcrEvent::Detected { boxes, .. } => {
                 self.stats.boxes_ms = Some(ms);
                 self.stats.boxes = boxes.len();
@@ -753,104 +768,122 @@ impl<'a> Overlay<'a> {
         }
     }
 
+    /// Builds the next stage of [`Deferred`]; one stage per frame. Built all
+    /// at once, first-time effect and gradient setup made the second frame
+    /// cost 23 ms (34 ms while detection ran): a missed vsync just as the
+    /// opening animation starts. Stages follow first use: the edge glow runs
+    /// from the start, the aurora is still faint, the hint appears at 0.35 s.
+    ///
     /// Renders through the device context, so it runs inside a frame
     /// (between BeginDraw and EndDraw), like `Gfx::make_shadow`.
-    fn prepare(&mut self, dc: &DrawCx) -> Result<()> {
-        if self.d.is_some() {
-            return Ok(());
-        }
+    fn prepare_step(&mut self, dc: &DrawCx) -> Result<()> {
         let gfx = dc.gfx;
         let th = dc.theme;
-        let (pw, ph) = (
-            (self.w * dc.scale).round() as u32,
-            (self.h * dc.scale).round() as u32,
-        );
-        // Quarter resolution is plenty for a 14 DIP blur and keeps the
-        // per-frame blur at ~0.3 MP instead of 5 MP.
-        let glow = GlowLayer::new(gfx, pw, ph, self.dpi, 0.25, 14.0)?;
-        let f = (INK_MAX_PIXELS / (pw as f32 * ph as f32)).sqrt().min(0.5);
-        let ink = InkLayer::new(gfx, pw, ph, self.dpi, f)?;
-        let acrylic = AcrylicSurface::new(gfx, &self.shot.bitmap, rect(0.0, 0.0, self.w, self.h), self.dpi, 30.0)?;
-        let wash = th
-            .glow
-            .iter()
-            .map(|c| {
-                gfx.radial_gradient(
-                    v2(0.0, 0.0),
-                    1.0,
-                    1.0,
-                    &[
-                        (0.0, *c),
-                        (0.55, with_alpha(*c, 0.45)),
-                        (1.0, with_alpha(*c, 0.0)),
-                    ],
-                )
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let sweep = gfx.linear_gradient(
-            v2(0.0, 0.0),
-            v2(1.0, 0.0),
-            &[
-                (0.0, rgba(0xFFFFFF, 0.0)),
-                (0.5, rgba(0xFFFFFF, 1.0)),
-                (1.0, rgba(0xFFFFFF, 0.0)),
-            ],
-        )?;
-        let r = 1.0;
-        let k = r * 0.2;
-        let sparkle = gfx.path(|s| unsafe {
-            s.BeginFigure(v2(0.0, -r), D2D1_FIGURE_BEGIN_FILLED);
-            let pts = [v2(r, 0.0), v2(0.0, r), v2(-r, 0.0), v2(0.0, -r)];
-            let ctrl = [v2(k, -k), v2(k, k), v2(-k, k), v2(-k, -k)];
-            for i in 0..4 {
-                s.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT {
-                    point1: ctrl[i],
-                    point2: pts[i],
-                });
+        let Some(d) = &mut self.d else {
+            let (pw, ph) = (
+                (self.w * dc.scale).round() as u32,
+                (self.h * dc.scale).round() as u32,
+            );
+            // Quarter resolution is plenty for a 14 DIP blur and keeps the
+            // per-frame blur at ~0.3 MP instead of 5 MP.
+            let glow = GlowLayer::new(gfx, pw, ph, self.dpi, 0.25, 14.0)?;
+            let f = (INK_MAX_PIXELS / (pw as f32 * ph as f32)).sqrt().min(0.5);
+            let ink = InkLayer::new(gfx, pw, ph, self.dpi, f)?;
+            self.d = Some(Deferred {
+                glow,
+                ink,
+                cycle: gfx.cycle_brush(&th.glow)?,
+                round: gfx.stroke_style_round()?,
+                edge_caps: [
+                    gfx.stroke_style(false, false)?,
+                    gfx.stroke_style(false, true)?,
+                    gfx.stroke_style(true, false)?,
+                    gfx.stroke_style(true, true)?,
+                ],
+                wash: Vec::new(),
+                sweep: None,
+                sparkle: None,
+                acrylic: None,
+                hint: None,
+                brackets: None,
+                bar_shadow: None,
+                toast: None,
+            });
+            return Ok(());
+        };
+        if d.wash.is_empty() {
+            d.wash = th
+                .glow
+                .iter()
+                .map(|c| {
+                    gfx.radial_gradient(
+                        v2(0.0, 0.0),
+                        1.0,
+                        1.0,
+                        &[
+                            (0.0, *c),
+                            (0.55, with_alpha(*c, 0.45)),
+                            (1.0, with_alpha(*c, 0.0)),
+                        ],
+                    )
+                })
+                .collect::<Result<Vec<_>>>()?;
+        } else if d.sweep.is_none() {
+            d.sweep = Some(gfx.linear_gradient(
+                v2(0.0, 0.0),
+                v2(1.0, 0.0),
+                &[
+                    (0.0, rgba(0xFFFFFF, 0.0)),
+                    (0.5, rgba(0xFFFFFF, 1.0)),
+                    (1.0, rgba(0xFFFFFF, 0.0)),
+                ],
+            )?);
+            let r = 1.0;
+            let k = r * 0.2;
+            let sparkle = gfx.path(|s| unsafe {
+                s.BeginFigure(v2(0.0, -r), D2D1_FIGURE_BEGIN_FILLED);
+                let pts = [v2(r, 0.0), v2(0.0, r), v2(-r, 0.0), v2(0.0, -r)];
+                let ctrl = [v2(k, -k), v2(k, k), v2(-k, k), v2(-k, -k)];
+                for i in 0..4 {
+                    s.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT {
+                        point1: ctrl[i],
+                        point2: pts[i],
+                    });
+                }
+                s.EndFigure(D2D1_FIGURE_END_CLOSED);
+            })?;
+            let brush = gfx.linear_gradient(
+                v2(-1.0, 1.0),
+                v2(1.0, -1.0),
+                &[
+                    (0.0, rgba(0x4796E3, 1.0)),
+                    (0.55, rgba(0x9177C7, 1.0)),
+                    (1.0, rgba(0xCA6673, 1.0)),
+                ],
+            )?;
+            d.sparkle = Some((sparkle, brush));
+        } else if d.acrylic.is_none() {
+            d.acrylic = Some(AcrylicSurface::new(
+                gfx,
+                &self.shot.bitmap,
+                rect(0.0, 0.0, self.w, self.h),
+                self.dpi,
+                30.0,
+            )?);
+        } else if d.hint.is_none() {
+            let hint = text::label(gfx, &dc.fonts.body, "Kreise etwas ein oder markiere Text")?;
+            let shadow = gfx.make_shadow(hint.width + 56.0, 40.0, 20.0, 12.0, th.shadow, self.dpi)?;
+            for b in [
+                &mut self.btn_search,
+                &mut self.btn_copy,
+                &mut self.btn_ask,
+                &mut self.btn_close,
+                &mut self.btn_close_top,
+            ] {
+                b.preferred_size(gfx, dc.fonts)?;
             }
-            s.EndFigure(D2D1_FIGURE_END_CLOSED);
-        })?;
-        let sparkle_brush = gfx.linear_gradient(
-            v2(-1.0, 1.0),
-            v2(1.0, -1.0),
-            &[
-                (0.0, rgba(0x4796E3, 1.0)),
-                (0.55, rgba(0x9177C7, 1.0)),
-                (1.0, rgba(0xCA6673, 1.0)),
-            ],
-        )?;
-        let hint = text::label(gfx, &dc.fonts.body, "Kreise etwas ein oder markiere Text")?;
-        let hint_shadow = gfx.make_shadow(hint.width + 56.0, 40.0, 20.0, 12.0, th.shadow, self.dpi)?;
-        for b in [
-            &mut self.btn_search,
-            &mut self.btn_copy,
-            &mut self.btn_ask,
-            &mut self.btn_close,
-            &mut self.btn_close_top,
-        ] {
-            b.preferred_size(gfx, dc.fonts)?;
+            d.hint = Some((hint, shadow));
         }
-        self.d = Some(Deferred {
-            acrylic,
-            glow,
-            ink,
-            cycle: gfx.cycle_brush(&th.glow)?,
-            wash,
-            sweep,
-            round: gfx.stroke_style_round()?,
-            edge_caps: [
-                gfx.stroke_style(false, false)?,
-                gfx.stroke_style(false, true)?,
-                gfx.stroke_style(true, false)?,
-                gfx.stroke_style(true, true)?,
-            ],
-            sparkle,
-            sparkle_brush,
-            hint,
-            hint_shadow,
-            bar_shadow: None,
-            toast: None,
-        });
         Ok(())
     }
 
@@ -956,11 +989,11 @@ impl<'a> Overlay<'a> {
                 None,
             );
         }
-        // The first frame shows only the shot; everything else is built in
-        // the second, so it does not delay the first.
+        // The first frame shows only the shot; everything else is built over
+        // the following frames, so it does not delay the first.
         if self.frames_drawn > 0
-            && self.d.is_none()
-            && let Err(e) = self.prepare(dc)
+            && !self.d.as_ref().is_some_and(Deferred::complete)
+            && let Err(e) = self.prepare_step(dc)
         {
             warn!("Overlay-Ressourcen fehlgeschlagen: {e}");
         }
@@ -977,7 +1010,12 @@ impl<'a> Overlay<'a> {
         let th = dc.theme;
         let ctx = &gfx.dc;
         let dt = (now - t0) as f32;
-        let region = self.region_rect(now);
+        // On device pixels, so the bracket sprites map 1:1 and the dim
+        // cut-out lines up with them.
+        let region = self.region_rect(now).map(|r| {
+            let s = dc.scale;
+            rect(snap(r.left, s), snap(r.top, s), snap(r.right, s), snap(r.bottom, s))
+        });
         let sel_k = ease_out_cubic(progress(now, self.t_sel, 0.32));
 
         // ---- dim, with the circled region cut out
@@ -1082,7 +1120,7 @@ impl<'a> Overlay<'a> {
         }
         self.draw_lasso(gfx, d, now)?;
         if let Some(sr) = region {
-            self.draw_selection_frame(gfx, th, d, sr, now)?;
+            self.draw_selection_frame(dc, d, sr, now)?;
         }
         self.draw_hint(dc, d, now)?;
         self.draw_close_top(dc, d, now)?;
@@ -1329,39 +1367,45 @@ impl<'a> Overlay<'a> {
         }
     }
 
-    fn draw_selection_frame(&self, gfx: &Gfx, th: &Theme, d: &Deferred, r: Rect, now: f64) -> Result<()> {
+    fn draw_selection_frame(&self, dc: &DrawCx, d: &mut Deferred, r: Rect, now: f64) -> Result<()> {
+        let (gfx, th, s) = (dc.gfx, dc.theme, dc.scale);
         let k = ease_out_cubic(progress(now, self.t_sel, 0.25));
         let ctx = &gfx.dc;
+        let (rad, len) = bracket_dims(r);
+        let key = ((rad * s).round() as i32, (len * s).round() as i32);
+        if d.brackets.as_ref().is_none_or(|b| b.key != key) {
+            d.brackets = Some(BracketSprite::new(gfx, th, &d.round, s * 96.0, key)?);
+        }
         unsafe {
             // One-shot light sweep across the selection: "I'm looking at this".
             let sp = progress(now, self.t_sel + 0.12, 0.75);
-            if sp > 0.0 && sp < 1.0 {
+            if sp > 0.0
+                && sp < 1.0
+                && let Some(sweep) = &d.sweep
+            {
                 let w = r.width();
                 let x = lerp(r.left - w * 0.4, r.right + w * 0.4, ease_in_out_cubic(sp));
                 let band = (w * 0.35).max(60.0);
-                d.sweep.SetStartPoint(v2(x - band, r.top));
-                d.sweep.SetEndPoint(v2(x + band, r.bottom));
-                d.sweep.SetOpacity(0.22 * (sp * std::f32::consts::PI).sin());
-                ctx.FillRoundedRectangle(&rrect(r, SEL_RADIUS), &d.sweep);
+                sweep.SetStartPoint(v2(x - band, r.top));
+                sweep.SetEndPoint(v2(x + band, r.bottom));
+                sweep.SetOpacity(0.22 * (sp * std::f32::consts::PI).sin());
+                ctx.FillRoundedRectangle(&rrect(r, SEL_RADIUS), sweep);
             }
             ctx.DrawRoundedRectangle(&rrect(r, SEL_RADIUS), gfx.solid(rgba(0xFFFFFF, 0.38 * k)), 1.25, None);
-            // Dark under-stroke keeps the white brackets readable on white content.
-            let under = if th.mode == Mode::Light { 0.32 } else { 0.18 };
-            for c in 0..4 {
-                let p = bracket_path(gfx, r, c)?;
-                ctx.DrawGeometry(&p, gfx.solid(rgba(0x000000, under * k)), 7.5, &d.round);
-                ctx.DrawGeometry(&p, gfx.solid(with_alpha(th.overlay.selection_frame, k)), 4.0, &d.round);
-            }
+        }
+        if let Some(b) = &d.brackets {
+            b.draw(gfx, r, s, k);
         }
         Ok(())
     }
 
     fn draw_sparkle(&self, gfx: &Gfx, d: &Deferred, c: Vector2, r: f32, opacity: f32) {
+        let Some((sparkle, brush)) = &d.sparkle else { return };
         unsafe {
             let old = get_transform(&gfx.dc);
             gfx.dc.SetTransform(&(Matrix3x2::scale(r, r) * Matrix3x2::translation(c.x, c.y) * old));
-            d.sparkle_brush.SetOpacity(opacity);
-            gfx.dc.FillGeometry(&d.sparkle, &d.sparkle_brush, None);
+            brush.SetOpacity(opacity);
+            gfx.dc.FillGeometry(sparkle, brush, None);
             gfx.dc.SetTransform(&old);
         }
     }
@@ -1371,46 +1415,52 @@ impl<'a> Overlay<'a> {
         let show = FLUENT_DECELERATE.eval(progress(now, t0 + 0.35, 0.45));
         let hide = self.t_hint_hide.map_or(0.0, |t| ease_out_cubic(progress(now, t, 0.2)));
         let a = show * (1.0 - hide);
+        let (Some(acrylic), Some((hint, hint_shadow))) = (&d.acrylic, &d.hint) else {
+            return Ok(());
+        };
         if a <= 0.001 {
             return Ok(());
         }
         let gfx = dc.gfx;
-        let w = d.hint.width + 56.0;
+        let w = hint.width + 56.0;
         let hh = 40.0;
         let x = (self.w - w) / 2.0;
         let y = 22.0 - (1.0 - show) * 10.0;
         let r = rect(x, y, x + w, y + hh);
-        d.hint_shadow.draw(gfx, r, 4.0, a);
-        d.acrylic.begin(gfx, dc.theme, r, hh / 2.0, a)?;
+        hint_shadow.draw(gfx, r, 4.0, a);
+        acrylic.begin(gfx, dc.theme, r, hh / 2.0, a)?;
         self.draw_sparkle(gfx, d, v2(r.left + 24.0, r.top + hh / 2.0), 8.0, 1.0);
         unsafe {
             gfx.dc.DrawTextLayout(
-                v2(r.left + 40.0, r.top + (hh - d.hint.height) / 2.0),
-                &d.hint.layout,
+                v2(r.left + 40.0, r.top + (hh - hint.height) / 2.0),
+                &hint.layout,
                 gfx.solid(dc.theme.c.text_primary),
                 D2D1_DRAW_TEXT_OPTIONS_NONE,
             );
         }
-        d.acrylic.end(gfx, dc.theme, r, hh / 2.0, a);
+        acrylic.end(gfx, dc.theme, r, hh / 2.0, a);
         Ok(())
     }
 
     fn draw_close_top(&mut self, dc: &DrawCx, d: &Deferred, now: f64) -> Result<()> {
         let t0 = self.t_open.unwrap_or(now);
         let a = FLUENT_DECELERATE.eval(progress(now, t0 + 0.45, 0.4));
+        let Some(acrylic) = &d.acrylic else {
+            return Ok(());
+        };
         if a <= 0.001 {
             return Ok(());
         }
         let r = self.close_top_rect();
         let gfx = dc.gfx;
-        d.acrylic.begin(gfx, dc.theme, r, 20.0, a)?;
+        acrylic.begin(gfx, dc.theme, r, 20.0, a)?;
         self.btn_close_top.draw(dc)?;
-        d.acrylic.end(gfx, dc.theme, r, 20.0, a);
+        acrylic.end(gfx, dc.theme, r, 20.0, a);
         Ok(())
     }
 
     fn draw_bar(&mut self, dc: &DrawCx, d: &mut Deferred, now: f64) -> Result<()> {
-        if !self.bar_visible() {
+        if !self.bar_visible() || d.acrylic.is_none() {
             return Ok(());
         }
         let a = FLUENT_DECELERATE.eval(progress(now, self.t_sel + 0.12, 0.42));
@@ -1432,7 +1482,10 @@ impl<'a> Overlay<'a> {
         if let Some((_, _, s)) = &d.bar_shadow {
             s.draw(gfx, bar, 6.0, a);
         }
-        d.acrylic.begin(gfx, dc.theme, bar, bh / 2.0, a)?;
+        let Some(acrylic) = &d.acrylic else {
+            return Ok(());
+        };
+        acrylic.begin(gfx, dc.theme, bar, bh / 2.0, a)?;
         let has_text = self.has_text();
         self.btn_search.draw(dc)?;
         if has_text {
@@ -1443,7 +1496,7 @@ impl<'a> Overlay<'a> {
         let ask = self.btn_ask.bounds();
         // Icon slot of the button: left padding (11) + half the 16 DIP icon box.
         self.draw_sparkle(gfx, d, v2(ask.left + 19.0, ask.center().y), 8.0, 1.0);
-        d.acrylic.end(gfx, dc.theme, bar, bh / 2.0, a);
+        acrylic.end(gfx, dc.theme, bar, bh / 2.0, a);
         unsafe { gfx.dc.SetTransform(&Matrix3x2::identity()) };
         Ok(())
     }
@@ -1478,8 +1531,11 @@ impl<'a> Overlay<'a> {
             .clamp(16.0, self.w - 16.0 - w);
         let y = anchor_y + (1.0 - a) * 8.0;
         let r = rect(x, y, x + w, y + h);
+        let Some(acrylic) = &d.acrylic else {
+            return Ok(());
+        };
         s.draw(gfx, r, 4.0, a);
-        d.acrylic.begin(gfx, dc.theme, r, h / 2.0, a)?;
+        acrylic.begin(gfx, dc.theme, r, h / 2.0, a)?;
         unsafe {
             gfx.dc.DrawTextLayout(
                 v2(r.left + 18.0, r.top + (h - check.height) / 2.0),
@@ -1494,22 +1550,36 @@ impl<'a> Overlay<'a> {
                 D2D1_DRAW_TEXT_OPTIONS_NONE,
             );
         }
-        d.acrylic.end(gfx, dc.theme, r, h / 2.0, a);
+        acrylic.end(gfx, dc.theme, r, h / 2.0, a);
         Ok(())
     }
 }
 
-fn bracket_path(gfx: &Gfx, r: Rect, corner: usize) -> Result<ID2D1PathGeometry1> {
+/// Corner radius and arm length of the selection brackets for `r`.
+fn bracket_dims(r: Rect) -> (f32, f32) {
     let (w, h) = (r.width(), r.height());
     let rad = SEL_RADIUS.min(w / 2.0).min(h / 2.0);
     let len = (rad + 18.0).min(w * 0.4).min(h * 0.4).max(rad);
-    // Corner origin and the directions pointing along the two edges.
-    let (o, dx, dy) = match corner {
+    (rad, len)
+}
+
+/// Corner point of `r` and the directions pointing along its two edges.
+fn bracket_corner(r: Rect, corner: usize) -> (Vector2, f32, f32) {
+    match corner {
         0 => (v2(r.left, r.top), 1.0, 1.0),
         1 => (v2(r.right, r.top), -1.0, 1.0),
         2 => (v2(r.right, r.bottom), -1.0, -1.0),
         _ => (v2(r.left, r.bottom), 1.0, -1.0),
-    };
+    }
+}
+
+fn bracket_path(gfx: &Gfx, r: Rect, corner: usize) -> Result<ID2D1PathGeometry1> {
+    let (rad, len) = bracket_dims(r);
+    let (o, dx, dy) = bracket_corner(r, corner);
+    bracket_geometry(gfx, o, dx, dy, rad, len)
+}
+
+fn bracket_geometry(gfx: &Gfx, o: Vector2, dx: f32, dy: f32, rad: f32, len: f32) -> Result<ID2D1PathGeometry1> {
     let sweep = if dx * dy > 0.0 {
         D2D1_SWEEP_DIRECTION_CLOCKWISE
     } else {
@@ -1577,7 +1647,8 @@ impl Scene for Overlay<'_> {
 
         // Layout follows the selection (and the copy button appearing).
         self.bar_rect = None;
-        if self.d.is_some()
+        // Needs the buttons measured, the last stage of `prepare_step`.
+        if self.d.as_ref().is_some_and(Deferred::complete)
             && self.bar_visible()
             && let Some((bar, btns)) = self.layout_bar(cx)
         {
@@ -1618,7 +1689,7 @@ impl Scene for Overlay<'_> {
             || now - self.t_sel < 0.9
             || self.t_boxes.is_some_and(|t| now - t < 1.0)
             || self.closing.is_some()
-            || self.d.is_none();
+            || !self.d.as_ref().is_some_and(Deferred::complete);
         if moving {
             cx.animate();
         }
@@ -1667,6 +1738,86 @@ impl Scene for Overlay<'_> {
 
     fn focus_state(&self) -> (Option<WidgetId>, bool) {
         (self.router.focus, self.router.focus_visible)
+    }
+}
+
+/// Stroke widths of a selection bracket: dark under-stroke and the bracket.
+const BRACKET_UNDER_W: f32 = 7.5;
+const BRACKET_W: f32 = 4.0;
+
+/// One selection bracket (top-left orientation), rendered once and drawn
+/// mirrored into all four corners. As geometry the brackets were eight arc
+/// strokes per frame on the full-screen target; together with the lasso
+/// retracting at the same moment that crossed the Adreno budget (see module
+/// docs) whenever a region appeared.
+struct BracketSprite {
+    /// Corner radius and arm length in device pixels.
+    key: (i32, i32),
+    bmp: ID2D1Bitmap1,
+    /// Distance of the corner point from the bitmap's top-left edge (px).
+    origin_px: f32,
+    size_px: u32,
+}
+
+impl BracketSprite {
+    /// Renders through the device context, so it runs inside a frame.
+    fn new(gfx: &Gfx, th: &Theme, round: &ID2D1StrokeStyle, dpi: f32, key: (i32, i32)) -> Result<Self> {
+        let s = dpi / 96.0;
+        let (rad, len) = (key.0 as f32 / s, key.1 as f32 / s);
+        let origin_px = (BRACKET_UNDER_W / 2.0 * s).ceil() + 1.0;
+        let size_px = (origin_px * 2.0 + key.1 as f32).ceil() as u32;
+        let bmp = gfx.create_target_bitmap(size_px, size_px, dpi)?;
+        let under = if th.mode == Mode::Light { 0.32 } else { 0.18 };
+        let o = origin_px / s;
+        let path = bracket_geometry(gfx, v2(o, o), 1.0, 1.0, rad, len)?;
+        unsafe {
+            let dc = &gfx.dc;
+            let old_target = dc.GetTarget().ok();
+            let (mut ox, mut oy) = (0.0, 0.0);
+            dc.GetDpi(&mut ox, &mut oy);
+            let old_tf = get_transform(dc);
+            dc.SetTarget(&bmp);
+            dc.SetDpi(dpi, dpi);
+            dc.SetTransform(&Matrix3x2::identity());
+            dc.Clear(Some(&rgba(0, 0.0)));
+            // Dark under-stroke keeps the white brackets readable on white content.
+            dc.DrawGeometry(&path, gfx.solid(rgba(0x000000, under)), BRACKET_UNDER_W, round);
+            dc.DrawGeometry(&path, gfx.solid(th.overlay.selection_frame), BRACKET_W, round);
+            if let Some(t) = &old_target {
+                dc.SetTarget(t);
+            }
+            dc.SetDpi(ox, oy);
+            dc.SetTransform(&old_tf);
+        }
+        Ok(Self {
+            key,
+            bmp,
+            origin_px,
+            size_px,
+        })
+    }
+
+    /// Draws the four brackets of `r`, whose corners must lie on device
+    /// pixels: then the mirrored copies map pixel to pixel and stay as crisp
+    /// as the strokes they replace.
+    fn draw(&self, gfx: &Gfx, r: Rect, scale: f32, opacity: f32) {
+        let (a, b) = (-self.origin_px / scale, (self.size_px as f32 - self.origin_px) / scale);
+        unsafe {
+            let old = get_transform(&gfx.dc);
+            for c in 0..4 {
+                let (o, dx, dy) = bracket_corner(r, c);
+                gfx.dc.SetTransform(&(Matrix3x2::scale(dx, dy) * Matrix3x2::translation(o.x, o.y) * old));
+                gfx.dc.DrawBitmap(
+                    &self.bmp,
+                    Some(&rect(a, a, b, b)),
+                    opacity,
+                    D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+                    None,
+                    None,
+                );
+            }
+            gfx.dc.SetTransform(&old);
+        }
     }
 }
 
