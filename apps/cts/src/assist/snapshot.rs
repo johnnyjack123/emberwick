@@ -1,0 +1,346 @@
+//! `--snapshot <dir>`: renders the pill's main states offscreen, in dark and
+//! light, over a synthetic desktop with an acrylic imitation, for visual
+//! review without a window, microphone or network.
+
+use std::path::Path;
+
+use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D1_COMPOSITE_MODE_SOURCE_OVER};
+use windows::Win32::Graphics::Direct2D::{
+    D2D1_INTERPOLATION_MODE_LINEAR, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, ID2D1Bitmap1,
+};
+use windows::core::Result;
+
+use cts_core::config::{Config, ScreenContext};
+use cts_ui::gfx::{Gfx, Rect, inflate, rect, v2, xywh};
+use cts_ui::host::render_offscreen;
+use cts_ui::theme::{AccentPalette, Mode, Theme, rgba, with_alpha};
+
+use super::Wake;
+use super::chat::{Backend, ImageSupport, NO_KEY};
+use super::image::{self, Pixels};
+use super::options::Options;
+use super::pill::{
+    AttachKind, Attachment, Banner, BannerAction, BannerKind, MAX_H, Pill, Setup, Turn, WIDTH,
+};
+
+const DPI: f32 = 144.0;
+/// Desktop size in DIPs (a 1920x1200 monitor at 150 %).
+const DESK: (f32, f32) = (1280.0, 800.0);
+
+const ANSWER: &str = "## Wetter in München\n\n\
+Für **morgen** sieht es in München so aus:\n\n\
+- Vormittags *bewölkt*, um die 4 °C\n\
+- Nachmittags Sonne, bis 9 °C\n\
+- Wind aus Südwest, schwach\n\n\
+| Zeit | Temperatur | Regen |\n|---|---|---|\n\
+| 9 Uhr | 4 °C | 10 % |\n| 15 Uhr | 9 °C | 5 % |\n\n\
+Ein Schirm ist kaum nötig. Für Details: [Deutscher Wetterdienst](https://www.dwd.de).\n";
+
+const FOLLOW_UP: &str = "Gern, hier als Befehl:\n\n```powershell\nGet-Weather -Ort München -Tag morgen | Format-Table\n```\n";
+
+type Prepare = fn(&mut Pill, &Option<Pixels>);
+
+pub fn render_all(dir: &Path, opts: &Options) -> Result<()> {
+    std::fs::create_dir_all(dir).map_err(|e| windows::core::Error::new(
+        windows::core::HRESULT(0x8007_0003u32 as i32),
+        e.to_string(),
+    ))?;
+    let gfx = Gfx::new()?;
+    let thumb = opts
+        .screen_image
+        .as_deref()
+        .and_then(|p| image::decode_file(p).ok())
+        .map(|p| image::thumbnail(&p, 192, 120, true));
+    let states: [(&str, f64, Prepare); 9] = [
+        ("listening", 1.2, listening),
+        ("choice", 1.0, choice),
+        ("choice-text-only", 1.0, choice_text_only),
+        ("chip", 1.0, chip),
+        ("thinking", 1.0, thinking),
+        ("streaming", 1.6, streaming),
+        ("follow-up", 1.6, follow_up),
+        ("no-key", 1.0, no_key),
+        ("error", 1.6, error),
+    ];
+    for mode in [Mode::Dark, Mode::Light] {
+        let theme = Theme::new(mode, AccentPalette::DEFAULT);
+        let desk = desktop(&gfx, mode)?;
+        for (name, at, prepare) in states {
+            let opts = Options::default();
+            let mut config = Config::default();
+            config.assistant.screen_context = ScreenContext::Text;
+            let mut pill = Pill::new(Setup {
+                ipc: None,
+                hwnd: None,
+                config,
+                opts: &opts,
+                wake: Wake::default(),
+                backend: Backend::none(),
+                history: None,
+                images: None,
+                voice: None,
+                wavs: Default::default(),
+                monitor_scale: DPI / 96.0,
+                max_h: MAX_H,
+                width: WIDTH,
+            });
+            pill.demo = true;
+            pill.image_support = Some(ImageSupport {
+                model: Some(true),
+                vision: None,
+            });
+            prepare(&mut pill, &thumb);
+            let off = render_offscreen(&gfx, &mut pill, &theme, (WIDTH, MAX_H), DPI, at, 60.0)?;
+            let suffix = if mode == Mode::Dark { "dark" } else { "light" };
+            let path = dir.join(format!("assist-{name}-{suffix}.png"));
+            compose(&gfx, &theme, &desk, &off.bitmap, off.client, &path)?;
+        }
+    }
+    Ok(())
+}
+
+fn listening(p: &mut Pill, _: &Option<Pixels>) {
+    p.demo_listening = Some(0.55);
+    p.field.set_text("Wie wird das Wetter");
+    p.field.set_preview(" morgen in München");
+}
+
+fn choice(p: &mut Pill, _: &Option<Pixels>) {
+    p.field.set_text("Fasse mir den Text zusammen");
+    p.choosing = true;
+}
+
+fn choice_text_only(p: &mut Pill, _: &Option<Pixels>) {
+    p.image_support = Some(ImageSupport {
+        model: Some(false),
+        vision: None,
+    });
+    p.choosing = true;
+}
+
+fn chip(p: &mut Pill, thumb: &Option<Pixels>) {
+    let mut a = Attachment::new(1, AttachKind::ScreenText);
+    a.thumb = Some(thumb.clone().unwrap_or_else(synthetic_thumb));
+    a.text = Some("x".repeat(1843));
+    a.pending = false;
+    p.attachment = Some(a);
+    p.field
+        .set_text("Fasse mir den Text auf meinem Bildschirm in drei Sätzen zusammen");
+}
+
+fn thinking(p: &mut Pill, _: &Option<Pixels>) {
+    p.turns.push(Turn {
+        question: "Wie wird das Wetter morgen in München?".into(),
+        answer: String::new(),
+    });
+    p.demo_streaming = true;
+}
+
+fn streaming(p: &mut Pill, _: &Option<Pixels>) {
+    thinking(p, &None);
+    let cut = ANSWER.char_indices().nth(150).map_or(ANSWER.len(), |(i, _)| i);
+    p.scroll.content.push(&ANSWER[..cut]);
+}
+
+fn follow_up(p: &mut Pill, _: &Option<Pixels>) {
+    p.turns.push(Turn {
+        question: "Wie wird das Wetter morgen in München?".into(),
+        answer: ANSWER.into(),
+    });
+    p.turns.push(Turn {
+        question: "Und als PowerShell-Befehl?".into(),
+        answer: FOLLOW_UP.into(),
+    });
+    p.rebuild_answer_view();
+    p.scroll.content.push(FOLLOW_UP);
+    p.scroll.content.finish();
+}
+
+fn no_key(p: &mut Pill, _: &Option<Pixels>) {
+    p.banner = Some(Banner::new(
+        BannerKind::Error,
+        NO_KEY,
+        Some(BannerAction::OpenSettings),
+    ));
+    p.field.set_text("Wie wird das Wetter morgen in München?");
+}
+
+fn error(p: &mut Pill, _: &Option<Pixels>) {
+    p.turns.push(Turn {
+        question: "Wie wird das Wetter morgen in München?".into(),
+        answer: String::new(),
+    });
+    p.scroll.content.push("## Wetter in München\n\nFür **morgen** sieht es");
+    p.scroll.content.finish();
+    p.banner = Some(Banner::new(
+        BannerKind::Error,
+        "Die Antwort brach ab: Der Anbieter hat die Verbindung getrennt. Bitte noch einmal fragen.",
+        None,
+    ));
+}
+
+fn synthetic_thumb() -> Pixels {
+    let (w, h) = (192u32, 120u32);
+    let mut data = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let line = y % 12 < 3 && x > 16 && x < 16 + (y * 7 % 150);
+            let v = if line { 90 } else { 235 };
+            data.extend_from_slice(&[v, v, v, 255]);
+        }
+    }
+    Pixels {
+        data,
+        width: w,
+        height: h,
+        stride: w * 4,
+    }
+}
+
+/// A plain fake desktop: gradient wallpaper and two windows, so the blur
+/// and tint have something to work on. Never the real screen.
+fn desktop(gfx: &Gfx, mode: Mode) -> Result<ID2D1Bitmap1> {
+    let s = DPI / 96.0;
+    let (w, h) = DESK;
+    let bmp = gfx.create_target_bitmap((w * s) as u32, (h * s) as u32, DPI)?;
+    let dark = mode == Mode::Dark;
+    let stops = if dark {
+        [rgba(0x0A1630, 1.0), rgba(0x173A75, 1.0), rgba(0x2B1650, 1.0)]
+    } else {
+        [rgba(0xC9DBF5, 1.0), rgba(0xE4EBF8, 1.0), rgba(0xF1DDEA, 1.0)]
+    };
+    let bg = gfx.linear_gradient(
+        v2(0.0, 0.0),
+        v2(w, h),
+        &[(0.0, stops[0]), (0.55, stops[1]), (1.0, stops[2])],
+    )?;
+    let (win_bg, bar, line) = if dark {
+        (rgba(0x202020, 1.0), rgba(0x2B2B2B, 1.0), rgba(0xFFFFFF, 0.14))
+    } else {
+        (rgba(0xFFFFFF, 1.0), rgba(0xF3F3F3, 1.0), rgba(0x000000, 0.12))
+    };
+    // SAFETY: drawing into our own target between BeginDraw/EndDraw.
+    unsafe {
+        let dc = &gfx.dc;
+        dc.SetTarget(&bmp);
+        dc.SetDpi(DPI, DPI);
+        dc.BeginDraw();
+        dc.FillRectangle(&rect(0.0, 0.0, w, h), &bg);
+        for (r, accent) in [
+            (rect(70.0, 50.0, 820.0, 700.0), rgba(0x3A7BD5, 1.0)),
+            (rect(870.0, 120.0, 1210.0, 520.0), rgba(0xE07A5F, 1.0)),
+        ] {
+            gfx.fill_rrect(r, 8.0, win_bg);
+            gfx.fill_rrect(rect(r.left, r.top, r.right, r.top + 40.0), 8.0, bar);
+            gfx.fill_rrect(
+                xywh(r.left + 30.0, r.top + 70.0, (r.right - r.left) * 0.5, 22.0),
+                4.0,
+                accent,
+            );
+            let mut y = r.top + 120.0;
+            while y < r.bottom - 30.0 {
+                let len = (r.right - r.left - 60.0) * (0.55 + 0.4 * ((y * 0.37).sin().abs()));
+                gfx.fill_rrect(xywh(r.left + 30.0, y, len, 9.0), 3.0, line);
+                y += 22.0;
+            }
+        }
+        // Taskbar.
+        gfx.fill_rect(
+            rect(0.0, h - 48.0, w, h),
+            if dark {
+                rgba(0x1C1C1C, 0.96)
+            } else {
+                rgba(0xEEEEEE, 0.96)
+            },
+        );
+        dc.EndDraw(None, None)?;
+    }
+    Ok(bmp)
+}
+
+/// Places the pill bottom-centre above the taskbar and imitates DWM's
+/// acrylic (blurred backdrop, tint, noise), border and shadow.
+fn compose(
+    gfx: &Gfx,
+    theme: &Theme,
+    desk: &ID2D1Bitmap1,
+    content: &ID2D1Bitmap1,
+    client: (f32, f32),
+    path: &Path,
+) -> Result<()> {
+    let s = DPI / 96.0;
+    let margin = 40.0;
+    let place = xywh(
+        ((DESK.0 - client.0) / 2.0).round(),
+        (DESK.1 - 48.0 - 12.0 - client.1).round(),
+        client.0,
+        client.1,
+    );
+    let (cw, ch) = (client.0 + 2.0 * margin, client.1 + 2.0 * margin);
+    let canvas = gfx.create_target_bitmap((cw * s).round() as u32, (ch * s).round() as u32, DPI)?;
+    let win = xywh(margin, margin, client.0, client.1);
+    let src: Rect = rect(
+        place.left - margin,
+        place.top - margin,
+        place.left - margin + cw,
+        place.top - margin + ch,
+    );
+    let noise = gfx.noise_brush(DPI)?;
+    let blur = gfx.gaussian_blur(30.0, true)?;
+    // SAFETY: drawing into our own target between BeginDraw/EndDraw.
+    unsafe {
+        let dc = &gfx.dc;
+        dc.SetTarget(&canvas);
+        dc.SetDpi(DPI, DPI);
+        dc.BeginDraw();
+        let shadow = gfx.make_shadow(client.0, client.1, 8.0, 18.0, theme.shadow, DPI)?;
+        dc.DrawBitmap(
+            desk,
+            Some(&rect(0.0, 0.0, cw, ch)),
+            1.0,
+            D2D1_INTERPOLATION_MODE_LINEAR,
+            Some(&src),
+            None,
+        );
+        shadow.draw(gfx, win, 8.0, 1.0);
+        gfx.push_rounded_layer(win, 8.0, 1.0)?;
+        blur.SetInput(0, desk, true);
+        let img = blur.GetOutput()?;
+        let from = D2D_RECT_F {
+            left: place.left,
+            top: place.top,
+            right: place.right,
+            bottom: place.bottom,
+        };
+        dc.DrawImage(
+            &img,
+            Some(&v2(win.left, win.top)),
+            Some(&from),
+            D2D1_INTERPOLATION_MODE_LINEAR,
+            D2D1_COMPOSITE_MODE_SOURCE_OVER,
+        );
+        dc.FillRectangle(
+            &win,
+            gfx.solid(with_alpha(theme.acrylic.tint, theme.acrylic.tint_opacity)),
+        );
+        noise.SetOpacity(theme.acrylic.noise_opacity);
+        dc.FillRectangle(&win, &noise);
+        dc.DrawBitmap(
+            content,
+            Some(&win),
+            1.0,
+            D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+            Some(&xywh(0.0, 0.0, client.0, client.1)),
+            None,
+        );
+        gfx.pop_layer();
+        let border = if theme.is_dark() {
+            rgba(0xFFFFFF, 0.10)
+        } else {
+            rgba(0x000000, 0.10)
+        };
+        gfx.stroke_rrect(inflate(win, 1.0), 9.0, border, 1.0);
+        dc.EndDraw(None, None)?;
+    }
+    gfx.save_png(&canvas, &path.to_string_lossy(), None)
+}
