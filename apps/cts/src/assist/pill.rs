@@ -349,6 +349,10 @@ pub struct Pill<'a> {
 
     pub update_ms: Vec<f32>,
     pub draw_ms: Vec<f32>,
+    /// Intervals between animation frames (ms) while listening, streaming
+    /// and otherwise, to see whether background work disturbs the UI.
+    pub frame_ms: [Vec<f32>; 3],
+    animating: bool,
 }
 
 impl<'a> Pill<'a> {
@@ -434,6 +438,8 @@ impl<'a> Pill<'a> {
             reason_layout: None,
             update_ms: Vec::new(),
             draw_ms: Vec::new(),
+            frame_ms: Default::default(),
+            animating: false,
         };
         match s.voice {
             Some(Ok(v)) => pill.voice = Some(v),
@@ -552,14 +558,13 @@ impl<'a> Pill<'a> {
             self.set_banner(kind, t, None);
         }
         if ended || ready.is_some() {
-            if ended {
-                info!(
-                    "Diktat beendet, Speicher danach: {}",
-                    crate::process::memory()
-                        .map(|m| m.to_string())
-                        .unwrap_or_default()
-                );
-            }
+            // The crate has released microphone and models by now.
+            info!(
+                "Diktat beendet, Speicher danach: {}",
+                crate::process::memory()
+                    .map(|m| m.to_string())
+                    .unwrap_or_default()
+            );
             self.voice = None;
             self.field.set_preview("");
         }
@@ -1107,6 +1112,7 @@ impl<'a> Pill<'a> {
             self.auto.followup_done = true;
             self.submit(q, cx);
         }
+        let answered = self.stream.is_none() && self.pending_submit.is_none();
         let all_asked = self.opts.auto_followup.is_none() || self.auto.followup_done;
         if self.opts.auto_close
             && self.auto.close_at.is_none()
@@ -1723,6 +1729,16 @@ impl Scene for Pill<'_> {
 
     fn update(&mut self, cx: &mut Cx) {
         let t_cpu = now_s();
+        if self.animating {
+            let phase = if self.voice.is_some() {
+                0
+            } else if self.stream.is_some() {
+                1
+            } else {
+                2
+            };
+            self.frame_ms[phase].push(cx.dt * 1000.0);
+        }
         let t0 = *self.t0.get_or_insert(cx.now);
         self.t = cx.now - t0;
         if !self.started {
@@ -1856,6 +1872,7 @@ impl Scene for Pill<'_> {
         {
             cx.animate();
         }
+        self.animating = cx.out.animating;
         self.update_ms.push(((now_s() - t_cpu) * 1000.0) as f32);
     }
 

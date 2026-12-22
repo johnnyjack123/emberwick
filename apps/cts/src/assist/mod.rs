@@ -183,10 +183,18 @@ pub fn run(ipc: &Ipc, via: &str) -> i32 {
                 r.first_frame_ms, r.frame_count, r.refresh_hz
             );
             info!("Bildzeiten: {}", r.frames.report(r.refresh_hz));
-            for (name, v) in [("update", &pill.update_ms), ("draw", &pill.draw_ms)] {
+            let series = [
+                ("Szene update (CPU)", &pill.update_ms),
+                ("Szene draw (CPU)", &pill.draw_ms),
+                ("Bildabstand beim Zuhören", &pill.frame_ms[0]),
+                ("Bildabstand beim Antworten", &pill.frame_ms[1]),
+                ("Bildabstand sonst", &pill.frame_ms[2]),
+            ];
+            for (name, v) in series {
                 if let Some((mean, p50, p95, p99, max)) = summary(v) {
                     info!(
-                        "Szene {name} (CPU): Mittel {mean:.2} ms, p50 {p50:.2}, p95 {p95:.2}, p99 {p99:.2}, max {max:.2}"
+                        "{name}: n {}, Mittel {mean:.2} ms, p50 {p50:.2}, p95 {p95:.2}, p99 {p99:.2}, max {max:.2}",
+                        v.len()
                     );
                 }
             }
