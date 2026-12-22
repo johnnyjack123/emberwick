@@ -275,7 +275,9 @@ fn write_report(r: &mut String, report: &RunReport, stats: &scene::Stats, mem_sh
         )
     };
     let opt = |v: Option<f64>| v.map_or_else(|| "-".into(), |v| format!("{v:.1}"));
+    let _ = writeln!(r, "first_present_ms = {:.1}", report.first_present_ms);
     let _ = writeln!(r, "first_frame_ms = {:.1}", report.first_frame_ms);
+    let _ = writeln!(r, "ocr_load_ms = {}", opt(stats.ocr_load_ms));
     let _ = writeln!(r, "ocr_ready_ms = {}", opt(stats.ocr_ready_ms));
     let _ = writeln!(r, "readback_ms = {}", opt(stats.readback_ms));
     let _ = writeln!(r, "detect_submitted_ms = {}", opt(stats.detect_submitted_ms));
@@ -296,6 +298,19 @@ fn write_report(r: &mut String, report: &RunReport, stats: &scene::Stats, mem_sh
         mb(report.mem_end.peak_private_bytes)
     );
     let _ = writeln!(r, "frames = {}", report.frame_count);
+    if let Some(n) = report.display_refreshes {
+        let rate = n as f64 / report.run_seconds.max(1e-3);
+        let _ = writeln!(r, "display_refreshes = {n} in {:.2} s ({rate:.1}/s)", report.run_seconds);
+        // Off or locked, DWM counts about one refresh per second; a dynamic
+        // refresh rate never drops anywhere near this low.
+        if rate < 20.0 {
+            let _ = writeln!(
+                r,
+                "WARNING: display off or session locked (DWM throttled): \
+                 first_frame_ms and frame_stats are not meaningful"
+            );
+        }
+    }
     let _ = writeln!(r, "frame_stats = {}", report.frames.report(report.refresh_hz));
 }
 

@@ -60,7 +60,10 @@ pub enum Outcome {
 /// Timings of one session, in ms since process start (UI thread view).
 #[derive(Clone, Debug, Default)]
 pub struct Stats {
+    /// When the UI saw the engine ready; `ocr_load_ms` is how long loading
+    /// itself took on the OCR thread.
     pub ocr_ready_ms: Option<f64>,
+    pub ocr_load_ms: Option<f64>,
     pub boxes_ms: Option<f64>,
     pub boxes: usize,
     pub all_read_ms: Option<f64>,
@@ -654,7 +657,10 @@ impl<'a> Overlay<'a> {
     fn on_ocr(&mut self, e: OcrEvent, now: f64) {
         let ms = ms_since_process_start();
         match e {
-            OcrEvent::Ready { .. } => self.stats.ocr_ready_ms = Some(ms),
+            OcrEvent::Ready { load } => {
+                self.stats.ocr_ready_ms = Some(ms);
+                self.stats.ocr_load_ms = Some(load.as_secs_f64() * 1000.0);
+            }
             OcrEvent::Detected { boxes, .. } => {
                 self.stats.boxes_ms = Some(ms);
                 self.stats.boxes = boxes.len();
