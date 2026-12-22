@@ -11,7 +11,8 @@ in ihrem Ordner (`-ExternalLocation`). Das `<msix>`-Element im eingebetteten Man
 | `AppxManifest.xml` | Paket `CircleToSearch.App`, Herausgeber `CN=CircleToSearchDev`, Protokoll `cts-copilotkey`, Erweiterung `com.microsoft.windows.copilotkeyprovider` |
 | `Assets/` | Logos, erzeugt von `tools/make-icons.ps1` (zusammen mit `apps/cts/res/cts.ico`) |
 | `Public/` | Pflichtordner der Erweiterung (`PublicFolder`) |
-| `register-dev.ps1` / `unregister-dev.ps1` | Registrierung im Entwicklermodus, ohne Signatur |
+| `register-dev.ps1` / `unregister-dev.ps1` | Registrierung im Entwicklermodus, ohne Signatur (entfernt auch die signierte Variante) |
+| `register-signed.ps1` | Signiertes Paket, nötig für die Auswahl in den Einstellungen |
 
 ## Ablauf der Copilot-Taste
 
@@ -45,9 +46,22 @@ powershell -ExecutionPolicy Bypass -File packaging\unregister-dev.ps1   # entfer
 
 ## Signierte Variante
 
-Nur nötig, falls die unsignierte Entwickler-Registrierung in den Einstellungen nicht als Anbieter
-auswählbar ist. Zertifikat und PFX-Datei gehören **nie** ins Repo (`*.pfx`, `*.cer` stehen in
-`.gitignore`); die Befehle legen sie im Benutzerordner ab.
+**Nötig:** Laut Microsoft müssen Anbieter signiert sein („Provider apps must be signed in order to be
+enabled as a target of the Microsoft Copilot hardware key“). Die unsignierte Entwickler-Registrierung
+erscheint zwar im Anbieter-Katalog, ist in den Einstellungen aber nicht auswählbar (geprüft).
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\register-signed.ps1
+```
+
+Das Skript erzeugt beim ersten Mal ein selbstsigniertes Zertifikat im Benutzerspeicher (privater
+Schlüssel nicht exportierbar, keine PFX-Datei) und legt den öffentlichen Teil unter
+`%LOCALAPPDATA%\CircleToSearch\signing\CircleToSearchDev.cer` ab. Vertraut der Rechner ihm noch nicht,
+nennt es den einen Befehl, der als Administrator nötig ist, und bricht ab. Beim zweiten Lauf baut,
+packt, signiert und installiert es das Paket ohne Adminrechte.
+
+Die Einzelschritte von Hand, falls nötig. Zertifikat und PFX-Datei gehören **nie** ins Repo
+(`*.pfx`, `*.cer` stehen in `.gitignore`).
 
 1. **Zertifikat erzeugen** (einmalig). Der Betreff muss exakt dem `Publisher` im Manifest entsprechen:
 
