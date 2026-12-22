@@ -204,9 +204,7 @@ fn stats(v: &[f32]) -> (f32, f32, f32, f32, f32) {
     (mean, pct(0.5), pct(0.95), pct(0.99), *s.last().unwrap())
 }
 
-/// Current DWM composition rate. Dynamic-refresh panels switch between 60
-/// and 120 Hz on their own; sample it while animating.
-pub fn refresh_hz() -> f64 {
+fn dwm_timing() -> Option<windows::Win32::Graphics::Dwm::DWM_TIMING_INFO> {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::Graphics::Dwm::{DWM_TIMING_INFO, DwmGetCompositionTimingInfo};
     unsafe {
@@ -214,14 +212,28 @@ pub fn refresh_hz() -> f64 {
             cbSize: std::mem::size_of::<DWM_TIMING_INFO>() as u32,
             ..Default::default()
         };
-        if DwmGetCompositionTimingInfo(HWND::default(), &mut ti).is_ok()
-            && ti.rateRefresh.uiDenominator != 0
-        {
-            ti.rateRefresh.uiNumerator as f64 / ti.rateRefresh.uiDenominator as f64
-        } else {
-            60.0
-        }
+        DwmGetCompositionTimingInfo(HWND::default(), &mut ti).ok()?;
+        Some(ti)
     }
+}
+
+/// Current DWM composition rate. Dynamic-refresh panels switch between 60
+/// and 120 Hz on their own; sample it while animating.
+pub fn refresh_hz() -> f64 {
+    match dwm_timing() {
+        Some(ti) if ti.rateRefresh.uiDenominator != 0 => {
+            ti.rateRefresh.uiNumerator as f64 / ti.rateRefresh.uiDenominator as f64
+        }
+        _ => 60.0,
+    }
+}
+
+/// DWM's running count of display refreshes. While the display is off or
+/// the session is locked it advances only a few times per second (and DWM
+/// throttles presents to match), so its growth over a run tells whether the
+/// frame timings measured in that run mean anything.
+pub fn display_refresh_count() -> Option<u64> {
+    dwm_timing().map(|ti| ti.cRefresh)
 }
 
 /// Percentile summary (mean, p50, p95, p99, max) of a sample set.
