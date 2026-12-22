@@ -54,6 +54,9 @@ pub struct TextField {
     placeholder_layout: Option<IDWriteTextLayout>,
     /// IME composition in progress: (text, cursor) shown at the caret.
     composition: Option<(Vec<u16>, usize)>,
+    /// Provisional text after the real text (a live dictation partial):
+    /// shown dimmed, not editable, not part of [`TextField::text`].
+    preview: Vec<u16>,
     blink_epoch: f64,
     /// Text was replaced from code: restart the blink cycle on the next update.
     restart_blink: bool,
@@ -92,6 +95,7 @@ impl TextField {
             layout_text_len: usize::MAX,
             placeholder_layout: None,
             composition: None,
+            preview: Vec::new(),
             blink_epoch: 0.0,
             restart_blink: false,
             dragging: false,
@@ -138,6 +142,21 @@ impl TextField {
 
     pub fn clear(&mut self) {
         self.set_text("");
+    }
+
+    /// Shows `s` dimmed after the text, e.g. the words a dictation has heard
+    /// but not finalised yet. Empty removes it. The caret is hidden while a
+    /// preview shows, because typing would not go where it appears to.
+    pub fn set_preview(&mut self, s: &str) {
+        let w = sanitize(s);
+        if w != self.preview {
+            self.preview = w;
+            self.layout = None;
+        }
+    }
+
+    pub fn preview(&self) -> String {
+        String::from_utf16_lossy(&self.preview)
     }
 
     pub fn set_placeholder(&mut self, s: &str) {
@@ -307,14 +326,22 @@ impl TextField {
     // ------------------------------------------------------------ layout
 
     fn display_text(&self) -> (Vec<u16>, Option<(usize, usize)>) {
-        match &self.composition {
+        let (mut t, comp) = match &self.composition {
             Some((comp, _)) if !comp.is_empty() => {
                 let mut t = self.text.clone();
                 t.splice(self.caret..self.caret, comp.iter().copied());
                 (t, Some((self.caret, comp.len())))
             }
             _ => (self.text.clone(), None),
-        }
+        };
+        t.extend_from_slice(&self.preview);
+        (t, comp)
+    }
+
+    /// Display position where the preview starts.
+    fn preview_start(&self) -> usize {
+        let comp = self.composition.as_ref().map_or(0, |(c, _)| c.len());
+        self.text.len() + comp
     }
 
     fn ensure_layout(&mut self, gfx: &Gfx, fonts: &Fonts) -> Result<()> {
@@ -335,7 +362,7 @@ impl TextField {
                 }
                 self.layout = Some(l);
             }
-            self.layout_text_len = if comp.is_some() {
+            self.layout_text_len = if comp.is_some() || !self.preview.is_empty() {
                 usize::MAX
             } else {
                 self.text.len()
@@ -377,6 +404,10 @@ impl TextField {
     }
 
     fn caret_display_pos(&self) -> usize {
+        if !self.preview.is_empty() {
+            // Keeps the newest heard words in view.
+            return self.preview_start() + self.preview.len();
+        }
         match &self.composition {
             Some((comp, cur)) if !comp.is_empty() => self.caret + (*cur).min(comp.len()),
             _ => self.caret,
@@ -851,7 +882,10 @@ impl Widget for TextField {
         let lh = self.line_height();
         gfx.push_clip(rect(inner.left - 1.0, r.top, inner.right + 1.0, r.bottom));
         unsafe {
-            if self.text.is_empty() && self.composition.as_ref().is_none_or(|c| c.0.is_empty()) {
+            if self.text.is_empty()
+                && self.preview.is_empty()
+                && self.composition.as_ref().is_none_or(|c| c.0.is_empty())
+            {
                 if let Some(pl) = &self.placeholder_layout {
                     let col = if self.enabled {
                         c.text_secondary
@@ -882,6 +916,19 @@ impl Widget for TextField {
                 }
                 gfx.dc
                     .DrawTextLayout(o, l, gfx.solid(fg), D2D1_DRAW_TEXT_OPTIONS_NONE);
+                if !self.preview.is_empty() {
+                    // Same layout again in the secondary colour, clipped to
+                    // the preview, so both parts share one shaping pass.
+                    let x = o.x + self.x_of(self.preview_start());
+                    gfx.push_clip(rect(x, r.top, inner.right + 1.0, r.bottom));
+                    gfx.dc.DrawTextLayout(
+                        o,
+                        l,
+                        gfx.solid(c.text_tertiary),
+                        D2D1_DRAW_TEXT_OPTIONS_NONE,
+                    );
+                    gfx.pop_clip();
+                }
                 // Selected text in white on the accent fill, drawn through a clip.
                 if let (Some(sel), true) = (sel, self.focused) {
                     gfx.push_clip(sel);
@@ -895,7 +942,7 @@ impl Widget for TextField {
                 }
             }
         }
-        if self.focused {
+        if self.focused && self.preview.is_empty() {
             let idle = dc.now - self.blink_epoch;
             let blink = unsafe { GetCaretBlinkTime() };
             let on = blink == u32::MAX
@@ -940,6 +987,21 @@ mod tests {
         assert_eq!(word_left(&t, t.len()), 10);
         assert_eq!(word_left(&t, 10), 6);
         assert_eq!(word_bounds(&t, 2), (0, 5));
+    }
+
+    #[test]
+    fn preview_follows_the_text_and_stays_out_of_it() {
+        let mut f = TextField::new("");
+        f.set_text("Wie wird");
+        f.set_preview(" das Wetter");
+        let (shown, comp) = f.display_text();
+        assert_eq!(String::from_utf16_lossy(&shown), "Wie wird das Wetter");
+        assert_eq!(comp, None);
+        assert_eq!(f.text(), "Wie wird");
+        assert_eq!(f.preview_start(), 8);
+        assert_eq!(f.caret_display_pos(), shown.len());
+        f.set_preview("");
+        assert_eq!(f.caret_display_pos(), 8);
     }
 
     #[test]

@@ -142,6 +142,15 @@ impl Button {
         self.style
     }
 
+    /// Changes the style at runtime, e.g. a mic button that turns accent
+    /// while it records.
+    pub fn set_style(&mut self, style: ButtonStyle) {
+        if self.style != style {
+            self.style = style;
+            self.border = None;
+        }
+    }
+
     fn ensure_layout(&mut self, gfx: &Gfx, fonts: &Fonts) -> Result<()> {
         if self.label.is_none() && !self.text.is_empty() {
             self.label = Some(text::label(
