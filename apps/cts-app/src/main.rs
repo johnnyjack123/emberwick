@@ -114,7 +114,13 @@ fn main() {
     cts_core::log::init("app");
 
     let Some(_instance) = instance::acquire() else {
-        if !instance::activate_existing() {
+        let to_front = !options.offscreen;
+        if instance::activate_existing(to_front) {
+            cts_core::info!(
+                "Zweite Instanz: laufendes Fenster gefunden{}",
+                if to_front { " und nach vorn geholt" } else { " (Entwicklungslauf, ohne Fokuswechsel)" }
+            );
+        } else {
             cts_core::warn!("Zweite Instanz, aber kein Fenster der ersten gefunden");
         }
         return;
@@ -173,10 +179,22 @@ fn main() {
         cts_core::error!("Fenster konnte nicht angezeigt werden: {e}");
         return;
     }
-    if let Some(hwnd) = win::hwnd(ui.window()) {
-        win::set_icon(hwnd);
-        instance::mark(hwnd);
-        style_title_bar(&ui);
+    // winit creates the window only once the event loop runs, so right after show()
+    // there is no handle yet for the icon, the title bar and the instance marker.
+    let weak = ui.as_weak();
+    let setup = slint::spawn_local(async move {
+        use slint::winit_030::WinitWindowAccessor;
+        let Some(ui) = weak.upgrade() else { return };
+        // Dropped at once: a kept reference would keep the window alive after hide().
+        let _ = ui.window().winit_window().await;
+        if let Some(hwnd) = win::hwnd(ui.window()) {
+            win::set_icon(hwnd);
+            instance::mark(hwnd);
+            style_title_bar(&ui);
+        }
+    });
+    if let Err(e) = setup {
+        cts_core::warn!("Fenster-Einrichtung nicht möglich: {e}");
     }
     history::purge_in_background(&ui, config.history.retention_days);
 

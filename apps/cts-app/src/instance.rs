@@ -72,8 +72,9 @@ pub fn mark(hwnd: HWND) {
     }
 }
 
-/// Finds the window of the running instance and brings it to the front.
-pub fn activate_existing() -> bool {
+/// Finds the window of the running instance and, with `to_front`, brings it to the
+/// front. Development runs pass `false`: they must not take the user's focus.
+pub fn activate_existing(to_front: bool) -> bool {
     struct Search {
         name: HSTRING,
         found: Option<HWND>,
@@ -99,6 +100,9 @@ pub fn activate_existing() -> bool {
     let Some(hwnd) = search.found else {
         return false;
     };
+    if !to_front {
+        return true;
+    }
     // SAFETY: plain calls on a window of another process. We were just started by
     // the user (or by the daemon, which allows us the foreground), so Windows lets
     // us hand the foreground on.
