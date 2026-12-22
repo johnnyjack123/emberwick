@@ -10,6 +10,9 @@ models/
 spikes/**/testdata/
 spikes/**/out/
 
+# Snapshots und Messberichte lokaler Läufe
+/out/
+
 # Lokale Konfiguration und Geheimnisse
 .env
 .env.*

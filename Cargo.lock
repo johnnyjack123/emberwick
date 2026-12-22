@@ -154,8 +154,12 @@ name = "cts"
 version = "0.1.0"
 dependencies = [
  "cts-core",
+ "cts-net",
+ "cts-ocr",
+ "cts-ui",
  "embed-resource",
  "windows",
+ "windows-numerics",
 ]
 
 [[package]]

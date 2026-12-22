@@ -96,7 +96,6 @@ impl Ipc {
     }
 
     /// Sends a command to the daemon, e.g. [`Command::AskAbout`].
-    #[allow(dead_code, reason = "first caller arrives with the circle worker")]
     pub fn send_to_daemon(&self, cmd: Command) -> Result<(), IpcError> {
         let daemon = ipc::find_daemon().ok_or(IpcError::NotRunning)?;
         ipc::send(daemon, Some(self.hwnd), cmd)
