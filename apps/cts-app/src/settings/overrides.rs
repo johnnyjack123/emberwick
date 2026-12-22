@@ -208,7 +208,8 @@ pub fn field(path: &str) -> FieldOverride {
             ..o()
         },
         "ocr.engine" => FieldOverride {
-            label: Some("Texterkennung"),
+            label: Some("Verfahren"),
+            help: Some("PaddleOCR braucht die Modelle unter „Modelle“; die Windows-Texterkennung ist in Windows enthalten."),
             glyph: TEXT,
             ..o()
         },

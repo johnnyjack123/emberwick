@@ -17,7 +17,7 @@ fn folders() -> Vec<(&'static str, &'static str, std::path::PathBuf)> {
 
 pub fn init(ui: &AppWindow, renderer: &str) {
     let state = ui.global::<InfoState>();
-    state.set_version(format!("Version {}", env!("CARGO_PKG_VERSION")).into());
+    state.set_version(env!("CARGO_PKG_VERSION").into());
     state.set_details(
         format!(
             "{} für Windows on ARM · Oberfläche mit Slint ({renderer})",

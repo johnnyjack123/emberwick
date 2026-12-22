@@ -24,8 +24,6 @@ export component IconButton inherits Rectangle {
     in property <bool> danger;
     callback clicked();
 
-    min-width: 32px;
-    min-height: 32px;
     border-radius: Theme.radius;
     background: !enabled ? transparent : touch.pressed ? Theme.subtle-pressed : touch.has-hover ? Theme.subtle-hover : transparent;
     accessible-role: button;
@@ -57,12 +55,17 @@ export component IconButton inherits Rectangle {
         border-color: Theme.text;
     }
 
+    // The 32 px minimum comes from the icon cell: `min-*` on the layout or the
+    // root would replace the size the layout reports for icon and label, and a
+    // labelled button could then be squeezed below its text.
     HorizontalLayout {
         padding-left: text == "" ? 8px : 10px;
         padding-right: text == "" ? 8px : 12px;
         spacing: 8px;
         alignment: center;
         Icon {
+            min-width: 16px;
+            min-height: 32px;
             glyph: root.glyph;
             font-size: 14px;
             color: !root.enabled ? Theme.text-disabled : root.danger ? Theme.critical : Theme.text;

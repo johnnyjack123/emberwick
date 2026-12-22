@@ -104,8 +104,13 @@ fn push_fields(def: &StructDef, prefix: &str, out: &mut Vec<Item>) {
             .map(str::to_string)
             .unwrap_or_else(|| if doc_label.is_empty() { humanize(f.name) } else { doc_label.clone() });
         let help = ov.help.map(str::to_string).unwrap_or_else(|| {
-            // Without a label override the first sentence already is the label.
-            if ov.label.is_some() { f.doc.trim().to_string() } else { doc_help }
+            // The first sentence is the label unless an override replaced it; a first
+            // sentence of one or two words ("Zeichenvorrat.") is a title either way.
+            if ov.label.is_none() || doc_label.split_whitespace().count() <= 2 {
+                doc_help
+            } else {
+                f.doc.trim().to_string()
+            }
         });
         out.push(Item::Field(Field {
             path,
@@ -312,5 +317,22 @@ choice!(
             ("Zusätzliches Tastenkürzel, z. B. „Strg+Alt+Leertaste“".into(), "Leer = aus.".into())
         );
         assert_eq!(split_doc("Mit Windows starten."), ("Mit Windows starten".into(), String::new()));
+    }
+
+    #[test]
+    fn help_does_not_repeat_a_title() {
+        let items = items();
+        let help = |path: &str| {
+            items
+                .iter()
+                .find_map(|i| match i {
+                    Item::Field(f) if f.path == path => Some(f.help.clone()),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        assert!(help("speech.engine").starts_with("Parakeet"), "{}", help("speech.engine"));
+        assert!(help("ocr.charset").starts_with("„Lateinisch“"));
+        assert!(help("history.enabled").is_empty() || !help("history.enabled").starts_with("Unterhaltungen speichern"));
     }
 }

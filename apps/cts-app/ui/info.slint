@@ -74,6 +74,9 @@ export component InfoPage inherits ScrollView {
                         width: 20px;
                     }
                     VerticalLayout {
+                        // Texts do not stretch by default; without this the free
+                        // space would also widen the button and move its label.
+                        horizontal-stretch: 1;
                         alignment: center;
                         spacing: 2px;
                         Text {

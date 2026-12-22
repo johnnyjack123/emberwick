@@ -310,21 +310,24 @@ export component HistoryPage inherits HorizontalLayout {
                         text: HistoryState.meta;
                         font-size: 12px;
                         color: Theme.text-secondary;
+                        wrap: word-wrap;
                     }
                 }
+                // Icon-only: with labels the header no longer fits next to the list
+                // at the default window width.
                 IconButton {
                     glyph: Glyph.save;
-                    text: "Exportieren";
+                    tooltip: "Als Markdown exportieren";
+                    width: 32px;
                     height: 32px;
-                    horizontal-stretch: 0;
                     clicked => { HistoryState.export-current(); }
                 }
                 IconButton {
                     glyph: Glyph.delete;
-                    text: "Löschen";
+                    tooltip: "Unterhaltung löschen";
                     danger: true;
+                    width: 32px;
                     height: 32px;
-                    horizontal-stretch: 0;
                     clicked => { HistoryState.delete-current(); }
                 }
             }
