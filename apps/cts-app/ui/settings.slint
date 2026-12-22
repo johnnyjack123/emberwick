@@ -178,6 +178,8 @@ component ModelPicker inherits PopupWindow {
                         padding-right: 10px;
                         spacing: 8px;
                         VerticalLayout {
+                            // Takes the free space so the badges line up at the right.
+                            horizontal-stretch: 1;
                             alignment: center;
                             Text {
                                 text: m.name;
@@ -192,6 +194,7 @@ component ModelPicker inherits PopupWindow {
                             }
                         }
                         if m.image: VerticalLayout {
+                            horizontal-stretch: 0;
                             alignment: center;
                             Badge {
                                 text: "Bilder";

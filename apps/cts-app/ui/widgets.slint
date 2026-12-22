@@ -130,10 +130,12 @@ export component InfoBar inherits Rectangle {
         Icon {
             glyph: severity == 1 ? Glyph.check : severity == 2 ? Glyph.warning : severity == 3 ? Glyph.error : Glyph.info;
             color: severity == 1 ? Theme.success : severity == 2 ? Theme.caution : severity == 3 ? Theme.critical : Theme.accent;
-            vertical-alignment: top;
+            width: 20px;
+            height: 20px;
             font-size: 16px;
         }
         VerticalLayout {
+            horizontal-stretch: 1;
             alignment: center;
             spacing: 2px;
             if root.title != "": Text {

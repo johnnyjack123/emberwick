@@ -70,11 +70,6 @@ component ConvItem inherits Rectangle {
     accessible-item-selected: selected;
     accessible-action-default => { clicked(); }
 
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-
     Rectangle {
         x: 0;
         y: (parent.height - self.height) / 2;
@@ -123,6 +118,13 @@ component ConvItem inherits Rectangle {
                 vertical-stretch: 1;
             }
         }
+    }
+
+    // Last, so it lies on top: StyledText takes presses for its links, and the snippet would
+    // otherwise swallow most clicks on the row.
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
     }
 }
 
@@ -203,23 +205,12 @@ export component HistoryPage inherits HorizontalLayout {
                     clicked => { HistoryState.clear-all(); }
                 }
             }
-            HorizontalLayout {
-                spacing: 4px;
-                search := LineEdit {
-                    placeholder-text: "Verlauf durchsuchen";
-                    text <=> HistoryState.query;
-                    edited(text) => { HistoryState.search(text); }
-                    accessible-label: "Verlauf durchsuchen";
-                }
-                if HistoryState.query != "": IconButton {
-                    glyph: Glyph.cancel;
-                    tooltip: "Suche löschen";
-                    width: 32px;
-                    clicked => {
-                        HistoryState.query = "";
-                        HistoryState.search("");
-                    }
-                }
+            // The Fluent LineEdit brings its own clear button, which reports edited("").
+            search := LineEdit {
+                placeholder-text: "Verlauf durchsuchen";
+                text <=> HistoryState.query;
+                edited(text) => { HistoryState.search(text); }
+                accessible-label: "Verlauf durchsuchen";
             }
             if HistoryState.disabled: InfoBar {
                 severity: 2;
