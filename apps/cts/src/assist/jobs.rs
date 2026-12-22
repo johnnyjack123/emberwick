@@ -131,7 +131,9 @@ impl Jobs {
             info!(
                 "Bildschirm verarbeitet in {} ms, Speicher danach: {}",
                 t.elapsed().as_millis(),
-                crate::process::memory().map(|m| m.to_string()).unwrap_or_default()
+                crate::process::memory()
+                    .map(|m| m.to_string())
+                    .unwrap_or_default()
             );
             send(done);
         });
@@ -199,10 +201,8 @@ fn encode(id: u64, p: &Pixels, text: Option<String>) -> JobEvent {
 }
 
 fn ocr(p: &Pixels, dpi_scale: f32, charset: Charset) -> Result<String, String> {
-    let mut cfg = PaddleConfig::from_models_dir(
-        cts_core::paths::ort_dll(),
-        cts_core::paths::models_dir(),
-    );
+    let mut cfg =
+        PaddleConfig::from_models_dir(cts_core::paths::ort_dll(), cts_core::paths::models_dir());
     cfg.rec.charset = match charset {
         Charset::Latin => cts_ocr::Charset::Latin,
         Charset::Full => cts_ocr::Charset::All,

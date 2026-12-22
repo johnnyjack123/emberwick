@@ -50,7 +50,9 @@ impl Backend {
                 warn!("API-Schlüssel nicht lesbar: {e}");
                 (
                     None,
-                    Some(format!("Der API-Schlüssel konnte nicht gelesen werden: {e}")),
+                    Some(format!(
+                        "Der API-Schlüssel konnte nicht gelesen werden: {e}"
+                    )),
                 )
             }
         };
@@ -105,7 +107,10 @@ pub struct ImageSupport {
 /// full list would cost several MB for the whole session.
 pub fn image_support(cfg: &Assistant, opts: &Options, wake: Wake) -> Receiver<ImageSupport> {
     let (tx, rx) = mpsc::channel();
-    let (model, vision) = (cfg.model.trim().to_string(), cfg.vision_model.trim().to_string());
+    let (model, vision) = (
+        cfg.model.trim().to_string(),
+        cfg.vision_model.trim().to_string(),
+    );
     let mock = opts.mock_llm.then_some(!opts.mock_text_only);
     let _ = std::thread::Builder::new()
         .name("cts-models".into())
@@ -145,7 +150,11 @@ pub fn image_support(cfg: &Assistant, opts: &Options, wake: Wake) -> Receiver<Im
 }
 
 fn mock_catalog(model: &str, images: bool) -> ModelCatalog {
-    let inputs: &[&str] = if images { &["text", "image"] } else { &["text"] };
+    let inputs: &[&str] = if images {
+        &["text", "image"]
+    } else {
+        &["text"]
+    };
     let json = serde_json::json!([{
         "id": model,
         "name": "Testmodell",
@@ -288,7 +297,12 @@ mod tests {
             .to_json(),
         )
         .unwrap();
-        assert!(json.contains(r#"Was steht da?\n\nText auf dem Bildschirm:\n\"\"\"\nHallo Welt\n\"\"\""#), "{json}");
+        assert!(
+            json.contains(
+                r#"Was steht da?\n\nText auf dem Bildschirm:\n\"\"\"\nHallo Welt\n\"\"\""#
+            ),
+            "{json}"
+        );
     }
 
     #[test]

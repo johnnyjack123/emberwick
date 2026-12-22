@@ -13,8 +13,8 @@ use windows::Win32::Graphics::Direct2D::{
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Imaging::{
-    CLSID_WICImagingFactory2, GUID_WICPixelFormat32bppPBGRA, IWICBitmapDecoder,
-    IWICImagingFactory, WICConvertBitmapSource, WICDecodeMetadataCacheOnDemand,
+    CLSID_WICImagingFactory2, GUID_WICPixelFormat32bppPBGRA, IWICBitmapDecoder, IWICImagingFactory,
+    WICConvertBitmapSource, WICDecodeMetadataCacheOnDemand,
 };
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
@@ -68,8 +68,8 @@ fn decode(factory: &IWICImagingFactory, decoder: &IWICBitmapDecoder) -> Result<P
     // SAFETY: WIC objects used on the thread that created them.
     unsafe {
         let frame = decoder.GetFrame(0).map_err(|e| e.message())?;
-        let source =
-            WICConvertBitmapSource(&GUID_WICPixelFormat32bppPBGRA, &frame).map_err(|e| e.message())?;
+        let source = WICConvertBitmapSource(&GUID_WICPixelFormat32bppPBGRA, &frame)
+            .map_err(|e| e.message())?;
         let (mut w, mut h) = (0u32, 0u32);
         source.GetSize(&mut w, &mut h).map_err(|e| e.message())?;
         if w == 0 || h == 0 || w > 16_384 || h > 16_384 {
@@ -112,7 +112,9 @@ pub fn decode_bytes(bytes: &[u8]) -> Result<Pixels, String> {
     // SAFETY: the stream reads from `bytes`, which outlives every WIC object here.
     unsafe {
         let stream = f.CreateStream().map_err(|e| e.message())?;
-        stream.InitializeFromMemory(bytes).map_err(|e| e.message())?;
+        stream
+            .InitializeFromMemory(bytes)
+            .map_err(|e| e.message())?;
         let decoder = f
             .CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)
             .map_err(|e| e.message())?;

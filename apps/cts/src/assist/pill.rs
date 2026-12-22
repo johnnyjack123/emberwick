@@ -144,7 +144,12 @@ impl Attachment {
         match (self.kind, &self.image) {
             (AttachKind::ScreenText, _) => format!("{} Zeichen erkannt", group(chars)),
             (_, Some(img)) if chars > 0 => {
-                format!("Bild {}×{} und {} Zeichen Text", img.width, img.height, group(chars))
+                format!(
+                    "Bild {}×{} und {} Zeichen Text",
+                    img.width,
+                    img.height,
+                    group(chars)
+                )
             }
             (_, Some(img)) => format!("Bild {}×{}", img.width, img.height),
             (_, None) => format!("{} Zeichen Text", group(chars)),
@@ -364,11 +369,13 @@ impl<'a> Pill<'a> {
         }
         let mut sims = s.opts.simulate.clone();
         sims.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let banner = s
-            .backend
-            .problem
-            .as_ref()
-            .map(|p| Banner::new(BannerKind::Error, p.clone(), Some(BannerAction::OpenSettings)));
+        let banner = s.backend.problem.as_ref().map(|p| {
+            Banner::new(
+                BannerKind::Error,
+                p.clone(),
+                Some(BannerAction::OpenSettings),
+            )
+        });
         let mut pill = Pill {
             ipc: s.ipc,
             hwnd: s.hwnd,
@@ -449,7 +456,12 @@ impl<'a> Pill<'a> {
         pill
     }
 
-    fn set_banner(&mut self, kind: BannerKind, text: impl Into<String>, action: Option<BannerAction>) {
+    fn set_banner(
+        &mut self,
+        kind: BannerKind,
+        text: impl Into<String>,
+        action: Option<BannerAction>,
+    ) {
         self.banner = Some(Banner::new(kind, text, action));
     }
 
@@ -572,10 +584,7 @@ impl<'a> Pill<'a> {
             let q = voice::join_words(&self.voice_prefix, &text);
             self.field.set_text(&q);
             if let Some(t) = speech_end {
-                info!(
-                    "Sprechende bis Absenden: {} ms",
-                    t.elapsed().as_millis()
-                );
+                info!("Sprechende bis Absenden: {} ms", t.elapsed().as_millis());
             }
             self.submit(q, cx);
         }
@@ -804,11 +813,14 @@ impl<'a> Pill<'a> {
         };
         let msg = chat::user_message(
             &q,
-            attachment.as_ref().map(|a| Context {
-                label: a.kind.context_label(),
-                text: a.text.as_deref(),
-                image: a.image.as_ref(),
-            }).as_ref(),
+            attachment
+                .as_ref()
+                .map(|a| Context {
+                    label: a.kind.context_label(),
+                    text: a.text.as_deref(),
+                    image: a.image.as_ref(),
+                })
+                .as_ref(),
         );
         self.has_image |= use_image;
         self.messages.push(msg);
@@ -968,8 +980,11 @@ impl<'a> Pill<'a> {
                 msg.clone(),
                 key.then_some(BannerAction::OpenSettings),
             ),
-            None if s.answer.trim().is_empty() && status == MessageStatus::Done => self
-                .set_banner(BannerKind::Error, "Das Modell hat keine Antwort geschickt.", None),
+            None if s.answer.trim().is_empty() && status == MessageStatus::Done => self.set_banner(
+                BannerKind::Error,
+                "Das Modell hat keine Antwort geschickt.",
+                None,
+            ),
             None => {}
         }
         let status = if s.error.is_some() && status == MessageStatus::Done {
@@ -1010,9 +1025,7 @@ impl<'a> Pill<'a> {
     }
 
     fn open_settings(&mut self) {
-        let sent = self
-            .ipc
-            .map(|ipc| ipc.send_to_daemon(Command::ShowApp));
+        let sent = self.ipc.map(|ipc| ipc.send_to_daemon(Command::ShowApp));
         match sent {
             Some(Ok(())) => info!("App über den Hintergrundprozess geöffnet"),
             _ => {
@@ -1051,7 +1064,10 @@ impl<'a> Pill<'a> {
                 }
             }
             Command::CopilotHoldStart => {
-                let ptt = self.voice.as_ref().is_some_and(|v| v.mode == Mode::PushToTalk);
+                let ptt = self
+                    .voice
+                    .as_ref()
+                    .is_some_and(|v| v.mode == Mode::PushToTalk);
                 if !(first && ptt) {
                     self.take_over_dictation();
                     self.start_voice(Mode::PushToTalk);
@@ -1216,9 +1232,8 @@ impl<'a> Pill<'a> {
                 Action::Clicked(id) if id == self.banner_btn.id() => self.open_settings(),
                 Action::Clicked(id) if id == self.close_btn.id() => self.close(cx, "X"),
                 Action::Clicked(id) if id == self.copy_btn.id() => {
-                    let plain = cts_markdown::to_plain_text(&cts_markdown::parse(
-                        &self.current_answer(),
-                    ));
+                    let plain =
+                        cts_markdown::to_plain_text(&cts_markdown::parse(&self.current_answer()));
                     if clipboard::set_text(plain.trim()).is_ok() {
                         self.copy_btn.set_glyph(Some(icon::CHECK));
                         self.copied_at = Some(cx.now);
@@ -1233,7 +1248,11 @@ impl<'a> Pill<'a> {
     // ------------------------------------------------------------- layout
 
     fn bottom_rows(&self) -> (f32, f32, f32) {
-        let chip = if self.attachment.is_some() { CHIP_H } else { 0.0 };
+        let chip = if self.attachment.is_some() {
+            CHIP_H
+        } else {
+            0.0
+        };
         let choice = if self.choosing {
             CHOICE_H
                 + match (&self.image_reason, &self.reason_layout) {
@@ -1288,7 +1307,8 @@ impl<'a> Pill<'a> {
             .set_rect(rect(48.0, cy - 16.0, right - 3.0 * b - 16.0, cy + 16.0));
         if let Some(hd) = header {
             let by = (HEADER_H - b) / 2.0 + 2.0;
-            self.close_btn.set_rect(xywh(w - 8.0 - b, hd.top + by, b, b));
+            self.close_btn
+                .set_rect(xywh(w - 8.0 - b, hd.top + by, b, b));
             self.copy_btn
                 .set_rect(xywh(w - 8.0 - 2.0 * b - 2.0, hd.top + by, b, b));
         }
@@ -1318,12 +1338,8 @@ impl<'a> Pill<'a> {
         }
         if let Some(bn) = banner {
             let bw = self.banner_btn.bounds().width().max(120.0);
-            self.banner_btn.set_rect(xywh(
-                w - 20.0 - bw,
-                (bn.top + bn.bottom - b) / 2.0,
-                bw,
-                b,
-            ));
+            self.banner_btn
+                .set_rect(xywh(w - 20.0 - bw, (bn.top + bn.bottom - b) / 2.0, bw, b));
         }
     }
 
@@ -1343,7 +1359,10 @@ impl<'a> Pill<'a> {
         let w = self.w;
         if let Some(b) = self.banner.as_mut() {
             let text_w = w - 24.0 - 44.0 - if b.action.is_some() { button_w } else { 8.0 } - 16.0;
-            let stale = b.layout.as_ref().is_none_or(|(_, lw, _)| (*lw - text_w).abs() > 0.5);
+            let stale = b
+                .layout
+                .as_ref()
+                .is_none_or(|(_, lw, _)| (*lw - text_w).abs() > 0.5);
             if stale && let Ok((l, h)) = wrapped(cx.gfx, &cx.fonts.body, &b.text, text_w) {
                 b.layout = Some((l, text_w, h));
             }
@@ -1435,7 +1454,8 @@ impl<'a> Pill<'a> {
             brush.SetEndPoint(v2(-phase + w * 1.5, h * 0.35));
             brush.SetOpacity(v * if dc.theme.is_dark() { 0.9 } else { 0.8 });
             let r = rect(0.75, 0.75, w - 0.75, h - 0.75);
-            gfx.dc.DrawRoundedRectangle(&rrect(r, 7.25), brush, 1.5, None);
+            gfx.dc
+                .DrawRoundedRectangle(&rrect(r, 7.25), brush, 1.5, None);
         }
         Ok(())
     }
@@ -1473,18 +1493,19 @@ impl<'a> Pill<'a> {
     fn text(&self, dc: &DrawCx, l: &IDWriteTextLayout, x: f32, y: f32, c: Color) {
         // SAFETY: drawing between BeginDraw/EndDraw of the host.
         unsafe {
-            dc.gfx.dc.DrawTextLayout(
-                v2(x, y),
-                l,
-                dc.gfx.solid(c),
-                D2D1_DRAW_TEXT_OPTIONS_NONE,
-            )
+            dc.gfx
+                .dc
+                .DrawTextLayout(v2(x, y), l, dc.gfx.solid(c), D2D1_DRAW_TEXT_OPTIONS_NONE)
         };
     }
 
     fn draw_header(&mut self, dc: &DrawCx, hd: Rect) -> Result<()> {
         let (gfx, th) = (dc.gfx, dc.theme);
-        let question = self.turns.last().map(|t| t.question.clone()).unwrap_or_default();
+        let question = self
+            .turns
+            .last()
+            .map(|t| t.question.clone())
+            .unwrap_or_default();
         if self.question_layout.is_none() {
             let wide = text::wide(&question);
             let max_w = (self.copy_btn.bounds().left - 8.0 - 16.0).max(40.0);
@@ -1506,7 +1527,13 @@ impl<'a> Pill<'a> {
             }
         }
         if let Some(l) = &self.question_layout {
-            self.text(dc, l, 16.0, hd.top + (HEADER_H - 20.0) / 2.0 + 2.0, th.c.text_primary);
+            self.text(
+                dc,
+                l,
+                16.0,
+                hd.top + (HEADER_H - 20.0) / 2.0 + 2.0,
+                th.c.text_primary,
+            );
         }
         self.copy_btn.draw(dc)?;
         self.close_btn.draw(dc)?;
@@ -1591,12 +1618,13 @@ impl<'a> Pill<'a> {
         } else {
             ButtonStyle::Standard
         });
-        self.as_image
-            .set_style(if default == ScreenContext::Image && self.image_reason.is_none() {
+        self.as_image.set_style(
+            if default == ScreenContext::Image && self.image_reason.is_none() {
                 ButtonStyle::Accent
             } else {
                 ButtonStyle::Standard
-            });
+            },
+        );
         self.as_text.draw(dc)?;
         self.as_image.draw(dc)?;
         self.choice_cancel.draw(dc)?;
@@ -1671,7 +1699,9 @@ impl<'a> Pill<'a> {
             }
         }
         let x = slot.right + 12.0;
-        let (tl, _, _) = self.labels.get(gfx, 2, &dc.fonts.body_strong, kind.title())?;
+        let (tl, _, _) = self
+            .labels
+            .get(gfx, 2, &dc.fonts.body_strong, kind.title())?;
         self.text(dc, &tl, x, card.top + 5.0, th.c.text_primary);
         let (sl, _, _) = self.labels.get(gfx, 0, &dc.fonts.caption, &subtitle)?;
         let sub_c = if error {
@@ -1790,8 +1820,11 @@ impl Scene for Pill<'_> {
         } else {
             ButtonStyle::Subtle
         });
-        self.send_btn
-            .set_glyph(Some(if self.stream.is_some() { icon::STOP } else { icon::SEND }));
+        self.send_btn.set_glyph(Some(if self.stream.is_some() {
+            icon::STOP
+        } else {
+            icon::SEND
+        }));
         self.measure_rows(cx);
 
         // Size first, so the scroll view updates against its final rect.
@@ -1801,7 +1834,8 @@ impl Scene for Pill<'_> {
             let waiting = self.stream.as_ref().is_some_and(|s| s.answer.is_empty())
                 && !self.scroll.content.source().is_empty();
             let extra = if waiting { 28.0 } else { 0.0 };
-            target += HEADER_H + 1.0 + (self.scroll.content.measure(self.w, cx) + extra).max(MIN_ANSWER);
+            target +=
+                HEADER_H + 1.0 + (self.scroll.content.measure(self.w, cx) + extra).max(MIN_ANSWER);
         }
         let target = target.clamp(INPUT_H, self.max_h);
         self.height.step(target, cx.dt, 20.0);
@@ -1864,11 +1898,7 @@ impl Scene for Pill<'_> {
         }
         let resting = self.sparkle_angle % 90.0 == 0.0;
         let warming = self.voice.as_ref().is_some_and(|v| !v.listening);
-        if busy
-            || self.busy.value > 0.001
-            || !resting
-            || self.level.moving(level_target)
-            || warming
+        if busy || self.busy.value > 0.001 || !resting || self.level.moving(level_target) || warming
         {
             cx.animate();
         }
@@ -2115,7 +2145,10 @@ mod tests {
         let mut b = Attachment::new(2, AttachKind::Selection);
         b.text = a.text.clone();
         b.image = a.image.clone();
-        assert_eq!(kinds(history_attachments(a, false)), [AttachmentKind::OcrText]);
+        assert_eq!(
+            kinds(history_attachments(a, false)),
+            [AttachmentKind::OcrText]
+        );
         assert_eq!(
             kinds(history_attachments(b, true)),
             [AttachmentKind::OcrText, AttachmentKind::Crop]

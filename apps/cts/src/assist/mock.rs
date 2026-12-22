@@ -220,7 +220,11 @@ fn read_body(s: &mut TcpStream) -> Option<String> {
         data.extend_from_slice(&buf[..n]);
     }
     let body = &data[head_end..];
-    let body = if chunked { dechunk(body) } else { body.to_vec() };
+    let body = if chunked {
+        dechunk(body)
+    } else {
+        body.to_vec()
+    };
     Some(String::from_utf8_lossy(&body).into_owned())
 }
 

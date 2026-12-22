@@ -125,7 +125,10 @@ pub fn run(ipc: &Ipc, via: &str) -> i32 {
     let work_h = (work.bottom - work.top) as f32 / s;
     let width = pill::WIDTH.min(work_w - 24.0).round();
     let max_h = pill::MAX_H.min(work_h * 0.75).max(pill::INPUT_H * 3.0);
-    let (pw, ph) = ((width * s).round() as i32, (pill::INPUT_H * s).round() as i32);
+    let (pw, ph) = (
+        (width * s).round() as i32,
+        (pill::INPUT_H * s).round() as i32,
+    );
     let left = work.left + ((work.right - work.left) - pw) / 2;
     let bottom = work.bottom - (12.0 * s).round() as i32;
     let mut spec = WindowSpec::popup(

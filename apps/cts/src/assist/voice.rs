@@ -19,7 +19,10 @@ use super::now_ms;
 pub enum Source {
     Microphone,
     /// Test audio (16 kHz mono), never the user's voice.
-    Samples { pcm: Vec<f32>, realtime: bool },
+    Samples {
+        pcm: Vec<f32>,
+        realtime: bool,
+    },
 }
 
 impl Source {
@@ -40,7 +43,9 @@ impl Source {
 #[derive(Debug, PartialEq)]
 pub enum VoiceEvent {
     /// The microphone records; `ms` since process start.
-    Listening { ms: f64 },
+    Listening {
+        ms: f64,
+    },
     Transcript,
     /// Dictation finished with this text; the models are already unloaded.
     Ready(String),

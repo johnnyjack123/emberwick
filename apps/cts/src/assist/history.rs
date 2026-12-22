@@ -126,7 +126,8 @@ fn apply(
             let id = match *conversation {
                 Some(id) => id,
                 None => {
-                    let id = h.create_conversation(Source::Assist, &title(&question), Some(&model))?;
+                    let id =
+                        h.create_conversation(Source::Assist, &title(&question), Some(&model))?;
                     *conversation = Some(id);
                     id
                 }
@@ -210,7 +211,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let h = History::open(&dir.join("h.db"), &dir.join("att")).unwrap();
         let (mut c, mut a) = (None, None);
-        for (q, content) in [("Erste Frage", "Antwort eins"), ("Rückfrage", "Antwort zwei")] {
+        for (q, content) in [
+            ("Erste Frage", "Antwort eins"),
+            ("Rückfrage", "Antwort zwei"),
+        ] {
             apply(
                 &h,
                 Op::Turn {
@@ -227,8 +231,19 @@ mod tests {
             )
             .unwrap();
             let id = a.unwrap();
-            assert_eq!(h.message(id).unwrap().unwrap().status, MessageStatus::Streaming);
-            apply(&h, Op::Progress { content: "Antw".into() }, &mut c, &mut a).unwrap();
+            assert_eq!(
+                h.message(id).unwrap().unwrap().status,
+                MessageStatus::Streaming
+            );
+            apply(
+                &h,
+                Op::Progress {
+                    content: "Antw".into(),
+                },
+                &mut c,
+                &mut a,
+            )
+            .unwrap();
             apply(
                 &h,
                 Op::Finish {
@@ -242,7 +257,10 @@ mod tests {
             )
             .unwrap();
             let m = h.message(id).unwrap().unwrap();
-            assert_eq!((m.content.as_str(), m.status), (content, MessageStatus::Done));
+            assert_eq!(
+                (m.content.as_str(), m.status),
+                (content, MessageStatus::Done)
+            );
             assert_eq!(m.reasoning, None);
         }
         let conv = c.unwrap();

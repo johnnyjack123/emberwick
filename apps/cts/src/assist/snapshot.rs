@@ -41,10 +41,9 @@ const FOLLOW_UP: &str = "Gern, hier als Befehl:\n\n```powershell\nGet-Weather -O
 type Prepare = fn(&mut Pill, &Option<Pixels>);
 
 pub fn render_all(dir: &Path, opts: &Options) -> Result<()> {
-    std::fs::create_dir_all(dir).map_err(|e| windows::core::Error::new(
-        windows::core::HRESULT(0x8007_0003u32 as i32),
-        e.to_string(),
-    ))?;
+    std::fs::create_dir_all(dir).map_err(|e| {
+        windows::core::Error::new(windows::core::HRESULT(0x8007_0003u32 as i32), e.to_string())
+    })?;
     let gfx = Gfx::new()?;
     let thumb = opts
         .screen_image
@@ -138,7 +137,10 @@ fn thinking(p: &mut Pill, _: &Option<Pixels>) {
 
 fn streaming(p: &mut Pill, _: &Option<Pixels>) {
     thinking(p, &None);
-    let cut = ANSWER.char_indices().nth(150).map_or(ANSWER.len(), |(i, _)| i);
+    let cut = ANSWER
+        .char_indices()
+        .nth(150)
+        .map_or(ANSWER.len(), |(i, _)| i);
     p.scroll.content.push(&ANSWER[..cut]);
 }
 
@@ -170,7 +172,9 @@ fn error(p: &mut Pill, _: &Option<Pixels>) {
         question: "Wie wird das Wetter morgen in München?".into(),
         answer: String::new(),
     });
-    p.scroll.content.push("## Wetter in München\n\nFür **morgen** sieht es");
+    p.scroll
+        .content
+        .push("## Wetter in München\n\nFür **morgen** sieht es");
     p.scroll.content.finish();
     p.banner = Some(Banner::new(
         BannerKind::Error,
@@ -205,9 +209,17 @@ fn desktop(gfx: &Gfx, mode: Mode) -> Result<ID2D1Bitmap1> {
     let bmp = gfx.create_target_bitmap((w * s) as u32, (h * s) as u32, DPI)?;
     let dark = mode == Mode::Dark;
     let stops = if dark {
-        [rgba(0x0A1630, 1.0), rgba(0x173A75, 1.0), rgba(0x2B1650, 1.0)]
+        [
+            rgba(0x0A1630, 1.0),
+            rgba(0x173A75, 1.0),
+            rgba(0x2B1650, 1.0),
+        ]
     } else {
-        [rgba(0xC9DBF5, 1.0), rgba(0xE4EBF8, 1.0), rgba(0xF1DDEA, 1.0)]
+        [
+            rgba(0xC9DBF5, 1.0),
+            rgba(0xE4EBF8, 1.0),
+            rgba(0xF1DDEA, 1.0),
+        ]
     };
     let bg = gfx.linear_gradient(
         v2(0.0, 0.0),
@@ -215,9 +227,17 @@ fn desktop(gfx: &Gfx, mode: Mode) -> Result<ID2D1Bitmap1> {
         &[(0.0, stops[0]), (0.55, stops[1]), (1.0, stops[2])],
     )?;
     let (win_bg, bar, line) = if dark {
-        (rgba(0x202020, 1.0), rgba(0x2B2B2B, 1.0), rgba(0xFFFFFF, 0.14))
+        (
+            rgba(0x202020, 1.0),
+            rgba(0x2B2B2B, 1.0),
+            rgba(0xFFFFFF, 0.14),
+        )
     } else {
-        (rgba(0xFFFFFF, 1.0), rgba(0xF3F3F3, 1.0), rgba(0x000000, 0.12))
+        (
+            rgba(0xFFFFFF, 1.0),
+            rgba(0xF3F3F3, 1.0),
+            rgba(0x000000, 0.12),
+        )
     };
     // SAFETY: drawing into our own target between BeginDraw/EndDraw.
     unsafe {
