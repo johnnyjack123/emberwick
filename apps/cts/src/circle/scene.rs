@@ -125,22 +125,30 @@ struct Region {
 }
 
 /// Resources not needed for the first frame (which shows only the shot).
+/// Built one stage per frame in the order they are first seen (see
+/// [`Overlay::prepare_step`]); what a frame lacks is skipped in it.
 struct Deferred {
-    acrylic: AcrylicSurface,
     glow: GlowLayer,
     ink: InkLayer,
     cycle: ID2D1LinearGradientBrush,
-    wash: Vec<ID2D1RadialGradientBrush>,
-    sweep: ID2D1LinearGradientBrush,
     round: ID2D1StrokeStyle,
     edge_caps: [ID2D1StrokeStyle; 4],
-    sparkle: ID2D1PathGeometry1,
-    sparkle_brush: ID2D1LinearGradientBrush,
+    /// Empty until built; the aurora starts invisibly faint.
+    wash: Vec<ID2D1RadialGradientBrush>,
+    sweep: Option<ID2D1LinearGradientBrush>,
+    sparkle: Option<(ID2D1PathGeometry1, ID2D1LinearGradientBrush)>,
+    /// Needed by everything on an acrylic surface: hint, buttons, bar, toast.
+    acrylic: Option<AcrylicSurface>,
+    hint: Option<(Label, Shadow)>,
     brackets: Option<BracketSprite>,
-    hint: Label,
-    hint_shadow: Shadow,
     bar_shadow: Option<(f32, f32, Shadow)>,
     toast: Option<(String, Label, Label, Shadow)>,
+}
+
+impl Deferred {
+    fn complete(&self) -> bool {
+        self.hint.is_some()
+    }
 }
 
 pub struct Overlay<'a> {
@@ -754,105 +762,122 @@ impl<'a> Overlay<'a> {
         }
     }
 
+    /// Builds the next stage of [`Deferred`]; one stage per frame. Built all
+    /// at once, first-time effect and gradient setup made the second frame
+    /// cost 23 ms (34 ms while detection ran): a missed vsync just as the
+    /// opening animation starts. Stages follow first use: the edge glow runs
+    /// from the start, the aurora is still faint, the hint appears at 0.35 s.
+    ///
     /// Renders through the device context, so it runs inside a frame
     /// (between BeginDraw and EndDraw), like `Gfx::make_shadow`.
-    fn prepare(&mut self, dc: &DrawCx) -> Result<()> {
-        if self.d.is_some() {
-            return Ok(());
-        }
+    fn prepare_step(&mut self, dc: &DrawCx) -> Result<()> {
         let gfx = dc.gfx;
         let th = dc.theme;
-        let (pw, ph) = (
-            (self.w * dc.scale).round() as u32,
-            (self.h * dc.scale).round() as u32,
-        );
-        // Quarter resolution is plenty for a 14 DIP blur and keeps the
-        // per-frame blur at ~0.3 MP instead of 5 MP.
-        let glow = GlowLayer::new(gfx, pw, ph, self.dpi, 0.25, 14.0)?;
-        let f = (INK_MAX_PIXELS / (pw as f32 * ph as f32)).sqrt().min(0.5);
-        let ink = InkLayer::new(gfx, pw, ph, self.dpi, f)?;
-        let acrylic = AcrylicSurface::new(gfx, &self.shot.bitmap, rect(0.0, 0.0, self.w, self.h), self.dpi, 30.0)?;
-        let wash = th
-            .glow
-            .iter()
-            .map(|c| {
-                gfx.radial_gradient(
-                    v2(0.0, 0.0),
-                    1.0,
-                    1.0,
-                    &[
-                        (0.0, *c),
-                        (0.55, with_alpha(*c, 0.45)),
-                        (1.0, with_alpha(*c, 0.0)),
-                    ],
-                )
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let sweep = gfx.linear_gradient(
-            v2(0.0, 0.0),
-            v2(1.0, 0.0),
-            &[
-                (0.0, rgba(0xFFFFFF, 0.0)),
-                (0.5, rgba(0xFFFFFF, 1.0)),
-                (1.0, rgba(0xFFFFFF, 0.0)),
-            ],
-        )?;
-        let r = 1.0;
-        let k = r * 0.2;
-        let sparkle = gfx.path(|s| unsafe {
-            s.BeginFigure(v2(0.0, -r), D2D1_FIGURE_BEGIN_FILLED);
-            let pts = [v2(r, 0.0), v2(0.0, r), v2(-r, 0.0), v2(0.0, -r)];
-            let ctrl = [v2(k, -k), v2(k, k), v2(-k, k), v2(-k, -k)];
-            for i in 0..4 {
-                s.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT {
-                    point1: ctrl[i],
-                    point2: pts[i],
-                });
+        let Some(d) = &mut self.d else {
+            let (pw, ph) = (
+                (self.w * dc.scale).round() as u32,
+                (self.h * dc.scale).round() as u32,
+            );
+            // Quarter resolution is plenty for a 14 DIP blur and keeps the
+            // per-frame blur at ~0.3 MP instead of 5 MP.
+            let glow = GlowLayer::new(gfx, pw, ph, self.dpi, 0.25, 14.0)?;
+            let f = (INK_MAX_PIXELS / (pw as f32 * ph as f32)).sqrt().min(0.5);
+            let ink = InkLayer::new(gfx, pw, ph, self.dpi, f)?;
+            self.d = Some(Deferred {
+                glow,
+                ink,
+                cycle: gfx.cycle_brush(&th.glow)?,
+                round: gfx.stroke_style_round()?,
+                edge_caps: [
+                    gfx.stroke_style(false, false)?,
+                    gfx.stroke_style(false, true)?,
+                    gfx.stroke_style(true, false)?,
+                    gfx.stroke_style(true, true)?,
+                ],
+                wash: Vec::new(),
+                sweep: None,
+                sparkle: None,
+                acrylic: None,
+                hint: None,
+                brackets: None,
+                bar_shadow: None,
+                toast: None,
+            });
+            return Ok(());
+        };
+        if d.wash.is_empty() {
+            d.wash = th
+                .glow
+                .iter()
+                .map(|c| {
+                    gfx.radial_gradient(
+                        v2(0.0, 0.0),
+                        1.0,
+                        1.0,
+                        &[
+                            (0.0, *c),
+                            (0.55, with_alpha(*c, 0.45)),
+                            (1.0, with_alpha(*c, 0.0)),
+                        ],
+                    )
+                })
+                .collect::<Result<Vec<_>>>()?;
+        } else if d.sweep.is_none() {
+            d.sweep = Some(gfx.linear_gradient(
+                v2(0.0, 0.0),
+                v2(1.0, 0.0),
+                &[
+                    (0.0, rgba(0xFFFFFF, 0.0)),
+                    (0.5, rgba(0xFFFFFF, 1.0)),
+                    (1.0, rgba(0xFFFFFF, 0.0)),
+                ],
+            )?);
+            let r = 1.0;
+            let k = r * 0.2;
+            let sparkle = gfx.path(|s| unsafe {
+                s.BeginFigure(v2(0.0, -r), D2D1_FIGURE_BEGIN_FILLED);
+                let pts = [v2(r, 0.0), v2(0.0, r), v2(-r, 0.0), v2(0.0, -r)];
+                let ctrl = [v2(k, -k), v2(k, k), v2(-k, k), v2(-k, -k)];
+                for i in 0..4 {
+                    s.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT {
+                        point1: ctrl[i],
+                        point2: pts[i],
+                    });
+                }
+                s.EndFigure(D2D1_FIGURE_END_CLOSED);
+            })?;
+            let brush = gfx.linear_gradient(
+                v2(-1.0, 1.0),
+                v2(1.0, -1.0),
+                &[
+                    (0.0, rgba(0x4796E3, 1.0)),
+                    (0.55, rgba(0x9177C7, 1.0)),
+                    (1.0, rgba(0xCA6673, 1.0)),
+                ],
+            )?;
+            d.sparkle = Some((sparkle, brush));
+        } else if d.acrylic.is_none() {
+            d.acrylic = Some(AcrylicSurface::new(
+                gfx,
+                &self.shot.bitmap,
+                rect(0.0, 0.0, self.w, self.h),
+                self.dpi,
+                30.0,
+            )?);
+        } else if d.hint.is_none() {
+            let hint = text::label(gfx, &dc.fonts.body, "Kreise etwas ein oder markiere Text")?;
+            let shadow = gfx.make_shadow(hint.width + 56.0, 40.0, 20.0, 12.0, th.shadow, self.dpi)?;
+            for b in [
+                &mut self.btn_search,
+                &mut self.btn_copy,
+                &mut self.btn_ask,
+                &mut self.btn_close,
+                &mut self.btn_close_top,
+            ] {
+                b.preferred_size(gfx, dc.fonts)?;
             }
-            s.EndFigure(D2D1_FIGURE_END_CLOSED);
-        })?;
-        let sparkle_brush = gfx.linear_gradient(
-            v2(-1.0, 1.0),
-            v2(1.0, -1.0),
-            &[
-                (0.0, rgba(0x4796E3, 1.0)),
-                (0.55, rgba(0x9177C7, 1.0)),
-                (1.0, rgba(0xCA6673, 1.0)),
-            ],
-        )?;
-        let hint = text::label(gfx, &dc.fonts.body, "Kreise etwas ein oder markiere Text")?;
-        let hint_shadow = gfx.make_shadow(hint.width + 56.0, 40.0, 20.0, 12.0, th.shadow, self.dpi)?;
-        for b in [
-            &mut self.btn_search,
-            &mut self.btn_copy,
-            &mut self.btn_ask,
-            &mut self.btn_close,
-            &mut self.btn_close_top,
-        ] {
-            b.preferred_size(gfx, dc.fonts)?;
+            d.hint = Some((hint, shadow));
         }
-        self.d = Some(Deferred {
-            acrylic,
-            glow,
-            ink,
-            cycle: gfx.cycle_brush(&th.glow)?,
-            wash,
-            sweep,
-            round: gfx.stroke_style_round()?,
-            edge_caps: [
-                gfx.stroke_style(false, false)?,
-                gfx.stroke_style(false, true)?,
-                gfx.stroke_style(true, false)?,
-                gfx.stroke_style(true, true)?,
-            ],
-            sparkle,
-            sparkle_brush,
-            brackets: None,
-            hint,
-            hint_shadow,
-            bar_shadow: None,
-            toast: None,
-        });
         Ok(())
     }
 
@@ -958,11 +983,11 @@ impl<'a> Overlay<'a> {
                 None,
             );
         }
-        // The first frame shows only the shot; everything else is built in
-        // the second, so it does not delay the first.
+        // The first frame shows only the shot; everything else is built over
+        // the following frames, so it does not delay the first.
         if self.frames_drawn > 0
-            && self.d.is_none()
-            && let Err(e) = self.prepare(dc)
+            && !self.d.as_ref().is_some_and(Deferred::complete)
+            && let Err(e) = self.prepare_step(dc)
         {
             warn!("Overlay-Ressourcen fehlgeschlagen: {e}");
         }
@@ -1348,14 +1373,17 @@ impl<'a> Overlay<'a> {
         unsafe {
             // One-shot light sweep across the selection: "I'm looking at this".
             let sp = progress(now, self.t_sel + 0.12, 0.75);
-            if sp > 0.0 && sp < 1.0 {
+            if sp > 0.0
+                && sp < 1.0
+                && let Some(sweep) = &d.sweep
+            {
                 let w = r.width();
                 let x = lerp(r.left - w * 0.4, r.right + w * 0.4, ease_in_out_cubic(sp));
                 let band = (w * 0.35).max(60.0);
-                d.sweep.SetStartPoint(v2(x - band, r.top));
-                d.sweep.SetEndPoint(v2(x + band, r.bottom));
-                d.sweep.SetOpacity(0.22 * (sp * std::f32::consts::PI).sin());
-                ctx.FillRoundedRectangle(&rrect(r, SEL_RADIUS), &d.sweep);
+                sweep.SetStartPoint(v2(x - band, r.top));
+                sweep.SetEndPoint(v2(x + band, r.bottom));
+                sweep.SetOpacity(0.22 * (sp * std::f32::consts::PI).sin());
+                ctx.FillRoundedRectangle(&rrect(r, SEL_RADIUS), sweep);
             }
             ctx.DrawRoundedRectangle(&rrect(r, SEL_RADIUS), gfx.solid(rgba(0xFFFFFF, 0.38 * k)), 1.25, None);
         }
@@ -1366,11 +1394,12 @@ impl<'a> Overlay<'a> {
     }
 
     fn draw_sparkle(&self, gfx: &Gfx, d: &Deferred, c: Vector2, r: f32, opacity: f32) {
+        let Some((sparkle, brush)) = &d.sparkle else { return };
         unsafe {
             let old = get_transform(&gfx.dc);
             gfx.dc.SetTransform(&(Matrix3x2::scale(r, r) * Matrix3x2::translation(c.x, c.y) * old));
-            d.sparkle_brush.SetOpacity(opacity);
-            gfx.dc.FillGeometry(&d.sparkle, &d.sparkle_brush, None);
+            brush.SetOpacity(opacity);
+            gfx.dc.FillGeometry(sparkle, brush, None);
             gfx.dc.SetTransform(&old);
         }
     }
@@ -1380,46 +1409,52 @@ impl<'a> Overlay<'a> {
         let show = FLUENT_DECELERATE.eval(progress(now, t0 + 0.35, 0.45));
         let hide = self.t_hint_hide.map_or(0.0, |t| ease_out_cubic(progress(now, t, 0.2)));
         let a = show * (1.0 - hide);
+        let (Some(acrylic), Some((hint, hint_shadow))) = (&d.acrylic, &d.hint) else {
+            return Ok(());
+        };
         if a <= 0.001 {
             return Ok(());
         }
         let gfx = dc.gfx;
-        let w = d.hint.width + 56.0;
+        let w = hint.width + 56.0;
         let hh = 40.0;
         let x = (self.w - w) / 2.0;
         let y = 22.0 - (1.0 - show) * 10.0;
         let r = rect(x, y, x + w, y + hh);
-        d.hint_shadow.draw(gfx, r, 4.0, a);
-        d.acrylic.begin(gfx, dc.theme, r, hh / 2.0, a)?;
+        hint_shadow.draw(gfx, r, 4.0, a);
+        acrylic.begin(gfx, dc.theme, r, hh / 2.0, a)?;
         self.draw_sparkle(gfx, d, v2(r.left + 24.0, r.top + hh / 2.0), 8.0, 1.0);
         unsafe {
             gfx.dc.DrawTextLayout(
-                v2(r.left + 40.0, r.top + (hh - d.hint.height) / 2.0),
-                &d.hint.layout,
+                v2(r.left + 40.0, r.top + (hh - hint.height) / 2.0),
+                &hint.layout,
                 gfx.solid(dc.theme.c.text_primary),
                 D2D1_DRAW_TEXT_OPTIONS_NONE,
             );
         }
-        d.acrylic.end(gfx, dc.theme, r, hh / 2.0, a);
+        acrylic.end(gfx, dc.theme, r, hh / 2.0, a);
         Ok(())
     }
 
     fn draw_close_top(&mut self, dc: &DrawCx, d: &Deferred, now: f64) -> Result<()> {
         let t0 = self.t_open.unwrap_or(now);
         let a = FLUENT_DECELERATE.eval(progress(now, t0 + 0.45, 0.4));
+        let Some(acrylic) = &d.acrylic else {
+            return Ok(());
+        };
         if a <= 0.001 {
             return Ok(());
         }
         let r = self.close_top_rect();
         let gfx = dc.gfx;
-        d.acrylic.begin(gfx, dc.theme, r, 20.0, a)?;
+        acrylic.begin(gfx, dc.theme, r, 20.0, a)?;
         self.btn_close_top.draw(dc)?;
-        d.acrylic.end(gfx, dc.theme, r, 20.0, a);
+        acrylic.end(gfx, dc.theme, r, 20.0, a);
         Ok(())
     }
 
     fn draw_bar(&mut self, dc: &DrawCx, d: &mut Deferred, now: f64) -> Result<()> {
-        if !self.bar_visible() {
+        if !self.bar_visible() || d.acrylic.is_none() {
             return Ok(());
         }
         let a = FLUENT_DECELERATE.eval(progress(now, self.t_sel + 0.12, 0.42));
@@ -1441,7 +1476,10 @@ impl<'a> Overlay<'a> {
         if let Some((_, _, s)) = &d.bar_shadow {
             s.draw(gfx, bar, 6.0, a);
         }
-        d.acrylic.begin(gfx, dc.theme, bar, bh / 2.0, a)?;
+        let Some(acrylic) = &d.acrylic else {
+            return Ok(());
+        };
+        acrylic.begin(gfx, dc.theme, bar, bh / 2.0, a)?;
         let has_text = self.has_text();
         self.btn_search.draw(dc)?;
         if has_text {
@@ -1452,7 +1490,7 @@ impl<'a> Overlay<'a> {
         let ask = self.btn_ask.bounds();
         // Icon slot of the button: left padding (11) + half the 16 DIP icon box.
         self.draw_sparkle(gfx, d, v2(ask.left + 19.0, ask.center().y), 8.0, 1.0);
-        d.acrylic.end(gfx, dc.theme, bar, bh / 2.0, a);
+        acrylic.end(gfx, dc.theme, bar, bh / 2.0, a);
         unsafe { gfx.dc.SetTransform(&Matrix3x2::identity()) };
         Ok(())
     }
@@ -1487,8 +1525,11 @@ impl<'a> Overlay<'a> {
             .clamp(16.0, self.w - 16.0 - w);
         let y = anchor_y + (1.0 - a) * 8.0;
         let r = rect(x, y, x + w, y + h);
+        let Some(acrylic) = &d.acrylic else {
+            return Ok(());
+        };
         s.draw(gfx, r, 4.0, a);
-        d.acrylic.begin(gfx, dc.theme, r, h / 2.0, a)?;
+        acrylic.begin(gfx, dc.theme, r, h / 2.0, a)?;
         unsafe {
             gfx.dc.DrawTextLayout(
                 v2(r.left + 18.0, r.top + (h - check.height) / 2.0),
@@ -1503,7 +1544,7 @@ impl<'a> Overlay<'a> {
                 D2D1_DRAW_TEXT_OPTIONS_NONE,
             );
         }
-        d.acrylic.end(gfx, dc.theme, r, h / 2.0, a);
+        acrylic.end(gfx, dc.theme, r, h / 2.0, a);
         Ok(())
     }
 }
@@ -1600,7 +1641,8 @@ impl Scene for Overlay<'_> {
 
         // Layout follows the selection (and the copy button appearing).
         self.bar_rect = None;
-        if self.d.is_some()
+        // Needs the buttons measured, the last stage of `prepare_step`.
+        if self.d.as_ref().is_some_and(Deferred::complete)
             && self.bar_visible()
             && let Some((bar, btns)) = self.layout_bar(cx)
         {
@@ -1641,7 +1683,7 @@ impl Scene for Overlay<'_> {
             || now - self.t_sel < 0.9
             || self.t_boxes.is_some_and(|t| now - t < 1.0)
             || self.closing.is_some()
-            || self.d.is_none();
+            || !self.d.as_ref().is_some_and(Deferred::complete);
         if moving {
             cx.animate();
         }
