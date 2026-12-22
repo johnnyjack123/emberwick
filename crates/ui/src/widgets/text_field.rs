@@ -914,12 +914,18 @@ impl Widget for TextField {
                         },
                     );
                 }
+                // With a preview the layout is drawn twice, clipped on each
+                // side of where the preview starts, so text and preview
+                // share one shaping pass but get their own colour.
+                let split = (!self.preview.is_empty())
+                    .then(|| o.x + self.x_of(self.preview_start()));
+                if let Some(x) = split {
+                    gfx.push_clip(rect(inner.left - 1.0, r.top, x, r.bottom));
+                }
                 gfx.dc
                     .DrawTextLayout(o, l, gfx.solid(fg), D2D1_DRAW_TEXT_OPTIONS_NONE);
-                if !self.preview.is_empty() {
-                    // Same layout again in the secondary colour, clipped to
-                    // the preview, so both parts share one shaping pass.
-                    let x = o.x + self.x_of(self.preview_start());
+                if let Some(x) = split {
+                    gfx.pop_clip();
                     gfx.push_clip(rect(x, r.top, inner.right + 1.0, r.bottom));
                     gfx.dc.DrawTextLayout(
                         o,
