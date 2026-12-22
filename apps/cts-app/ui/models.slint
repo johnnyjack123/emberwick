@@ -1,0 +1,256 @@
+// Modelle: which OCR and speech models are present, and downloads.
+
+import { ScrollView, Button, ProgressIndicator } from "std-widgets.slint";
+import { Theme, Glyph } from "theme.slint";
+import { Icon, IconButton, InfoBar, PageTitle, Card, Badge } from "widgets.slint";
+
+// state: 0 complete, 1 missing, 2 incomplete, 3 downloading, 4 verifying, 5 failed.
+export struct ModelPackage {
+    id: string,
+    name: string,
+    purpose: string,
+    glyph: string,
+    size: string,
+    state: int,
+    status: string,
+    location: string,
+    files: string,
+    source: string,
+    license: string,
+    progress: float,
+    in-use: bool,
+}
+
+export global ModelsState {
+    in property <string> models-dir;
+    in property <[ModelPackage]> packages;
+    in property <string> extra;
+    in property <string> disk;
+    callback download(string);
+    callback cancel(string);
+    callback verify(string);
+    callback open-folder(string);
+    callback open-source(string);
+    callback rescan();
+}
+
+component PackageCard inherits Card {
+    in property <ModelPackage> pkg;
+    property <bool> busy: pkg.state == 3 || pkg.state == 4;
+    property <bool> expanded;
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 16px;
+            Icon {
+                glyph: pkg.glyph;
+                width: 20px;
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                alignment: center;
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    Text {
+                        text: pkg.name;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                    }
+                    if pkg.in-use: Badge {
+                        text: "verwendet";
+                    }
+                }
+                Text {
+                    text: pkg.purpose;
+                    font-size: 12px;
+                    color: Theme.text-secondary;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    Icon {
+                        glyph: pkg.state == 0 ? Glyph.check : pkg.state == 5 || pkg.state == 2 ? Glyph.warning : pkg.state == 1 ? Glyph.download : Glyph.refresh;
+                        font-size: 12px;
+                        width: 14px;
+                        color: pkg.state == 0 ? Theme.success : pkg.state == 5 || pkg.state == 2 ? Theme.caution : Theme.text-secondary;
+                    }
+                    Text {
+                        text: pkg.status;
+                        font-size: 12px;
+                        color: pkg.state == 5 ? Theme.critical : Theme.text-secondary;
+                        wrap: word-wrap;
+                        accessible-role: text;
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: end;
+                horizontal-stretch: 0;
+                if !busy && pkg.state != 0: VerticalLayout {
+                    alignment: center;
+                    Button {
+                        text: pkg.state == 1 ? "Herunterladen (" + pkg.size + ")" : "Ergänzen";
+                        primary: true;
+                        clicked => { ModelsState.download(pkg.id); }
+                    }
+                }
+                if busy: VerticalLayout {
+                    alignment: center;
+                    Button {
+                        text: "Abbrechen";
+                        clicked => { ModelsState.cancel(pkg.id); }
+                    }
+                }
+                if !busy && pkg.state != 1: VerticalLayout {
+                    alignment: center;
+                    Button {
+                        text: "Prüfen";
+                        clicked => { ModelsState.verify(pkg.id); }
+                    }
+                }
+                IconButton {
+                    glyph: Glyph.folder;
+                    tooltip: "Ordner öffnen";
+                    width: 32px;
+                    clicked => { ModelsState.open-folder(pkg.id); }
+                }
+                IconButton {
+                    glyph: expanded ? Glyph.chevron-down : Glyph.chevron-right;
+                    tooltip: expanded ? "Details ausblenden" : "Details anzeigen";
+                    width: 32px;
+                    clicked => { expanded = !expanded; }
+                }
+            }
+        }
+        if busy: HorizontalLayout {
+            padding-left: 36px;
+            ProgressIndicator {
+                height: 4px;
+                progress: pkg.progress;
+                indeterminate: pkg.progress <= 0;
+            }
+        }
+        if expanded: VerticalLayout {
+            padding-left: 36px;
+            spacing: 4px;
+            Text {
+                text: "Ort: " + pkg.location;
+                font-size: 12px;
+                color: Theme.text-secondary;
+                wrap: word-wrap;
+            }
+            Text {
+                text: pkg.files;
+                font-size: 12px;
+                color: Theme.text-secondary;
+                font-family: Theme.mono;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 4px;
+                alignment: start;
+                Text {
+                    text: "Quelle: " + pkg.source + " · Lizenz: " + pkg.license;
+                    font-size: 12px;
+                    color: Theme.text-secondary;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                }
+                IconButton {
+                    glyph: Glyph.open;
+                    tooltip: "Quelle im Browser öffnen";
+                    width: 28px;
+                    height: 28px;
+                    clicked => { ModelsState.open-source(pkg.id); }
+                }
+            }
+        }
+    }
+}
+
+export component ModelsPage inherits ScrollView {
+    VerticalLayout {
+        padding: 32px;
+        padding-top: 24px;
+        spacing: 4px;
+        alignment: start;
+        PageTitle {
+            text: "Modelle";
+        }
+        Text {
+            text: "Texterkennung und Spracherkennung laufen auf diesem Gerät. Die Modelle dafür liegen in einem Ordner auf der Festplatte.";
+            color: Theme.text-secondary;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            padding-top: 12px;
+            padding-bottom: 12px;
+            spacing: 8px;
+            alignment: start;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 2px;
+                Text {
+                    text: "Modellordner";
+                    color: Theme.text;
+                }
+                // Paths have few spaces; wrapping only at words made a long one widen the
+                // whole page and brought up a horizontal scroll bar.
+                Text {
+                    text: ModelsState.models-dir;
+                    font-size: 12px;
+                    color: Theme.text-secondary;
+                    wrap: char-wrap;
+                }
+            }
+            IconButton {
+                glyph: Glyph.folder;
+                text: "Öffnen";
+                height: 32px;
+                horizontal-stretch: 0;
+                clicked => { ModelsState.open-folder(""); }
+            }
+            IconButton {
+                glyph: Glyph.refresh;
+                text: "Neu einlesen";
+                height: 32px;
+                horizontal-stretch: 0;
+                clicked => { ModelsState.rescan(); }
+            }
+        }
+        for p in ModelsState.packages: VerticalLayout {
+            padding-bottom: 4px;
+            PackageCard {
+                pkg: p;
+            }
+        }
+        if ModelsState.extra != "": VerticalLayout {
+            padding-top: 16px;
+            spacing: 4px;
+            Text {
+                text: "Weitere Dateien im Modellordner";
+                font-weight: 600;
+                color: Theme.text;
+            }
+            Text {
+                text: ModelsState.extra;
+                font-size: 12px;
+                color: Theme.text-secondary;
+                wrap: word-wrap;
+            }
+        }
+        if ModelsState.disk != "": Text {
+            text: ModelsState.disk;
+            font-size: 12px;
+            color: Theme.text-tertiary;
+            wrap: word-wrap;
+        }
+    }
+}

@@ -15,7 +15,7 @@ Zielgerät: Snapdragon X Elite (X1E80100), 16 GB RAM, Windows 11 ARM64.
 | Sprache | Rust (`windows-rs`), Ziel `aarch64-pc-windows-msvc` |
 | Overlay + Pille | eigenes UI mit Direct2D / DirectWrite / DirectComposition, kein UI-Framework |
 | Markdown | Parser `pulldown-cmark`, eigenes Layout (DirectWrite) für die Pille |
-| Client-App | Slint (Fluent-Stil); Markdown dort über Slint-Elemente bzw. `StyledText` |
+| Client-App | Slint (Fluent-Stil) mit dem Software-Renderer (gemessen, siehe Erkenntnisse); kein Mica, weil der Software-Renderer eine undurchsichtige Fläche zeigt, stattdessen der helle bzw. dunkle Fluent-Hintergrund mit passend gefärbter Titelleiste. Markdown dort über Slint-Elemente bzw. `StyledText` |
 | Auslöser | Copilot-Taste, bevorzugt über die offizielle Schnittstelle „Copilot hardware key provider“ (Sparse-Paket, Tippen / Halten-Start / Halten-Ende als Fenstermeldung an den laufenden Hintergrundprozess); Rückfallebene: Low-Level-Hook auf LWin+LShift+F23. Tippen = Assistent, Halten = Circle to Search |
 | OCR | PaddleOCR PP-OCRv5 (Erkennung + Latin-Modell für Deutsch) über ONNX Runtime auf der CPU; austauschbar (`OcrEngine`) |
 | OCR-Ablauf | einmal den ganzen Screenshot erkennen, danach markiert man Text direkt im Screenshot (Wortauswahl) |
@@ -79,3 +79,4 @@ Code, der sich bewährt, wandert in Phase 1 in die echten Crates.
 - **Hintergrund-Threads wecken die UI** über `Host::waker()` (eine zusammengefasste Fenstermeldung), statt dass die UI pollt.
 - **Messungen nur mit eingeschaltetem Bildschirm:** Bei gesperrter Sitzung oder aus geschaltetem Display drosselt DWM auf ~1 Bild pro Sekunde; der Overlay-Bericht warnt dann (`display_refreshes`).
 - **Werkzeuge:** Clang (nur für whisper.cpp) liegt derzeit unter `spikes/stt-bench/.toolchain` (5,8 GB) und zieht in Phase 1 nach `third_party/`, falls Whisper bleibt.
+- **Client-App (Slint 1.19.1, Adreno, 175 %):** Software-Renderer: Fenster sichtbar ~30 ms nach Start von `main`, 14 MB privat / 36 MB Working Set, Scrollen einer Unterhaltung mit Code, Tabelle und Listen 1,2 ms pro Bild (Spitze 4 ms), exe 14,8 MB. FemtoVG (OpenGL): 0,3–0,8 s bis zum ersten Bild, 143–165 MB privat, beim ersten Scrollen Hänger bis 0,44 s, exe 14,6 MB. FemtoVG-wgpu nicht verlässlich gemessen (GPU-Weg wie FemtoVG, daher nicht weiter verfolgt); Skia lässt sich mit MSVC 14.44 nicht linken. Messung: `cts-app --bench <datei> --select <id>` (5 Läufe je Renderer, Fenster außerhalb des Bildschirms).

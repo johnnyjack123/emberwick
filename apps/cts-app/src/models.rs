@@ -1,0 +1,414 @@
+//! The local models the OCR and speech engines need: where they come from, whether
+//! they are present, verification and download.
+//!
+//! Sources are pinned to a commit, and every file has its size and SHA-256, checked
+//! against the upstream metadata (Hugging Face LFS ids, GitHub blob ids) on
+//! 2026-12-22. A moved or replaced upstream file therefore fails verification
+//! instead of silently loading something else.
+
+use std::path::{Path, PathBuf};
+
+use cts_core::config::{Config, OcrEngineKind, SpeechEngineKind};
+
+pub struct ModelFile {
+    /// Relative to the models folder, with forward slashes.
+    pub rel: &'static str,
+    pub size: u64,
+    pub sha256: &'static str,
+    base: &'static str,
+    remote: &'static str,
+}
+
+impl ModelFile {
+    pub fn url(&self) -> String {
+        format!("{}/{}", self.base, self.remote)
+    }
+
+    pub fn path(&self, models_dir: &Path) -> PathBuf {
+        models_dir.join(self.rel.replace('/', "\\"))
+    }
+}
+
+pub struct Package {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub purpose: &'static str,
+    pub glyph: &'static str,
+    /// Folder of the package, relative to the models folder.
+    pub folder: &'static str,
+    pub source: &'static str,
+    pub source_url: &'static str,
+    pub license: &'static str,
+    pub files: &'static [ModelFile],
+    pub in_use: fn(&Config) -> bool,
+}
+
+const HF_DET: &str = "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/e6f4fa85f00e168c862bc462aebca69eef9b3d3d";
+const HF_REC: &str = "https://huggingface.co/PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx/resolve/89d3a50e2c27e2e7cceeab0e944c25c807d5db4f";
+const HF_PARAKEET: &str = "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/2b137ccbd5ba5421c1e1391a227af0ab94a9beb5";
+const HF_WHISPER: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1";
+const GH_SILERO: &str = "https://raw.githubusercontent.com/snakers4/silero-vad/63d4a2a7bfce8cd9bb39ed8fa0afcb5236d73e01";
+
+macro_rules! file {
+    ($rel:literal, $size:literal, $sha:literal, $base:expr, $remote:literal) => {
+        ModelFile {
+            rel: $rel,
+            size: $size,
+            sha256: $sha,
+            base: $base,
+            remote: $remote,
+        }
+    };
+}
+
+pub static PACKAGES: &[Package] = &[
+    Package {
+        id: "ocr",
+        name: "Texterkennung (PP-OCRv5 mobile, lateinisch)",
+        purpose: "Erkennt Text auf dem Bildschirm für Circle to Search und den Assistenten.",
+        glyph: "\u{E8D2}",
+        folder: "ocr",
+        source: "PaddlePaddle bei Hugging Face",
+        source_url: "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx",
+        license: "Apache-2.0",
+        files: &[
+            file!("ocr/PP-OCRv5_mobile_det_onnx/inference.onnx", 4_826_518, "a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d", HF_DET, "inference.onnx"),
+            file!("ocr/PP-OCRv5_mobile_det_onnx/inference.yml", 903, "98069072e1b6b37d727fd9d9f11725faa46d6ea0de012f2ed26caea011c37699", HF_DET, "inference.yml"),
+            file!("ocr/latin_PP-OCRv5_mobile_rec_onnx/inference.onnx", 8_042_023, "7888113072263cb471b93f66dd5e2ad70548dc526fa1ace760d0d973dd121498", HF_REC, "inference.onnx"),
+            file!("ocr/latin_PP-OCRv5_mobile_rec_onnx/inference.yml", 6_817, "0bbe984570f597af3638e50bdf2e8276f3ab26a61966096538b3b0d1849f5c84", HF_REC, "inference.yml"),
+        ],
+        in_use: |c| c.ocr.engine == OcrEngineKind::Paddle,
+    },
+    Package {
+        id: "vad",
+        name: "Spracherkennung: Silero VAD",
+        purpose: "Erkennt, wann gesprochen wird. Wird von beiden Erkennungsmodellen gebraucht.",
+        glyph: "\u{E720}",
+        folder: "stt/silero-vad",
+        source: "snakers4/silero-vad bei GitHub (v6.3)",
+        source_url: "https://github.com/snakers4/silero-vad",
+        license: "MIT",
+        files: &[file!("stt/silero-vad/silero_vad.onnx", 2_204_103, "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31", GH_SILERO, "src/silero_vad/data/silero_vad.onnx")],
+        in_use: |_| true,
+    },
+    Package {
+        id: "parakeet",
+        name: "Spracherkennung: Parakeet TDT 0.6B v3 (int8)",
+        purpose: "Macht aus Sprache Text. Genauer und schneller als Whisper, braucht beim Diktat etwa 0,8 GB Arbeitsspeicher.",
+        glyph: "\u{E720}",
+        folder: "stt/parakeet-tdt-0.6b-v3-int8",
+        source: "ONNX-Export von NVIDIA Parakeet (istupakov) bei Hugging Face",
+        source_url: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx",
+        license: "CC-BY-4.0",
+        files: &[
+            file!("stt/parakeet-tdt-0.6b-v3-int8/nemo128.onnx", 138_778, "52a876971ab68a567d3654ae5790234601146ca2808381204e00fdc5b99a3c07", HF_PARAKEET, "nemo128.onnx"),
+            file!("stt/parakeet-tdt-0.6b-v3-int8/encoder-model.int8.onnx", 636_386_400, "e8d4ad9e39f32d3fa75d7b688bd125fb9e4e471f84ef633254d8407982c80642", HF_PARAKEET, "encoder-model.int8.onnx"),
+            file!("stt/parakeet-tdt-0.6b-v3-int8/decoder_joint-model.int8.onnx", 23_543_873, "d72f8bc415771d70a03ce0bc5cb4d585ea1affb38d6c8177b44552915e5863b6", HF_PARAKEET, "decoder_joint-model.int8.onnx"),
+            file!("stt/parakeet-tdt-0.6b-v3-int8/vocab.txt", 93_939, "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d", HF_PARAKEET, "vocab.txt"),
+            file!("stt/parakeet-tdt-0.6b-v3-int8/config.json", 221, "eaab520009b972fb278a2ecdadb80661031aac7d14cda8b23b6a89eefe1ddd1c", HF_PARAKEET, "config.json"),
+        ],
+        in_use: |c| c.speech.engine == SpeechEngineKind::Parakeet,
+    },
+    Package {
+        id: "whisper",
+        name: "Spracherkennung: Whisper small (q8_0)",
+        purpose: "Sparsamere Alternative zu Parakeet (etwa 0,45 GB beim Diktat), etwas ungenauer und langsamer.",
+        glyph: "\u{E720}",
+        folder: "stt/whisper",
+        source: "ggerganov/whisper.cpp bei Hugging Face",
+        source_url: "https://huggingface.co/ggerganov/whisper.cpp",
+        license: "MIT",
+        files: &[file!("stt/whisper/ggml-small-q8_0.bin", 264_464_607, "49c8fb02b65e6049d5fa6c04f81f53b867b5ec9540406812c643f177317f779f", HF_WHISPER, "ggml-small-q8_0.bin")],
+        in_use: |c| c.speech.engine == SpeechEngineKind::Whisper,
+    },
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    Complete,
+    Missing,
+    Incomplete,
+}
+
+#[derive(Clone, Debug)]
+pub struct Scan {
+    pub state: State,
+    /// Bytes on disk of the package's files.
+    pub present: u64,
+    /// Files that are missing or have the wrong size.
+    pub problems: Vec<String>,
+}
+
+impl Package {
+    pub fn total_size(&self) -> u64 {
+        self.files.iter().map(|f| f.size).sum()
+    }
+
+    pub fn by_id(id: &str) -> Option<&'static Package> {
+        PACKAGES.iter().find(|p| p.id == id)
+    }
+
+    /// Files that are missing or have the wrong size.
+    pub fn incomplete_files(&self, dir: &Path) -> Vec<&'static ModelFile> {
+        self.files
+            .iter()
+            .filter(|f| std::fs::metadata(f.path(dir)).map(|m| m.len()).ok() != Some(f.size))
+            .collect()
+    }
+
+    /// Cheap check by presence and size; hashing is [`verify`].
+    pub fn scan(&self, dir: &Path) -> Scan {
+        let mut present = 0;
+        let mut found = 0;
+        let mut problems = Vec::new();
+        for f in self.files {
+            match std::fs::metadata(f.path(dir)) {
+                Ok(m) if m.len() == f.size => {
+                    present += m.len();
+                    found += 1;
+                }
+                Ok(m) => {
+                    present += m.len();
+                    found += 1;
+                    problems.push(format!("{} hat die falsche Größe", file_name(f.rel)));
+                }
+                Err(_) => problems.push(format!("{} fehlt", file_name(f.rel))),
+            }
+        }
+        let state = match (found, problems.is_empty()) {
+            (_, true) => State::Complete,
+            (0, _) => State::Missing,
+            _ => State::Incomplete,
+        };
+        Scan {
+            state,
+            present,
+            problems,
+        }
+    }
+
+    /// One line per file: name, size and whether it is there.
+    pub fn file_list(&self, dir: &Path) -> String {
+        self.files
+            .iter()
+            .map(|f| {
+                let mark = match std::fs::metadata(f.path(dir)).map(|m| m.len()) {
+                    Ok(len) if len == f.size => "✓",
+                    Ok(_) => "≠",
+                    Err(_) => "–",
+                };
+                format!("{mark} {}  ({})", f.rel, human_size(f.size))
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
+fn file_name(rel: &str) -> &str {
+    rel.rsplit('/').next().unwrap_or(rel)
+}
+
+/// "4,8 MB", "636 MB", "1,2 GB" (decimal units, like Explorer's sizes in the
+/// download dialogs of browsers).
+pub fn human_size(bytes: u64) -> String {
+    const KB: f64 = 1000.0;
+    let b = bytes as f64;
+    let (value, unit) = if b >= KB * KB * KB {
+        (b / (KB * KB * KB), "GB")
+    } else if b >= KB * KB {
+        (b / (KB * KB), "MB")
+    } else if b >= KB {
+        (b / KB, "KB")
+    } else {
+        return format!("{bytes} B");
+    };
+    let text = if value >= 100.0 {
+        format!("{value:.0}")
+    } else {
+        format!("{value:.1}")
+    };
+    format!("{} {unit}", text.replace('.', ","))
+}
+
+/// Files in the models folder that belong to no package (other model variants,
+/// leftovers), with their sizes.
+pub fn extra_files(dir: &Path) -> Vec<(String, u64)> {
+    let known: Vec<PathBuf> = PACKAGES
+        .iter()
+        .flat_map(|p| p.files.iter().map(|f| f.path(dir)))
+        .collect();
+    let mut out = Vec::new();
+    walk(dir, dir, 0, &known, &mut out);
+    out.sort();
+    out
+}
+
+fn walk(root: &Path, dir: &Path, depth: usize, known: &[PathBuf], out: &mut Vec<(String, u64)>) {
+    if depth > 4 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else { continue };
+        if meta.is_dir() {
+            walk(root, &path, depth + 1, known, out);
+        } else if !known.contains(&path) {
+            let rel = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            // Model cards and notes next to the models are not worth listing.
+            if !rel.to_ascii_lowercase().ends_with("readme.md") {
+                out.push((rel, meta.len()));
+            }
+        }
+    }
+}
+
+/// Hashes every present file. `Ok` lists the files whose hash is wrong.
+pub fn verify(
+    pkg: &Package,
+    dir: &Path,
+    cancel: &std::sync::atomic::AtomicBool,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<Vec<String>, String> {
+    let present: Vec<&ModelFile> = pkg.files.iter().filter(|f| f.path(dir).is_file()).collect();
+    let total: u64 = present.iter().map(|f| f.size).sum();
+    let mut done = 0u64;
+    let mut bad = Vec::new();
+    for f in present {
+        let hash = crate::download::hash_file(&f.path(dir), cancel, &mut |n| progress(done + n, total))
+            .map_err(|e| format!("{} kann nicht gelesen werden: {e}", file_name(f.rel)))?;
+        let Some(hash) = hash else {
+            return Err("Abgebrochen.".into());
+        };
+        if !hash.eq_ignore_ascii_case(f.sha256) {
+            bad.push(file_name(f.rel).to_string());
+        }
+        done += f.size;
+    }
+    Ok(bad)
+}
+
+/// Downloads the files of `pkg` that are missing or have the wrong size, plus the
+/// files named in `force` (by file name; those failed verification).
+pub fn download(
+    pkg: &Package,
+    dir: &Path,
+    force: &[String],
+    cancel: &std::sync::atomic::AtomicBool,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<(), String> {
+    let mut todo = pkg.incomplete_files(dir);
+    for f in pkg.files {
+        if force.iter().any(|n| n == file_name(f.rel)) && !todo.iter().any(|t| t.rel == f.rel) {
+            todo.push(f);
+        }
+    }
+    let total: u64 = todo.iter().map(|f| f.size).sum();
+    if let Some(free) = crate::win::free_disk_space(dir) {
+        // Room for the file plus some slack for the file system.
+        let needed = total + 64 * 1024 * 1024;
+        if free < needed {
+            return Err(format!(
+                "Nicht genug Speicherplatz: benötigt {}, frei {}.",
+                human_size(needed),
+                human_size(free)
+            ));
+        }
+    }
+    let agent = crate::http::agent(Some(crate::download::STALL));
+    let mut done = 0u64;
+    for f in todo {
+        let expected = crate::download::Expected {
+            size: f.size,
+            sha256: f.sha256,
+        };
+        crate::download::fetch(&agent, &f.url(), &f.path(dir), &expected, cancel, &mut |n| {
+            progress(done + n, total)
+        })
+        .map_err(|e| format!("{}: {e}", file_name(f.rel)))?;
+        done += f.size;
+        cts_core::info!("Modell geladen: {}", f.rel);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn package_table_is_consistent() {
+        for p in PACKAGES {
+            assert!(!p.files.is_empty(), "{}", p.id);
+            for f in p.files {
+                assert!(f.rel.starts_with(p.folder), "{} outside {}", f.rel, p.folder);
+                assert_eq!(f.sha256.len(), 64, "{}", f.rel);
+                assert!(f.url().starts_with("https://"), "{}", f.rel);
+                assert!(f.url().ends_with(file_name(f.rel)) || f.rel.ends_with("silero_vad.onnx"));
+            }
+        }
+        // The paths the engines load from (cts-ocr, cts-speech) must be covered.
+        let rels: Vec<&str> = PACKAGES.iter().flat_map(|p| p.files.iter().map(|f| f.rel)).collect();
+        for needed in [
+            "ocr/PP-OCRv5_mobile_det_onnx/inference.onnx",
+            "ocr/latin_PP-OCRv5_mobile_rec_onnx/inference.yml",
+            "stt/silero-vad/silero_vad.onnx",
+            "stt/parakeet-tdt-0.6b-v3-int8/encoder-model.int8.onnx",
+            "stt/whisper/ggml-small-q8_0.bin",
+        ] {
+            assert!(rels.contains(&needed), "{needed}");
+        }
+    }
+
+    #[test]
+    fn scan_tells_missing_from_incomplete() {
+        let dir = std::env::temp_dir().join(format!("cts-app-models-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let vad = Package::by_id("vad").unwrap();
+        assert_eq!(vad.scan(&dir).state, State::Missing);
+        let ocr = Package::by_id("ocr").unwrap();
+        let yml = &ocr.files[1];
+        std::fs::create_dir_all(yml.path(&dir).parent().unwrap()).unwrap();
+        std::fs::write(yml.path(&dir), vec![b'x'; yml.size as usize]).unwrap();
+        let scan = ocr.scan(&dir);
+        assert_eq!(scan.state, State::Incomplete);
+        assert_eq!(scan.problems.len(), 3);
+        assert_eq!(ocr.incomplete_files(&dir).len(), 3);
+        // Right size, wrong content: only hashing finds it.
+        let bad = verify(ocr, &dir, &std::sync::atomic::AtomicBool::new(false), &mut |_, _| {}).unwrap();
+        assert_eq!(bad, ["inference.yml"]);
+        std::fs::write(dir.join("ocr").join("extra.onnx"), b"1234").unwrap();
+        assert_eq!(extra_files(&dir), [("ocr/extra.onnx".to_string(), 4)]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sizes_read_like_explorer() {
+        assert_eq!(human_size(903), "903 B");
+        assert_eq!(human_size(4_826_518), "4,8 MB");
+        assert_eq!(human_size(636_386_400), "636 MB");
+        assert_eq!(human_size(1_393_389_769), "1,4 GB");
+    }
+
+    /// Checks the real files of a development checkout, if present. Hashing all
+    /// packages reads about 1 GB, so it is opt-in: `cargo test -- --ignored`.
+    #[test]
+    #[ignore]
+    fn local_models_match_the_pinned_hashes() {
+        let dir = cts_core::paths::models_dir();
+        for p in PACKAGES {
+            if p.scan(&dir).state != State::Complete {
+                eprintln!("{}: not complete in {}", p.id, dir.display());
+                continue;
+            }
+            let bad = verify(p, &dir, &std::sync::atomic::AtomicBool::new(false), &mut |_, _| {}).unwrap();
+            assert!(bad.is_empty(), "{}: {bad:?}", p.id);
+        }
+    }
+}

@@ -1,0 +1,335 @@
+// Small building blocks shared by the pages.
+
+import { Theme, Glyph } from "theme.slint";
+import { Button } from "std-widgets.slint";
+
+export component Icon inherits Text {
+    in property <string> glyph;
+    text: glyph;
+    font-family: Theme.icons;
+    font-size: 16px;
+    color: Theme.text;
+    vertical-alignment: center;
+    horizontal-alignment: center;
+    accessible-role: none;
+}
+
+// Subtle (borderless) button with an icon and an optional label, like the
+// command bar buttons in Windows 11.
+export component IconButton inherits Rectangle {
+    in property <string> glyph;
+    in property <string> text;
+    in property <string> tooltip;
+    in property <bool> enabled: true;
+    in property <bool> danger;
+    callback clicked();
+
+    border-radius: Theme.radius;
+    background: !enabled ? transparent : touch.pressed ? Theme.subtle-pressed : touch.has-hover ? Theme.subtle-hover : transparent;
+    accessible-role: button;
+    accessible-label: text != "" ? text : tooltip;
+    accessible-enabled: enabled;
+    accessible-action-default => { if enabled { clicked(); } }
+    forward-focus: focus;
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == "\n") {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+
+    if focus.has-focus && focus.enabled: Rectangle {
+        border-radius: Theme.radius;
+        border-width: 2px;
+        border-color: Theme.text;
+    }
+
+    // The 32 px minimum comes from the icon cell: `min-*` on the layout or the
+    // root would replace the size the layout reports for icon and label, and a
+    // labelled button could then be squeezed below its text.
+    HorizontalLayout {
+        padding-left: text == "" ? 8px : 10px;
+        padding-right: text == "" ? 8px : 12px;
+        spacing: 8px;
+        alignment: center;
+        Icon {
+            min-width: 16px;
+            min-height: 32px;
+            glyph: root.glyph;
+            font-size: 14px;
+            color: !root.enabled ? Theme.text-disabled : root.danger ? Theme.critical : Theme.text;
+        }
+        if root.text != "": Text {
+            text: root.text;
+            vertical-alignment: center;
+            color: !root.enabled ? Theme.text-disabled : root.danger ? Theme.critical : Theme.text;
+        }
+    }
+
+    if tooltip != "" && text == "": Tooltip {
+        text: @markdown("\{root.tooltip}");
+    }
+}
+
+// A settings-style card: rounded, filled, with a hairline border.
+export component Card inherits Rectangle {
+    background: Theme.card;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.card-stroke;
+}
+
+export component Badge inherits Rectangle {
+    in property <string> text;
+    in property <brush> tint: Theme.accent;
+    height: 20px;
+    border-radius: 10px;
+    background: tint.with-alpha(0.15);
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        Text {
+            text: root.text;
+            font-size: 12px;
+            color: Theme.dark ? Theme.text : root.tint;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// Severity: 0 information, 1 success, 2 warning, 3 error.
+export component InfoBar inherits Rectangle {
+    in property <int> severity;
+    in property <string> title;
+    in property <string> message;
+    in property <bool> closable;
+    callback closed();
+
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.divider;
+    background: severity == 1 ? Theme.success-bg : severity == 2 ? Theme.caution-bg : severity == 3 ? Theme.critical-bg : Theme.info-bg;
+    accessible-role: text;
+    accessible-label: title + " " + message;
+
+    HorizontalLayout {
+        padding: 12px;
+        padding-right: closable ? 4px : 12px;
+        spacing: 12px;
+        Icon {
+            glyph: severity == 1 ? Glyph.check : severity == 2 ? Glyph.warning : severity == 3 ? Glyph.error : Glyph.info;
+            color: severity == 1 ? Theme.success : severity == 2 ? Theme.caution : severity == 3 ? Theme.critical : Theme.accent;
+            width: 20px;
+            height: 20px;
+            font-size: 16px;
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            if root.title != "": Text {
+                text: root.title;
+                font-weight: 600;
+                wrap: word-wrap;
+                color: Theme.text;
+            }
+            Text {
+                text: root.message;
+                wrap: word-wrap;
+                color: Theme.text;
+            }
+        }
+        if root.closable: IconButton {
+            glyph: Glyph.cancel;
+            tooltip: "Schließen";
+            width: 32px;
+            height: 32px;
+            clicked => { root.closed(); }
+        }
+    }
+}
+
+// Entry of the navigation pane, with the accent pill of the selected item.
+export component NavItem inherits Rectangle {
+    in property <string> glyph;
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked();
+
+    height: 40px;
+    border-radius: Theme.radius;
+    background: touch.pressed ? Theme.subtle-pressed : selected ? Theme.selected : touch.has-hover ? Theme.subtle-hover : transparent;
+    accessible-role: tab;
+    accessible-label: text;
+    accessible-item-selected: selected;
+    accessible-action-default => { clicked(); }
+    forward-focus: focus;
+
+    focus := FocusScope {
+        key-pressed(event) => {
+            if (event.text == " " || event.text == "\n") {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    if focus.has-focus: Rectangle {
+        border-radius: Theme.radius;
+        border-width: 2px;
+        border-color: Theme.text;
+    }
+
+    Rectangle {
+        x: 0;
+        y: (parent.height - self.height) / 2;
+        width: 3px;
+        height: root.selected ? 16px : 0px;
+        border-radius: 1.5px;
+        background: Theme.accent;
+        animate height { duration: 150ms; easing: ease-out; }
+    }
+
+    HorizontalLayout {
+        padding-left: 16px;
+        spacing: 14px;
+        Icon {
+            glyph: root.glyph;
+            width: 20px;
+        }
+        Text {
+            text: root.text;
+            vertical-alignment: center;
+            color: Theme.text;
+        }
+    }
+}
+
+export component PageTitle inherits Text {
+    font-size: 28px;
+    font-weight: 600;
+    color: Theme.text;
+    accessible-role: text;
+}
+
+export component SectionTitle inherits Text {
+    font-size: 14px;
+    font-weight: 600;
+    color: Theme.text;
+}
+
+// Modal confirmation in the style of a WinUI ContentDialog.
+export component ConfirmDialog inherits Rectangle {
+    in property <string> title;
+    in property <string> text;
+    in property <string> confirm-text: "OK";
+    in property <bool> danger;
+    callback confirmed();
+    callback cancelled();
+
+    background: Theme.overlay;
+    // Swallows clicks so nothing behind the dialog reacts.
+    TouchArea { }
+
+    FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.cancelled();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    Rectangle {
+        width: min(440px, root.width - 48px);
+        height: box.preferred-height;
+        background: Theme.dark ? #2b2b2b : #ffffff;
+        border-radius: Theme.radius-large;
+        border-width: 1px;
+        border-color: Theme.dark ? #ffffff1a : #00000024;
+        drop-shadow-blur: 32px;
+        drop-shadow-color: #00000050;
+        drop-shadow-offset-y: 8px;
+        clip: true;
+        accessible-role: groupbox;
+        accessible-label: root.title;
+
+        box := VerticalLayout {
+            VerticalLayout {
+                padding: 24px;
+                spacing: 12px;
+                Text {
+                    text: root.title;
+                    font-size: 20px;
+                    font-weight: 600;
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: root.text;
+                    wrap: word-wrap;
+                    color: Theme.text;
+                }
+            }
+            Rectangle {
+                background: Theme.dark ? #202020 : #f3f3f3;
+                border-width: 0px;
+                HorizontalLayout {
+                    padding: 24px;
+                    padding-top: 20px;
+                    padding-bottom: 20px;
+                    spacing: 8px;
+                    confirm := Button {
+                        text: root.confirm-text;
+                        primary: true;
+                        horizontal-stretch: 1;
+                        clicked => { root.confirmed(); }
+                    }
+                    Button {
+                        text: "Abbrechen";
+                        horizontal-stretch: 1;
+                        clicked => { root.cancelled(); }
+                    }
+                }
+            }
+        }
+    }
+
+    init => { confirm.focus(); }
+}
+
+export component Toast inherits Rectangle {
+    in property <string> text;
+    in property <int> severity;
+    callback closed();
+    height: bar.preferred-height;
+    bar := InfoBar {
+        width: root.width;
+        severity: root.severity;
+        message: root.text;
+        closable: true;
+        closed => { root.closed(); }
+        drop-shadow-blur: 16px;
+        drop-shadow-color: #00000030;
+        drop-shadow-offset-y: 4px;
+        background: severity == 1 ? (Theme.dark ? #393d1b : #dff6dd) : severity == 2 ? (Theme.dark ? #433519 : #fff4ce) : severity == 3 ? (Theme.dark ? #442726 : #fde7e9) : (Theme.dark ? #2b2b2b : #ffffff);
+    }
+}

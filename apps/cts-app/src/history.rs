@@ -1,0 +1,582 @@
+//! History page: conversations grouped by date, full-text search, the conversation
+//! view, export and deletion.
+//!
+//! The SQLite connection is not `Send`, so it lives on the UI thread; every query
+//! here is a single indexed lookup and takes milliseconds.
+
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::Duration;
+
+use cts_core::time::LocalTime;
+use cts_store::{
+    Attachment, AttachmentKind, ConversationSummary, Cursor, History, Message, MessageStatus, Role,
+    Source,
+};
+use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
+
+use crate::markdown;
+use crate::ui::{self, Severity};
+use crate::{AppWindow, AttachmentRow, ChatMsg, ConvRow, HistoryState};
+
+const PAGE: u32 = 60;
+const SEARCH_LIMIT: u32 = 100;
+
+struct Ctl {
+    db: Option<History>,
+    rows: Rc<VecModel<ConvRow>>,
+    loaded: Vec<ConversationSummary>,
+    next: Option<Cursor>,
+    query: String,
+    selected: Option<i64>,
+    messages: Vec<Message>,
+    attachments: Vec<Attachment>,
+    search_timer: Timer,
+}
+
+thread_local! {
+    static CTL: RefCell<Option<Ctl>> = const { RefCell::new(None) };
+}
+
+fn with<R>(f: impl FnOnce(&mut Ctl) -> R) -> Option<R> {
+    CTL.with(|c| c.borrow_mut().as_mut().map(f))
+}
+
+pub fn init(ui: &AppWindow, enabled: bool) {
+    let state = ui.global::<HistoryState>();
+    state.set_disabled(!enabled);
+    let rows = Rc::new(VecModel::<ConvRow>::default());
+    state.set_rows(ModelRc::from(rows.clone()));
+    let db = match History::open_default() {
+        Ok(db) => Some(db),
+        Err(e) => {
+            cts_core::error!("Verlauf nicht lesbar: {e}");
+            state.set_error(format!("Der Verlauf kann nicht geöffnet werden: {e}").into());
+            None
+        }
+    };
+    CTL.with(|c| {
+        *c.borrow_mut() = Some(Ctl {
+            db,
+            rows,
+            loaded: Vec::new(),
+            next: None,
+            query: String::new(),
+            selected: None,
+            messages: Vec::new(),
+            attachments: Vec::new(),
+            search_timer: Timer::default(),
+        })
+    });
+    reload(ui);
+
+    let w = ui.as_weak();
+    state.on_search(move |query| {
+        let w = w.clone();
+        with(|c| {
+            c.query = query.trim().to_string();
+            // Typing fast should not run a query per key.
+            c.search_timer.start(TimerMode::SingleShot, Duration::from_millis(150), move || {
+                if let Some(ui) = w.upgrade() {
+                    reload(&ui);
+                }
+            });
+        });
+    });
+    let w = ui.as_weak();
+    state.on_select(move |id| select(&w.unwrap(), i64::from(id)));
+    let w = ui.as_weak();
+    state.on_load_more(move || load_more(&w.unwrap()));
+    let w = ui.as_weak();
+    state.on_delete_current(move || {
+        let ui = w.unwrap();
+        let title = ui.global::<HistoryState>().get_title();
+        ui::confirm(
+            &ui,
+            "Unterhaltung löschen?",
+            &format!("„{title}“ wird mit allen Nachrichten und Bildern endgültig gelöscht."),
+            "Löschen",
+            "delete-conversation",
+        );
+    });
+    let w = ui.as_weak();
+    state.on_clear_all(move || {
+        let ui = w.unwrap();
+        let total = ui.global::<HistoryState>().get_total();
+        ui::confirm(
+            &ui,
+            "Verlauf leeren?",
+            &format!(
+                "{} mit allen Nachrichten und Bildern werden endgültig gelöscht.",
+                count_text(total as u64)
+            ),
+            "Verlauf leeren",
+            "clear-history",
+        );
+    });
+    let w = ui.as_weak();
+    state.on_export_current(move || export(&w.unwrap()));
+    let w = ui.as_weak();
+    state.on_copy_message(move |id| {
+        let text = with(|c| {
+            c.messages
+                .iter()
+                .find(|m| m.id == i64::from(id))
+                .map(|m| m.content.clone())
+        })
+        .flatten();
+        if let Some(text) = text {
+            copy(&w.unwrap(), &text, "Nachricht kopiert.");
+        }
+    });
+    let w = ui.as_weak();
+    state.on_copy_text(move |text| copy(&w.unwrap(), &text, "Code kopiert."));
+    let w = ui.as_weak();
+    state.on_open_link(move |url| {
+        if !cts_ui::clipboard::open_url(&url) {
+            ui::toast(&w.unwrap(), "Dieser Link kann nicht geöffnet werden.", Severity::Warning);
+        }
+    });
+    let w = ui.as_weak();
+    state.on_open_attachment(move |id| open_attachment(&w.unwrap(), i64::from(id)));
+}
+
+fn count_text(n: u64) -> String {
+    if n == 1 {
+        "Eine Unterhaltung".into()
+    } else {
+        format!("{n} Unterhaltungen")
+    }
+}
+
+fn copy(ui: &AppWindow, text: &str, done: &str) {
+    match cts_ui::clipboard::set_text(text) {
+        Ok(()) => ui::toast(ui, done, Severity::Success),
+        Err(e) => ui::toast(ui, &format!("Kopieren fehlgeschlagen: {e}"), Severity::Error),
+    }
+}
+
+/// Re-reads the list (or the search results) from the start.
+pub fn reload(ui: &AppWindow) {
+    let state = ui.global::<HistoryState>();
+    let result = with(|c| -> Result<(Vec<ConvRow>, u64, bool), String> {
+        let Some(db) = &c.db else {
+            return Ok((Vec::new(), 0, false));
+        };
+        let total = db.conversation_count().map_err(|e| e.to_string())?;
+        if c.query.is_empty() {
+            let page = db.list(None, PAGE).map_err(|e| e.to_string())?;
+            c.loaded = page.items;
+            c.next = page.next;
+            Ok((list_rows(&c.loaded, c.next.is_some(), &LocalTime::now()), total, false))
+        } else {
+            let hits = db.search(&c.query, SEARCH_LIMIT).map_err(|e| e.to_string())?;
+            c.loaded.clear();
+            c.next = None;
+            let now = LocalTime::now();
+            let mut rows = Vec::with_capacity(hits.len() + 1);
+            if !hits.is_empty() {
+                rows.push(header(&if hits.len() == 1 {
+                    "1 Treffer".to_string()
+                } else {
+                    format!("{} Treffer", hits.len())
+                }));
+            }
+            rows.extend(hits.iter().map(|h| ConvRow {
+                kind: 1,
+                id: h.conversation.id as i32,
+                title: title_of(&h.conversation.title).into(),
+                snippet: markdown::snippet(&h.snippet),
+                time: short_time(h.conversation.updated_at, &now).into(),
+                source: source_index(h.conversation.source),
+            }));
+            Ok((rows, total, true))
+        }
+    });
+    let Some(result) = result else { return };
+    match result {
+        Ok((rows, total, searching)) => {
+            let empty = rows.is_empty();
+            with(|c| c.rows.set_vec(rows));
+            state.set_total(total.min(i32::MAX as u64) as i32);
+            state.set_empty_text(
+                if !empty {
+                    ""
+                } else if searching {
+                    "Keine Unterhaltung passt zu dieser Suche."
+                } else {
+                    "Noch keine Unterhaltungen. Gespräche mit dem Assistenten und Circle to Search erscheinen hier."
+                }
+                .into(),
+            );
+            if with(|c| c.db.is_some()).unwrap_or(false) {
+                state.set_error(SharedString::new());
+            }
+        }
+        Err(e) => {
+            cts_core::error!("Verlauf nicht lesbar: {e}");
+            state.set_error(format!("Der Verlauf kann nicht gelesen werden: {e}").into());
+        }
+    }
+    // The open conversation may be gone (purged, deleted elsewhere).
+    let gone = with(|c| match (c.selected, &c.db) {
+        (Some(id), Some(db)) => matches!(db.conversation(id), Ok(None)),
+        _ => false,
+    })
+    .unwrap_or(false);
+    if gone {
+        clear_selection(ui);
+    }
+}
+
+fn load_more(ui: &AppWindow) {
+    let state = ui.global::<HistoryState>();
+    state.set_busy(true);
+    let result = with(|c| -> Result<(), String> {
+        let (Some(db), Some(next)) = (&c.db, c.next) else {
+            return Ok(());
+        };
+        let page = db.list(Some(next), PAGE).map_err(|e| e.to_string())?;
+        c.loaded.extend(page.items);
+        c.next = page.next;
+        c.rows.set_vec(list_rows(&c.loaded, c.next.is_some(), &LocalTime::now()));
+        Ok(())
+    });
+    state.set_busy(false);
+    if let Some(Err(e)) = result {
+        state.set_error(format!("Der Verlauf kann nicht gelesen werden: {e}").into());
+    }
+}
+
+fn header(title: &str) -> ConvRow {
+    ConvRow {
+        kind: 0,
+        id: -1,
+        title: title.into(),
+        ..Default::default()
+    }
+}
+
+fn source_index(source: Source) -> i32 {
+    match source {
+        Source::Assist => 0,
+        Source::Circle => 1,
+    }
+}
+
+fn title_of(title: &str) -> String {
+    let t = title.trim();
+    if t.is_empty() { "Ohne Titel".into() } else { t.to_string() }
+}
+
+fn list_rows(items: &[ConversationSummary], more: bool, now: &LocalTime) -> Vec<ConvRow> {
+    let mut rows = Vec::with_capacity(items.len() + 8);
+    let mut last_group = String::new();
+    for s in items {
+        let c = &s.conversation;
+        let group = group_title(&LocalTime::from_unix_ms(c.updated_at), now);
+        if group != last_group {
+            rows.push(header(&group));
+            last_group = group;
+        }
+        rows.push(ConvRow {
+            kind: 1,
+            // SQLite row ids of one user's conversations stay far below i32::MAX.
+            id: c.id as i32,
+            title: title_of(&c.title).into(),
+            snippet: markdown::plain(&markdown::preview(&s.preview, 140)),
+            time: short_time(c.updated_at, now).into(),
+            source: source_index(c.source),
+        });
+    }
+    if more {
+        rows.push(ConvRow {
+            kind: 2,
+            id: -2,
+            ..Default::default()
+        });
+    }
+    rows
+}
+
+/// Days since 1970-01-01 of a civil date (proleptic Gregorian).
+fn day_number(t: &LocalTime) -> i64 {
+    let (y, m, d) = (i64::from(t.year), i64::from(t.month), i64::from(t.day));
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+const MONTHS: [&str; 12] = [
+    "Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober",
+    "November", "Dezember",
+];
+
+fn group_title(t: &LocalTime, now: &LocalTime) -> String {
+    match day_number(now) - day_number(t) {
+        i64::MIN..=0 => "Heute".into(),
+        1 => "Gestern".into(),
+        2..=6 => "Letzte 7 Tage".into(),
+        7..=29 => "Letzte 30 Tage".into(),
+        _ => {
+            let month = MONTHS[usize::from(t.month.clamp(1, 12)) - 1];
+            if t.year == now.year {
+                month.into()
+            } else {
+                format!("{month} {}", t.year)
+            }
+        }
+    }
+}
+
+fn short_time(ms: i64, now: &LocalTime) -> String {
+    let t = LocalTime::from_unix_ms(ms);
+    match day_number(now) - day_number(&t) {
+        i64::MIN..=0 => format!("{:02}:{:02}", t.hour, t.minute),
+        1 => "Gestern".into(),
+        _ if t.year == now.year => format!("{:02}.{:02}.", t.day, t.month),
+        _ => format!("{:02}.{:02}.{:04}", t.day, t.month, t.year),
+    }
+}
+
+/// Title, meta line, messages and attachments of one conversation.
+type Loaded = (String, String, Vec<ChatMsg>, Vec<AttachmentRow>);
+
+fn select(ui: &AppWindow, id: i64) {
+    let state = ui.global::<HistoryState>();
+    let loaded = with(|c| -> Result<Option<Loaded>, String> {
+        let Some(db) = &c.db else { return Ok(None) };
+        let Some(conv) = db.conversation(id).map_err(|e| e.to_string())? else {
+            c.selected = None;
+            return Ok(None);
+        };
+        let messages = db.messages(id).map_err(|e| e.to_string())?;
+        let attachments = db.attachments(id).map_err(|e| e.to_string())?;
+        let created = LocalTime::from_unix_ms(conv.created_at).german();
+        let mut meta = format!("{} · {created}", conv.source.label());
+        if let Some(model) = conv.model.as_deref().filter(|m| !m.is_empty()) {
+            meta.push_str(" · ");
+            meta.push_str(model);
+        }
+        let chat: Vec<ChatMsg> = messages
+            .iter()
+            .filter(|m| m.role != Role::System)
+            .map(chat_message)
+            .collect();
+        let files: Vec<AttachmentRow> = attachments
+            .iter()
+            .enumerate()
+            .map(|(i, a)| AttachmentRow {
+                id: a.id as i32,
+                label: attachment_label(a, i).into(),
+                image: a.kind != AttachmentKind::OcrText,
+            })
+            .collect();
+        c.selected = Some(id);
+        c.messages = messages;
+        c.attachments = attachments;
+        Ok(Some((title_of(&conv.title), meta, chat, files)))
+    });
+    match loaded.unwrap_or(Ok(None)) {
+        Ok(Some((title, meta, chat, files))) => {
+            state.set_selected_id(id as i32);
+            state.set_title(title.into());
+            state.set_meta(meta.into());
+            state.set_messages(ModelRc::new(VecModel::from(chat)));
+            state.set_attachments(ModelRc::new(VecModel::from(files)));
+        }
+        Ok(None) => clear_selection(ui),
+        Err(e) => {
+            clear_selection(ui);
+            state.set_error(format!("Die Unterhaltung kann nicht gelesen werden: {e}").into());
+        }
+    }
+}
+
+fn clear_selection(ui: &AppWindow) {
+    with(|c| {
+        c.selected = None;
+        c.messages.clear();
+        c.attachments.clear();
+    });
+    let state = ui.global::<HistoryState>();
+    state.set_selected_id(-1);
+    state.set_messages(ModelRc::default());
+    state.set_attachments(ModelRc::default());
+}
+
+fn chat_message(m: &Message) -> ChatMsg {
+    let user = m.role == Role::User;
+    let blocks = if user {
+        markdown::plain_blocks(&m.content)
+    } else {
+        markdown::blocks(&m.content)
+    };
+    let time = LocalTime::from_unix_ms(m.created_at);
+    let mut meta = format!("{:02}:{:02}", time.hour, time.minute);
+    if !user && let Some(model) = m.model.as_deref().filter(|s| !s.is_empty()) {
+        meta = format!("{model} · {meta}");
+    }
+    let status = match m.status {
+        MessageStatus::Done => "",
+        MessageStatus::Streaming => "Antwort unvollständig",
+        MessageStatus::Error => "Fehler bei der Antwort",
+        MessageStatus::Cancelled => "Abgebrochen",
+    };
+    ChatMsg {
+        id: m.id as i32,
+        user,
+        blocks: ModelRc::new(VecModel::from(blocks)),
+        meta: meta.into(),
+        status: status.into(),
+    }
+}
+
+fn attachment_label(a: &Attachment, index: usize) -> String {
+    let size = crate::models::human_size(a.size);
+    format!("{} {} ({size})", a.kind.label(), index + 1)
+}
+
+fn open_attachment(ui: &AppWindow, id: i64) {
+    let path: Option<PathBuf> = with(|c| {
+        let a = c.attachments.iter().find(|a| a.id == id)?;
+        Some(c.db.as_ref()?.attachment_path(&a.path))
+    })
+    .flatten();
+    match path {
+        Some(p) if p.is_file() => {
+            if !crate::win::open_file(&p) {
+                ui::toast(ui, "Die Datei kann nicht geöffnet werden.", Severity::Warning);
+            }
+        }
+        _ => ui::toast(ui, "Die Datei ist nicht mehr vorhanden.", Severity::Warning),
+    }
+}
+
+fn export(ui: &AppWindow) {
+    let data = with(|c| -> Option<Result<(String, String), String>> {
+        let id = c.selected?;
+        let db = c.db.as_ref()?;
+        let title = db.conversation(id).ok().flatten().map(|c| c.title).unwrap_or_default();
+        Some(db.export_markdown(id).map(|md| (title, md)).map_err(|e| e.to_string()))
+    })
+    .flatten();
+    let (title, md) = match data {
+        Some(Ok(d)) => d,
+        Some(Err(e)) => {
+            ui::toast(ui, &format!("Export fehlgeschlagen: {e}"), Severity::Error);
+            return;
+        }
+        None => return,
+    };
+    let owner = crate::win::hwnd(ui.window());
+    let Some(path) = crate::win::save_markdown_dialog(owner, &crate::win::safe_file_name(&title_of(&title))) else {
+        return;
+    };
+    match std::fs::write(&path, md.as_bytes()) {
+        Ok(()) => ui::toast(
+            ui,
+            &format!("Exportiert nach {}", path.display()),
+            Severity::Success,
+        ),
+        Err(e) => ui::toast(ui, &format!("Export fehlgeschlagen: {e}"), Severity::Error),
+    }
+}
+
+/// After the user confirmed "Unterhaltung löschen".
+pub fn delete_confirmed(ui: &AppWindow) {
+    let result = with(|c| -> Option<Result<bool, String>> {
+        let id = c.selected?;
+        Some(c.db.as_ref()?.delete_conversation(id).map_err(|e| e.to_string()))
+    })
+    .flatten();
+    match result {
+        Some(Ok(_)) => {
+            clear_selection(ui);
+            reload(ui);
+            ui::toast(ui, "Unterhaltung gelöscht.", Severity::Info);
+        }
+        Some(Err(e)) => ui::toast(ui, &format!("Löschen fehlgeschlagen: {e}"), Severity::Error),
+        None => {}
+    }
+}
+
+/// After the user confirmed "Verlauf leeren".
+pub fn clear_confirmed(ui: &AppWindow) {
+    let result = with(|c| c.db.as_ref().map(|db| db.delete_all().map_err(|e| e.to_string()))).flatten();
+    match result {
+        Some(Ok(n)) => {
+            cts_core::info!("Verlauf geleert ({n} Unterhaltungen)");
+            clear_selection(ui);
+            let state = ui.global::<HistoryState>();
+            state.set_query(SharedString::new());
+            with(|c| c.query.clear());
+            reload(ui);
+            ui::toast(ui, "Verlauf geleert.", Severity::Info);
+        }
+        Some(Err(e)) => ui::toast(ui, &format!("Leeren fehlgeschlagen: {e}"), Severity::Error),
+        None => {}
+    }
+}
+
+/// Deletes conversations past the retention period, on its own connection and
+/// thread so the window appears without waiting. Refreshes the list if anything
+/// was removed.
+pub fn purge_in_background(ui: &AppWindow, retention_days: u32) {
+    if retention_days == 0 {
+        return;
+    }
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let result = History::open_default().and_then(|db| db.purge_older_than(retention_days));
+        match result {
+            Ok(0) => {}
+            Ok(n) => {
+                cts_core::info!("{n} Unterhaltungen älter als {retention_days} Tage gelöscht");
+                let _ = weak.upgrade_in_event_loop(|ui| reload(&ui));
+            }
+            Err(e) => cts_core::warn!("Aufräumen des Verlaufs fehlgeschlagen: {e}"),
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(year: u16, month: u16, day: u16) -> LocalTime {
+        LocalTime {
+            year,
+            month,
+            day,
+            hour: 12,
+            minute: 5,
+            second: 0,
+            millis: 0,
+        }
+    }
+
+    #[test]
+    fn day_numbers_count_across_months_and_years() {
+        assert_eq!(day_number(&at(1970, 1, 1)), 0);
+        assert_eq!(day_number(&at(2026, 3, 1)) - day_number(&at(2026, 2, 28)), 1);
+        assert_eq!(day_number(&at(2024, 3, 1)) - day_number(&at(2024, 2, 28)), 2);
+        assert_eq!(day_number(&at(2027, 1, 1)) - day_number(&at(2026, 12, 31)), 1);
+    }
+
+    #[test]
+    fn groups_read_naturally() {
+        let now = at(2026, 12, 22);
+        assert_eq!(group_title(&at(2026, 12, 22), &now), "Heute");
+        assert_eq!(group_title(&at(2026, 12, 21), &now), "Gestern");
+        assert_eq!(group_title(&at(2026, 12, 16), &now), "Letzte 7 Tage");
+        assert_eq!(group_title(&at(2026, 11, 30), &now), "Letzte 30 Tage");
+        assert_eq!(group_title(&at(2026, 3, 2), &now), "März");
+        assert_eq!(group_title(&at(2025, 12, 24), &now), "Dezember 2025");
+    }
+}

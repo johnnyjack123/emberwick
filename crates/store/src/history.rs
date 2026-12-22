@@ -450,6 +450,28 @@ impl History {
         Ok(deleted)
     }
 
+    /// Number of stored conversations.
+    pub fn conversation_count(&self) -> Result<u64> {
+        let n: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM conversations", [], |r| r.get(0))?;
+        Ok(n.max(0) as u64)
+    }
+
+    /// Deletes every conversation with its messages and attachment files.
+    /// Returns how many were deleted.
+    pub fn delete_all(&self) -> Result<usize> {
+        let ids: Vec<i64> = self
+            .conn
+            .prepare("SELECT id FROM conversations")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        for id in &ids {
+            self.delete_conversation(*id)?;
+        }
+        Ok(ids.len())
+    }
+
     /// Deletes conversations not updated for `days` days (0 = keep everything).
     /// Returns how many were deleted.
     pub fn purge_older_than(&self, days: u32) -> Result<usize> {
@@ -1002,6 +1024,21 @@ mod tests {
         h.append_message(id, &NewMessage::new(Role::Assistant, answer))
             .unwrap();
         id
+    }
+
+    #[test]
+    fn delete_all_removes_everything_and_counts() {
+        let dir = TempDir::new("delete-all");
+        let h = dir.open();
+        let a = conversation_with(&h, "Eins", "Frage", "Antwort");
+        conversation_with(&h, "Zwei", "Noch eine", "Antwort");
+        h.add_attachment(a, None, AttachmentKind::Crop, "image/png", b"png")
+            .unwrap();
+        assert_eq!(h.conversation_count().unwrap(), 2);
+        assert_eq!(h.delete_all().unwrap(), 2);
+        assert_eq!(h.conversation_count().unwrap(), 0);
+        assert!(h.search("Frage", 10).unwrap().is_empty());
+        assert!(!dir.0.join("attachments").join(a.to_string()).exists());
     }
 
     #[test]
