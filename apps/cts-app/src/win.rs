@@ -24,7 +24,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, SM_CXICON, SM_CXSMICON,
-    SW_SHOWNORMAL, SendMessageW, GetSystemMetrics, WM_SETICON,
+    SW_SHOWNORMAL, SendMessageW, GetSystemMetrics, IsWindowVisible, WM_SETICON,
 };
 use windows::core::{BOOL, HSTRING, PCWSTR, w};
 
@@ -35,6 +35,11 @@ pub fn hwnd(window: &slint::Window) -> Option<HWND> {
         RawWindowHandle::Win32(h) => Some(HWND(h.hwnd.get() as *mut _)),
         _ => None,
     }
+}
+
+pub fn is_visible(hwnd: HWND) -> bool {
+    // SAFETY: a plain query; a stale handle only yields false.
+    unsafe { IsWindowVisible(hwnd).as_bool() }
 }
 
 /// Uses the icon embedded in the exe (resource 1) for the title bar and taskbar.

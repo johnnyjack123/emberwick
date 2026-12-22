@@ -54,7 +54,7 @@ struct Options {
     select: Option<i32>,
     /// Synthetic input and snapshots, see `script.rs`; quits when done.
     script: Vec<script::Step>,
-    /// Appends startup and memory figures to this file, then quits.
+    /// Appends startup, memory and scrolling figures to this file, then quits.
     bench: Option<PathBuf>,
     renderer: Option<String>,
     /// Places the window outside the visible desktop (for snapshots and benchmarks).
@@ -174,7 +174,7 @@ fn main() {
         ui.window()
             .set_position(slint::PhysicalPosition::new(OFFSCREEN, OFFSCREEN));
     }
-    let first_frame = options.bench.as_ref().map(|_| watch_first_frame(&ui, started));
+    let frames = options.bench.as_ref().map(|_| watch_frames(&ui, started));
     if let Err(e) = ui.show() {
         cts_core::error!("Fenster konnte nicht angezeigt werden: {e}");
         return;
@@ -205,8 +205,8 @@ fn main() {
     let _bench_timer = options
         .bench
         .clone()
-        .zip(first_frame)
-        .map(|(path, frame)| bench_later(&ui, path, frame, &renderer));
+        .zip(frames)
+        .map(|(path, watch)| bench_later(&ui, path, watch, &renderer));
 
     if let Err(e) = slint::run_event_loop() {
         cts_core::error!("Ereignisschleife beendet mit Fehler: {e}");
@@ -311,57 +311,127 @@ fn quit_after(secs: f64) -> Timer {
     timer
 }
 
-/// Time from process start until the first frame was presented.
-fn watch_first_frame(ui: &AppWindow, started: Instant) -> std::rc::Rc<std::cell::Cell<Option<Duration>>> {
+/// Frame timings for `--bench`.
+#[derive(Default)]
+struct FrameWatch {
+    /// From process start until the window showed its first frame.
+    first: std::cell::Cell<Option<Duration>>,
+    /// How long each later frame took to draw and present.
+    frames: std::cell::RefCell<Vec<Duration>>,
+    probe: std::cell::RefCell<Option<Timer>>,
+}
+
+fn watch_frames(ui: &AppWindow, started: Instant) -> std::rc::Rc<FrameWatch> {
     use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
-    let result = std::rc::Rc::new(std::cell::Cell::new(None));
-    let slot = result.clone();
+    let watch = std::rc::Rc::new(FrameWatch::default());
+
+    // Slint draws the first frame before it makes the window visible, and not in
+    // response to a redraw event, so visibility marks the first frame.
+    let probe = Timer::default();
+    let (w, weak) = (std::rc::Rc::downgrade(&watch), ui.as_weak());
+    probe.start(slint::TimerMode::Repeated, Duration::from_millis(1), move || {
+        let (Some(w), Some(ui)) = (w.upgrade(), weak.upgrade()) else { return };
+        if w.first.get().is_none() && win::hwnd(ui.window()).is_some_and(win::is_visible) {
+            w.first.set(Some(started.elapsed()));
+            if let Some(t) = w.probe.borrow().as_ref() {
+                t.stop();
+            }
+        }
+    });
+    *watch.probe.borrow_mut() = Some(probe);
+
+    let w = watch.clone();
     ui.window().on_winit_window_event(move |_, event| {
-        if matches!(event, winit::event::WindowEvent::RedrawRequested) && slot.get().is_none() {
-            let slot = slot.clone();
+        if matches!(event, winit::event::WindowEvent::RedrawRequested) {
+            let begin = Instant::now();
+            let w = w.clone();
             // Slint draws and presents while handling this event; the next turn of
             // the event loop comes after that.
             slint::Timer::single_shot(Duration::ZERO, move || {
-                if slot.get().is_none() {
-                    slot.set(Some(started.elapsed()));
-                }
+                w.frames.borrow_mut().push(begin.elapsed());
             });
         }
         EventResult::Propagate
     });
-    result
+    watch
 }
 
-fn bench_later(
-    ui: &AppWindow,
-    path: PathBuf,
-    frame: std::rc::Rc<std::cell::Cell<Option<Duration>>>,
-    renderer: &str,
-) -> Timer {
+const BENCH_SCROLL_STEPS: u32 = 120;
+const BENCH_SCROLL_EVERY: Duration = Duration::from_millis(16);
+
+/// Measures memory after startup, then scrolls the open conversation (or the list)
+/// at about 60 steps per second and records how long the frames took, then quits.
+fn bench_later(ui: &AppWindow, path: PathBuf, watch: std::rc::Rc<FrameWatch>, renderer: &str) -> Timer {
     let weak = ui.as_weak();
     let renderer = renderer.to_string();
     let timer = Timer::default();
     timer.start(
         slint::TimerMode::SingleShot,
-        Duration::from_millis(2500),
+        Duration::from_millis(1500),
         move || {
-            let page = weak
-                .upgrade()
-                .map(|ui| ui.global::<AppState>().get_page())
-                .unwrap_or(-1);
-            let (private, ws) = win::memory();
-            let line = format!(
-                "renderer={renderer} page={page} first_frame_ms={} private_mb={:.1} working_set_mb={:.1}\n",
-                frame.get().map_or(-1.0, |d| d.as_secs_f64() * 1000.0),
-                private as f64 / 1048576.0,
-                ws as f64 / 1048576.0
-            );
-            use std::io::Write;
-            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
-                let _ = f.write_all(line.as_bytes());
-            }
-            let _ = slint::quit_event_loop();
+            let Some(ui) = weak.upgrade() else { return };
+            let idle = win::memory();
+            watch.frames.borrow_mut().clear();
+            let at = if ui.global::<HistoryState>().get_selected_id() >= 0 {
+                slint::LogicalPosition::new(800.0, 400.0)
+            } else {
+                slint::LogicalPosition::new(411.0, 400.0)
+            };
+            let step = std::rc::Rc::new(std::cell::Cell::new(0u32));
+            let scroller = Timer::default();
+            let weak = ui.as_weak();
+            let renderer = renderer.clone();
+            let path = path.clone();
+            let watch = watch.clone();
+            scroller.start(slint::TimerMode::Repeated, BENCH_SCROLL_EVERY, move || {
+                let Some(ui) = weak.upgrade() else { return };
+                let i = step.get();
+                step.set(i + 1);
+                if i < BENCH_SCROLL_STEPS {
+                    // 200 px down, 200 px up, and again: stays inside even a short
+                    // conversation, so every step moves the content.
+                    let delta_y = if (i / 10).is_multiple_of(2) { -20.0 } else { 20.0 };
+                    ui.window().dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+                        position: at,
+                        delta_x: 0.0,
+                        delta_y,
+                    });
+                } else if i == BENCH_SCROLL_STEPS + 20 {
+                    write_bench(&ui, &path, &renderer, &watch, idle);
+                    let _ = slint::quit_event_loop();
+                }
+            });
+            // Must outlive this callback; the bench ends the process soon after.
+            std::mem::forget(scroller);
         },
     );
     timer
+}
+
+fn write_bench(ui: &AppWindow, path: &std::path::Path, renderer: &str, watch: &FrameWatch, idle: (u64, u64)) {
+    let mb = |b: u64| b as f64 / 1048576.0;
+    let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+    let mut frames = watch.frames.borrow().clone();
+    frames.sort();
+    let pick = |q: f64| frames.get(((frames.len() as f64 - 1.0) * q).round() as usize).map_or(-1.0, |d| ms(*d));
+    let (private, ws) = win::memory();
+    let line = format!(
+        "renderer={renderer} page={} first_frame_ms={:.0} idle_private_mb={:.1} idle_ws_mb={:.1} \
+         scroll_frames={} frame_ms_median={:.1} frame_ms_p95={:.1} frame_ms_max={:.1} \
+         after_private_mb={:.1} after_ws_mb={:.1}\n",
+        ui.global::<AppState>().get_page(),
+        watch.first.get().map_or(-1.0, ms),
+        mb(idle.0),
+        mb(idle.1),
+        frames.len(),
+        pick(0.5),
+        pick(0.95),
+        pick(1.0),
+        mb(private),
+        mb(ws),
+    );
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = f.write_all(line.as_bytes());
+    }
 }
