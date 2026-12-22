@@ -14,7 +14,7 @@ use cts_ocr::{LineBox, LineResult, OcrEvent, OcrSession, RegionId};
 use cts_ui::acrylic::AcrylicSurface;
 use cts_ui::anim::{self, FLUENT_DECELERATE, ease_in_out_cubic, ease_out_cubic, lerp, progress, smoothstep};
 use cts_ui::clipboard;
-use cts_ui::gfx::{Gfx, Rect, RectExt, Shadow, catmull_rom, get_transform, inflate, rect, rrect, v2};
+use cts_ui::gfx::{Gfx, Rect, RectExt, Shadow, catmull_rom, get_transform, inflate, rect, rrect, snap, v2};
 use cts_ui::glow::GlowLayer;
 use cts_ui::host::{Presence, Scene};
 use cts_ui::metrics::ms_since_process_start;
@@ -136,6 +136,7 @@ struct Deferred {
     edge_caps: [ID2D1StrokeStyle; 4],
     sparkle: ID2D1PathGeometry1,
     sparkle_brush: ID2D1LinearGradientBrush,
+    brackets: Option<BracketSprite>,
     hint: Label,
     hint_shadow: Shadow,
     bar_shadow: Option<(f32, f32, Shadow)>,
@@ -846,6 +847,7 @@ impl<'a> Overlay<'a> {
             ],
             sparkle,
             sparkle_brush,
+            brackets: None,
             hint,
             hint_shadow,
             bar_shadow: None,
@@ -977,7 +979,12 @@ impl<'a> Overlay<'a> {
         let th = dc.theme;
         let ctx = &gfx.dc;
         let dt = (now - t0) as f32;
-        let region = self.region_rect(now);
+        // On device pixels, so the bracket sprites map 1:1 and the dim
+        // cut-out lines up with them.
+        let region = self.region_rect(now).map(|r| {
+            let s = dc.scale;
+            rect(snap(r.left, s), snap(r.top, s), snap(r.right, s), snap(r.bottom, s))
+        });
         let sel_k = ease_out_cubic(progress(now, self.t_sel, 0.32));
 
         // ---- dim, with the circled region cut out
@@ -1082,7 +1089,7 @@ impl<'a> Overlay<'a> {
         }
         self.draw_lasso(gfx, d, now)?;
         if let Some(sr) = region {
-            self.draw_selection_frame(gfx, th, d, sr, now)?;
+            self.draw_selection_frame(dc, d, sr, now)?;
         }
         self.draw_hint(dc, d, now)?;
         self.draw_close_top(dc, d, now)?;
@@ -1329,9 +1336,15 @@ impl<'a> Overlay<'a> {
         }
     }
 
-    fn draw_selection_frame(&self, gfx: &Gfx, th: &Theme, d: &Deferred, r: Rect, now: f64) -> Result<()> {
+    fn draw_selection_frame(&self, dc: &DrawCx, d: &mut Deferred, r: Rect, now: f64) -> Result<()> {
+        let (gfx, th, s) = (dc.gfx, dc.theme, dc.scale);
         let k = ease_out_cubic(progress(now, self.t_sel, 0.25));
         let ctx = &gfx.dc;
+        let (rad, len) = bracket_dims(r);
+        let key = ((rad * s).round() as i32, (len * s).round() as i32);
+        if d.brackets.as_ref().is_none_or(|b| b.key != key) {
+            d.brackets = Some(BracketSprite::new(gfx, th, &d.round, s * 96.0, key)?);
+        }
         unsafe {
             // One-shot light sweep across the selection: "I'm looking at this".
             let sp = progress(now, self.t_sel + 0.12, 0.75);
@@ -1345,13 +1358,9 @@ impl<'a> Overlay<'a> {
                 ctx.FillRoundedRectangle(&rrect(r, SEL_RADIUS), &d.sweep);
             }
             ctx.DrawRoundedRectangle(&rrect(r, SEL_RADIUS), gfx.solid(rgba(0xFFFFFF, 0.38 * k)), 1.25, None);
-            // Dark under-stroke keeps the white brackets readable on white content.
-            let under = if th.mode == Mode::Light { 0.32 } else { 0.18 };
-            for c in 0..4 {
-                let p = bracket_path(gfx, r, c)?;
-                ctx.DrawGeometry(&p, gfx.solid(rgba(0x000000, under * k)), 7.5, &d.round);
-                ctx.DrawGeometry(&p, gfx.solid(with_alpha(th.overlay.selection_frame, k)), 4.0, &d.round);
-            }
+        }
+        if let Some(b) = &d.brackets {
+            b.draw(gfx, r, s, k);
         }
         Ok(())
     }
@@ -1499,17 +1508,31 @@ impl<'a> Overlay<'a> {
     }
 }
 
-fn bracket_path(gfx: &Gfx, r: Rect, corner: usize) -> Result<ID2D1PathGeometry1> {
+/// Corner radius and arm length of the selection brackets for `r`.
+fn bracket_dims(r: Rect) -> (f32, f32) {
     let (w, h) = (r.width(), r.height());
     let rad = SEL_RADIUS.min(w / 2.0).min(h / 2.0);
     let len = (rad + 18.0).min(w * 0.4).min(h * 0.4).max(rad);
-    // Corner origin and the directions pointing along the two edges.
-    let (o, dx, dy) = match corner {
+    (rad, len)
+}
+
+/// Corner point of `r` and the directions pointing along its two edges.
+fn bracket_corner(r: Rect, corner: usize) -> (Vector2, f32, f32) {
+    match corner {
         0 => (v2(r.left, r.top), 1.0, 1.0),
         1 => (v2(r.right, r.top), -1.0, 1.0),
         2 => (v2(r.right, r.bottom), -1.0, -1.0),
         _ => (v2(r.left, r.bottom), 1.0, -1.0),
-    };
+    }
+}
+
+fn bracket_path(gfx: &Gfx, r: Rect, corner: usize) -> Result<ID2D1PathGeometry1> {
+    let (rad, len) = bracket_dims(r);
+    let (o, dx, dy) = bracket_corner(r, corner);
+    bracket_geometry(gfx, o, dx, dy, rad, len)
+}
+
+fn bracket_geometry(gfx: &Gfx, o: Vector2, dx: f32, dy: f32, rad: f32, len: f32) -> Result<ID2D1PathGeometry1> {
     let sweep = if dx * dy > 0.0 {
         D2D1_SWEEP_DIRECTION_CLOCKWISE
     } else {
@@ -1667,6 +1690,86 @@ impl Scene for Overlay<'_> {
 
     fn focus_state(&self) -> (Option<WidgetId>, bool) {
         (self.router.focus, self.router.focus_visible)
+    }
+}
+
+/// Stroke widths of a selection bracket: dark under-stroke and the bracket.
+const BRACKET_UNDER_W: f32 = 7.5;
+const BRACKET_W: f32 = 4.0;
+
+/// One selection bracket (top-left orientation), rendered once and drawn
+/// mirrored into all four corners. As geometry the brackets were eight arc
+/// strokes per frame on the full-screen target; together with the lasso
+/// retracting at the same moment that crossed the Adreno budget (see module
+/// docs) whenever a region appeared.
+struct BracketSprite {
+    /// Corner radius and arm length in device pixels.
+    key: (i32, i32),
+    bmp: ID2D1Bitmap1,
+    /// Distance of the corner point from the bitmap's top-left edge (px).
+    origin_px: f32,
+    size_px: u32,
+}
+
+impl BracketSprite {
+    /// Renders through the device context, so it runs inside a frame.
+    fn new(gfx: &Gfx, th: &Theme, round: &ID2D1StrokeStyle, dpi: f32, key: (i32, i32)) -> Result<Self> {
+        let s = dpi / 96.0;
+        let (rad, len) = (key.0 as f32 / s, key.1 as f32 / s);
+        let origin_px = (BRACKET_UNDER_W / 2.0 * s).ceil() + 1.0;
+        let size_px = (origin_px * 2.0 + key.1 as f32).ceil() as u32;
+        let bmp = gfx.create_target_bitmap(size_px, size_px, dpi)?;
+        let under = if th.mode == Mode::Light { 0.32 } else { 0.18 };
+        let o = origin_px / s;
+        let path = bracket_geometry(gfx, v2(o, o), 1.0, 1.0, rad, len)?;
+        unsafe {
+            let dc = &gfx.dc;
+            let old_target = dc.GetTarget().ok();
+            let (mut ox, mut oy) = (0.0, 0.0);
+            dc.GetDpi(&mut ox, &mut oy);
+            let old_tf = get_transform(dc);
+            dc.SetTarget(&bmp);
+            dc.SetDpi(dpi, dpi);
+            dc.SetTransform(&Matrix3x2::identity());
+            dc.Clear(Some(&rgba(0, 0.0)));
+            // Dark under-stroke keeps the white brackets readable on white content.
+            dc.DrawGeometry(&path, gfx.solid(rgba(0x000000, under)), BRACKET_UNDER_W, round);
+            dc.DrawGeometry(&path, gfx.solid(th.overlay.selection_frame), BRACKET_W, round);
+            if let Some(t) = &old_target {
+                dc.SetTarget(t);
+            }
+            dc.SetDpi(ox, oy);
+            dc.SetTransform(&old_tf);
+        }
+        Ok(Self {
+            key,
+            bmp,
+            origin_px,
+            size_px,
+        })
+    }
+
+    /// Draws the four brackets of `r`, whose corners must lie on device
+    /// pixels: then the mirrored copies map pixel to pixel and stay as crisp
+    /// as the strokes they replace.
+    fn draw(&self, gfx: &Gfx, r: Rect, scale: f32, opacity: f32) {
+        let (a, b) = (-self.origin_px / scale, (self.size_px as f32 - self.origin_px) / scale);
+        unsafe {
+            let old = get_transform(&gfx.dc);
+            for c in 0..4 {
+                let (o, dx, dy) = bracket_corner(r, c);
+                gfx.dc.SetTransform(&(Matrix3x2::scale(dx, dy) * Matrix3x2::translation(o.x, o.y) * old));
+                gfx.dc.DrawBitmap(
+                    &self.bmp,
+                    Some(&rect(a, a, b, b)),
+                    opacity,
+                    D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+                    None,
+                    None,
+                );
+            }
+            gfx.dc.SetTransform(&old);
+        }
     }
 }
 
