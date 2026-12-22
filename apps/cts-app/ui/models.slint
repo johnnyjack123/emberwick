@@ -193,12 +193,22 @@ export component ModelsPage inherits ScrollView {
             padding-bottom: 12px;
             spacing: 8px;
             alignment: start;
-            Text {
-                text: "Modellordner: " + ModelsState.models-dir;
-                color: Theme.text;
-                vertical-alignment: center;
-                wrap: word-wrap;
+            VerticalLayout {
                 horizontal-stretch: 1;
+                alignment: center;
+                spacing: 2px;
+                Text {
+                    text: "Modellordner";
+                    color: Theme.text;
+                }
+                // Paths have few spaces; wrapping only at words made a long one widen the
+                // whole page and brought up a horizontal scroll bar.
+                Text {
+                    text: ModelsState.models-dir;
+                    font-size: 12px;
+                    color: Theme.text-secondary;
+                    wrap: char-wrap;
+                }
             }
             IconButton {
                 glyph: Glyph.folder;
