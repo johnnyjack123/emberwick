@@ -38,6 +38,7 @@ use cts_ui::host::{Host, RunOptions, RunReport, WindowSpec};
 use cts_ui::metrics::{MemInfo, mem_info, ms_since_process_start};
 use cts_ui::theme::{AccentPalette, Mode, Theme};
 use cts_ui::window;
+use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL};
 use windows_numerics::Vector2;
 
 use crate::worker::Ipc;
@@ -148,6 +149,13 @@ fn start_ocr(cfg: &Config, waker: Arc<OnceLock<cts_ui::host::Waker>>) -> OcrFeed
 
 fn live(ipc: &Ipc, via: &str, opts: &Options) -> windows::core::Result<i32> {
     window::init_process();
+    // While the overlay opens, ONNX Runtime fills every core with
+    // normal-priority threads (detection 8, recognition 3 x 4). A frame needs
+    // only a few ms of this thread, but it needs them before the next vsync.
+    // SAFETY: plain call on the current thread's pseudo-handle.
+    unsafe {
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+    }
     if let Some(s) = opts.max_seconds {
         arm_watchdog(s + 3.0);
     }
