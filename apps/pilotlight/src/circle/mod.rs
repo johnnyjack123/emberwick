@@ -47,7 +47,7 @@ use crate::worker::Ipc;
 use scene::{At, OcrFeed, Outcome, Overlay, Step};
 use shot::Shot;
 
-const WINDOW_CLASS: &str = "PilotlightCircleOverlay";
+const WINDOW_CLASS: &str = pilotlight_core::app::CIRCLE_OVERLAY_CLASS;
 
 #[derive(Default, Debug)]
 struct Options {

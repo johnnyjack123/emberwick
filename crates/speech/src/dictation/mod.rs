@@ -276,7 +276,7 @@ impl Dictation {
         let worker = {
             let (control, level) = (control.clone(), level.clone());
             std::thread::Builder::new()
-                .name("pilotlight-dictation".into())
+                .name("dictation".into())
                 .spawn(move || {
                     run(cfg, &control, level, &events);
                     control.finished.store(true, Ordering::Release);
@@ -447,7 +447,7 @@ impl Source {
             AudioInput::Samples { pcm, realtime } => {
                 let flag = stop.clone();
                 let thread = std::thread::Builder::new()
-                    .name("pilotlight-feeder".into())
+                    .name("feeder".into())
                     .spawn(move || feed_samples(&pcm, realtime, &flag, &mut sink))
                     .map_err(|e| SpeechError::Audio(e.to_string()))?;
                 Ok(Self::Feeder {
@@ -519,7 +519,7 @@ type Loaded = Result<(Box<dyn SpeechEngine>, u32), SpeechError>;
 fn spawn_loader(engine: EngineChoice, ort: OrtRuntime) -> Receiver<Loaded> {
     let (tx, rx) = mpsc::channel();
     let spawned = std::thread::Builder::new()
-        .name("pilotlight-engine-load".into())
+        .name("engine-load".into())
         .spawn({
             let tx = tx.clone();
             move || {

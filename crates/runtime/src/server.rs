@@ -258,7 +258,7 @@ fn hello(conn: &Conn, state: &State, params: &Map<String, Value>) -> Result<Valu
     info!("Client #{} stellt sich vor: {}", conn.id, conn.label());
     let cfg = state.config();
     Ok(json!({
-        "runtime": app::DISPLAY_NAME,
+        "runtime": app::RUNTIME_DISPLAY_NAME,
         "version": env!("CARGO_PKG_VERSION"),
         "protocol": PROTOCOL_VERSION,
         "modules": {
@@ -277,7 +277,7 @@ pub fn status(state: &State) -> Value {
     let cfg = state.reload_config();
     let memory = crate::memory::current();
     json!({
-        "runtime": app::DISPLAY_NAME,
+        "runtime": app::RUNTIME_DISPLAY_NAME,
         "version": env!("CARGO_PKG_VERSION"),
         "protocol": PROTOCOL_VERSION,
         "pid": std::process::id(),

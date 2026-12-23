@@ -133,7 +133,7 @@ impl MicCapture {
     ) -> Result<Self, SpeechError> {
         let flag = stop.clone();
         let thread = std::thread::Builder::new()
-            .name("pilotlight-capture".into())
+            .name("capture".into())
             .spawn(move || run(cfg, &flag, &mut sink))
             .map_err(|e| SpeechError::Audio(e.to_string()))?;
         Ok(Self {

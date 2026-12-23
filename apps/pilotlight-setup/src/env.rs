@@ -14,7 +14,7 @@ use pilotlight_core::info;
 use crate::system;
 
 /// Uninstall entry and the autostart value, both under HKCU.
-pub const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Pilotlight";
+pub const UNINSTALL_KEY: &str = pilotlight_core::app::UNINSTALL_REG_KEY;
 pub const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
 /// The setup without payload, left in the install folder for the uninstall entry.

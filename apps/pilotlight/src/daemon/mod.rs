@@ -137,7 +137,7 @@ pub fn run(opts: Options) -> i32 {
 
     let hwnd = match win::create_window(
         app::DAEMON_WINDOW_CLASS_W,
-        w!("Pilotlight"),
+        app::DAEMON_WINDOW_TITLE_W,
         Some(wndproc),
         WS_EX_TOOLWINDOW,
         WS_POPUP,

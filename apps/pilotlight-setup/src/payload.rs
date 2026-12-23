@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-pub const MAGIC: &[u8; 8] = b"CTSSETUP";
+pub const MAGIC: &[u8; 8] = b"SETUPPAK";
 pub const FORMAT: u32 = 1;
 
 /// Brotli window: 16 MB covers the largest file's repeats; the decoder needs as

@@ -6,8 +6,6 @@ use std::time::Duration;
 use ureq::Agent;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
-pub const USER_AGENT: &str = concat!("pilotlight/", env!("CARGO_PKG_VERSION"));
-
 /// `per_read` bounds the silence between two reads of a body, so a stalled
 /// download fails instead of hanging; `None` keeps reads unbounded.
 pub fn agent(per_read: Option<Duration>) -> Agent {
@@ -22,7 +20,7 @@ pub fn agent(per_read: Option<Duration>) -> Agent {
         .timeout_connect(Some(Duration::from_secs(15)))
         .timeout_recv_response(Some(Duration::from_secs(30)))
         .timeout_per_read(per_read)
-        .user_agent(USER_AGENT)
+        .user_agent(pilotlight_core::app::user_agent())
         .build()
         .into()
 }

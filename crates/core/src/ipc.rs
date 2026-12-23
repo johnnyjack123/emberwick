@@ -17,8 +17,8 @@ use windows::core::PCWSTR;
 
 use crate::app;
 
-/// "CTS\x01": rejects stray `WM_COPYDATA` from other programs.
-pub const MAGIC: usize = 0x4354_5301;
+/// Arbitrary tag that rejects stray `WM_COPYDATA` from other programs.
+pub const MAGIC: usize = 0x7A3C_9E01;
 pub const PROTOCOL_VERSION: u8 = 1;
 
 /// How long a sender waits for the receiver before giving up.

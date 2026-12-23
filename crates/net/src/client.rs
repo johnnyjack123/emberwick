@@ -64,7 +64,7 @@ pub struct Attribution {
 }
 
 impl Attribution {
-    pub const DEFAULT_TITLE: &str = "Pilotlight";
+    pub const DEFAULT_TITLE: &str = pilotlight_core::app::DISPLAY_NAME;
 
     /// Attribution for an app called `title`, hidden from public rankings.
     pub fn new(title: impl Into<String>) -> Self {
@@ -110,7 +110,7 @@ impl Default for ClientConfig {
             base_url: BASE_URL.into(),
             api_key: None,
             attribution: Some(Attribution::default()),
-            user_agent: concat!("pilotlight/", env!("CARGO_PKG_VERSION")).into(),
+            user_agent: pilotlight_core::app::user_agent(),
             connect_timeout: Duration::from_secs(15),
             response_timeout: Duration::from_secs(90),
             idle_timeout: Duration::from_secs(90),

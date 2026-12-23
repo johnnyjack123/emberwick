@@ -83,7 +83,7 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
     if method != pilotlight_runtime_client::protocol::method::HELLO
-        && let Err(e) = client.hello("pilotlight --rpc")
+        && let Err(e) = client.hello(&format!("{} --rpc", pilotlight_core::app::EXE_NAME))
     {
         eprintln!("{e}");
         return 3;

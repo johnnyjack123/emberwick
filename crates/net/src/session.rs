@@ -52,7 +52,7 @@ impl ChatSession {
         let worker = Worker { tx, waker: waker.map(Arc::new) };
         let (client, token) = (client.clone(), cancel.clone());
         let spawned = std::thread::Builder::new()
-            .name("pilotlight-chat".into())
+            .name("chat".into())
             .spawn({
                 let worker = worker.clone();
                 move || worker.run(&client, &request, &token)

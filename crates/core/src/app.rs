@@ -1,5 +1,7 @@
-//! App identity. "cts" is a working name; everything visible or shared between
-//! processes is defined here so a rename touches one file (plus the package manifest).
+//! App identity. Everything visible or shared between processes is defined here, so
+//! the product name lives in this file, the Cargo package names, the manifests and
+//! resource scripts, the packaging scripts and the docs; renaming is a search and
+//! replace of `Pilotlight`, `pilotlight` and `PILOTLIGHT`.
 
 use windows::core::{PCWSTR, w};
 
@@ -19,6 +21,9 @@ macro_rules! name_pair {
 /// Name shown to the user (tray tooltip, window titles, exported files). Product
 /// name, the same in every language; user-visible text interpolates it.
 pub const DISPLAY_NAME: &str = "Pilotlight";
+
+/// The local AI runtime as a product of its own, as `runtime.hello` reports it.
+pub const RUNTIME_DISPLAY_NAME: &str = "Pilotlight Runtime";
 
 /// The two features as the UI names them. Descriptive on purpose: the screen
 /// search must not borrow the name of Google's feature.
@@ -58,6 +63,21 @@ name_pair!(
     /// IPC window of the `--assist` worker.
     ASSIST_WINDOW_CLASS,
     ASSIST_WINDOW_CLASS_W = "Pilotlight.Worker.Assist"
+);
+name_pair!(
+    /// Full-screen overlay of the `--circle` worker.
+    CIRCLE_OVERLAY_CLASS,
+    CIRCLE_OVERLAY_CLASS_W = "Pilotlight.Overlay.Circle"
+);
+name_pair!(
+    /// Input pill of the `--assist` worker.
+    ASSIST_OVERLAY_CLASS,
+    ASSIST_OVERLAY_CLASS_W = "Pilotlight.Overlay.Assist"
+);
+name_pair!(
+    /// Window title of the hidden daemon window.
+    DAEMON_WINDOW_TITLE,
+    DAEMON_WINDOW_TITLE_W = "Pilotlight"
 );
 name_pair!(
     /// Single-instance guard of the resident process, per session.
@@ -105,3 +125,12 @@ pub const RUNTIME_REG_KEY: &str = "Software\\Pilotlight\\Runtime";
 pub const RUNTIME_REG_PATH: &str = "Path";
 /// Value with the full pipe path, for clients that cannot look up the SID.
 pub const RUNTIME_REG_PIPE: &str = "Pipe";
+
+/// The installer's entry under `HKCU\…\Uninstall`.
+pub const UNINSTALL_REG_KEY: &str =
+    "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Pilotlight";
+
+/// User agent of our HTTP requests, `pilotlight/<version>`.
+pub fn user_agent() -> String {
+    format!("{}/{}", APP_ID.to_lowercase(), env!("CARGO_PKG_VERSION"))
+}

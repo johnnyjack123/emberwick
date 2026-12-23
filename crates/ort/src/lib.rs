@@ -50,7 +50,7 @@ pub fn environment(dll: &Path) -> Result<Environment, InitError> {
     }
     let env = ort::init_from(dll)
         .map_err(|e| fail(e.to_string()))?
-        .with_name("pilotlight")
+        .with_name("shared")
         .with_telemetry(false)
         .build()
         .map_err(|e| fail(e.to_string()))?;

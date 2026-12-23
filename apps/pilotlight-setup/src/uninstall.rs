@@ -101,7 +101,7 @@ pub fn run(env: &Env, delete_data: bool, progress: &Progress) -> Result<(), Stri
         if system::is_inside(&l.logs_dir, &l.data_dir) {
             pilotlight_core::log::init_at(
                 &std::env::temp_dir(),
-                "Pilotlight-uninstall",
+                &format!("{APP_ID}-uninstall"),
                 pilotlight_core::log::MAX_BYTES,
             );
         }

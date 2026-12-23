@@ -43,11 +43,7 @@ fn testdata(rel: &str) -> Option<PathBuf> {
 }
 
 fn models_dir() -> PathBuf {
-    std::env::var_os("PILOTLIGHT_MODELS_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var("LOCALAPPDATA").unwrap()).join(r"Pilotlight\models")
-        })
+    pilotlight_core::paths::models_dir()
 }
 
 fn ort_dll() -> Option<PathBuf> {

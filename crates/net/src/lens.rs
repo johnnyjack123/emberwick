@@ -115,7 +115,9 @@ impl Default for LensOptions {
 
 /// `%TEMP%\pilotlight\lens`: per-user and only readable by the user.
 pub fn default_handoff_dir() -> PathBuf {
-    std::env::temp_dir().join("pilotlight").join("lens")
+    std::env::temp_dir()
+        .join(pilotlight_core::app::APP_ID)
+        .join("lens")
 }
 
 /// Handoff files older than this are certainly loaded (or abandoned).
@@ -224,7 +226,7 @@ impl Prepared {
             Page::Server(server, html) => {
                 let timeout = self.timeout;
                 let thread = std::thread::Builder::new()
-                    .name("pilotlight-lens".into())
+                    .name("lens".into())
                     .spawn(move || server.serve(html, timeout).unwrap_or(false))?;
                 Some(thread)
             }
