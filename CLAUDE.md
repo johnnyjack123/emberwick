@@ -1,6 +1,7 @@
 # CLAUDE.md
 
-Native Windows-App (Rust) für Windows on Snapdragon: KI-Assistent („Pille“) und Circle to Search.
+Pilotlight: native Windows-App (Rust) für Windows on Snapdragon mit KI-Assistent („Pille“) und Bildschirmsuche,
+dazu die lokale KI-Laufzeit Pilotlight Runtime als eigenes Produkt (das Setup der App bringt sie mit).
 Plan, Entscheidungen und Messergebnisse stehen in `PLAN.md`; die Prototypen und ihre `RESULTS.md` in `spikes/`.
 
 ## Prioritäten
@@ -26,14 +27,17 @@ Plan, Entscheidungen und Messergebnisse stehen in `PLAN.md`; die Prototypen und 
   Tests (Profil `ci`, Release ohne LTO) parallel zum Setup-Bau, Setups als Artefakte. Läuft nur bei Pushes auf `main` und von Hand
   (`gh workflow run build.yml --ref main`, dann `gh run watch`); Details in `packaging/README.md` („CI“).
 - `spikes/*`: Prototypen aus Phase 0, jeweils eigener Cargo-Workspace. Nur als Referenz; neue Arbeit gehört in `crates/` und `apps/`.
-- „cts“ ist ein Arbeitsname. App-Name und Pfade kommen aus Konstanten in `pilotlight-core`, damit ein Umbenennen trivial bleibt.
+- Der Produktname steht nur in den Konstanten von `crates/core/src/app.rs`, in Crate- und Programmnamen, Manifesten,
+  `.rc`-Dateien, Packaging-Skripten, CI und Doku. Code nimmt ihn aus den Konstanten; ein Umbenennen ist Suchen und
+  Ersetzen von `Pilotlight`, `pilotlight` und `PILOTLIGHT`. Fremde Produkt- und Markennamen nie als eigene Namen
+  verwenden; die Funktionen heißen Bildschirmsuche und Assistent (`app::SCREEN_SEARCH`, `app::ASSISTANT`).
 
 ## Lokale Abhängigkeiten (nicht im Repo)
 
-- `third_party\onnxruntime-win-arm64-1.32.0\` im Haupt-Checkout `C:\Users\jonat\Documents\Programmieren\circle_to_search\` –
+- `third_party\onnxruntime-win-arm64-1.32.0\` im Haupt-Checkout (dem Ordner, der `.claude\worktrees\` enthält) –
   ONNX Runtime (DLL, wird mit `ort` und `load-dynamic` geladen). In einem Git-Worktree fehlt der Ordner:
-  dort den absoluten Pfad des Haupt-Checkouts verwenden. Daneben `onnxruntime-win-x64-1.32.0\` (offizielles
-  Release ohne PDBs) für das x64-Setup.
+  dort `PILOTLIGHT_ORT_DLL` auf `lib\onnxruntime.dll` im Haupt-Checkout setzen. Daneben
+  `onnxruntime-win-x64-1.32.0\` (offizielles Release ohne PDBs) für das x64-Setup.
 - Modelle liegen außerhalb des Repos in `%LOCALAPPDATA%\Pilotlight\models\`, dort sucht sie auch die App
   (`pilotlight_core::paths::models_dir()`, Tests und Beispiele ebenso):
   `ocr\` (PP-OCRv5 mobile det + latin mobile rec) und `stt\` (Parakeet TDT 0.6B v3 int8, Silero VAD).
@@ -67,6 +71,7 @@ Plan, Entscheidungen und Messergebnisse stehen in `PLAN.md`; die Prototypen und 
   biegt das Paket auf `target\release` um, ein erneutes `pilotlight-setup.exe` wieder auf den Programmordner.
   Setup ohne Systemänderungen testen: `pilotlight-setup.exe --dry-run --target <Ordner>` (Protokoll in `<Ordner>\setup.log`).
 - Neue Version auf diesem Rechner installieren: `packaging\build-setup.ps1`, dann
-  `out\setup\pilotlight-setup.exe --silent --copilot-key yes --models ocr` (Parakeet liegt schon in AppData).
+  `out\setup\pilotlight-setup.exe --silent --copilot-key yes --models ocr` (Parakeet liegt schon unter
+  `%LOCALAPPDATA%\Pilotlight\models\stt\`, sonst `--models alle`).
 - Programme ohne Manifest, deren Name „setup“ enthält, startet Windows mit Adminrechten (Installer-Erkennung);
   deshalb bekommen alle gelinkten Ziele von `pilotlight-setup` das `asInvoker`-Manifest, auch die Test-Programme.

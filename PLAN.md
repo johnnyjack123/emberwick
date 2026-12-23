@@ -1,12 +1,31 @@
-# Plan: Assistent + Circle to Search für Windows on Snapdragon
+# Plan: Pilotlight – Assistent und Bildschirmsuche für Windows on Snapdragon
 
-Ziel: Gemini-Assistent und Circle to Search wie auf Android, aber als winzige native Windows-App.
+Ziel: ein KI-Assistent und eine Bildschirmsuche (Bereich einkreisen, Text erkennen, nachfragen oder an Google Lens
+geben), wie man sie von Smartphones kennt, aber als winzige native Windows-App.
 Click to Do soll damit ersetzt werden; dessen Stack belegt auf dem Zielgerät ~480 MB privaten RAM.
 
 **Wichtigste Anforderung:** minimaler RAM im Ruhezustand (< 5 MB). Während der Nutzung darf es mehr sein,
 danach muss alles wieder freigegeben werden.
 
 Zielgerät: Snapdragon X Elite (X1E80100), 16 GB RAM, Windows 11 ARM64.
+
+## Name und Produkte
+
+Bis Dezember 2026 lief das Projekt unter dem Arbeitsnamen „cts“ und dem Namen einer Google-Funktion; das Repo wird
+öffentlich, deshalb heißt es jetzt **Pilotlight** (Markenprüfung steht noch aus). Zwei Produkte:
+
+- **Pilotlight**: die Apps – Hintergrundprozess, Bildschirmsuche, Assistent und Client-App. Ihr Setup bringt die
+  Laufzeit mit.
+- **Pilotlight Runtime**: die lokale KI-Laufzeit aus Phase 7, ein eigenes Produkt für beliebige Programme.
+
+Der Name steht nur in den Konstanten von `crates/core/src/app.rs`, in Crate- und Programmnamen, Manifesten,
+`.rc`-Dateien, Packaging-Skripten, CI und Doku; ein weiteres Umbenennen ist Suchen und Ersetzen von `Pilotlight`,
+`pilotlight` und `PILOTLIGHT`. Daraus folgen Ordner (`%LOCALAPPDATA%\Pilotlight`, `%APPDATA%\Pilotlight`,
+`%LOCALAPPDATA%\Programs\Pilotlight`), Registry (`HKCU\Software\Pilotlight`, Deinstallationseintrag und Autostart-Wert
+`Pilotlight`), Sparse-Paket (`Pilotlight.App`, Herausgeber `CN=Pilotlight`, Protokoll `pilotlight-copilotkey`), Pipe
+(`Pilotlight.Runtime.<SID>`) und Umgebungsvariablen (`PILOTLIGHT_*`). Eine Installation unter dem alten Namen wird
+nicht übernommen: vorher deinstallieren, dann neu installieren (Modelle lassen sich vorher nach
+`%LOCALAPPDATA%\Pilotlight\models\` verschieben).
 
 ## Entscheidungen
 
@@ -16,7 +35,7 @@ Zielgerät: Snapdragon X Elite (X1E80100), 16 GB RAM, Windows 11 ARM64.
 | Overlay + Pille | eigenes UI mit Direct2D / DirectWrite / DirectComposition, kein UI-Framework |
 | Markdown | Parser `pulldown-cmark`, eigenes Layout (DirectWrite) für die Pille |
 | Client-App | Slint (Fluent-Stil) mit dem Software-Renderer (gemessen, siehe Erkenntnisse); kein Mica, weil der Software-Renderer eine undurchsichtige Fläche zeigt, stattdessen der helle bzw. dunkle Fluent-Hintergrund mit passend gefärbter Titelleiste. Markdown dort über Slint-Elemente bzw. `StyledText` |
-| Auslöser | Copilot-Taste, bevorzugt über die offizielle Schnittstelle „Copilot hardware key provider“ (Sparse-Paket, Tippen / Halten-Start / Halten-Ende als Fenstermeldung an den laufenden Hintergrundprozess); Rückfallebene: Low-Level-Hook auf LWin+LShift+F23. Standard: Tippen = Circle to Search, Halten = Assistent mit Push-to-Talk (schickt beim Loslassen ab); in den Einstellungen tauschbar |
+| Auslöser | Copilot-Taste, bevorzugt über die offizielle Schnittstelle „Copilot hardware key provider“ (Sparse-Paket, Tippen / Halten-Start / Halten-Ende als Fenstermeldung an den laufenden Hintergrundprozess); Rückfallebene: Low-Level-Hook auf LWin+LShift+F23. Standard: Tippen = Bildschirmsuche, Halten = Assistent mit Push-to-Talk (schickt beim Loslassen ab); in den Einstellungen tauschbar |
 | OCR | PaddleOCR PP-OCRv5 (Erkennung + Latin-Modell für Deutsch) über ONNX Runtime auf der CPU; austauschbar (`OcrEngine`) |
 | OCR-Ablauf | einmal den ganzen Screenshot erkennen, danach markiert man Text direkt im Screenshot (Wortauswahl) |
 | Handschrift | nicht lokal; Aktion „Mit KI lesen“ schickt den Ausschnitt an ein Bildmodell (DeepSeek V4.1 Flash, vom Nutzer getestet: stark) |
@@ -30,12 +49,12 @@ Zielgerät: Snapdragon X Elite (X1E80100), 16 GB RAM, Windows 11 ARM64.
 ## Architektur
 
 ```
-lens.exe            läuft dauerhaft (< 5 MB): Hook, Tray, startet die anderen
-lens.exe --circle   Circle to Search: Overlay, PaddleOCR, Lens   → beendet sich danach
-lens.exe --assist   Pille: Spracherkennung, KI-Dienst, Markdown  → beendet sich danach
-lens-app.exe        Client-App (Slint): Verlauf, Einstellungen, Modell-Downloads
-lens-runtime.exe    lokale KI-Laufzeit für andere Programme (eigenes Produkt, auch `lens.exe --runtime`)
-                    → startet bei Bedarf, beendet sich ohne Clients und geladene Modelle
+pilotlight.exe            läuft dauerhaft (< 5 MB): Hook, Tray, startet die anderen
+pilotlight.exe --circle   Bildschirmsuche: Overlay, PaddleOCR, Lens    → beendet sich danach
+pilotlight.exe --assist   Pille: Spracherkennung, KI-Dienst, Markdown  → beendet sich danach
+pilotlight-app.exe        Client-App (Slint): Verlauf, Einstellungen, Modell-Downloads
+pilotlight-runtime.exe    Pilotlight Runtime: lokale KI-Laufzeit für andere Programme (auch `pilotlight.exe --runtime`)
+                          → startet bei Bedarf, beendet sich ohne Clients und geladene Modelle
 
 Austauschbar:  OcrEngine (Paddle | Windows)   SpeechEngine (Whisper | Parakeet)   LLM-Dienst (OpenRouter | OpenAI-kompatibel | Anthropic)
 ```
@@ -50,7 +69,7 @@ Der Arbeitsprozess beendet sich nach jeder Nutzung. So gibt Windows garantiert a
 | 0 – Prototypen | siehe unten | ✅ Copilot-Taste: unsigniertes Paket ist in den Einstellungen nicht auswählbar → signiertes Paket (`packaging/register-signed.ps1`) |
 | 1 – Fundament | Workspace, Einstellungen, Secret-Speicher, SQLite-Verlauf, Hintergrundprozess, IPC; Engines als Crates (`pilotlight-ocr`, `pilotlight-net`, `pilotlight-speech`, gemeinsame ONNX-Runtime-Umgebung in `pilotlight-ort`) | ✅ Hintergrundprozess 2,1 MB privat im Ruhezustand (2,8 MB, seit `pilotlight.exe` auch Overlay und Pille enthält); Tray-Menü und Explorer-Neustart noch nicht von Hand geprüft |
 | 2 – UI-Baukasten | Animationen, Hell/Dunkel/Akzent, Textfeld, Scrollen, Markdown-Darstellung | ✅ Pille 17–20 MB privat, erstes Bild nach 61 ms, 60 fps ohne Aussetzer, Markdown-Neulayout ~0,04 ms pro Token. Tastatur/IME noch nicht live getestet |
-| 3 – Circle to Search | Aufnahme, Glow-Overlay, Einkreisen, OCR mit Wortauswahl, Aktionsleiste, Lens | ✅ mit Testbild durchgespielt: erstes Bild nach 55–70 ms an DWM übergeben, Textstellen nach ~0,6 s, eingekreister Bereich ~0,27 s nach Anfrage lesbar, alles nach ~2,1 s; Spitze ~230 MB privat. Ohne Bildschirm: 3,6–3,8 ms pro Frame bei laufender OCR. Mit eingeschaltetem Bildschirm, Stift/Touch, mehreren Monitoren und echter Aufnahme noch von Hand prüfen |
+| 3 – Bildschirmsuche | Aufnahme, Glow-Overlay, Einkreisen, OCR mit Wortauswahl, Aktionsleiste, Lens | ✅ mit Testbild durchgespielt: erstes Bild nach 55–70 ms an DWM übergeben, Textstellen nach ~0,6 s, eingekreister Bereich ~0,27 s nach Anfrage lesbar, alles nach ~2,1 s; Spitze ~230 MB privat. Ohne Bildschirm: 3,6–3,8 ms pro Frame bei laufender OCR. Mit eingeschaltetem Bildschirm, Stift/Touch, mehreren Monitoren und echter Aufnahme noch von Hand prüfen |
 | 4 – Pille | Live-Transkript, Bildschirm-Bestätigung (Text/Bild), Streaming, Rückfragen, Verlauf | ✅ mit Testaudio, Testbild und Test-Server durchgespielt: erstes Bild nach 56–88 ms, Pille 17,5–21 MB privat, Diktat bis ~775 MB, danach 33 MB (ONNX Runtime bleibt bis Prozessende), OCR bis 183 MB; Sprechende → Anfrage ~1,0–1,25 s, Halten loslassen → Anfrage 0,23 s. Schließt beim Klick daneben; eine laufende Antwort holt der Prozess ohne Fenster zu Ende und speichert sie im Verlauf. Eigene Stimme, echter Schlüssel und Fokus nach der Copilot-Taste noch von Hand prüfen |
 | 5 – Client-App | Verlauf, Einstellungen, Modell-Downloads | ✅ Slint mit Software-Renderer: Fenster nach ~30 ms, 14 MB privat. Verlauf mit Suche und Export, alle Einstellungen aus dem Schema erzeugt, API-Key nur im Anmeldeinformationsspeicher, Modell-Downloads mit SHA-256 (nur Silero real getestet). Echter Key, Downloads großer Modelle und Tastenkürzel-Aufnahme noch von Hand prüfen |
 | 6 – Feinschliff | RAM-Ziele messen, mehrere Monitore/DPI, Admin-Fenster; Installer `pilotlight-setup.exe` für arm64 und x64 (`packaging/build-setup.ps1`, siehe `packaging/README.md`): installiert pro Nutzer ohne Adminrechte, Autostart, Startmenü, Deinstallation, Modelle zum Auswählen; fragt nach der Copilot-Taste und erkennt sie, indem man sie einmal drückt (Windows bietet keine Abfrage). Nur dann Zertifikat nach UAC-Abfrage in `TrustedPeople` und Paket registrieren, sonst ein freies Tastenkürzel; Halten beim zusätzlichen Tastenkürzel erkennen, damit Push-to-Talk auch ohne Copilot-Taste geht; DLLs der Worker verzögert laden (Hintergrundprozess wieder ~2 MB); `speech.language` und `ocr.engine = windows` sind noch ohne Wirkung | Installer gebaut und im Probelauf (`--dry-run --target`) mit allen Seiten geprüft, Modell-Download und Reparatur echt getestet; die echte Installation macht der Nutzer. Tastenkürzel unterscheidet Tippen und Halten (300 ms; Ablauf per Unit-Test geprüft, an der Tastatur noch von Hand prüfen). Rest offen |
@@ -62,7 +81,7 @@ Der Arbeitsprozess beendet sich nach jeder Nutzung. So gibt Windows garantiert a
 Ein schlanker Gegenentwurf zum KI-Stack von Windows: lokale KI-Dienste hinter einer Schnittstelle, die jedes
 Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-Plugin), statt sie neu zu bauen.
 
-- **Eigenes Produkt:** Die Laufzeit braucht weder Circle to Search noch den Assistenten noch deren
+- **Eigenes Produkt (Pilotlight Runtime):** Die Laufzeit braucht weder die Bildschirmsuche noch den Assistenten noch deren
   Hintergrundprozess. Crates `pilotlight-runtime` (Bibliothek und `pilotlight-runtime.exe`) und `pilotlight-runtime-client`; `pilotlight.exe
   --runtime` startet dieselbe Laufzeit, solange der Installer `pilotlight-runtime.exe` noch nicht mitliefert. Die Laufzeit
   zieht keinen UI-, Overlay- oder Pillen-Code mit. Alle Namen (Pipe, Mutex, Registry, Programm) kommen aus

@@ -1,11 +1,11 @@
-# Lokale KI-Laufzeit (Runtime-API)
+# Pilotlight Runtime: lokale KI-Laufzeit (Runtime-API)
 
 Andere Programme des Nutzers (eigene Skripte, Apps, später ein Obsidian-Plugin) können lokale Texterkennung
 (PaddleOCR) und Spracherkennung (Parakeet bzw. Whisper) über eine gemeinsame Laufzeit nutzen, statt sie selbst
 einzubauen. Alles läuft auf dem Gerät, nichts geht ins Netz.
 
-Protokollversion: **1**. „Circle to Search“, „cts“ und alle Namen unten (Pipe, Registry-Schlüssel, Programme) sind
-Arbeitsnamen; sie kommen aus Konstanten in `pilotlight-core` (`crates/core/src/app.rs`).
+Protokollversion: **1**. Alle Namen unten (Pipe, Registry-Schlüssel, Programme) kommen aus Konstanten in
+`pilotlight-core` (`crates/core/src/app.rs`).
 
 ## Überblick
 
@@ -15,7 +15,7 @@ Client ──(Named Pipe \\.\pipe\Pilotlight.Runtime.<SID>, JSON-RPC 2.0, eine Z
    └─ startet die Laufzeit, wenn die Pipe fehlt                                                    └─ Modul stt
 ```
 
-- Die Laufzeit ist ein eigenes Produkt und braucht die Apps (Circle to Search, Assistent) nicht. Sie läuft als
+- Die Laufzeit ist ein eigenes Produkt und braucht die Apps von Pilotlight (Bildschirmsuche, Assistent) nicht. Sie läuft als
   `pilotlight-runtime.exe` oder als `pilotlight.exe --runtime`.
 - **Start bei Bedarf:** Fehlt die Pipe, startet der Client die Laufzeit und verbindet sich, sobald die Pipe da ist
   (Kaltstart bis zur ersten Antwort gemessen ~30 ms).
@@ -121,7 +121,7 @@ Ein Modul ist ein Dienst mit eigenem Lebenszyklus:
 - Die Einstellungen (`%APPDATA%\Pilotlight\config.toml`, Abschnitte `[runtime.ocr]`, `[runtime.stt]` mit
   `enabled` und `idle_s`) liest die Laufzeit bei jeder Modell-Anfrage und jedem `runtime.status` neu; Änderungen
   wirken ohne Neustart. Ein abgeschaltetes Modul gibt sein Modell dann sofort frei.
-- Die Schalter gelten für Programme, die die Laufzeit nutzen. Circle to Search und der Assistent laden dieselben
+- Die Schalter gelten für Programme, die die Laufzeit nutzen. Bildschirmsuche und Assistent laden dieselben
   Modelle heute noch selbst.
 
 ## Nachrichten
@@ -161,7 +161,7 @@ Stellt den Client vor (für das Log) und prüft die Protokollversion. Optional, 
 
 ```json
 {"jsonrpc":"2.0","id":1,"result":{
-  "runtime":"Circle to Search","version":"0.1.0","protocol":1,
+  "runtime":"Pilotlight Runtime","version":"0.1.0","protocol":1,
   "modules":{
     "ocr":{"state":"idle","methods":["ocr.recognize"],"notifications":[]},
     "stt":{"state":"loaded","methods":["stt.transcribe"],"notifications":["stt.segment"]}
@@ -183,7 +183,7 @@ Zustand der Laufzeit und ihrer Module. Lädt nichts.
 
 ```json
 {"jsonrpc":"2.0","id":2,"result":{
-  "runtime":"Circle to Search","version":"0.1.0","protocol":1,
+  "runtime":"Pilotlight Runtime","version":"0.1.0","protocol":1,
   "pid":28540,"uptime_ms":17,"clients":1,
   "memory":{"private_bytes":1851392,"working_set":11091968},
   "modules":{

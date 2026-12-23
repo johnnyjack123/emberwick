@@ -1,0 +1,105 @@
+# Pilotlight
+
+A tiny native AI assistant and screen search for Windows 11, written in Rust and built first for
+Windows on Snapdragon. Its companion **Pilotlight Runtime** offers local text and speech recognition to
+any other program on the machine.
+
+The resident process stays below 5 MB of private memory. Everything heavier (the overlay, the assistant,
+OCR, speech recognition, network) runs in short-lived processes that exit as soon as they are done, so
+Windows gets all of their memory back.
+
+> Status: early and in active development. Not every feature has been tested on every kind of device.
+
+## The two products
+
+**Pilotlight** is the app:
+
+- **Screen search.** Press the Copilot key (or a hotkey of your choice) and the screen freezes under an
+  overlay. Circle or tap what you mean; the text on screen is recognized locally and can be selected word by
+  word. From the action bar you can copy the text, ask the assistant about the selection, have an image model
+  read handwriting, or hand the selection to Google Lens in your browser.
+- **Assistant.** Hold the key and talk: a small pill at the bottom of the screen transcribes you locally,
+  sends the request when you let go and streams the answer as Markdown. It can include the screen as text
+  (local OCR) or as an image, and asks you every time before it does.
+- **Client app.** Conversation history with search and export, all settings, and model downloads.
+- **Copilot key.** Pilotlight registers as a Copilot key provider through the official Windows extension, so
+  tap and hold can be told apart. Without that, a free hotkey does the same.
+- German and English UI, light and dark Fluent look.
+
+**Pilotlight Runtime** is a local AI runtime for other programs: scripts, your own apps, editor plugins. It
+serves OCR and speech recognition over a named pipe with JSON-RPC 2.0, starts on demand when a client
+connects and exits when nobody needs it, so it costs no memory while idle. Every signed-in user gets their
+own instance. The Pilotlight setup installs it; it does not need the app. See
+[docs/runtime-api.md](docs/runtime-api.md) (German) for the protocol, a Node.js example and the Rust client
+crate `pilotlight-runtime-client`.
+
+## Privacy
+
+- Text recognition (PaddleOCR) and speech recognition (Parakeet, Silero VAD) run on your device. Audio and
+  screenshots are not uploaded for them.
+- The assistant talks to the LLM provider you configure, with your own API key: OpenRouter, any
+  OpenAI-compatible service (including local ones such as LM Studio or Ollama) or Anthropic. Screen content
+  is only sent after you confirm it for that request.
+- API keys live in the Windows Credential Manager, never in files. History stays in a local SQLite database.
+- Google Lens is only contacted when you choose that action, from your own browser.
+- The runtime pipe accepts only the signed-in user and no remote connections.
+
+## Requirements
+
+- Windows 11 (22H2 or later), ARM64 or x64.
+- For the Copilot key: a keyboard with that key. The setup asks once (UAC) to trust the certificate the
+  package is signed with; everything else installs per user without admin rights.
+
+## Install
+
+There are no releases yet. Every build on `main` leaves `pilotlight-setup-arm64` and `pilotlight-setup-x64`
+as artifacts of the GitHub Actions workflow `Build` (kept for 7 days). Builds without the signing secrets are
+unsigned and leave out the Copilot key package; a hotkey takes its place. Run `pilotlight-setup.exe` and pick
+the models you want; it installs to `%LOCALAPPDATA%\Programs\Pilotlight` and can be removed from
+*Settings › Apps*.
+
+`pilotlight-setup.exe --dry-run --target <folder>` walks through the whole setup without changing the
+system, `--silent` installs without questions; see [packaging/README.md](packaging/README.md) (German).
+
+## Building
+
+You need Rust 1.100 with the MSVC toolchain (`aarch64-pc-windows-msvc` or `x86_64-pc-windows-msvc`) and the
+ONNX Runtime 1.32.0 release for your architecture from
+[microsoft/onnxruntime](https://github.com/microsoft/onnxruntime/releases), unpacked to
+`third_party\onnxruntime-win-<arch>-1.32.0\` (or point `PILOTLIGHT_ORT_DLL` at its `onnxruntime.dll`).
+No Clang is needed; TLS goes through SChannel.
+
+```powershell
+cargo build --release
+cargo test --workspace
+powershell -ExecutionPolicy Bypass -File packaging\build-setup.ps1 -Unsigned   # setup without the package
+```
+
+Models are not in the repository. The app and the tests look for them in `%LOCALAPPDATA%\Pilotlight\models\`
+(or `PILOTLIGHT_MODELS_DIR`); the client app and the setup download them with SHA-256 checks.
+
+Layout: `crates/` holds the libraries, `crates/runtime` and `crates/runtime-client` the runtime, `apps/` the
+programs (`pilotlight.exe`, `pilotlight-app.exe`, `pilotlight-setup.exe`), `packaging/` the package manifest
+and build scripts, and `spikes/` the prototypes the design is based on, with measurements in their
+`RESULTS.md`. Plans and decisions are in [PLAN.md](PLAN.md) (German).
+
+## Third-party models and libraries
+
+Pilotlight downloads these models on request; they keep their own licenses:
+
+| Component | Used for | Source | License |
+|---|---|---|---|
+| PP-OCRv5 mobile detection and Latin recognition | text recognition | [PaddlePaddle on Hugging Face](https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx) | Apache-2.0 |
+| Parakeet TDT 0.6B v3 (int8 ONNX export) | speech recognition | [NVIDIA](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), ONNX by [istupakov](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx) | CC-BY-4.0 |
+| Silero VAD | detecting speech | [snakers4/silero-vad](https://github.com/snakers4/silero-vad) | MIT |
+| Whisper small (optional, not built in by default) | speech recognition | [whisper.cpp models](https://huggingface.co/ggerganov/whisper.cpp) | MIT |
+| ONNX Runtime 1.32 | running the models | [microsoft/onnxruntime](https://github.com/microsoft/onnxruntime) | MIT |
+
+The Rust crates the programs are built from are listed in `Cargo.lock`, each under its own license.
+
+Google Lens, Copilot and the names of LLM providers belong to their owners; Pilotlight is not affiliated
+with them.
+
+## License
+
+To be decided.
