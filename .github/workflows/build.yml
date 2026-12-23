@@ -6,7 +6,7 @@ name: Build
 
 on:
   push:
-    branches: [main, ci/github-actions] # TEMPORARY: ci/github-actions, until the workflow is green
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -59,7 +59,6 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.arch }}
-          cache-on-failure: true # TEMPORARY: while fixing the workflow on ci/github-actions
 
       - name: ONNX Runtime from cache
         id: ort-cache
