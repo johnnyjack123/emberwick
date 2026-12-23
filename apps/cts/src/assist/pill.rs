@@ -79,6 +79,21 @@ const HEADLESS_LIMIT: std::time::Duration = std::time::Duration::from_secs(180);
 const PLACEHOLDER_FOLLOW_UP: &str = "Rückfrage stellen …";
 const PLACEHOLDER_LISTENING: &str = "Ich höre zu …";
 
+// Tooltips. Shortcuts in parentheses are the pill's own keys (Enter in the
+// text field, Esc); the Copilot key is left out because its actions are
+// configurable.
+const TIP_SCREEN: &str = "Bildschirm mitschicken";
+const TIP_MIC: &str = "Diktieren";
+const TIP_MIC_STOP: &str = "Diktat beenden";
+const TIP_SEND: &str = "Senden (Eingabe)";
+const TIP_STOP: &str = "Antwort stoppen";
+const TIP_COPY: &str = "Antwort kopieren";
+const TIP_CLOSE: &str = "Schließen (Esc)";
+const TIP_AS_TEXT: &str = "Liest den Text auf dem Bildschirm jetzt einmalig lokal aus und schickt ihn mit deiner nächsten Frage.";
+const TIP_AS_IMAGE: &str = "Schickt jetzt einmalig ein Bildschirmfoto mit deiner nächsten Frage.";
+const TIP_CANCEL_CHOICE: &str = "Abbrechen (Esc)";
+const TIP_REMOVE: &str = "Anhang entfernen";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AttachKind {
     ScreenText,
@@ -205,6 +220,22 @@ impl Banner {
     }
 }
 
+/// Scripted input for snapshots, resolved against the layout when it is
+/// delivered.
+#[derive(Clone, Copy, Debug)]
+pub enum DemoInput {
+    /// The pointer moves onto the middle of a control.
+    Hover(Control),
+    Key(u16),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Control {
+    Mic,
+    Close,
+    AsText,
+}
+
 pub struct Turn {
     pub question: String,
     pub answer: String,
@@ -313,6 +344,8 @@ pub struct Pill<'a> {
     stream: Option<Stream>,
     /// Snapshots: draw as if an answer were streaming.
     pub demo_streaming: bool,
+    /// Snapshots: input delivered at the given second.
+    pub demo_input: Vec<(f64, DemoInput)>,
     messages: Vec<Message>,
     pub turns: Vec<Turn>,
     has_image: bool,
@@ -408,6 +441,7 @@ impl<'a> Pill<'a> {
             demo_listening: None,
             stream: None,
             demo_streaming: false,
+            demo_input: Vec::new(),
             messages,
             turns: Vec::new(),
             has_image: false,
@@ -427,17 +461,21 @@ impl<'a> Pill<'a> {
             finish_after_close: false,
             router: Router::default(),
             field: TextField::new(PLACEHOLDER).with_style(TextFieldStyle::Embedded),
-            screen_btn: Button::icon(icon::SCREEN),
-            mic_btn: Button::icon(icon::MICROPHONE).with_corner(16.0),
+            screen_btn: Button::icon(icon::SCREEN).with_tooltip(TIP_SCREEN),
+            mic_btn: Button::icon(icon::MICROPHONE)
+                .with_corner(16.0)
+                .with_tooltip(TIP_MIC),
             send_btn: Button::icon(icon::SEND)
                 .with_style(ButtonStyle::Accent)
-                .with_corner(16.0),
-            copy_btn: Button::icon(icon::COPY),
-            close_btn: Button::icon(icon::CANCEL),
-            as_text: Button::new("Als Text"),
-            as_image: Button::new("Als Bild"),
-            choice_cancel: Button::icon(icon::CANCEL),
-            chip_remove: Button::icon(icon::CANCEL),
+                .with_corner(16.0)
+                .with_tooltip(TIP_SEND),
+            copy_btn: Button::icon(icon::COPY).with_tooltip(TIP_COPY),
+            close_btn: Button::icon(icon::CANCEL).with_tooltip(TIP_CLOSE),
+            // Labelled, but what gets sent where is not obvious from the label.
+            as_text: Button::new("Als Text").with_tooltip(TIP_AS_TEXT),
+            as_image: Button::new("Als Bild").with_tooltip(TIP_AS_IMAGE),
+            choice_cancel: Button::icon(icon::CANCEL).with_tooltip(TIP_CANCEL_CHOICE),
+            chip_remove: Button::icon(icon::CANCEL).with_tooltip(TIP_REMOVE),
             banner_btn: Button::new("Einstellungen öffnen"),
             scroll: ScrollView::new(MarkdownView::new().with_padding(16.0, 4.0, 22.0, 14.0))
                 .with_follow_tail(true),
@@ -1875,11 +1913,13 @@ impl Scene for Pill<'_> {
         } else {
             ButtonStyle::Subtle
         });
-        self.send_btn.set_glyph(Some(if self.stream.is_some() {
-            icon::STOP
-        } else {
-            icon::SEND
-        }));
+        self.mic_btn
+            .set_tooltip(if listening { TIP_MIC_STOP } else { TIP_MIC });
+        let streaming = self.stream.is_some();
+        self.send_btn
+            .set_glyph(Some(if streaming { icon::STOP } else { icon::SEND }));
+        self.send_btn
+            .set_tooltip(if streaming { TIP_STOP } else { TIP_SEND });
         self.measure_rows(cx);
 
         // Size first, so the scroll view updates against its final rect.
@@ -1903,6 +1943,9 @@ impl Scene for Pill<'_> {
             cx.request_size(self.w, h);
         }
         self.layout();
+        if self.demo {
+            self.replay_demo_input(cx);
+        }
 
         for w in [
             &mut self.field as &mut dyn Widget,
@@ -1956,6 +1999,10 @@ impl Scene for Pill<'_> {
         if busy || self.busy.value > 0.001 || !resting || self.level.moving(level_target) || warming
         {
             cx.animate();
+        }
+        {
+            let (router, mut ws) = self.widgets();
+            router.update_tooltip(&mut ws, cx);
         }
         self.animating = cx.out.animating;
         self.update_ms.push(((now_s() - t_cpu) * 1000.0) as f32);
@@ -2028,6 +2075,31 @@ impl Scene for Pill<'_> {
 }
 
 impl Pill<'_> {
+    fn replay_demo_input(&mut self, cx: &mut Cx) {
+        while self.demo_input.first().is_some_and(|(at, _)| *at <= self.t) {
+            let e = match self.demo_input.remove(0).1 {
+                DemoInput::Hover(c) => {
+                    let b = match c {
+                        Control::Mic => &self.mic_btn,
+                        Control::Close => &self.close_btn,
+                        Control::AsText => &self.as_text,
+                    };
+                    Input::PointerMove {
+                        pos: b.bounds().center(),
+                        down: false,
+                        mods: Default::default(),
+                    }
+                }
+                DemoInput::Key(key) => Input::KeyDown {
+                    key,
+                    repeat: false,
+                    mods: Default::default(),
+                },
+            };
+            Scene::input(self, &e, cx);
+        }
+    }
+
     /// Ends what is still running and returns the history writer, so the
     /// caller can let it finish writing before the process exits.
     pub fn shutdown(&mut self) -> Option<Writer> {

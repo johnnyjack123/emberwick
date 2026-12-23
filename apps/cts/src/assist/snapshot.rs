@@ -1,6 +1,7 @@
 //! `--snapshot <dir>`: renders the pill's main states offscreen, in dark and
 //! light, over a synthetic desktop with an acrylic imitation, for visual
-//! review without a window, microphone or network.
+//! review without a window, microphone or network. Tooltips, which live in
+//! a window of their own, are drawn onto the desktop where they would appear.
 
 use std::path::Path;
 
@@ -12,17 +13,20 @@ use windows::core::Result;
 
 use cts_core::config::{AiService, Config, ScreenContext};
 use cts_store::{AnswerMeta, CostSource, Tariff, TariffSource, Usage};
-use cts_ui::gfx::{Gfx, Rect, inflate, rect, v2, xywh};
+use cts_ui::gfx::{Gfx, RectExt, inflate, rect, snap, v2, xywh};
 use cts_ui::host::render_offscreen;
 use cts_ui::theme::{AccentPalette, Mode, Theme, rgba, with_alpha};
+use cts_ui::tooltip::{self, Bubble, Tooltip};
 use cts_ui::widgets::MarkdownView;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_TAB;
 
 use super::Wake;
 use super::chat::{Backend, ImageSupport, no_key as no_key_text};
 use super::image::{self, Pixels};
 use super::options::Options;
 use super::pill::{
-    AttachKind, Attachment, Banner, BannerAction, BannerKind, MAX_H, Pill, Setup, Turn, WIDTH,
+    AttachKind, Attachment, Banner, BannerAction, BannerKind, Control, DemoInput, MAX_H, Pill,
+    Setup, Turn, WIDTH,
 };
 
 const DPI: f32 = 144.0;
@@ -52,7 +56,7 @@ pub fn render_all(dir: &Path, opts: &Options) -> Result<()> {
         .as_deref()
         .and_then(|p| image::decode_file(p).ok())
         .map(|p| image::thumbnail(&p, 192, 120, true));
-    let states: [(&str, f64, Prepare); 10] = [
+    let states: [(&str, f64, Prepare); 14] = [
         ("listening", 1.2, listening),
         ("choice", 1.0, choice),
         ("choice-text-only", 1.0, choice_text_only),
@@ -63,6 +67,12 @@ pub fn render_all(dir: &Path, opts: &Options) -> Result<()> {
         ("metadata", 1.6, metadata),
         ("no-key", 1.0, no_key),
         ("error", 1.6, error),
+        // Tooltips appear after the system's hover time (500 ms by
+        // default); the input comes once the pill has its final height.
+        ("tooltip-hover", 1.8, tooltip_hover),
+        ("tooltip-focus", 1.8, tooltip_focus),
+        ("tooltip-choice", 1.8, tooltip_choice),
+        ("tooltip-header", 2.2, tooltip_header),
     ];
     for mode in [Mode::Dark, Mode::Light] {
         let theme = Theme::new(mode, AccentPalette::DEFAULT);
@@ -95,7 +105,15 @@ pub fn render_all(dir: &Path, opts: &Options) -> Result<()> {
             let off = render_offscreen(&gfx, &mut pill, &theme, (WIDTH, MAX_H), DPI, at, 60.0)?;
             let suffix = if mode == Mode::Dark { "dark" } else { "light" };
             let path = dir.join(format!("assist-{name}-{suffix}.png"));
-            compose(&gfx, &theme, &desk, &off.bitmap, off.client, &path)?;
+            compose(
+                &gfx,
+                &theme,
+                &desk,
+                &off.bitmap,
+                off.client,
+                off.tooltip.as_ref(),
+                &path,
+            )?;
         }
     }
     Ok(())
@@ -246,6 +264,30 @@ fn error(p: &mut Pill, _: &Option<Pixels>) {
     ));
 }
 
+/// The pointer rests on the microphone of the bare input row: the tooltip
+/// sits above the window.
+fn tooltip_hover(p: &mut Pill, _: &Option<Pixels>) {
+    p.demo_input.push((0.5, DemoInput::Hover(Control::Mic)));
+}
+
+/// Tab from the text field to the first button: focus ring and tooltip.
+fn tooltip_focus(p: &mut Pill, _: &Option<Pixels>) {
+    p.field.set_text("Fasse mir den Text zusammen");
+    p.demo_input.push((0.5, DemoInput::Key(VK_TAB.0)));
+}
+
+/// The longest tooltip, which wraps.
+fn tooltip_choice(p: &mut Pill, x: &Option<Pixels>) {
+    choice(p, x);
+    p.demo_input.push((0.5, DemoInput::Hover(Control::AsText)));
+}
+
+/// A button at the top edge of a full-height pill.
+fn tooltip_header(p: &mut Pill, x: &Option<Pixels>) {
+    follow_up(p, x);
+    p.demo_input.push((0.9, DemoInput::Hover(Control::Close)));
+}
+
 fn synthetic_thumb() -> Pixels {
     let (w, h) = (192u32, 120u32);
     let mut data = Vec::with_capacity((w * h * 4) as usize);
@@ -342,13 +384,15 @@ fn desktop(gfx: &Gfx, mode: Mode) -> Result<ID2D1Bitmap1> {
 }
 
 /// Places the pill bottom-centre above the taskbar and imitates DWM's
-/// acrylic (blurred backdrop, tint, noise), border and shadow.
+/// acrylic (blurred backdrop, tint, noise), border and shadow. A tooltip is
+/// placed the way the live popup places it.
 fn compose(
     gfx: &Gfx,
     theme: &Theme,
     desk: &ID2D1Bitmap1,
     content: &ID2D1Bitmap1,
     client: (f32, f32),
+    tip: Option<&Tooltip>,
     path: &Path,
 ) -> Result<()> {
     let s = DPI / 96.0;
@@ -359,15 +403,38 @@ fn compose(
         client.0,
         client.1,
     );
-    let (cw, ch) = (client.0 + 2.0 * margin, client.1 + 2.0 * margin);
-    let canvas = gfx.create_target_bitmap((cw * s).round() as u32, (ch * s).round() as u32, DPI)?;
-    let win = xywh(margin, margin, client.0, client.1);
-    let src: Rect = rect(
-        place.left - margin,
-        place.top - margin,
-        place.left - margin + cw,
-        place.top - margin + ch,
+    let tip = match tip {
+        Some(t) => {
+            let bubble = Bubble::new(gfx, &tooltip::text_format(gfx)?, &t.text)?;
+            let work = rect(0.0, 0.0, DESK.0, DESK.1 - 48.0);
+            let anchor = t.anchor.offset(place.left, place.top);
+            let r = tooltip::place(anchor, bubble.size(), work, place, tooltip::GAP);
+            Some((bubble, v2(snap(r.left, s), snap(r.top, s))))
+        }
+        None => None,
+    };
+    // The canvas shows the window with a margin, grown to take in the
+    // tooltip; its corner stays on a 2 DIP grid (whole pixels at 150 %).
+    let mut area = inflate(place, margin);
+    if let Some((b, at)) = &tip {
+        let r = inflate(xywh(at.x, at.y, b.width, b.height), tooltip::MARGIN);
+        area = rect(
+            area.left.min(r.left),
+            area.top.min(r.top),
+            area.right.max(r.right),
+            area.bottom.max(r.bottom),
+        );
+    }
+    let grid = |v: f32| (v / 2.0).floor() * 2.0;
+    let src = rect(
+        grid(area.left),
+        grid(area.top),
+        area.right.ceil(),
+        area.bottom.ceil(),
     );
+    let (cw, ch) = (src.width(), src.height());
+    let canvas = gfx.create_target_bitmap((cw * s).round() as u32, (ch * s).round() as u32, DPI)?;
+    let win = place.offset(-src.left, -src.top);
     let noise = gfx.noise_brush(DPI)?;
     let blur = gfx.gaussian_blur(30.0, true)?;
     // SAFETY: drawing into our own target between BeginDraw/EndDraw.
@@ -423,6 +490,9 @@ fn compose(
             rgba(0x000000, 0.10)
         };
         gfx.stroke_rrect(inflate(win, 1.0), 9.0, border, 1.0);
+        if let Some((b, at)) = &tip {
+            b.draw(gfx, theme, v2(at.x - src.left, at.y - src.top), s);
+        }
         dc.EndDraw(None, None)?;
     }
     gfx.save_png(&canvas, &path.to_string_lossy(), None)
