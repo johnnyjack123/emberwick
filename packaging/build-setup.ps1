@@ -1,23 +1,23 @@
 ﻿<#
 .SYNOPSIS
-Baut cts-setup.exe: Programme, ONNX Runtime, signiertes Sparse-Paket und Zertifikat in einer Datei.
+Baut pilotlight-setup.exe: Programme, ONNX Runtime, signiertes Sparse-Paket und Zertifikat in einer Datei.
 
 .DESCRIPTION
-  1. baut cts.exe, cts-app.exe und cts-setup.exe (Release) für die gewählte Architektur und
-     cts-pack.exe für diesen Rechner,
+  1. baut pilotlight.exe, pilotlight-app.exe und pilotlight-setup.exe (Release) für die gewählte Architektur und
+     pilotlight-pack.exe für diesen Rechner,
   2. stempelt das Paketmanifest mit Architektur und Build-Version (Datum und Uhrzeit, damit jedes
      Setup das installierte Paket an Ort und Stelle aktualisieren kann),
   3. packt Manifest, Logos und Public mit makeappx und signiert mit dem Zertifikat aus dem
      Benutzerspeicher (wie register-signed.ps1; der private Schlüssel verlässt den Speicher nicht),
   4. exportiert den öffentlichen Teil nach out\setup\CircleToSearch.cer,
-  5. hängt alles komprimiert an cts-setup.exe an.
+  5. hängt alles komprimiert an pilotlight-setup.exe an.
 
 Für die CI: -Pfx signiert mit dem Zertifikat aus einer PFX-Datei (Passwort in der Umgebungsvariable
 CTS_SIGNING_PFX_PASSWORD), das dafür nur während des Signierens im Benutzerspeicher liegt.
 -Unsigned lässt die Schritte 2 bis 4 weg: Das Setup enthält dann weder Paket noch Zertifikat und
 richtet statt der Copilot-Taste ein Tastenkürzel ein.
 
-Ergebnis: out\setup\cts-setup.exe (arm64) bzw. out\setup\cts-setup-x64.exe, unsigniert mit der Endung
+Ergebnis: out\setup\pilotlight-setup.exe (arm64) bzw. out\setup\pilotlight-setup-x64.exe, unsigniert mit der Endung
 -unsigned. Zwischenstände liegen unter target\setup\<Architektur>\. Am System ändert das Skript nichts
 außer, beim allerersten Lauf ohne -Pfx und -Unsigned, dem Zertifikat im Benutzerspeicher.
 
@@ -72,21 +72,21 @@ $hostRelease = Join-Path $repo 'target\release'
 $release = if ($Arch -eq $hostArch) { $hostRelease } else { Join-Path $repo "target\$triple\release" }
 if (-not $NoBuild) {
     $targetArg = if ($Arch -eq $hostArch) { '' } else { "--target $triple" }
-    Invoke-Cargo "build --release -p cts -p cts-app -p cts-setup --bin cts --bin cts-app --bin cts-setup $targetArg"
-    Invoke-Cargo 'build --release -p cts-setup --bin cts-pack'
+    Invoke-Cargo "build --release -p pilotlight -p pilotlight-app -p pilotlight-setup --bin pilotlight --bin pilotlight-app --bin pilotlight-setup $targetArg"
+    Invoke-Cargo 'build --release -p pilotlight-setup --bin pilotlight-pack'
 }
-$pack = Join-Path $hostRelease 'cts-pack.exe'
-foreach ($exe in (Join-Path $release 'cts.exe'), (Join-Path $release 'cts-app.exe'), (Join-Path $release 'cts-setup.exe'), $pack) {
+$pack = Join-Path $hostRelease 'pilotlight-pack.exe'
+foreach ($exe in (Join-Path $release 'pilotlight.exe'), (Join-Path $release 'pilotlight-app.exe'), (Join-Path $release 'pilotlight-setup.exe'), $pack) {
     if (-not (Test-Path $exe)) { throw "nicht gefunden: $exe" }
 }
 
 $out = Join-Path $repo 'out\setup'
 New-Item -ItemType Directory -Force $out | Out-Null
-$name = if ($Arch -eq 'arm64') { 'cts-setup' } else { "cts-setup-$Arch" }
-# The Public folder must also exist next to cts.exe.
+$name = if ($Arch -eq 'arm64') { 'pilotlight-setup' } else { "pilotlight-setup-$Arch" }
+# The Public folder must also exist next to pilotlight.exe.
 $payload = @(
-    "app/cts.exe=$(Join-Path $release 'cts.exe')",
-    "app/cts-app.exe=$(Join-Path $release 'cts-app.exe')",
+    "app/pilotlight.exe=$(Join-Path $release 'pilotlight.exe')",
+    "app/pilotlight-app.exe=$(Join-Path $release 'pilotlight-app.exe')",
     "app/onnxruntime.dll=$OnnxRuntime",
     "app/Public/README.txt=$(Join-Path $PSScriptRoot 'Public\README.txt')"
 )
@@ -138,7 +138,7 @@ if ($Unsigned) {
         Copy-Item -Recurse (Join-Path $PSScriptRoot 'Assets') $stage
         Copy-Item -Recurse (Join-Path $PSScriptRoot 'Public') $stage
         $msix = Join-Path $work 'CircleToSearch.msix'
-        # /nv: the semantic check fails for sparse packages because cts.exe is not inside.
+        # /nv: the semantic check fails for sparse packages because pilotlight.exe is not inside.
         & (Join-Path $sdk 'makeappx.exe') pack /d $stage /p $msix /nv /o | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'makeappx fehlgeschlagen' }
         & (Join-Path $sdk 'signtool.exe') sign /fd SHA256 /sha1 $cert.Thumbprint /s My $msix | Out-Null
@@ -157,7 +157,7 @@ if ($Unsigned) {
 
 # 5. Setup: stub plus payload.
 $setup = Join-Path $out "$name.exe"
-& $pack setup --stub (Join-Path $release 'cts-setup.exe') --out $setup --arch $Arch `
+& $pack setup --stub (Join-Path $release 'pilotlight-setup.exe') --out $setup --arch $Arch `
     --quality $Quality @packageArgs @payload
-if ($LASTEXITCODE -ne 0) { throw 'cts-pack setup fehlgeschlagen' }
+if ($LASTEXITCODE -ne 0) { throw 'pilotlight-pack setup fehlgeschlagen' }
 Write-Host "Paketversion $version, $([math]::Round((Get-Item $setup).Length / 1MB, 1)) MB: $setup"

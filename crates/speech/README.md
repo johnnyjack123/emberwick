@@ -1,4 +1,4 @@
-# cts-speech – lokale Spracherkennung für die Pille
+# pilotlight-speech – lokale Spracherkennung für die Pille
 
 Mikrofon (WASAPI) → Silero VAD → Spracherkennung (Parakeet, optional Whisper), zusammengehalten von
 `Dictation`. Läuft im kurzlebigen Assistenz-Prozess; Modelle werden beim Start des Diktats geladen und
@@ -7,7 +7,7 @@ an seinem Ende wieder freigegeben. Hintergrund und Messungen: `spikes/stt-bench/
 ## Benutzung (Pille)
 
 ```rust
-use cts_speech::*;
+use pilotlight_speech::*;
 
 let models = ModelPaths::new(models_dir);
 let mut cfg = DictationConfig::new(
@@ -55,12 +55,12 @@ Haupt-Checkouts. Fehlen Modelle, überspringen sich die Tests in `tests/models.r
 
 ## Bauen
 
-Standard (ohne Clang): `cargo build --release -p cts-speech`.
+Standard (ohne Clang): `cargo build --release -p pilotlight-speech`.
 
 Mit Whisper (whisper.cpp braucht auf ARM64 clang-cl, siehe `spikes/stt-bench/RESULTS.md`):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File crates\speech\cargo-whisper.ps1 build --release -p cts-speech --features whisper
+powershell -ExecutionPolicy Bypass -File crates\speech\cargo-whisper.ps1 build --release -p pilotlight-speech --features whisper
 ```
 
 Das Skript sucht LLVM in `CTS_LLVM_DIR`, `third_party\clang+llvm-*` oder `spikes\stt-bench\.toolchain\`.
@@ -69,13 +69,13 @@ Das Skript sucht LLVM in `CTS_LLVM_DIR`, `third_party\clang+llvm-*` oder `spikes
 
 ```powershell
 # Eigene Stimme, echtes Mikrofon (max. 15 s; Enter beendet bei --ptt)
-cargo run --release -p cts-speech --example dictate_mic
-cargo run --release -p cts-speech --example dictate_mic -- --ptt --save aufnahme.wav
-cargo run --release -p cts-speech --example dictate_mic -- --processing speech   # Voice Clarity testen
+cargo run --release -p pilotlight-speech --example dictate_mic
+cargo run --release -p pilotlight-speech --example dictate_mic -- --ptt --save aufnahme.wav
+cargo run --release -p pilotlight-speech --example dictate_mic -- --processing speech   # Voice Clarity testen
 
 # Testaudio in Echtzeit (Hedda-Sätze aus spikes\stt-bench\testdata) oder eigene WAVs
-cargo run --release -p cts-speech --example dictate_file
-cargo run --release -p cts-speech --example dictate_file -- --ptt --fast aufnahme.wav
+cargo run --release -p pilotlight-speech --example dictate_file
+cargo run --release -p pilotlight-speech --example dictate_file -- --ptt --fast aufnahme.wav
 ```
 
 ## Mikrofon-Verarbeitung (`MicProcessing`)

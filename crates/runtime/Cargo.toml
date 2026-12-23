@@ -1,23 +1,23 @@
 [package]
-name = "cts-runtime"
+name = "pilotlight-runtime"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish = false
 description = "Local AI runtime: OCR and speech recognition for other programs over a named pipe"
 
-# The library is what `cts.exe --runtime` runs; the binary is the same runtime as a
+# The library is what `pilotlight.exe --runtime` runs; the binary is the same runtime as a
 # small program of its own, for installations without the apps.
 [[bin]]
-name = "cts-runtime"
+name = "pilotlight-runtime"
 path = "src/main.rs"
 
 [dependencies]
-cts-core = { path = "../core" }
-cts-models = { path = "../models" }
-cts-ocr = { path = "../ocr" }
-cts-runtime-client = { path = "../runtime-client" }
-cts-speech = { path = "../speech" }
+pilotlight-core = { path = "../core" }
+pilotlight-models = { path = "../models" }
+pilotlight-ocr = { path = "../ocr" }
+pilotlight-runtime-client = { path = "../runtime-client" }
+pilotlight-speech = { path = "../speech" }
 serde_json = "1"
 
 [dependencies.windows]

@@ -4,23 +4,23 @@
 //! click that closes the tooltip).
 //!
 //! ```text
-//! cargo run -p cts-ui --release --example widgets_demo                   live, closes itself after 5 s
-//! cargo run -p cts-ui --release --example widgets_demo -- --bench        live, rendering every vsync
-//! cargo run -p cts-ui --release --example widgets_demo -- --snapshot out/widgets.png --at 2.8 --theme light
+//! cargo run -p pilotlight-ui --release --example widgets_demo                   live, closes itself after 5 s
+//! cargo run -p pilotlight-ui --release --example widgets_demo -- --bench        live, rendering every vsync
+//! cargo run -p pilotlight-ui --release --example widgets_demo -- --snapshot out/widgets.png --at 2.8 --theme light
 //! ```
 
 mod common;
 
 use common::*;
-use cts_ui::acrylic::{Backdrop, Corners};
-use cts_ui::gfx::{Gfx, inflate, rect, v2, xywh};
-use cts_ui::host::{Host, RunOptions, Scene, WindowSpec, render_offscreen};
-use cts_ui::metrics::{MemInfo, mem_info};
-use cts_ui::text::{self, Label, icon};
-use cts_ui::theme::Theme;
-use cts_ui::widget::{Action, Cx, DrawCx, Input, Router, Widget, WidgetId};
-use cts_ui::widgets::{Button, ButtonStyle, MarkdownView, ScrollView, TextField};
-use cts_ui::window::{self, Mods};
+use pilotlight_ui::acrylic::{Backdrop, Corners};
+use pilotlight_ui::gfx::{Gfx, inflate, rect, v2, xywh};
+use pilotlight_ui::host::{Host, RunOptions, Scene, WindowSpec, render_offscreen};
+use pilotlight_ui::metrics::{MemInfo, mem_info};
+use pilotlight_ui::text::{self, Label, icon};
+use pilotlight_ui::theme::Theme;
+use pilotlight_ui::widget::{Action, Cx, DrawCx, Input, Router, Widget, WidgetId};
+use pilotlight_ui::widgets::{Button, ButtonStyle, MarkdownView, ScrollView, TextField};
+use pilotlight_ui::window::{self, Mods};
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_NONE;
 use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindowRect, IsWindowVisible};
@@ -156,7 +156,7 @@ impl Demo {
                 3.8,
                 Input::PointerDown {
                     pos: icon(1.0),
-                    button: cts_ui::widget::PointerButton::Primary,
+                    button: pilotlight_ui::widget::PointerButton::Primary,
                     clicks: 1,
                     mods: mods(),
                     pen: false,

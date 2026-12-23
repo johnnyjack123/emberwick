@@ -1,4 +1,4 @@
-//! `--rpc <method> [params]` (of `cts.exe` and `cts-runtime.exe`): calls the local
+//! `--rpc <method> [params]` (of `pilotlight.exe` and `pilotlight-runtime.exe`): calls the local
 //! runtime, starting it if needed, and prints the result as JSON, for scripts and
 //! manual tests.
 //!
@@ -8,7 +8,7 @@
 //! 2 wrong usage, 3 runtime not reachable.
 //!
 //! Both are GUI programs, so the shell does not wait for them: pipe the output
-//! (`cts.exe --rpc runtime.status | Out-String`) to see the result in PowerShell.
+//! (`pilotlight.exe --rpc runtime.status | Out-String`) to see the result in PowerShell.
 
 use serde_json::{Value, json};
 use windows::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, HANDLE};
@@ -21,18 +21,18 @@ use windows::Win32::System::Console::{
 };
 use windows::core::w;
 
-use cts_runtime_client::{Client, Error};
+use pilotlight_runtime_client::{Client, Error};
 
-const USAGE: cts_core::i18n::Text = cts_core::i18n::Text::new(
-    "Aufruf: cts.exe --rpc <Methode> [JSON-Parameter | @Datei]\n\
-    Beispiel: cts.exe --rpc ocr.recognize \"{\\\"image\\\":{\\\"path\\\":\\\"C:\\\\\\\\bild.png\\\"}}\"",
-    "Usage: cts.exe --rpc <method> [JSON parameters | @file]\n\
-    Example: cts.exe --rpc ocr.recognize \"{\\\"image\\\":{\\\"path\\\":\\\"C:\\\\\\\\image.png\\\"}}\"",
+const USAGE: pilotlight_core::i18n::Text = pilotlight_core::i18n::Text::new(
+    "Aufruf: pilotlight.exe --rpc <Methode> [JSON-Parameter | @Datei]\n\
+    Beispiel: pilotlight.exe --rpc ocr.recognize \"{\\\"image\\\":{\\\"path\\\":\\\"C:\\\\\\\\bild.png\\\"}}\"",
+    "Usage: pilotlight.exe --rpc <method> [JSON parameters | @file]\n\
+    Example: pilotlight.exe --rpc ocr.recognize \"{\\\"image\\\":{\\\"path\\\":\\\"C:\\\\\\\\image.png\\\"}}\"",
 );
 
 pub fn run(args: &[String]) -> i32 {
     attach_console();
-    cts_core::i18n::init(&cts_core::config::Config::load().config);
+    pilotlight_core::i18n::init(&pilotlight_core::config::Config::load().config);
     let Some(method) = args.first() else {
         eprintln!("{USAGE}");
         return 2;
@@ -46,7 +46,7 @@ pub fn run(args: &[String]) -> i32 {
                     Err(e) => {
                         eprintln!(
                             "{}",
-                            cts_core::tr!(
+                            pilotlight_core::tr!(
                                 "Parameterdatei {path} nicht lesbar: {e}",
                                 "Can't read the parameter file {path}: {e}",
                                 path = path,
@@ -64,7 +64,7 @@ pub fn run(args: &[String]) -> i32 {
                 Err(e) => {
                     eprintln!(
                         "{}\n{USAGE}",
-                        cts_core::tr!(
+                        pilotlight_core::tr!(
                             "Parameter sind kein gültiges JSON: {e}",
                             "The parameters aren't valid JSON: {e}",
                             e = e
@@ -82,8 +82,8 @@ pub fn run(args: &[String]) -> i32 {
             return 3;
         }
     };
-    if method != cts_runtime_client::protocol::method::HELLO
-        && let Err(e) = client.hello("cts --rpc")
+    if method != pilotlight_runtime_client::protocol::method::HELLO
+        && let Err(e) = client.hello("pilotlight --rpc")
     {
         eprintln!("{e}");
         return 3;

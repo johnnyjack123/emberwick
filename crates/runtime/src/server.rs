@@ -5,11 +5,11 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
-use cts_core::tr;
+use pilotlight_core::tr;
 use serde_json::{Map, Value, json};
 
-use cts_core::{app, info, warn};
-use cts_runtime_client::protocol::{
+use pilotlight_core::{app, info, warn};
+use pilotlight_runtime_client::protocol::{
     Frame, LineBuffer, MAX_MESSAGE_BYTES, PROTOCOL_VERSION, code, method,
 };
 
@@ -297,7 +297,7 @@ pub fn status(state: &State) -> Value {
 fn list_modules(state: &State) -> Value {
     let cfg = state.reload_config();
     json!({
-        "modules": cts_models::modules::MODULES
+        "modules": pilotlight_models::modules::MODULES
             .iter()
             .map(|m| modules::manifest(m, &cfg))
             .collect::<Vec<_>>(),

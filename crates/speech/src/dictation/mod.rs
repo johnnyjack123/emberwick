@@ -12,7 +12,7 @@
 //!   falls back before the LLM call.
 //!
 //! ```no_run
-//! use cts_speech::{Dictation, DictationConfig, DictationEvent, EngineChoice, EngineKind, ModelPaths, OrtRuntime};
+//! use pilotlight_speech::{Dictation, DictationConfig, DictationEvent, EngineChoice, EngineKind, ModelPaths, OrtRuntime};
 //! # fn ui(_: &str) {}
 //! let models = ModelPaths::new(r"C:\…\models");
 //! let cfg = DictationConfig::new(
@@ -30,7 +30,7 @@
 //!         _ => {}
 //!     }
 //! }
-//! # Ok::<(), cts_speech::SpeechError>(())
+//! # Ok::<(), pilotlight_speech::SpeechError>(())
 //! ```
 
 mod core;
@@ -276,7 +276,7 @@ impl Dictation {
         let worker = {
             let (control, level) = (control.clone(), level.clone());
             std::thread::Builder::new()
-                .name("cts-dictation".into())
+                .name("pilotlight-dictation".into())
                 .spawn(move || {
                     run(cfg, &control, level, &events);
                     control.finished.store(true, Ordering::Release);
@@ -447,7 +447,7 @@ impl Source {
             AudioInput::Samples { pcm, realtime } => {
                 let flag = stop.clone();
                 let thread = std::thread::Builder::new()
-                    .name("cts-feeder".into())
+                    .name("pilotlight-feeder".into())
                     .spawn(move || feed_samples(&pcm, realtime, &flag, &mut sink))
                     .map_err(|e| SpeechError::Audio(e.to_string()))?;
                 Ok(Self::Feeder {
@@ -519,7 +519,7 @@ type Loaded = Result<(Box<dyn SpeechEngine>, u32), SpeechError>;
 fn spawn_loader(engine: EngineChoice, ort: OrtRuntime) -> Receiver<Loaded> {
     let (tx, rx) = mpsc::channel();
     let spawned = std::thread::Builder::new()
-        .name("cts-engine-load".into())
+        .name("pilotlight-engine-load".into())
         .spawn({
             let tx = tx.clone();
             move || {

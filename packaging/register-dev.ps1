@@ -1,10 +1,10 @@
 ﻿<#
 .SYNOPSIS
-Registriert cts.exe als Sparse-Paket "CircleToSearch.App" für den aktuellen Benutzer.
+Registriert pilotlight.exe als Sparse-Paket "CircleToSearch.App" für den aktuellen Benutzer.
 
 .DESCRIPTION
 Lose Registrierung im Entwicklermodus: keine Signatur, keine Adminrechte. Das Paket enthält
-nur Manifest, Logos und den Ordner Public; cts.exe bleibt im Build-Ordner (-ExternalLocation).
+nur Manifest, Logos und den Ordner Public; pilotlight.exe bleibt im Build-Ordner (-ExternalLocation).
 Danach in den Einstellungen die App als Anbieter der Copilot-Taste auswählen.
 
 Rückgängig: unregister-dev.ps1. Nach "cargo clean" erneut ausführen.
@@ -13,7 +13,7 @@ Rückgängig: unregister-dev.ps1. Nach "cargo clean" erneut ausführen.
 powershell -ExecutionPolicy Bypass -File packaging\register-dev.ps1
 #>
 param(
-    # Ordner mit cts.exe. Standard: target\release dieses Checkouts.
+    # Ordner mit pilotlight.exe. Standard: target\release dieses Checkouts.
     [string]$ExternalLocation,
     # Nicht vorher bauen.
     [switch]$NoBuild
@@ -31,11 +31,11 @@ if ($devMode -ne 1) {
 if (-not $NoBuild) {
     # cargo reports progress on stderr, which Windows PowerShell 5.1 turns into a
     # terminating error under 'Stop'; let cmd merge the streams instead.
-    cmd /c "cargo build --release -p cts --manifest-path `"$(Join-Path $repo 'Cargo.toml')`" 2>&1"
+    cmd /c "cargo build --release -p pilotlight --manifest-path `"$(Join-Path $repo 'Cargo.toml')`" 2>&1"
     if ($LASTEXITCODE -ne 0) { throw 'cargo build fehlgeschlagen' }
 }
-$exe = Join-Path $ExternalLocation 'cts.exe'
-if (-not (Test-Path $exe)) { throw "cts.exe nicht gefunden: $exe" }
+$exe = Join-Path $ExternalLocation 'pilotlight.exe'
+if (-not (Test-Path $exe)) { throw "pilotlight.exe nicht gefunden: $exe" }
 $ExternalLocation = (Resolve-Path $ExternalLocation).Path
 
 # Both packages declare the cts-copilotkey protocol and the provider extension.

@@ -1,4 +1,4 @@
-﻿# Erzeugt das App-Symbol (apps/cts/res/cts.ico) und die Paket-Logos (packaging/Assets/*.png)
+﻿# Erzeugt das App-Symbol (apps/pilotlight/res/pilotlight.ico) und die Paket-Logos (packaging/Assets/*.png)
 # aus einer Vorlage: ein Ring mit Farbverlauf (Blau -> Violett -> Rosa) und ein Funkeln in der Mitte.
 # Die Ergebnisse liegen im Repo; das Skript ist nur nötig, wenn sich das Motiv ändert.
 #
@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 
 $repo = Resolve-Path (Join-Path $PSScriptRoot '..\..')
-$icoPath = Join-Path $repo 'apps\cts\res\cts.ico'
+$icoPath = Join-Path $repo 'apps\pilotlight\res\pilotlight.ico'
 $assets = Join-Path $repo 'packaging\Assets'
 New-Item -ItemType Directory -Force (Split-Path $icoPath) | Out-Null
 New-Item -ItemType Directory -Force $assets | Out-Null

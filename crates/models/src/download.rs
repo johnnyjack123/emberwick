@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use cts_core::i18n::{Lang, Text};
-use cts_core::tr;
+use pilotlight_core::i18n::{Lang, Text};
+use pilotlight_core::tr;
 use sha2::{Digest, Sha256};
 
 /// Message of [`Error::Cancelled`]; [`crate::verify`] returns it too.
@@ -241,7 +241,8 @@ mod tests {
     }
 
     fn temp(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("cts-app-dl-{tag}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("pilotlight-app-dl-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
     }

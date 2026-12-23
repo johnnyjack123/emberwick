@@ -1,6 +1,6 @@
 //! ONNX Runtime bootstrap for Silero VAD and Parakeet.
 //!
-//! The environment itself comes from cts-ort, which OCR uses too, because
+//! The environment itself comes from pilotlight-ort, which OCR uses too, because
 //! `ort` allows only one per process:
 //!
 //! - [`OrtRuntime::Dll`]: get the shared environment, creating it on first
@@ -50,13 +50,13 @@ impl From<PathBuf> for OrtRuntime {
     }
 }
 
-/// The process-wide slot lives in cts-ort, shared with OCR.
-pub use cts_ort::{current, share};
+/// The process-wide slot lives in pilotlight-ort, shared with OCR.
+pub use pilotlight_ort::{current, share};
 
 /// Loads the DLL and creates the process-wide environment, or returns the
 /// one created or shared earlier (also by OCR).
 pub fn environment_from_dll(dll: &Path) -> Result<Environment, SpeechError> {
-    cts_ort::environment(dll).map_err(|e| SpeechError::RuntimeMissing { path: e.path, detail: e.detail })
+    pilotlight_ort::environment(dll).map_err(|e| SpeechError::RuntimeMissing { path: e.path, detail: e.detail })
 }
 
 #[derive(Debug, Clone, Copy)]

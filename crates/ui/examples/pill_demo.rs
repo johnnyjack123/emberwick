@@ -1,9 +1,9 @@
 //! The assistant pill: a text field and a streamed Markdown answer.
 //!
 //! ```text
-//! cargo run -p cts-ui --release --example pill_demo                    live, closes itself after 5 s
-//! cargo run -p cts-ui --release --example pill_demo -- --snapshot out/pill.png --at 3 --theme dark
-//! cargo run -p cts-ui --release --example pill_demo -- --bench         re-layout cost per token
+//! cargo run -p pilotlight-ui --release --example pill_demo                    live, closes itself after 5 s
+//! cargo run -p pilotlight-ui --release --example pill_demo -- --snapshot out/pill.png --at 3 --theme dark
+//! cargo run -p pilotlight-ui --release --example pill_demo -- --bench         re-layout cost per token
 //! ```
 //!
 //! The live run is scripted (typing, submit, streaming) and never takes
@@ -12,18 +12,20 @@
 mod common;
 
 use common::*;
-use cts_ui::anim::{FLUENT_DECELERATE, Follower, Spring, clamp01, lerp, progress};
-use cts_ui::clipboard;
-use cts_ui::gfx::{Gfx, rect, v2, xywh};
-use cts_ui::host::{Anchor, Host, Presence, RunOptions, Scene, WindowSpec, render_offscreen};
-use cts_ui::metrics::{gpu_mem, mem_info, now_s};
-use cts_ui::text::{self, icon};
-use cts_ui::theme::{Theme, with_alpha};
-use cts_ui::widget::{Action, Cx, DrawCx, Input, Router, Widget, WidgetId};
-use cts_ui::widgets::{
+use pilotlight_ui::anim::{FLUENT_DECELERATE, Follower, Spring, clamp01, lerp, progress};
+use pilotlight_ui::clipboard;
+use pilotlight_ui::gfx::{Gfx, rect, v2, xywh};
+use pilotlight_ui::host::{
+    Anchor, Host, Presence, RunOptions, Scene, WindowSpec, render_offscreen,
+};
+use pilotlight_ui::metrics::{gpu_mem, mem_info, now_s};
+use pilotlight_ui::text::{self, icon};
+use pilotlight_ui::theme::{Theme, with_alpha};
+use pilotlight_ui::widget::{Action, Cx, DrawCx, Input, Router, Widget, WidgetId};
+use pilotlight_ui::widgets::{
     Button, ButtonStyle, MarkdownView, ScrollContent, ScrollView, TextField, TextFieldStyle,
 };
-use cts_ui::window;
+use pilotlight_ui::window;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct2D::Common::D2D1_FIGURE_BEGIN_FILLED;
 use windows::Win32::Graphics::Direct2D::Common::D2D1_FIGURE_END_CLOSED;
@@ -323,7 +325,7 @@ impl Pill {
         let busy = self.busy.value;
         let pulse = 1.0 + 0.08 * busy * (self.t as f32 * 5.0).sin();
         unsafe {
-            let old = cts_ui::gfx::get_transform(&gfx.dc);
+            let old = pilotlight_ui::gfx::get_transform(&gfx.dc);
             let m = Matrix3x2::scale(pulse, pulse)
                 * Matrix3x2::rotation(self.sparkle_angle)
                 * Matrix3x2::translation(28.0, self.h - INPUT_H / 2.0)
@@ -354,7 +356,7 @@ impl Pill {
             brush.SetOpacity(v * if dc.theme.is_dark() { 0.9 } else { 0.8 });
             let r = rect(0.75, 0.75, w - 0.75, h - 0.75);
             gfx.dc
-                .DrawRoundedRectangle(&cts_ui::gfx::rrect(r, 7.25), brush, 1.5, None);
+                .DrawRoundedRectangle(&pilotlight_ui::gfx::rrect(r, 7.25), brush, 1.5, None);
         }
         Ok(())
     }

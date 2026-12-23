@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use cts_core::test_assets::{self, ORT};
+use pilotlight_core::test_assets::{self, ORT};
 
 fn dll() -> PathBuf {
     std::env::var_os("CTS_ORT_DLL")
@@ -20,16 +20,17 @@ fn second_request_reuses_the_environment() {
     if !test_assets::available(&[(ORT, &dll)]) {
         return;
     }
-    assert!(cts_ort::current().is_none());
-    let first = cts_ort::environment(&dll).expect("first init");
-    let second = cts_ort::environment(&dll).expect("second request must not build a new one");
+    assert!(pilotlight_ort::current().is_none());
+    let first = pilotlight_ort::environment(&dll).expect("first init");
+    let second =
+        pilotlight_ort::environment(&dll).expect("second request must not build a new one");
     assert_eq!(format!("{first:?}"), format!("{second:?}"));
-    assert!(cts_ort::current().is_some());
+    assert!(pilotlight_ort::current().is_some());
 }
 
 #[test]
 fn missing_dll_is_reported_in_german() {
-    let err = cts_ort::environment(std::path::Path::new("Z:/gibt/es/nicht/onnxruntime.dll"));
+    let err = pilotlight_ort::environment(std::path::Path::new("Z:/gibt/es/nicht/onnxruntime.dll"));
     // Only meaningful while no environment exists yet in this test process.
     if let Err(e) = err {
         assert!(e.to_string().contains("nicht gefunden"));

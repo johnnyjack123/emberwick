@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! $env:OPENROUTER_API_KEY = "..."
-//! cargo run -p cts-net --example chat -- "Frage" [--model ID] [--image bild.png] [--reasoning low|none|high]
+//! cargo run -p pilotlight-net --example chat -- "Frage" [--model ID] [--image bild.png] [--reasoning low|none|high]
 //! ```
 //!
 //! The key comes from the environment here only; the app passes it in from
@@ -11,8 +11,8 @@
 use std::path::Path;
 use std::time::Instant;
 
-use cts_net::image::encode_file;
-use cts_net::{
+use pilotlight_net::image::encode_file;
+use pilotlight_net::{
     ApiKey, ChatEvent, ChatRequest, ChatSession, Client, ClientConfig, ImageLimits, Message, ModelCatalog, ReasoningOpts,
 };
 

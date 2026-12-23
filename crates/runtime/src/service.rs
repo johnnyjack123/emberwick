@@ -7,7 +7,7 @@
 use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
-use cts_models::modules::Module;
+use pilotlight_models::modules::Module;
 
 use super::rpc::RpcError;
 
@@ -167,7 +167,7 @@ impl<E> Service<E> {
         // really gone; a new request waits for the engine lock and loads again.
         drop(info);
         drop(engine.take());
-        cts_speech::diag::compact_heap();
+        pilotlight_speech::diag::compact_heap();
         lock(&self.info).loaded = false;
         true
     }

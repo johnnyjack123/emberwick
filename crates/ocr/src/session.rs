@@ -132,7 +132,7 @@ impl OcrSession {
             }
         });
         let worker = Arc::clone(&shared);
-        let spawned = std::thread::Builder::new().name("cts-ocr".into()).spawn(move || run(&worker, load));
+        let spawned = std::thread::Builder::new().name("pilotlight-ocr".into()).spawn(move || run(&worker, load));
         if let Err(e) = spawned {
             shared.emit(OcrEvent::Failed(OcrError::Inference(format!("thread: {e}"))));
         }

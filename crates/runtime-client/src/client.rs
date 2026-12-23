@@ -61,7 +61,7 @@ pub enum Error {
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        use cts_core::tr;
+        use pilotlight_core::tr;
         let text = match self {
             Error::NotRunning { pipe } => tr!(
                 "Die lokale KI-Laufzeit ist nicht erreichbar ({pipe}); sie ließ sich nicht rechtzeitig starten.",
@@ -71,7 +71,7 @@ impl fmt::Display for Error {
             Error::NotInstalled => tr!(
                 "Die lokale KI-Laufzeit ist nicht installiert. Bitte {name} installieren.",
                 "The local AI runtime isn't installed. Please install {name}.",
-                name = cts_core::app::DISPLAY_NAME
+                name = pilotlight_core::app::DISPLAY_NAME
             ),
             Error::Start(detail) => tr!(
                 "Die lokale KI-Laufzeit startet nicht: {detail}",
@@ -128,7 +128,7 @@ impl Client {
     /// ([`crate::start_runtime`]).
     pub fn connect() -> Result<Client, Error> {
         Self::connect_or_start(
-            &cts_core::paths::runtime_pipe(),
+            &pilotlight_core::paths::runtime_pipe(),
             START_TIMEOUT,
             &mut crate::start_runtime,
         )

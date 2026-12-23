@@ -2,12 +2,12 @@
 //! JSON-RPC on a named pipe (`docs/runtime-api.md`). A product of its own: it
 //! does not need the apps or their resident process.
 //!
-//! - Clients start it on demand (`cts_runtime_client`) and it exits when it has
+//! - Clients start it on demand (`pilotlight_runtime_client`) and it exits when it has
 //!   neither clients nor loaded models, so an idle installation costs no memory.
 //! - [`run`] owns the pipe while it runs: the main thread accepts connections, a
 //!   thread per connection reads requests, and model work runs on a thread per
 //!   request. Each module (OCR, speech recognition; manifests in
-//!   `cts_models::modules`) loads its model on first use and drops it after its
+//!   `pilotlight_models::modules`) loads its model on first use and drops it after its
 //!   idle period ([`service`]).
 //! - One instance per pipe name, guarded by a mutex. To exit, the runtime first
 //!   stops accepting (the pipe name disappears), then releases the mutex: a client
@@ -41,10 +41,10 @@ use windows::Win32::System::Threading::{
 };
 use windows::core::HSTRING;
 
-use cts_core::config::Config;
-use cts_core::{app, error, info, warn};
-use cts_models::modules::Module;
-use cts_ocr::PaddleOcr;
+use pilotlight_core::config::Config;
+use pilotlight_core::{app, error, info, warn};
+use pilotlight_models::modules::Module;
+use pilotlight_ocr::PaddleOcr;
 
 use handle::OwnedHandle;
 use pipe::Listener;
@@ -112,7 +112,7 @@ impl State {
     pub fn reload_config(&self) -> Config {
         let config = Config::load().config;
         // Error messages follow a language change too.
-        cts_core::i18n::init(&config);
+        pilotlight_core::i18n::init(&config);
         self.ocr
             .set_idle_unload(idle_unload(self.ocr.module, &config));
         self.stt
@@ -143,7 +143,7 @@ impl State {
 pub fn absolute_path(text: &str, field: &str) -> Result<PathBuf, RpcError> {
     let path = Path::new(text.trim());
     if text.trim().is_empty() || !path.is_absolute() {
-        return Err(RpcError::invalid_params(cts_core::tr!(
+        return Err(RpcError::invalid_params(pilotlight_core::tr!(
             "„{field}“ muss ein absoluter Pfad sein.",
             "\"{field}\" must be an absolute path.",
             field = field
@@ -200,8 +200,8 @@ impl Drop for Instance {
 /// `--runtime`: serves the pipe until there are no clients and no loaded models.
 /// Exit code 0 also when another instance already serves the pipe.
 pub fn run() -> i32 {
-    cts_core::log::init("runtime");
-    let pipe = cts_core::paths::runtime_pipe();
+    pilotlight_core::log::init("runtime");
+    let pipe = pilotlight_core::paths::runtime_pipe();
     let instance = match Instance::acquire(&pipe) {
         Ok(Some(i)) => i,
         Ok(None) => {
@@ -222,7 +222,7 @@ pub fn run() -> i32 {
     for problem in &loaded.problems {
         warn!("Einstellungen: {problem}");
     }
-    cts_core::i18n::init(&loaded.config);
+    pilotlight_core::i18n::init(&loaded.config);
     let state = match State::new(loaded.config) {
         Ok(s) => Arc::new(s),
         Err(e) => {

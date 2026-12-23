@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-use cts_markdown::{Block, DocBlock, StreamingDocument, Update};
+use pilotlight_markdown::{Block, DocBlock, StreamingDocument, Update};
 
 pub const ANSWER_TYPES: &str = r#"# Übersicht: Größe von Datentypen in Rust
 
@@ -235,7 +235,7 @@ pub fn plain_blocks(doc: &StreamingDocument) -> Vec<Block> {
 /// again) and equals the block at the same index of the final parse. Returns
 /// the finished document.
 pub fn stream_checked(full: &str, chunks: &[&str], label: &str) -> StreamingDocument {
-    let expected = cts_markdown::parse(full);
+    let expected = pilotlight_markdown::parse(full);
     let mut doc = StreamingDocument::new();
     let mut prev: Vec<DocBlock> = Vec::new();
     for (n, chunk) in chunks.iter().enumerate() {

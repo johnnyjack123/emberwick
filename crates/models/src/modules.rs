@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use cts_core::config::{Config, SpeechEngineKind};
+use pilotlight_core::config::{Config, SpeechEngineKind};
 
 use crate::{Package, State};
 
@@ -83,12 +83,12 @@ impl Module {
 
     /// Name in the UI language.
     pub fn name(&self) -> &'static str {
-        cts_core::i18n::Text::new(self.name_de, self.name_en).get()
+        pilotlight_core::i18n::Text::new(self.name_de, self.name_en).get()
     }
 
     /// Description in the UI language.
     pub fn description(&self) -> &'static str {
-        cts_core::i18n::Text::new(self.description_de, self.description_en).get()
+        pilotlight_core::i18n::Text::new(self.description_de, self.description_en).get()
     }
 
     pub fn enabled(&self, cfg: &Config) -> bool {
@@ -189,7 +189,8 @@ mod tests {
 
     #[test]
     fn an_empty_models_folder_installs_nothing() {
-        let dir = std::env::temp_dir().join(format!("cts-modules-empty-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("pilotlight-modules-empty-{}", std::process::id()));
         let cfg = Config::default();
         for m in MODULES {
             assert!(!m.installed(&cfg, &dir));

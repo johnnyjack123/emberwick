@@ -197,7 +197,7 @@ fn parse_vocab(text: &str) -> Result<Vec<String>, SpeechError> {
     let mut vocab: Vec<String> = Vec::new();
     for line in text.lines() {
         let bad = || {
-            SpeechError::Engine(cts_core::tr!(
+            SpeechError::Engine(pilotlight_core::tr!(
                 "{file}: ungültige Zeile {line:?}",
                 "{file}: invalid line {line:?}",
                 file = VOCAB,

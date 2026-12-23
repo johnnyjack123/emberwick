@@ -1,9 +1,9 @@
 //! JSON-RPC 2.0 messages: parsing requests, building replies, reading parameters.
 
-use cts_core::tr;
+use pilotlight_core::tr;
 use serde_json::{Map, Value, json};
 
-use cts_runtime_client::protocol::code;
+use pilotlight_runtime_client::protocol::code;
 
 /// A request, or a notification if `id` is `None`.
 #[derive(Debug, Clone, PartialEq)]

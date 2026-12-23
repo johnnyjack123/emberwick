@@ -29,13 +29,13 @@ pub const ASSISTANT: Text = Text::new("Assistent", "Assistant");
 pub const APP_ID: &str = "CircleToSearch";
 
 /// The resident process and its worker modes.
-pub const EXE_NAME: &str = "cts.exe";
+pub const EXE_NAME: &str = "pilotlight.exe";
 
 /// The client app with history and settings.
-pub const CLIENT_EXE_NAME: &str = "cts-app.exe";
+pub const CLIENT_EXE_NAME: &str = "pilotlight-app.exe";
 
 /// Identity of the sparse package; must match `packaging/AppxManifest.xml` and the
-/// `<msix>` element in `apps/cts/app.manifest`.
+/// `<msix>` element in `apps/pilotlight/app.manifest`.
 pub const PACKAGE_NAME: &str = "CircleToSearch.App";
 pub const PACKAGE_PUBLISHER: &str = "CN=CircleToSearchDev";
 
@@ -74,14 +74,14 @@ pub const COPILOT_TAP: usize = 0;
 pub const COPILOT_HOLD_START: usize = 1;
 pub const COPILOT_HOLD_STOP: usize = 2;
 
-/// Command-line switches of `cts.exe`.
+/// Command-line switches of `pilotlight.exe`.
 pub const ARG_CIRCLE: &str = "--circle";
 pub const ARG_ASSIST: &str = "--assist";
 /// How a worker was triggered (`tap`, `hold`, `menu`, `hotkey`, `ipc`).
 pub const ARG_VIA: &str = "--via";
-/// Runs the local AI runtime (in `cts.exe` and in its own `cts-runtime.exe`).
+/// Runs the local AI runtime (in `pilotlight.exe` and in its own `pilotlight-runtime.exe`).
 pub const ARG_RUNTIME: &str = "--runtime";
-/// Calls a runtime method and prints the result (`cts.exe --rpc <method> [params]`).
+/// Calls a runtime method and prints the result (`pilotlight.exe --rpc <method> [params]`).
 pub const ARG_RPC: &str = "--rpc";
 
 // The local AI runtime is a product of its own: clients start it on demand and it
@@ -96,7 +96,7 @@ pub const RUNTIME_PIPE_NAME: &str = "CircleToSearch.Runtime";
 pub const RUNTIME_MUTEX_PREFIX: &str = "Local\\";
 
 /// Executable of the runtime on its own.
-pub const RUNTIME_EXE_NAME: &str = "cts-runtime.exe";
+pub const RUNTIME_EXE_NAME: &str = "pilotlight-runtime.exe";
 
 /// Per-user registry key (under HKCU) where the installer records how to start the
 /// runtime: value [`RUNTIME_REG_PATH`] is the executable, started with [`ARG_RUNTIME`].

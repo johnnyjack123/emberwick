@@ -9,9 +9,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use cts_speech::diag::{MemoryUsage, memory_usage};
-use cts_speech::paths::dev;
-use cts_speech::{EngineChoice, EngineKind, OrtRuntime};
+use pilotlight_speech::diag::{MemoryUsage, memory_usage};
+use pilotlight_speech::paths::dev;
+use pilotlight_speech::{EngineChoice, EngineKind, OrtRuntime};
 
 pub struct Args {
     kv: HashMap<String, String>,
@@ -60,7 +60,7 @@ impl Args {
 }
 
 /// `--engine parakeet|whisper`, `--threads N`, `--whisper-model small-q8_0`.
-pub fn engine_choice(args: &Args) -> Result<EngineChoice, cts_speech::SpeechError> {
+pub fn engine_choice(args: &Args) -> Result<EngineChoice, pilotlight_speech::SpeechError> {
     let kind = EngineKind::from_id(args.get("engine").unwrap_or("parakeet"))?;
     let models = dev::model_paths();
     let mut choice = EngineChoice::recommended(kind, &models);

@@ -14,8 +14,8 @@ use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 
 use crate::meta::{AnswerMeta, CostSource, Tariff, TariffSource};
 use crate::{Result, StoreError};
-use cts_core::time::{LocalTime, now_ms};
-use cts_core::tr;
+use pilotlight_core::time::{LocalTime, now_ms};
+use pilotlight_core::tr;
 
 /// Wraps highlighted terms in [`SearchHit::snippet`]. Control characters cannot
 /// collide with message text; the UI replaces them with its own styling.
@@ -97,8 +97,8 @@ impl Source {
     /// Label in the UI language, for the UI and exports.
     pub fn label(self) -> &'static str {
         match self {
-            Source::Assist => cts_core::app::ASSISTANT.get(),
-            Source::Circle => cts_core::app::SCREEN_SEARCH.get(),
+            Source::Assist => pilotlight_core::app::ASSISTANT.get(),
+            Source::Circle => pilotlight_core::app::SCREEN_SEARCH.get(),
         }
     }
 }
@@ -372,8 +372,8 @@ impl History {
     /// Opens the user's history in the data folder.
     pub fn open_default() -> Result<History> {
         Self::open(
-            &cts_core::paths::history_db(),
-            &cts_core::paths::attachments_dir(),
+            &pilotlight_core::paths::history_db(),
+            &pilotlight_core::paths::attachments_dir(),
         )
     }
 
@@ -871,7 +871,7 @@ impl History {
         for msg in messages.iter().filter(|m| m.role != Role::System) {
             let who = match msg.role {
                 Role::User => tr!("Du", "You"),
-                _ => cts_core::app::ASSISTANT.get(),
+                _ => pilotlight_core::app::ASSISTANT.get(),
             };
             let _ = writeln!(out, "## {who}\n");
             let body = msg.content.trim();
@@ -1110,7 +1110,7 @@ fn human_size(bytes: u64) -> String {
         b if b >= 1024 * 1024 => {
             format!(
                 "{} MB",
-                cts_core::i18n::fixed(b as f64 / (1024.0 * 1024.0), 1)
+                pilotlight_core::i18n::fixed(b as f64 / (1024.0 * 1024.0), 1)
             )
         }
         b if b >= 1024 => format!("{} KB", b.div_ceil(1024)),
@@ -1126,7 +1126,7 @@ mod tests {
     impl TempDir {
         fn new(tag: &str) -> TempDir {
             let dir = std::env::temp_dir().join(format!(
-                "cts-history-{tag}-{}-{}",
+                "pilotlight-history-{tag}-{}-{}",
                 std::process::id(),
                 now_ms()
             ));
@@ -1567,7 +1567,7 @@ mod tests {
         assert!(!md.contains("geheim"), "system prompts are not exported");
         assert!(h.export_markdown(9999).is_err());
 
-        let _en = cts_core::i18n::scoped(cts_core::i18n::Lang::En);
+        let _en = pilotlight_core::i18n::scoped(pilotlight_core::i18n::Lang::En);
         let md = h.export_markdown(conv).unwrap();
         assert!(
             md.starts_with("# Pflanze bestimmen\n\n*Screen search · "),

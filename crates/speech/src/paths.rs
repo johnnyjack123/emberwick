@@ -86,7 +86,7 @@ pub mod dev {
         }
         Some(in_checkout(Path::new("models")))
             .filter(|p| p.is_dir())
-            .unwrap_or_else(cts_core::paths::models_dir)
+            .unwrap_or_else(pilotlight_core::paths::models_dir)
     }
 
     pub fn model_paths() -> ModelPaths {

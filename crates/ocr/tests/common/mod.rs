@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use cts_ocr::PaddleConfig;
+use pilotlight_ocr::PaddleConfig;
 
 const ORT_DLL: &str = "third_party/onnxruntime-win-arm64-1.32.0/lib/onnxruntime.dll";
 
@@ -16,7 +16,7 @@ const ORT_DLL: &str = "third_party/onnxruntime-win-arm64-1.32.0/lib/onnxruntime.
 pub fn paddle_paths() -> PaddleConfig {
     let models = env_path("CTS_MODELS_DIR")
         .or_else(|| find_up("models/ocr").and_then(|p| p.parent().map(Path::to_path_buf)))
-        .unwrap_or_else(cts_core::paths::models_dir);
+        .unwrap_or_else(pilotlight_core::paths::models_dir);
     let ort = env_path("CTS_ORT_DLL").or_else(|| find_up(ORT_DLL)).unwrap_or_else(|| PathBuf::from(ORT_DLL));
     PaddleConfig::from_models_dir(ort, models)
 }

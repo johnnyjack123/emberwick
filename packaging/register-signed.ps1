@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-Installiert cts.exe als signiertes Sparse-Paket "CircleToSearch.App" (für die Copilot-Taste).
+Installiert pilotlight.exe als signiertes Sparse-Paket "CircleToSearch.App" (für die Copilot-Taste).
 
 .DESCRIPTION
 Windows bietet nur signierte Pakete als Ziel der Copilot-Taste an. Das Skript
@@ -8,7 +8,7 @@ Windows bietet nur signierte Pakete als Ziel der Copilot-Taste an. Das Skript
      nicht exportierbar) und legt den öffentlichen Teil als .cer-Datei ab,
   2. prüft, ob der Rechner diesem Zertifikat vertraut; falls nicht, nennt es den einen Befehl,
      der als Administrator nötig ist, und bricht ab,
-  3. beendet den laufenden Hintergrundprozess, baut cts.exe und cts-app.exe, packt Manifest,
+  3. beendet den laufenden Hintergrundprozess, baut pilotlight.exe und pilotlight-app.exe, packt Manifest,
      Logos und Public als MSIX, signiert es und installiert es mit -ExternalLocation (ohne
      Adminrechte). Ist das Paket schon installiert, wird es mit höherer Versionsnummer an Ort und
      Stelle aktualisiert, damit die Auswahl in den Windows-Einstellungen erhalten bleibt,
@@ -21,7 +21,7 @@ Rückgängig: unregister-dev.ps1 entfernt das Paket. Das Vertrauen entfernt (als
 powershell -ExecutionPolicy Bypass -File packaging\register-signed.ps1
 #>
 param(
-    # Ordner mit cts.exe. Standard: target\release dieses Checkouts.
+    # Ordner mit pilotlight.exe. Standard: target\release dieses Checkouts.
     [string]$ExternalLocation,
     # Nicht vorher bauen.
     [switch]$NoBuild
@@ -72,8 +72,8 @@ if (-not $trusted) {
 }
 
 # 3. Stop, build, pack, sign, install.
-$exe = Join-Path $ExternalLocation 'cts.exe'
-$clientExe = Join-Path $ExternalLocation 'cts-app.exe'
+$exe = Join-Path $ExternalLocation 'pilotlight.exe'
+$clientExe = Join-Path $ExternalLocation 'pilotlight-app.exe'
 function Get-RunningFrom([string]$path) {
     Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path -ieq $path }
 }
@@ -88,16 +88,16 @@ if ($wasRunning) {
     Start-Process -FilePath $exe -ArgumentList '--quit' -Wait
     $deadline = (Get-Date).AddSeconds(10)
     while ((Get-RunningFrom $exe) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
-    if (Get-RunningFrom $exe) { throw 'cts.exe läuft noch (Overlay oder Pille offen?). Bitte schließen und erneut starten.' }
+    if (Get-RunningFrom $exe) { throw 'pilotlight.exe läuft noch (Overlay oder Pille offen?). Bitte schließen und erneut starten.' }
 }
 
 if (-not $NoBuild) {
     # cargo reports progress on stderr, which Windows PowerShell 5.1 turns into a
     # terminating error under 'Stop'; let cmd merge the streams instead.
-    cmd /c "cargo build --release -p cts -p cts-app --manifest-path `"$(Join-Path $repo 'Cargo.toml')`" 2>&1"
+    cmd /c "cargo build --release -p pilotlight -p pilotlight-app --manifest-path `"$(Join-Path $repo 'Cargo.toml')`" 2>&1"
     if ($LASTEXITCODE -ne 0) { throw 'cargo build fehlgeschlagen' }
 }
-if (-not (Test-Path $exe)) { throw "cts.exe nicht gefunden: $exe" }
+if (-not (Test-Path $exe)) { throw "pilotlight.exe nicht gefunden: $exe" }
 $ExternalLocation = (Resolve-Path $ExternalLocation).Path
 New-Item -ItemType Directory -Force (Join-Path $ExternalLocation 'Public') | Out-Null
 
@@ -120,7 +120,7 @@ Copy-Item -Recurse (Join-Path $PSScriptRoot 'Assets') $stage
 Copy-Item -Recurse (Join-Path $PSScriptRoot 'Public') $stage
 
 $msix = Join-Path $repo 'target\CircleToSearch.msix'
-# /nv: the semantic check fails for sparse packages because cts.exe is not inside.
+# /nv: the semantic check fails for sparse packages because pilotlight.exe is not inside.
 & (Join-Path $sdk 'makeappx.exe') pack /d $stage /p $msix /nv /o | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'makeappx fehlgeschlagen' }
 & (Join-Path $sdk 'signtool.exe') sign /fd SHA256 /sha1 $cert.Thumbprint /s My $msix | Out-Null

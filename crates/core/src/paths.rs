@@ -135,7 +135,7 @@ pub fn exe_dir() -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// `cts-app.exe` next to the running executable.
+/// `pilotlight-app.exe` next to the running executable.
 pub fn client_exe() -> PathBuf {
     exe_dir()
         .unwrap_or_default()

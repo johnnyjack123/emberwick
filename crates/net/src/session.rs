@@ -51,10 +51,12 @@ impl ChatSession {
         let cancel = CancelToken::new();
         let worker = Worker { tx, waker: waker.map(Arc::new) };
         let (client, token) = (client.clone(), cancel.clone());
-        let spawned = std::thread::Builder::new().name("cts-chat".into()).spawn({
-            let worker = worker.clone();
-            move || worker.run(&client, &request, &token)
-        });
+        let spawned = std::thread::Builder::new()
+            .name("pilotlight-chat".into())
+            .spawn({
+                let worker = worker.clone();
+                move || worker.run(&client, &request, &token)
+            });
         if let Err(e) = spawned {
             worker.emit(ChatEvent::Error(Error::Io(e)));
             worker.emit(ChatEvent::Done(Box::new(StreamSummary { end: StreamEnd::Failed, ..Default::default() })));

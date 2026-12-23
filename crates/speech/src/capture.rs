@@ -133,7 +133,7 @@ impl MicCapture {
     ) -> Result<Self, SpeechError> {
         let flag = stop.clone();
         let thread = std::thread::Builder::new()
-            .name("cts-capture".into())
+            .name("pilotlight-capture".into())
             .spawn(move || run(cfg, &flag, &mut sink))
             .map_err(|e| SpeechError::Audio(e.to_string()))?;
         Ok(Self {
@@ -232,7 +232,7 @@ fn map_err(e: &windows::core::Error) -> SpeechError {
         SpeechError::UnsupportedFormat(format!("{code}"))
     } else if code == AUDCLNT_E_SERVICE_NOT_RUNNING {
         SpeechError::Audio(
-            cts_core::tr!(
+            pilotlight_core::tr!(
                 "der Windows-Audiodienst läuft nicht",
                 "the Windows audio service isn't running"
             )

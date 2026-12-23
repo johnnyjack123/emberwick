@@ -1,4 +1,4 @@
-//! HTTP agent with the same TLS setup as cts-net: SChannel and the Windows
+//! HTTP agent with the same TLS setup as pilotlight-net: SChannel and the Windows
 //! certificate store, no clang-built crypto.
 
 use std::time::Duration;
@@ -30,17 +30,17 @@ pub fn agent(per_read: Option<Duration>) -> Agent {
 /// Description of a transport error in the UI language.
 pub fn describe(e: &ureq::Error) -> String {
     match e {
-        ureq::Error::Timeout(_) => cts_core::tr!("Zeitüberschreitung", "Timed out").into(),
-        ureq::Error::HostNotFound => cts_core::tr!(
+        ureq::Error::Timeout(_) => pilotlight_core::tr!("Zeitüberschreitung", "Timed out").into(),
+        ureq::Error::HostNotFound => pilotlight_core::tr!(
             "Server nicht gefunden (keine Internetverbindung?)",
             "Server not found (no internet connection?)"
         )
         .into(),
         ureq::Error::ConnectionFailed => {
-            cts_core::tr!("Verbindung fehlgeschlagen", "Connection failed").into()
+            pilotlight_core::tr!("Verbindung fehlgeschlagen", "Connection failed").into()
         }
         ureq::Error::Io(io) => {
-            cts_core::tr!("Verbindungsfehler: {io}", "Connection error: {io}", io = io)
+            pilotlight_core::tr!("Verbindungsfehler: {io}", "Connection error: {io}", io = io)
         }
         other => other.to_string(),
     }

@@ -20,9 +20,9 @@
 //!   A CSP sandbox makes the origin opaque.
 //!
 //! ```no_run
-//! # fn demo(crop: &[u8], w: u32, h: u32, stride: u32) -> cts_net::Result<()> {
-//! use cts_net::image::{ImageLimits, encode_bgra};
-//! use cts_net::lens::{self, LensMode};
+//! # fn demo(crop: &[u8], w: u32, h: u32, stride: u32) -> pilotlight_net::Result<()> {
+//! use pilotlight_net::image::{ImageLimits, encode_bgra};
+//! use pilotlight_net::lens::{self, LensMode};
 //! let image = encode_bgra(crop, w, h, stride, &ImageLimits::LENS)?;
 //! let handoff = lens::open(&image, LensMode::File)?;
 //! // Before the process exits: returns at once for file://, waits for the
@@ -224,7 +224,7 @@ impl Prepared {
             Page::Server(server, html) => {
                 let timeout = self.timeout;
                 let thread = std::thread::Builder::new()
-                    .name("cts-lens".into())
+                    .name("pilotlight-lens".into())
                     .spawn(move || server.serve(html, timeout).unwrap_or(false))?;
                 Some(thread)
             }
@@ -331,10 +331,10 @@ fn handoff_html(image: &[u8], mime: &str, action: &str) -> String {
     let ext = if mime == "image/png" { "png" } else { "jpg" };
     let mut b64 = String::new();
     crate::b64::encode_into(image, &mut b64);
-    use cts_core::tr;
+    use pilotlight_core::tr;
     // The texts contain no double quotes or markup, so they need no escaping in
     // the HTML and the JavaScript strings.
-    PAGE.replace("{{LANG}}", cts_core::i18n::lang().code())
+    PAGE.replace("{{LANG}}", pilotlight_core::i18n::lang().code())
         .replace(
             "{{SENDING}}",
             tr!(
@@ -779,7 +779,7 @@ fn open_with_https_handler(url: &str, info: &BrowserInfo) -> Result<()> {
         return shell_open(url);
     }
     Err(Error::NoBrowser(
-        cts_core::tr!(
+        pilotlight_core::tr!(
             "Für https ist kein startbarer Standardbrowser eingetragen.",
             "No default browser that can be started is set for https."
         )
@@ -799,7 +799,7 @@ fn shell_open(url: &str) -> Result<()> {
         )
     };
     if r.0 as isize <= 32 {
-        return Err(Error::NoBrowser(cts_core::tr!(
+        return Err(Error::NoBrowser(pilotlight_core::tr!(
             "ShellExecute meldet Fehler {code}",
             "ShellExecute reports error {code}",
             code = r.0 as isize
@@ -891,7 +891,8 @@ mod tests {
     }
 
     fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("cts-net-test-{}-{name}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("pilotlight-net-test-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
     }

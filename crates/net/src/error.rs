@@ -1,4 +1,4 @@
-use cts_core::tr;
+use pilotlight_core::tr;
 
 use crate::chat::ApiError;
 use crate::provider::{ProviderKind, Service};

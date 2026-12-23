@@ -333,7 +333,7 @@ impl Waker {
             unsafe {
                 let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
                     Some(hwnd),
-                    window::WM_CTS_WAKE,
+                    window::WM_UI_WAKE,
                     windows::Win32::Foundation::WPARAM(0),
                     windows::Win32::Foundation::LPARAM(0),
                 );
@@ -341,13 +341,13 @@ impl Waker {
         }
     }
 
-    /// For APIs that take `Box<dyn Fn() + Send + Sync>` (cts-ocr, cts-net).
+    /// For APIs that take `Box<dyn Fn() + Send + Sync>` (pilotlight-ocr, pilotlight-net).
     pub fn boxed(&self) -> Box<dyn Fn() + Send + Sync> {
         let w = self.clone();
         Box::new(move || w.wake())
     }
 
-    /// For APIs that take `Arc<dyn Fn() + Send + Sync>` (cts-speech).
+    /// For APIs that take `Arc<dyn Fn() + Send + Sync>` (pilotlight-speech).
     pub fn shared(&self) -> Arc<dyn Fn() + Send + Sync> {
         let w = self.clone();
         Arc::new(move || w.wake())

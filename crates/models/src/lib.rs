@@ -17,9 +17,9 @@ use std::path::{Path, PathBuf};
 use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 use windows::core::HSTRING;
 
-use cts_core::config::{Config, OcrEngineKind, SpeechEngineKind};
-use cts_core::i18n::Text;
-use cts_core::tr;
+use pilotlight_core::config::{Config, OcrEngineKind, SpeechEngineKind};
+use pilotlight_core::i18n::Text;
+use pilotlight_core::tr;
 
 pub struct ModelFile {
     /// Relative to the models folder, with forward slashes.
@@ -260,7 +260,7 @@ pub fn human_size(bytes: u64) -> String {
     } else {
         format!("{value:.1}")
     };
-    format!("{} {unit}", cts_core::i18n::decimal(&text))
+    format!("{} {unit}", pilotlight_core::i18n::decimal(&text))
 }
 
 /// Files in the models folder that belong to no package (other model variants,
@@ -380,7 +380,7 @@ pub fn download(
         )
         .map_err(|e| format!("{}: {e}", file_name(f.rel)))?;
         done += f.size;
-        cts_core::info!("Modell geladen: {}", f.rel);
+        pilotlight_core::info!("Modell geladen: {}", f.rel);
     }
     Ok(())
 }
@@ -419,7 +419,7 @@ mod tests {
                 assert!(f.url().ends_with(file_name(f.rel)) || f.rel.ends_with("silero_vad.onnx"));
             }
         }
-        // The paths the engines load from (cts-ocr, cts-speech) must be covered.
+        // The paths the engines load from (pilotlight-ocr, pilotlight-speech) must be covered.
         let rels: Vec<&str> = PACKAGES
             .iter()
             .flat_map(|p| p.files.iter().map(|f| f.rel))
@@ -437,7 +437,8 @@ mod tests {
 
     #[test]
     fn scan_tells_missing_from_incomplete() {
-        let dir = std::env::temp_dir().join(format!("cts-app-models-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("pilotlight-app-models-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let vad = Package::by_id("vad").unwrap();
         assert_eq!(vad.scan(&dir).state, State::Missing);
@@ -481,7 +482,7 @@ mod tests {
     #[test]
     #[ignore]
     fn local_models_match_the_pinned_hashes() {
-        let dir = cts_core::paths::models_dir();
+        let dir = pilotlight_core::paths::models_dir();
         for p in PACKAGES {
             if p.scan(&dir).state != State::Complete {
                 eprintln!("{}: not complete in {}", p.id, dir.display());

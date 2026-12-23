@@ -7,8 +7,8 @@
 # and CRT-compatible with the MSVC-built Rust side.
 #
 # Usage (all arguments go to cargo):
-#   powershell -ExecutionPolicy Bypass -File crates\speech\cargo-whisper.ps1 build --release -p cts-speech --features whisper
-#   powershell -ExecutionPolicy Bypass -File crates\speech\cargo-whisper.ps1 run --release -p cts-speech --features whisper --example dictate_file -- --engine whisper
+#   powershell -ExecutionPolicy Bypass -File crates\speech\cargo-whisper.ps1 build --release -p pilotlight-speech --features whisper
+#   powershell -ExecutionPolicy Bypass -File crates\speech\cargo-whisper.ps1 run --release -p pilotlight-speech --features whisper --example dictate_file -- --engine whisper
 #
 # LLVM is looked up in $env:CTS_LLVM_DIR, then in third_party\ and
 # spikes\stt-bench\.toolchain\ of this checkout and of the main checkout

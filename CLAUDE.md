@@ -12,21 +12,21 @@ Plan, Entscheidungen und Messergebnisse stehen in `PLAN.md`; die Prototypen und 
 
 ## Aufbau
 
-- `crates/*`: Bibliotheken (`cts-core`, `cts-store`, `cts-ui`, `cts-markdown`, `cts-ocr`, `cts-net`, `cts-speech`,
-  `cts-models` für Modellkatalog, Downloads und Modul-Manifeste).
-- `crates/runtime` (`cts-runtime`, Bibliothek und `cts-runtime.exe`) und `crates/runtime-client`
-  (`cts-runtime-client`): lokale KI-Laufzeit für andere Programme, ein eigenes Produkt ohne UI-Code. Clients starten
+- `crates/*`: Bibliotheken (`pilotlight-core`, `pilotlight-store`, `pilotlight-ui`, `pilotlight-markdown`, `pilotlight-ocr`, `pilotlight-net`, `pilotlight-speech`,
+  `pilotlight-models` für Modellkatalog, Downloads und Modul-Manifeste).
+- `crates/runtime` (`pilotlight-runtime`, Bibliothek und `pilotlight-runtime.exe`) und `crates/runtime-client`
+  (`pilotlight-runtime-client`): lokale KI-Laufzeit für andere Programme, ein eigenes Produkt ohne UI-Code. Clients starten
   sie bei Bedarf; Protokoll in `docs/runtime-api.md`.
-- `apps/cts`: ein Programm für Hintergrundprozess, `--circle` und `--assist`; `--runtime` und `--rpc` reichen an
-  `cts-runtime` weiter.
-- `apps/cts-app`: Client-App (Slint).
-- `apps/cts-setup`: Installer für Nutzer (`cts-setup.exe`) und sein Packwerkzeug `cts-pack`; gebaut mit
+- `apps/pilotlight`: ein Programm für Hintergrundprozess, `--circle` und `--assist`; `--runtime` und `--rpc` reichen an
+  `pilotlight-runtime` weiter.
+- `apps/pilotlight-app`: Client-App (Slint).
+- `apps/pilotlight-setup`: Installer für Nutzer (`pilotlight-setup.exe`) und sein Packwerkzeug `pilotlight-pack`; gebaut mit
   `packaging\build-setup.ps1`, beschrieben in `packaging/README.md`.
 - `.github/workflows/build.yml`: CI, nativ auf x64 (`windows-latest`) und ARM64 (`windows-11-arm`): Clippy und
   Tests (Profil `ci`, Release ohne LTO) parallel zum Setup-Bau, Setups als Artefakte. Läuft nur bei Pushes auf `main` und von Hand
   (`gh workflow run build.yml --ref main`, dann `gh run watch`); Details in `packaging/README.md` („CI“).
 - `spikes/*`: Prototypen aus Phase 0, jeweils eigener Cargo-Workspace. Nur als Referenz; neue Arbeit gehört in `crates/` und `apps/`.
-- „cts“ ist ein Arbeitsname. App-Name und Pfade kommen aus Konstanten in `cts-core`, damit ein Umbenennen trivial bleibt.
+- „cts“ ist ein Arbeitsname. App-Name und Pfade kommen aus Konstanten in `pilotlight-core`, damit ein Umbenennen trivial bleibt.
 
 ## Lokale Abhängigkeiten (nicht im Repo)
 
@@ -35,7 +35,7 @@ Plan, Entscheidungen und Messergebnisse stehen in `PLAN.md`; die Prototypen und 
   dort den absoluten Pfad des Haupt-Checkouts verwenden. Daneben `onnxruntime-win-x64-1.32.0\` (offizielles
   Release ohne PDBs) für das x64-Setup.
 - Modelle liegen außerhalb des Repos in `%LOCALAPPDATA%\CircleToSearch\models\`, dort sucht sie auch die App
-  (`cts_core::paths::models_dir()`, Tests und Beispiele ebenso):
+  (`pilotlight_core::paths::models_dir()`, Tests und Beispiele ebenso):
   `ocr\` (PP-OCRv5 mobile det + latin mobile rec) und `stt\` (Parakeet TDT 0.6B v3 int8, Silero VAD).
   Whisper-ggml-Modelle und das LLVM für whisper.cpp sind gelöscht (Platz); bei Bedarf neu laden.
 - Der Rechner hat wenig freien Speicher: keine Modelle, Builds oder Worktrees liegen lassen, die keiner mehr braucht.
@@ -44,10 +44,10 @@ Plan, Entscheidungen und Messergebnisse stehen in `PLAN.md`; die Prototypen und 
 
 - Code-Kommentare auf Englisch und nur zum *Warum*. Dokumente (`PLAN.md`, `RESULTS.md`) auf Deutsch.
 - Alles, was der Nutzer sieht, gibt es auf Deutsch und Englisch (Einstellung `general.language`: `auto`, `de`,
-  `en`). Rust: `cts_core::tr!("Deutsch", "English")` bzw. `cts_core::i18n::Text`; Slint: `@tr("Deutsch")` mit der
-  Übersetzung in `apps/cts-app/translations/en/LC_MESSAGES/cts-app.po`; Einstellungen: Doc-Kommentar mit
+  `en`). Rust: `pilotlight_core::tr!("Deutsch", "English")` bzw. `pilotlight_core::i18n::Text`; Slint: `@tr("Deutsch")` mit der
+  Übersetzung in `apps/pilotlight-app/translations/en/LC_MESSAGES/pilotlight-app.po`; Einstellungen: Doc-Kommentar mit
   `en:`-Zeile in `config.rs`. Tests prüfen, dass keine Sprache fehlt. Logs bleiben deutsch. Den App-Namen nie
-  ausschreiben, sondern `cts_core::app::DISPLAY_NAME` einsetzen; die Funktionen heißen `app::SCREEN_SEARCH` und
+  ausschreiben, sondern `pilotlight_core::app::DISPLAY_NAME` einsetzen; die Funktionen heißen `app::SCREEN_SEARCH` und
   `app::ASSISTANT`. Offscreen-Snapshots mit `--lang de|en` prüfen.
 - Git: Conventional Commits auf Englisch nach dem Skill `git-flow`, Hygiene-Check vor jedem Commit.
   Nie Modelle, `third_party/`, Testdaten, `out/` oder Signier-Material committen.
@@ -62,11 +62,11 @@ Plan, Entscheidungen und Messergebnisse stehen in `PLAN.md`; die Prototypen und 
 - Unter `$ErrorActionPreference = 'Stop'` wird cargos stderr-Ausgabe zum Fehler; cargo über `cmd /c "… 2>&1"` aufrufen.
 - Adreno-Treiber: Das erste Antialiasing auf großen Flächen kostet einmalig ~64 MB (siehe `spikes/overlay-ui/RESULTS.md`).
 - Laufende Programme mit sichtbaren Fenstern nur kurz und mit automatischem Beenden starten; der Nutzer arbeitet am Rechner.
-- Installiert (`cts-setup.exe`) und Entwicklerstand (`target\release`, `register-signed.ps1`) teilen sich Paket,
+- Installiert (`pilotlight-setup.exe`) und Entwicklerstand (`target\release`, `register-signed.ps1`) teilen sich Paket,
   Einstellungen und den Autostart-Wert; es läuft immer nur ein Hintergrundprozess (Mutex). `register-signed.ps1`
-  biegt das Paket auf `target\release` um, ein erneutes `cts-setup.exe` wieder auf den Programmordner.
-  Setup ohne Systemänderungen testen: `cts-setup.exe --dry-run --target <Ordner>` (Protokoll in `<Ordner>\setup.log`).
+  biegt das Paket auf `target\release` um, ein erneutes `pilotlight-setup.exe` wieder auf den Programmordner.
+  Setup ohne Systemänderungen testen: `pilotlight-setup.exe --dry-run --target <Ordner>` (Protokoll in `<Ordner>\setup.log`).
 - Neue Version auf diesem Rechner installieren: `packaging\build-setup.ps1`, dann
-  `out\setup\cts-setup.exe --silent --copilot-key yes --models ocr` (Parakeet liegt schon in AppData).
+  `out\setup\pilotlight-setup.exe --silent --copilot-key yes --models ocr` (Parakeet liegt schon in AppData).
 - Programme ohne Manifest, deren Name „setup“ enthält, startet Windows mit Adminrechten (Installer-Erkennung);
-  deshalb bekommen alle gelinkten Ziele von `cts-setup` das `asInvoker`-Manifest, auch die Test-Programme.
+  deshalb bekommen alle gelinkten Ziele von `pilotlight-setup` das `asInvoker`-Manifest, auch die Test-Programme.

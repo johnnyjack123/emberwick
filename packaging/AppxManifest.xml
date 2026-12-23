@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   Sparse package ("packaged with external location"): it holds only this manifest,
-  the logos and the Public folder; cts.exe stays in the external folder. That gives
+  the logos and the Public folder; pilotlight.exe stays in the external folder. That gives
   the exe package identity, which the Copilot key provider extension requires.
 
-  Name and Publisher must match the <msix> element in apps/cts/app.manifest and
+  Name and Publisher must match the <msix> element in apps/pilotlight/app.manifest and
   PACKAGE_NAME / PACKAGE_PUBLISHER in crates/core/src/app.rs.
 -->
 <Package
@@ -38,7 +38,7 @@
   </Capabilities>
 
   <Applications>
-    <Application Id="App" Executable="cts.exe" uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
+    <Application Id="App" Executable="pilotlight.exe" uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
       <uap:VisualElements
         DisplayName="Circle to Search"
         Description="Assistent und Circle to Search für Windows"

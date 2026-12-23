@@ -10,16 +10,18 @@ use windows::Win32::System::Threading::{
 };
 use windows::core::{HSTRING, PCWSTR, PWSTR};
 
-use cts_core::app;
+use pilotlight_core::app;
 
 use crate::Error;
 
 /// The program that runs the runtime with `--runtime`, in this order:
 /// `CTS_RUNTIME_EXE`; the installer's registry value
-/// (`HKCU\Software\CircleToSearch\Runtime`, `Path`); `cts-runtime.exe` or
-/// `cts.exe` next to the current program (development builds).
+/// (`HKCU\Software\CircleToSearch\Runtime`, `Path`); `pilotlight-runtime.exe` or
+/// `pilotlight.exe` next to the current program (development builds).
 pub fn runtime_exe() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os(cts_core::paths::ENV_RUNTIME_EXE).filter(|p| !p.is_empty()) {
+    if let Some(p) =
+        std::env::var_os(pilotlight_core::paths::ENV_RUNTIME_EXE).filter(|p| !p.is_empty())
+    {
         return Some(PathBuf::from(p));
     }
     if let Some(p) = registered_exe().filter(|p| p.is_file()) {

@@ -1,15 +1,15 @@
 //! End-to-end tests with the real models and the spike's test audio. They
 //! skip (and pass) when models, ONNX Runtime or test data are not on this
 //! machine; see `paths::dev` for where they are looked up and
-//! `cts_core::test_assets` for how CI reports skips.
+//! `pilotlight_core::test_assets` for how CI reports skips.
 
 use std::path::PathBuf;
 
-use cts_core::test_assets::{self, ORT, PARAKEET_MODEL, TEST_AUDIO, VAD_MODEL};
-use cts_speech::paths::dev;
-use cts_speech::vad::{SileroVad, VoiceDetector};
-use cts_speech::wav::{comfort_noise, load_16k_mono};
-use cts_speech::{
+use pilotlight_core::test_assets::{self, ORT, PARAKEET_MODEL, TEST_AUDIO, VAD_MODEL};
+use pilotlight_speech::paths::dev;
+use pilotlight_speech::vad::{SileroVad, VoiceDetector};
+use pilotlight_speech::wav::{comfort_noise, load_16k_mono};
+use pilotlight_speech::{
     AudioInput, Dictation, DictationConfig, DictationEvent, EngineChoice, EngineKind, Mode,
     OrtRuntime, SAMPLE_RATE,
 };
@@ -31,7 +31,7 @@ enum Needs {
 }
 
 /// The runtime if this machine has what `needs` names, else `None` (the test
-/// then skips, see `cts_core::test_assets`).
+/// then skips, see `pilotlight_core::test_assets`).
 #[track_caller]
 fn setup(needs: Needs) -> Option<OrtRuntime> {
     let models = dev::model_paths();
@@ -82,10 +82,10 @@ fn environment_is_created_once_and_reused() {
     );
     assert_eq!(first, again);
     // Sharing an environment does not replace the one already in use.
-    let shared = cts_speech::ort_env::current().unwrap();
-    cts_speech::ort_env::share(shared);
+    let shared = pilotlight_speech::ort_env::current().unwrap();
+    pilotlight_speech::ort_env::share(shared);
     assert_eq!(
-        format!("{:?}", cts_speech::ort_env::current().unwrap()),
+        format!("{:?}", pilotlight_speech::ort_env::current().unwrap()),
         first
     );
 }
@@ -216,14 +216,19 @@ fn push_to_talk_transcribes_everything_at_the_end() {
 
 #[test]
 fn missing_model_is_reported_before_recording() {
-    let models = cts_speech::ModelPaths::new(std::env::temp_dir().join("cts-speech-no-models"));
+    let models = pilotlight_speech::ModelPaths::new(
+        std::env::temp_dir().join("pilotlight-speech-no-models"),
+    );
     let cfg = DictationConfig::new(
         EngineChoice::recommended(EngineKind::Parakeet, &models),
         models.silero_vad(),
         OrtRuntime::Dll(dev::ort_dll()),
     );
     let err = Dictation::start(cfg).err().expect("must fail");
-    assert!(matches!(err, cts_speech::SpeechError::ModelMissing(_)));
+    assert!(matches!(
+        err,
+        pilotlight_speech::SpeechError::ModelMissing(_)
+    ));
     assert!(err.to_string().contains("nicht gefunden"));
 }
 

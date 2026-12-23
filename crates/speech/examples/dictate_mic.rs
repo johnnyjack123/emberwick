@@ -2,7 +2,7 @@
 //! final text after a pause, like the assistant pill.
 //!
 //! ```text
-//! cargo run --release -p cts-speech --example dictate_mic -- [OPTIONS]
+//! cargo run --release -p pilotlight-speech --example dictate_mic -- [OPTIONS]
 //!   --seconds N                 stop after N seconds at the latest (default 15)
 //!   --engine parakeet|whisper   (whisper needs the `whisper` feature)
 //!   --threads N                 engine threads (Parakeet 4, Whisper 8)
@@ -23,10 +23,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use common::{Args, PeakSampler, engine_choice, fmt_mem, level_bar, ort_runtime, stamp};
-use cts_speech::diag::memory_usage;
-use cts_speech::paths::dev;
-use cts_speech::wav::save_16k_mono;
-use cts_speech::{
+use pilotlight_speech::diag::memory_usage;
+use pilotlight_speech::paths::dev;
+use pilotlight_speech::wav::save_16k_mono;
+use pilotlight_speech::{
     AudioInput, CaptureConfig, DeviceRole, Dictation, DictationConfig, DictationEvent,
     MicProcessing, Mode,
 };

@@ -5,7 +5,7 @@ Andere Programme des Nutzers (eigene Skripte, Apps, später ein Obsidian-Plugin)
 einzubauen. Alles läuft auf dem Gerät, nichts geht ins Netz.
 
 Protokollversion: **1**. „Circle to Search“, „cts“ und alle Namen unten (Pipe, Registry-Schlüssel, Programme) sind
-Arbeitsnamen; sie kommen aus Konstanten in `cts-core` (`crates/core/src/app.rs`).
+Arbeitsnamen; sie kommen aus Konstanten in `pilotlight-core` (`crates/core/src/app.rs`).
 
 ## Überblick
 
@@ -16,7 +16,7 @@ Client ──(Named Pipe \\.\pipe\CircleToSearch.Runtime, JSON-RPC 2.0, eine Zei
 ```
 
 - Die Laufzeit ist ein eigenes Produkt und braucht die Apps (Circle to Search, Assistent) nicht. Sie läuft als
-  `cts-runtime.exe` oder als `cts.exe --runtime`.
+  `pilotlight-runtime.exe` oder als `pilotlight.exe --runtime`.
 - **Start bei Bedarf:** Fehlt die Pipe, startet der Client die Laufzeit und verbindet sich, sobald die Pipe da ist
   (Kaltstart bis zur ersten Antwort gemessen ~30 ms).
 - **Ende ohne Bedarf:** Ohne Clients und ohne geladene Modelle beendet sich die Laufzeit nach etwa 10 s. Im Leerlauf
@@ -41,9 +41,9 @@ Welches Programm die Laufzeit ist, steht in der Registry des Benutzers:
 | Wert | `Path` (REG_SZ): vollständiger Pfad zur Programmdatei |
 | Aufruf | `"<Path>" --runtime`, ohne Fenster, ohne auf das Ende zu warten |
 
-Der Installer trägt den Wert ein (heute `…\Programs\CircleToSearch\cts.exe`) und entfernt ihn beim Deinstallieren.
-Der Rust-Client sucht außerdem `CTS_RUNTIME_EXE` (Umgebungsvariable, für Entwicklung) und `cts-runtime.exe` bzw.
-`cts.exe` neben dem eigenen Programm.
+Der Installer trägt den Wert ein (heute `…\Programs\CircleToSearch\pilotlight.exe`) und entfernt ihn beim Deinstallieren.
+Der Rust-Client sucht außerdem `CTS_RUNTIME_EXE` (Umgebungsvariable, für Entwicklung) und `pilotlight-runtime.exe` bzw.
+`pilotlight.exe` neben dem eigenen Programm.
 
 - Den Prozess losgelöst starten (Node: `spawn(path, ["--runtime"], {detached: true, stdio: "ignore"}).unref()`),
   damit er andere Clients weiter bedienen kann, wenn der startende Client endet.
@@ -107,7 +107,7 @@ Ein Modul ist ein Dienst mit eigenem Lebenszyklus:
 - **Abschalten** behält Modelle und Daten. **Sauber deinstallieren** löscht alles, was zum Modul gehört: seine
   Modellpakete und seine Datenordner. Was das ist, steht im Manifest (`runtime.modules`). Eine Oberfläche dafür gibt
   es noch nicht.
-- Das Manifest jedes Moduls (in `cts-models`, `crates/models/src/modules.rs`): `id`, Name und Beschreibung auf
+- Das Manifest jedes Moduls (in `pilotlight-models`, `crates/models/src/modules.rs`): `id`, Name und Beschreibung auf
   Deutsch und Englisch, Methoden und Notifications, die Modellpakete, die ihm gehören (und welche davon mit den
   aktuellen Einstellungen gebraucht werden), seine Datenordner (`%LOCALAPPDATA%\CircleToSearch\modules\<id>`) und die
   Standard-Leerlaufzeit. Kein Paket gehört zwei Modulen.
@@ -494,11 +494,11 @@ async function connectRuntime() {
 
 ## Rust
 
-Das Crate `cts-runtime-client` (`crates/runtime-client`) ist ein blockierender Client mit `serde_json` und `windows`
+Das Crate `pilotlight-runtime-client` (`crates/runtime-client`) ist ein blockierender Client mit `serde_json` und `windows`
 als einzigen Abhängigkeiten. `Client::connect()` startet die Laufzeit bei Bedarf.
 
 ```rust
-use cts_runtime_client::Client;
+use pilotlight_runtime_client::Client;
 use serde_json::json;
 
 let mut rt = Client::connect()?; // Error::NotInstalled, wenn keine Laufzeit gefunden wird
@@ -516,9 +516,9 @@ mit eigener Startfunktion.
 ## Befehlszeile
 
 ```powershell
-cts-runtime.exe --rpc runtime.status | Out-String
-cts.exe --rpc ocr.recognize '{\"image\":{\"path\":\"C:\\Users\\me\\bild.png\"}}' | Out-String
-cts.exe --rpc stt.transcribe '@C:\Users\me\anfrage.json' | Out-String
+pilotlight-runtime.exe --rpc runtime.status | Out-String
+pilotlight.exe --rpc ocr.recognize '{\"image\":{\"path\":\"C:\\Users\\me\\bild.png\"}}' | Out-String
+pilotlight.exe --rpc stt.transcribe '@C:\Users\me\anfrage.json' | Out-String
 ```
 
 - Startet die Laufzeit bei Bedarf und gibt das Ergebnis als JSON aus; Notifications gehen zeilenweise auf stderr.
@@ -533,4 +533,4 @@ cts.exe --rpc stt.transcribe '@C:\Users\me\anfrage.json' | Out-String
   das der Rust-Client startet. Damit laufen Tests neben einer installierten Laufzeit, ohne sie zu berühren; die
   Sperre hängt am Pipe-Namen.
 - `CTS_RUNTIME_GRACE_MS` verkürzt die Wartezeit, bevor sich eine leere Laufzeit beendet.
-- Integrationstests: `crates/runtime/tests/runtime.rs` (starten `cts-runtime.exe` auf eigenen Pipes).
+- Integrationstests: `crates/runtime/tests/runtime.rs` (starten `pilotlight-runtime.exe` auf eigenen Pipes).

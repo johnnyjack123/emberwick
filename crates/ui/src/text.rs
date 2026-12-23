@@ -16,7 +16,7 @@ pub const FONT_MONO: &str = "Cascadia Mono";
 pub const FONT_MONO_FALLBACK: &str = "Consolas";
 /// Locale of text formats (line breaking, font fallback): the UI language.
 pub fn locale() -> &'static str {
-    cts_core::i18n::lang().locale()
+    pilotlight_core::i18n::lang().locale()
 }
 
 /// Segoe Fluent Icons code points used by the toolkit and the apps.

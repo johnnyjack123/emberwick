@@ -58,7 +58,7 @@ fn decode(decoder: &IWICBitmapDecoder) -> Result<Pixels, String> {
         let (mut w, mut h) = (0u32, 0u32);
         source.GetSize(&mut w, &mut h).map_err(|e| e.message())?;
         if w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE {
-            return Err(cts_core::tr!(
+            return Err(pilotlight_core::tr!(
                 "ungültige Bildgröße {w}×{h}",
                 "invalid image size {w}×{h}",
                 w = w,

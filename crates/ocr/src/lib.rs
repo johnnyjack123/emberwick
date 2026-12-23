@@ -7,16 +7,16 @@
 //!
 //! ```no_run
 //! use std::sync::Arc;
-//! use cts_ocr::{Frame, OcrEngine, OcrEvent, OcrSession, PaddleConfig, PaddleOcr, Rect, SessionOptions};
+//! use pilotlight_ocr::{Frame, OcrEngine, OcrEvent, OcrSession, PaddleConfig, PaddleOcr, Rect, SessionOptions};
 //!
-//! # fn demo(pixels: Vec<u8>, w: u32, h: u32, ort: &std::path::Path, models: &std::path::Path) -> Result<(), cts_ocr::OcrError> {
+//! # fn demo(pixels: Vec<u8>, w: u32, h: u32, ort: &std::path::Path, models: &std::path::Path) -> Result<(), pilotlight_ocr::OcrError> {
 //! let cfg = PaddleConfig::from_models_dir(ort, models);
 //! let session = OcrSession::start(
 //!     move || Ok(Box::new(PaddleOcr::new(&cfg)?) as Box<dyn OcrEngine>),
 //!     SessionOptions::default(),
 //!     None,
 //! );
-//! session.detect(Frame::new(Arc::new(pixels), w, h, w as usize * 4, cts_ocr::PixelFormat::Bgra8)?.with_dpi_scale(1.5));
+//! session.detect(Frame::new(Arc::new(pixels), w, h, w as usize * 4, pilotlight_ocr::PixelFormat::Bgra8)?.with_dpi_scale(1.5));
 //! let region = session.recognize_region(Rect::new(100.0, 200.0, 600.0, 150.0));
 //! while let Ok(event) = session.events().recv() {
 //!     match event {

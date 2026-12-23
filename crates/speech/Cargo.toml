@@ -1,16 +1,16 @@
 [package]
-name = "cts-speech"
+name = "pilotlight-speech"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish = false
 
 [dependencies]
-cts-core = { path = "../core" }
-cts-ort = { path = "../ort" }
+pilotlight-core = { path = "../core" }
+pilotlight-ort = { path = "../ort" }
 # load-dynamic: onnxruntime.dll is mapped only once dictation starts, from an
 # absolute path (System32 ships an older copy for Windows ML). Same version and
-# API level as cts-ocr, so both share one DLL and one environment per process.
+# API level as pilotlight-ocr, so both share one DLL and one environment per process.
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-31"] }
 hound = "3.5"
 # whisper.cpp only compiles with clang on ARM64, hence opt-in (see cargo-whisper.ps1).

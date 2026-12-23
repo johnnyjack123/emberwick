@@ -124,7 +124,7 @@ jobs:
       # URLs, sizes and SHA-256 come from the catalog in crates/models.
       - name: Test models download
         if: matrix.part == 'tests' && steps.models-cache.outputs.cache-hit != 'true'
-        run: cargo run --profile ci --locked -p cts-models --example fetch -- models ocr vad
+        run: cargo run --profile ci --locked -p pilotlight-models --example fetch -- models ocr vad
 
       - name: Tests
         if: matrix.part == 'tests'
@@ -202,8 +202,8 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: matrix.part == 'setup'
         with:
-          name: cts-setup-${{ matrix.arch }}
-          path: out/setup/cts-setup*.exe
+          name: pilotlight-setup-${{ matrix.arch }}
+          path: out/setup/pilotlight-setup*.exe
           if-no-files-found: error
           retention-days: 7
           # Already Brotli-compressed.

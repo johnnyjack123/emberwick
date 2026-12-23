@@ -1,4 +1,4 @@
-//! Message contract between `cts.exe` (resident), its workers and `cts-app.exe`.
+//! Message contract between `pilotlight.exe` (resident), its workers and `pilotlight-app.exe`.
 //!
 //! Commands travel as `WM_COPYDATA` to a window found by class name. That needs no
 //! pipe server, no thread and no extra memory in the idle daemon, and the receiver
@@ -24,7 +24,7 @@ pub const PROTOCOL_VERSION: u8 = 1;
 /// How long a sender waits for the receiver before giving up.
 pub const SEND_TIMEOUT_MS: u32 = 2000;
 
-/// A worker mode of `cts.exe`.
+/// A worker mode of `pilotlight.exe`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum WorkerMode {
     Circle,

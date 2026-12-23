@@ -1,7 +1,7 @@
 //! Staged OCR of an image file, timed like the Circle to Search worker.
 //!
 //! ```text
-//! cargo run --release -p cts-ocr --example staged -- <image.png> [--rect x,y,w,h] [--dpi 1.5] [--print]
+//! cargo run --release -p pilotlight-ocr --example staged -- <image.png> [--rect x,y,w,h] [--dpi 1.5] [--print]
 //! ```
 //!
 //! Model and ONNX Runtime paths come from `CTS_MODELS_DIR` / `CTS_ORT_DLL`
@@ -13,7 +13,7 @@ mod common;
 use std::sync::Arc;
 use std::time::Instant;
 
-use cts_ocr::{Frame, OcrEngine, OcrEvent, OcrSession, PaddleOcr, PixelFormat, Rect, SessionOptions};
+use pilotlight_ocr::{Frame, OcrEngine, OcrEvent, OcrSession, PaddleOcr, PixelFormat, Rect, SessionOptions};
 
 fn main() {
     let t0 = Instant::now();
@@ -41,7 +41,7 @@ fn main() {
     let frame = Frame::new(Arc::new(img.into_raw()), w, h, w as usize * 3, PixelFormat::Rgb8).unwrap().with_dpi_scale(dpi);
     println!("Bild {w}×{h}, DPI-Skalierung {dpi}, dekodiert nach {} ms", t0.elapsed().as_millis());
 
-    cts_ocr::power::opt_out_of_power_throttling();
+    pilotlight_ocr::power::opt_out_of_power_throttling();
     let t0 = Instant::now();
     let ms = || t0.elapsed().as_secs_f64() * 1e3;
     let session =

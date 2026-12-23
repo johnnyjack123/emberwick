@@ -1,13 +1,13 @@
 [package]
-name = "cts-ocr"
+name = "pilotlight-ocr"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish = false
 
 [dependencies]
-cts-core = { path = "../core" }
-cts-ort = { path = "../ort" }
+pilotlight-core = { path = "../core" }
+pilotlight-ort = { path = "../ort" }
 # load-dynamic: onnxruntime.dll is loaded at runtime from the path the app
 # passes in, so the older Windows ML copy in System32 is never picked up and
 # the build needs no ORT download. api-31 matches ORT 1.32 and is the feature

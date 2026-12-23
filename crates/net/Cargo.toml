@@ -1,5 +1,5 @@
 [package]
-name = "cts-net"
+name = "pilotlight-net"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,7 +11,7 @@ publish = false
 gzip = ["ureq/gzip"]
 
 [dependencies]
-cts-core = { path = "../core" }
+pilotlight-core = { path = "../core" }
 # Blocking HTTP without an async runtime. TLS through SChannel with the
 # Windows certificate store: builds without clang (ureq's rustls backend
 # needs aws-lc-rs or ring, both clang on ARM64), no embedded root list, and

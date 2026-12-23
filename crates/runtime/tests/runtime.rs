@@ -1,4 +1,4 @@
-//! End-to-end tests of the local AI runtime: `cts-runtime.exe` on pipe names of
+//! End-to-end tests of the local AI runtime: `pilotlight-runtime.exe` on pipe names of
 //! their own (never the real one), with their own config and data folders and
 //! the models of the installed app, started on demand like clients do.
 //!
@@ -14,9 +14,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use cts_core::test_assets;
-use cts_runtime_client::protocol::{base64, code};
-use cts_runtime_client::{Client, Error};
+use pilotlight_core::test_assets;
+use pilotlight_runtime_client::protocol::{base64, code};
+use pilotlight_runtime_client::{Client, Error};
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
@@ -75,7 +75,10 @@ impl Setup {
     fn with_grace(config: &str, grace_ms: u32) -> Setup {
         let n = NEXT.fetch_add(1, Ordering::SeqCst);
         let name = format!("CircleToSearch.Test.{}.{n}", std::process::id());
-        let dir = std::env::temp_dir().join(format!("cts-runtime-test-{}-{n}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "pilotlight-runtime-test-{}-{n}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("config")).unwrap();
         std::fs::create_dir_all(dir.join("data")).unwrap();
@@ -93,7 +96,7 @@ impl Setup {
     }
 
     fn command(&self) -> Command {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_cts-runtime"));
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_pilotlight-runtime"));
         cmd.arg("--runtime")
             .env("CTS_RUNTIME_PIPE", &self.pipe)
             .env("CTS_CONFIG_DIR", self.dir.join("config"))
@@ -395,7 +398,7 @@ fn ocr_and_stt_end_to_end() {
         r["segments"][0]["end_ms"].as_u64().unwrap()
             > r["segments"][0]["start_ms"].as_u64().unwrap()
     );
-    let pcm = cts_speech::wav::load_16k_mono(&hedda1).unwrap();
+    let pcm = pilotlight_speech::wav::load_16k_mono(&hedda1).unwrap();
     let bytes: Vec<u8> = pcm
         .iter()
         .flat_map(|s| ((s.clamp(-1.0, 1.0) * 32_767.0) as i16).to_le_bytes())
