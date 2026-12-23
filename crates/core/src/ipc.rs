@@ -147,7 +147,7 @@ impl Command {
     }
 }
 
-/// Parses a protocol activation such as `cts-copilotkey://?state=Tap`.
+/// Parses a protocol activation such as `pilotlight-copilotkey://?state=Tap`.
 pub fn command_from_uri(uri: &str) -> Option<Command> {
     let uri = uri.trim().trim_matches('"');
     let (scheme, rest) = uri.split_once(':')?;
@@ -308,22 +308,25 @@ mod tests {
     #[test]
     fn copilot_uris_parse() {
         assert_eq!(
-            command_from_uri("cts-copilotkey://?state=Tap"),
+            command_from_uri("pilotlight-copilotkey://?state=Tap"),
             Some(Command::CopilotTap)
         );
         assert_eq!(
-            command_from_uri("CTS-COPILOTKEY://?state=down"),
+            command_from_uri("PILOTLIGHT-COPILOTKEY://?state=down"),
             Some(Command::CopilotHoldStart)
         );
         assert_eq!(
-            command_from_uri("\"cts-copilotkey://?state=Up/\""),
+            command_from_uri("\"pilotlight-copilotkey://?state=Up/\""),
             Some(Command::CopilotHoldStop)
         );
         assert_eq!(
-            command_from_uri("cts-copilotkey:?foo=1&state=Tap"),
+            command_from_uri("pilotlight-copilotkey:?foo=1&state=Tap"),
             Some(Command::CopilotTap)
         );
-        assert_eq!(command_from_uri("cts-copilotkey://?state=Sideways"), None);
+        assert_eq!(
+            command_from_uri("pilotlight-copilotkey://?state=Sideways"),
+            None
+        );
         assert_eq!(command_from_uri("https://example.com/?state=Tap"), None);
         assert_eq!(command_from_uri("--circle"), None);
     }

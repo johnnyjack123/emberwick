@@ -13,9 +13,9 @@ if ($LASTEXITCODE -ne 0) { throw 'cargo build fehlgeschlagen' }
 $external = Join-Path $root 'target\release'
 New-Item -ItemType Directory -Force (Join-Path $external 'Public') | Out-Null
 
-Get-AppxPackage -Name 'CircleToSearch.Dev' | Remove-AppxPackage
+Get-AppxPackage -Name 'Pilotlight.Dev' | Remove-AppxPackage
 Add-AppxPackage -Register (Join-Path $root 'package\AppxManifest.xml') -ExternalLocation $external
 
-Get-AppxPackage -Name 'CircleToSearch.Dev' |
+Get-AppxPackage -Name 'Pilotlight.Dev' |
     Select-Object Name, PackageFullName, SignatureKind, IsDevelopmentMode, InstallLocation |
     Format-List

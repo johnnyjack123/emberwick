@@ -8,8 +8,8 @@ pub mod payload;
 /// by the setup itself.
 pub mod names {
     pub const APP_PREFIX: &str = "app/";
-    pub const MSIX: &str = "setup/CircleToSearch.msix";
-    pub const CERTIFICATE: &str = "setup/CircleToSearch.cer";
+    pub const MSIX: &str = "setup/Pilotlight.msix";
+    pub const CERTIFICATE: &str = "setup/Pilotlight.cer";
 
     /// Metadata keys of the payload index.
     pub const META_ARCH: &str = "arch";

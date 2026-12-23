@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-Entfernt das mit register-dev.ps1 registrierte Paket "CircleToSearch.App".
+Entfernt das mit register-dev.ps1 registrierte Paket "Pilotlight.App".
 #>
 param(
     # Ordner mit pilotlight.exe, um einen laufenden Hintergrundprozess vorher zu beenden.
@@ -13,5 +13,5 @@ if (-not $ExternalLocation) { $ExternalLocation = Join-Path $repo 'target\releas
 $exe = Join-Path $ExternalLocation 'pilotlight.exe'
 if (Test-Path $exe) { Start-Process -FilePath $exe -ArgumentList '--quit' -Wait }
 
-Get-AppxPackage -Name 'CircleToSearch.App' | Remove-AppxPackage
-Write-Host 'CircleToSearch.App entfernt.'
+Get-AppxPackage -Name 'Pilotlight.App' | Remove-AppxPackage
+Write-Host 'Pilotlight.App entfernt.'

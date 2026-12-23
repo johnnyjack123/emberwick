@@ -9,7 +9,7 @@ Baut pilotlight-setup.exe: Programme, ONNX Runtime, signiertes Sparse-Paket und 
      Setup das installierte Paket an Ort und Stelle aktualisieren kann),
   3. packt Manifest, Logos und Public mit makeappx und signiert mit dem Zertifikat aus dem
      Benutzerspeicher (wie register-signed.ps1; der private Schlüssel verlässt den Speicher nicht),
-  4. exportiert den öffentlichen Teil nach out\setup\CircleToSearch.cer,
+  4. exportiert den öffentlichen Teil nach out\setup\Pilotlight.cer,
   5. hängt alles komprimiert an pilotlight-setup.exe an.
 
 Für die CI: -Pfx signiert mit dem Zertifikat aus einer PFX-Datei (Passwort in der Umgebungsvariable
@@ -120,7 +120,7 @@ if ($Unsigned) {
             # Non-exportable: signtool signs straight from the store, so no PFX file exists.
             $cert = New-SelfSignedCertificate -Type Custom -Subject $publisher `
                 -KeyUsage DigitalSignature -KeyExportPolicy NonExportable `
-                -FriendlyName 'Circle to Search (Dev)' -NotAfter (Get-Date).AddYears(3) `
+                -FriendlyName 'Pilotlight (Dev)' -NotAfter (Get-Date).AddYears(3) `
                 -CertStoreLocation 'Cert:\CurrentUser\My' `
                 -TextExtension @("2.5.29.37={text}$codeSigning", '2.5.29.19={text}')
             Write-Host "Zertifikat erzeugt: $($cert.Thumbprint)"
@@ -137,7 +137,7 @@ if ($Unsigned) {
         if ($LASTEXITCODE -ne 0) { throw 'Manifest nicht gestempelt' }
         Copy-Item -Recurse (Join-Path $PSScriptRoot 'Assets') $stage
         Copy-Item -Recurse (Join-Path $PSScriptRoot 'Public') $stage
-        $msix = Join-Path $work 'CircleToSearch.msix'
+        $msix = Join-Path $work 'Pilotlight.msix'
         # /nv: the semantic check fails for sparse packages because pilotlight.exe is not inside.
         & (Join-Path $sdk 'makeappx.exe') pack /d $stage /p $msix /nv /o | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'makeappx fehlgeschlagen' }
@@ -145,13 +145,13 @@ if ($Unsigned) {
         if ($LASTEXITCODE -ne 0) { throw 'signtool fehlgeschlagen' }
 
         # 4. Public certificate for the setup (and for anyone who wants to check the package).
-        $cer = Join-Path $out 'CircleToSearch.cer'
+        $cer = Join-Path $out 'Pilotlight.cer'
         Export-Certificate -Cert $cert -FilePath $cer | Out-Null
     } finally {
         # A certificate from -Pfx only stays in the store for signing.
         $imported | ForEach-Object { Remove-Item "Cert:\CurrentUser\My\$($_.Thumbprint)" -DeleteKey }
     }
-    $payload += "setup/CircleToSearch.msix=$msix", "setup/CircleToSearch.cer=$cer"
+    $payload += "setup/Pilotlight.msix=$msix", "setup/Pilotlight.cer=$cer"
     $packageArgs = '--package-version', $version
 }
 

@@ -340,8 +340,11 @@ fn setup_copilot_key(env: &Env, payload: &Payload, owner: Option<HWND>) -> Copil
     }
     match register(env, payload) {
         Ok(Some(family)) => key_state(&family),
-        // Dry run without a registered package: nothing to look up.
-        Ok(None) => Copilot::ChooseInSettings,
+        // Dry run without a registered package: the family it would get.
+        Ok(None) => key_state(&appx::family_name(
+            pilotlight_core::app::PACKAGE_NAME,
+            pilotlight_core::app::PACKAGE_PUBLISHER,
+        )),
         Err(e) => Copilot::Failed(e),
     }
 }
@@ -439,7 +442,7 @@ fn register(env: &Env, payload: &Payload) -> Result<Option<String>, String> {
         return Ok(installed.map(|i| i.family_name));
     }
 
-    let msix = l.scratch.join("CircleToSearch.msix");
+    let msix = l.scratch.join("Pilotlight.msix");
     payload
         .extract(names::MSIX, &msix, &mut |_| {})
         .map_err(|e| e.to_string())?;

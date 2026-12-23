@@ -4,8 +4,8 @@
   <!-- Ties the unpackaged exe to the sparse package (packaging/AppxManifest.xml), which
        gives it package identity once registered. Without a registered package it runs normally. -->
   <msix xmlns="urn:schemas-microsoft-com:msix.v1"
-        publisher="CN=CircleToSearchDev"
-        packageName="CircleToSearch.App"
+        publisher="CN=Pilotlight"
+        packageName="Pilotlight.App"
         applicationId="App" />
   <application xmlns="urn:schemas-microsoft-com:asm.v3">
     <windowsSettings>

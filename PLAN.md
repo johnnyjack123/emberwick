@@ -181,7 +181,8 @@ Code, der sich bewährt, wandert in Phase 1 in die echten Crates.
   Test-exe `pilotlight_setup-<hash>.exe` („erfordert erhöhte Rechte“, os error 740); das `asInvoker`-Manifest geht deshalb an alle
   gelinkten Ziele.
 - **Copilot-Taste und Einstellungen:** Die Wahl des Nutzers steht in `HKCU\Software\Microsoft\Windows\Shell\BrandedKey`
-  (`BrandedKeyChoiceType` = `App`, `AppAumid` = `CircleToSearch.App_k7v6dsx1w8ga2!App`). Microsoft dokumentiert die Werte
+  (`BrandedKeyChoiceType` = `App`, `AppAumid` = `<Paketfamilie>!App`, die Familie leitet Windows aus Name und Herausgeber
+  ab, `appx::family_name`). Microsoft dokumentiert die Werte
   nur zum Lesen und verlangt, die Wahl zu respektieren; Administratoren setzen sie per Richtlinie
   (`WindowsAI/SetCopilotHardwareKey`). Der Installer liest sie deshalb nur und öffnet bei Bedarf die Einstellungsseite.
   Damit die Wahl erhalten bleibt, wird das Paket immer an Ort und Stelle mit höherer Version aktualisiert (Version aus

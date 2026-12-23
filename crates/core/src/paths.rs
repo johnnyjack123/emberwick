@@ -205,12 +205,9 @@ mod tests {
 
     #[test]
     fn worktree_suffix_is_stripped() {
-        let wt = Path::new(r"C:\src\circle_to_search\.claude\worktrees\agent-1");
-        assert_eq!(
-            strip_worktree(wt),
-            PathBuf::from(r"C:\src\circle_to_search")
-        );
-        let plain = Path::new(r"C:\src\circle_to_search");
+        let wt = Path::new(r"C:\src\pilotlight\.claude\worktrees\agent-1");
+        assert_eq!(strip_worktree(wt), PathBuf::from(r"C:\src\pilotlight"));
+        let plain = Path::new(r"C:\src\pilotlight");
         assert_eq!(strip_worktree(plain), plain.to_path_buf());
     }
 

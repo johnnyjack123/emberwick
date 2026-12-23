@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
-  <assemblyIdentity version="0.1.0.0" name="CircleToSearch.CopilotProvider" type="win32" processorArchitecture="arm64" />
+  <assemblyIdentity version="0.1.0.0" name="Pilotlight.CopilotProvider" type="win32" processorArchitecture="arm64" />
   <!-- Ties the unpackaged exe to the sparse package, which gives it package identity. -->
   <msix xmlns="urn:schemas-microsoft-com:msix.v1"
-        publisher="CN=CircleToSearchDev"
-        packageName="CircleToSearch.Dev"
+        publisher="CN=Pilotlight"
+        packageName="Pilotlight.Dev"
         applicationId="App" />
   <application xmlns="urn:schemas-microsoft-com:asm.v3">
     <windowsSettings>

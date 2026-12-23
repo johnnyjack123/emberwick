@@ -1,7 +1,7 @@
 //! Resident process (hotkey, tray) plus the short-lived screen search and assistant modes.
 //!
 //! - `pilotlight.exe`: resident process (see `daemon`).
-//! - `pilotlight.exe cts-copilotkey://?state=Tap`: protocol activation; forwarded to the
+//! - `pilotlight.exe pilotlight-copilotkey://?state=Tap`: protocol activation; forwarded to the
 //!   running daemon, or this process becomes it.
 //! - `pilotlight.exe --circle | --assist [--via x]`: worker, started by the daemon.
 //! - `pilotlight.exe --quit`: stops the running daemon.
@@ -169,7 +169,7 @@ mod tests {
             }
         );
         assert_eq!(
-            parse(&["cts-copilotkey://?state=Down"]),
+            parse(&["pilotlight-copilotkey://?state=Down"]),
             Launch::Daemon {
                 initial: Some(Command::CopilotHoldStart),
                 run_for: None,

@@ -8,7 +8,7 @@ in ihrem Ordner (`-ExternalLocation`). Das `<msix>`-Element im eingebetteten Man
 
 | Datei | Zweck |
 |---|---|
-| `AppxManifest.xml` | Paket `CircleToSearch.App`, Herausgeber `CN=CircleToSearchDev`, Protokoll `cts-copilotkey`, Erweiterung `com.microsoft.windows.copilotkeyprovider` |
+| `AppxManifest.xml` | Paket `Pilotlight.App`, Herausgeber `CN=Pilotlight`, Protokoll `pilotlight-copilotkey`, Erweiterung `com.microsoft.windows.copilotkeyprovider` |
 | `Assets/` | Logos, erzeugt von `tools/make-icons.ps1` (zusammen mit `apps/pilotlight/res/pilotlight.ico`) |
 | `Public/` | Pflichtordner der Erweiterung (`PublicFolder`) |
 | `register-dev.ps1` / `unregister-dev.ps1` | Registrierung im Entwicklermodus, ohne Signatur (entfernt auch die signierte Variante) |
@@ -17,11 +17,11 @@ in ihrem Ordner (`-ExternalLocation`). Das `<msix>`-Element im eingebetteten Man
 
 ## Ablauf der Copilot-Taste
 
-1. Nutzer wählt „Circle to Search“ unter *Einstellungen › Personalisierung › Texteingabe ›
+1. Nutzer wählt „Pilotlight“ unter *Einstellungen › Personalisierung › Texteingabe ›
    Copilot-Taste auf der Tastatur anpassen*.
 2. Läuft `pilotlight.exe` bereits, schickt Windows die Taste als Fenstermeldung `WM_APP + 1` an dessen
    verstecktes Fenster („Fast Path“): `wParam` 0 = Tippen, 1 = Halten beginnt, 2 = Halten endet.
-3. Läuft nichts, startet Windows `pilotlight.exe cts-copilotkey://?state=Tap|Down|Up`. Das neue
+3. Läuft nichts, startet Windows `pilotlight.exe pilotlight-copilotkey://?state=Tap|Down|Up`. Das neue
    `pilotlight.exe` wird dann selbst zum Hintergrundprozess, oder reicht den Befehl per IPC weiter,
    falls doch schon einer läuft.
 
@@ -39,7 +39,7 @@ powershell -ExecutionPolicy Bypass -File packaging\unregister-dev.ps1   # entfer
   Andere Ordner: `-ExternalLocation <Ordner mit pilotlight.exe>`, ohne Bauen: `-NoBuild`.
 - Ein laufender Hintergrundprozess wird vorher beendet, denn er behält die Identität, mit der er
   gestartet wurde.
-- Das Testpaket aus `spikes/copilot-provider` (`CircleToSearch.Dev`) meldet dasselbe Protokoll an.
+- Das Testpaket aus `spikes/copilot-provider` (`Pilotlight.Dev`) meldet dasselbe Protokoll an.
   Vorher mit `spikes\copilot-provider\unregister.ps1` entfernen; das Skript warnt, falls es noch da ist.
 - Nach `cargo clean` fehlen Paketkopie und Programmdatei: erneut registrieren.
 - Prüfen: Das Protokoll unter `%LOCALAPPDATA%\Pilotlight\logs\daemon.log` nennt beim Start
@@ -57,7 +57,7 @@ powershell -ExecutionPolicy Bypass -File packaging\register-signed.ps1
 
 Das Skript erzeugt beim ersten Mal ein selbstsigniertes Zertifikat im Benutzerspeicher (privater
 Schlüssel nicht exportierbar, keine PFX-Datei) und legt den öffentlichen Teil unter
-`%LOCALAPPDATA%\Pilotlight\signing\CircleToSearchDev.cer` ab. Vertraut der Rechner ihm noch nicht,
+`%LOCALAPPDATA%\Pilotlight\signing\Pilotlight.cer` ab. Vertraut der Rechner ihm noch nicht,
 nennt es den einen Befehl, der als Administrator nötig ist, und bricht ab. Beim zweiten Lauf baut,
 packt, signiert und installiert es das Paket ohne Adminrechte.
 
@@ -67,19 +67,19 @@ Die Einzelschritte von Hand, falls nötig. Zertifikat und PFX-Datei gehören **n
 1. **Zertifikat erzeugen** (einmalig). Der Betreff muss exakt dem `Publisher` im Manifest entsprechen:
 
    ```powershell
-   $cert = New-SelfSignedCertificate -Type Custom -Subject 'CN=CircleToSearchDev' `
-       -KeyUsage DigitalSignature -FriendlyName 'Circle to Search (Dev)' `
+   $cert = New-SelfSignedCertificate -Type Custom -Subject 'CN=Pilotlight' `
+       -KeyUsage DigitalSignature -FriendlyName 'Pilotlight (Dev)' `
        -CertStoreLocation 'Cert:\CurrentUser\My' `
        -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
    $pw = Read-Host -AsSecureString 'Passwort für die PFX-Datei'
-   Export-PfxCertificate -Cert $cert -FilePath "$env:USERPROFILE\CircleToSearchDev.pfx" -Password $pw
-   Export-Certificate -Cert $cert -FilePath "$env:USERPROFILE\CircleToSearchDev.cer"
+   Export-PfxCertificate -Cert $cert -FilePath "$env:USERPROFILE\Pilotlight.pfx" -Password $pw
+   Export-Certificate -Cert $cert -FilePath "$env:USERPROFILE\Pilotlight.cer"
    ```
 
 2. **Zertifikat vertrauen** (PowerShell als Administrator):
 
    ```powershell
-   Import-Certificate -FilePath "$env:USERPROFILE\CircleToSearchDev.cer" `
+   Import-Certificate -FilePath "$env:USERPROFILE\Pilotlight.cer" `
        -CertStoreLocation 'Cert:\LocalMachine\TrustedPeople'
    ```
 
@@ -90,14 +90,14 @@ Die Einzelschritte von Hand, falls nötig. Zertifikat und PFX-Datei gehören **n
 
    ```powershell
    $sdk = 'C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\arm64'
-   & "$sdk\makeappx.exe" pack /d target\package-dev /p target\CircleToSearch.msix /nv /o
+   & "$sdk\makeappx.exe" pack /d target\package-dev /p target\Pilotlight.msix /nv /o
    ```
 
 4. **Signieren:**
 
    ```powershell
-   & "$sdk\signtool.exe" sign /fd SHA256 /f "$env:USERPROFILE\CircleToSearchDev.pfx" /p '<Passwort>' `
-       target\CircleToSearch.msix
+   & "$sdk\signtool.exe" sign /fd SHA256 /f "$env:USERPROFILE\Pilotlight.pfx" /p '<Passwort>' `
+       target\Pilotlight.msix
    ```
 
    Optional `pilotlight.exe` mit demselben Befehl signieren (für das Paket nicht erforderlich).
@@ -106,10 +106,10 @@ Die Einzelschritte von Hand, falls nötig. Zertifikat und PFX-Datei gehören **n
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File packaging\unregister-dev.ps1
-   Add-AppxPackage -Path target\CircleToSearch.msix -ExternalLocation (Resolve-Path target\release)
+   Add-AppxPackage -Path target\Pilotlight.msix -ExternalLocation (Resolve-Path target\release)
    ```
 
-   Entfernen wie gehabt mit `unregister-dev.ps1` (bzw. `Get-AppxPackage CircleToSearch.App | Remove-AppxPackage`).
+   Entfernen wie gehabt mit `unregister-dev.ps1` (bzw. `Get-AppxPackage Pilotlight.App | Remove-AppxPackage`).
 
 Hinweis: `makeappx pack /nv` mit diesem Manifest ist geprüft (Schema gültig); Installation und
 Auswahl in den Einstellungen sind es noch nicht.
@@ -149,7 +149,7 @@ Alles für den angemeldeten Nutzer und ohne Adminrechte, außer dem Zertifikat (
    ist die Client-App offen, bittet es, sie zu schließen (und macht von selbst weiter),
 2. entpackt `pilotlight.exe`, `pilotlight-app.exe`, `onnxruntime.dll` und `Public\` nach
    `%LOCALAPPDATA%\Programs\Pilotlight\` und legt sich selbst ohne Nutzlast als `uninstall.exe` dazu,
-3. legt im Startmenü „Circle to Search.lnk“ für die Client-App an,
+3. legt im Startmenü „Pilotlight.lnk“ für die Client-App an,
 4. nur mit Copilot-Taste: vertraut der Rechner dem Zertifikat noch nicht, startet es sich selbst mit
    `--trust-certificate` per UAC und trägt das Zertifikat aus der eigenen Nutzlast in
    `LocalMachine\TrustedPeople` ein (kein Pfad als Argument). Dann registriert es das Paket mit
@@ -187,13 +187,15 @@ von Win nicht das Startmenü öffnet.
 Welche App die Taste öffnet, wählt der Nutzer unter *Einstellungen › Personalisierung › Texteingabe ›
 Copilot-Taste auf der Tastatur anpassen*. Gespeichert wird das unter
 `HKCU\Software\Microsoft\Windows\Shell\BrandedKey` (`BrandedKeyChoiceType` = `App`,
-`AppAumid` = `CircleToSearch.App_k7v6dsx1w8ga2!App`). Microsoft beschreibt diese Werte nur zum
+`AppAumid` = `<Paketfamilie>!App`). Die Paketfamilie (`Pilotlight.App_<Herausgeber-ID>`) leitet Windows
+aus Paketname und Herausgeber ab; das Setup liest sie aus der Registrierung bzw. berechnet sie
+(`appx::family_name`), statt sie festzuschreiben. Microsoft beschreibt diese Werte nur zum
 **Lesen** („Check if your app is the user's target … by querying“) und verlangt, die Wahl des Nutzers
 zu respektieren; Administratoren steuern sie über die Richtlinie `WindowsAI/SetCopilotHardwareKey`.
 Das Setup schreibt dort deshalb nichts: Es liest den Wert und zeigt, falls die Taste noch nicht zur App
 führt, einen Knopf, der die Einstellungsseite öffnet (`ms-settings:personalization-textinput`).
 
-Offen: Das Paket bringt einen eigenen Startmenü-Eintrag „Circle to Search“ mit (startet `pilotlight.exe`),
+Offen: Das Paket bringt einen eigenen Startmenü-Eintrag „Pilotlight“ mit (startet `pilotlight.exe`),
 neben der Verknüpfung auf die Client-App. Ihn auszublenden (`AppListEntry="none"`) ist ungetestet,
 weil es die Auswahl in den Einstellungen beeinflussen könnte.
 
@@ -272,11 +274,11 @@ der CI aktualisiert ein lokal signiertes Paket an Ort und Stelle (das Setup frag
 ob der Rechner dem neuen Zertifikat vertrauen soll):
 
 ```powershell
-$cert = New-SelfSignedCertificate -Type Custom -Subject 'CN=CircleToSearchDev' `
-    -KeyUsage DigitalSignature -KeyExportPolicy Exportable -FriendlyName 'Circle to Search (CI)' `
+$cert = New-SelfSignedCertificate -Type Custom -Subject 'CN=Pilotlight' `
+    -KeyUsage DigitalSignature -KeyExportPolicy Exportable -FriendlyName 'Pilotlight (CI)' `
     -NotAfter (Get-Date).AddYears(3) -CertStoreLocation 'Cert:\CurrentUser\My' `
     -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
-$pfx = "$env:TEMP\CircleToSearchCI.pfx"
+$pfx = "$env:TEMP\PilotlightCI.pfx"
 Export-PfxCertificate -Cert $cert -FilePath $pfx -Password (Read-Host -AsSecureString 'PFX-Passwort')
 [Convert]::ToBase64String([IO.File]::ReadAllBytes($pfx)) | gh secret set SIGNING_PFX_BASE64
 gh secret set SIGNING_PFX_PASSWORD                  # fragt nach demselben Passwort
@@ -288,7 +290,8 @@ Geheimnissen dort und `environment: signing` am Job.
 
 ## Namen ändern
 
-„cts“ ist ein Arbeitsname. Paketname und Herausgeber stehen an drei Stellen, die übereinstimmen müssen:
+Paketname und Herausgeber stehen an drei Stellen, die übereinstimmen müssen:
 `AppxManifest.xml` (`Identity`), `apps/pilotlight/app.manifest` (`<msix>`) und `crates/core/src/app.rs`
-(`PACKAGE_NAME`, `PACKAGE_PUBLISHER`). Das Protokoll `cts-copilotkey` steht im Manifest und in
-`app.rs` (`COPILOT_PROTOCOL`).
+(`PACKAGE_NAME`, `PACKAGE_PUBLISHER`). Das Protokoll `pilotlight-copilotkey` steht im Manifest und in
+`app.rs` (`COPILOT_PROTOCOL`). Ein neuer Herausgeber (Betreff des Zertifikats) ergibt eine neue
+Paketfamilie: Nutzer müssen die App dann in den Einstellungen erneut für die Copilot-Taste auswählen.

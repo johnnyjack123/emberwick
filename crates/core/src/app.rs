@@ -36,11 +36,11 @@ pub const CLIENT_EXE_NAME: &str = "pilotlight-app.exe";
 
 /// Identity of the sparse package; must match `packaging/AppxManifest.xml` and the
 /// `<msix>` element in `apps/pilotlight/app.manifest`.
-pub const PACKAGE_NAME: &str = "CircleToSearch.App";
-pub const PACKAGE_PUBLISHER: &str = "CN=CircleToSearchDev";
+pub const PACKAGE_NAME: &str = "Pilotlight.App";
+pub const PACKAGE_PUBLISHER: &str = "CN=Pilotlight";
 
 /// Scheme Windows uses to launch us for the Copilot key when no instance is running.
-pub const COPILOT_PROTOCOL: &str = "cts-copilotkey";
+pub const COPILOT_PROTOCOL: &str = "pilotlight-copilotkey";
 
 name_pair!(
     /// Hidden top-level window of the resident process. Top-level (not message-only)

@@ -4,7 +4,7 @@
 //! A packaged app (here: a sparse package, i.e. "packaged with external location")
 //! declares the `com.microsoft.windows.copilotkeyprovider` app extension. Once the
 //! user picks it in Settings, Windows either launches it via protocol activation
-//! (`cts-copilotkey://?state=...`) or, if it is already running, sends the
+//! (`pilotlight-copilotkey://?state=...`) or, if it is already running, sends the
 //! registered window message straight to its window (the "fast path"). The
 //! running daemon is exactly the second case, so the fast path is what we need.
 //!
@@ -97,18 +97,18 @@ fn main() {
     // Only one instance owns the fast-path window. A second start is a protocol
     // activation (app not running, or Windows decided not to use the fast path);
     // the real app would forward it to the running instance.
-    let _mutex = unsafe { CreateMutexW(None, true, w!("Local\\CircleToSearchCopilotProbe")) };
+    let _mutex = unsafe { CreateMutexW(None, true, w!("Local\\PilotlightCopilotProbe")) };
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         log("Zweite Instanz (Protokoll-Aktivierung), beende mich.");
         return;
     }
-    if let Some(uri) = args.iter().find(|a| a.starts_with("cts-copilotkey:")) {
+    if let Some(uri) = args.iter().find(|a| a.starts_with("pilotlight-copilotkey:")) {
         log(&format!("Per Protokoll gestartet: {uri}"));
     }
 
     unsafe {
         let instance = GetModuleHandleW(None).expect("GetModuleHandleW");
-        let class = w!("CircleToSearchCopilotProbe");
+        let class = w!("PilotlightCopilotProbe");
         let wc = WNDCLASSW {
             lpfnWndProc: Some(wndproc),
             hInstance: instance.into(),
@@ -119,7 +119,7 @@ fn main() {
         let hwnd = CreateWindowExW(
             WS_EX_TOOLWINDOW,
             class,
-            w!("Circle to Search – Copilot-Test"),
+            w!("Pilotlight – Copilot-Test"),
             WS_OVERLAPPEDWINDOW,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -181,7 +181,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 .unwrap_or_default();
             let what = match wparam.0 {
                 0 => "TAP  → Assistent",
-                1 => "HOLD START → Circle to Search / Aufnahme",
+                1 => "HOLD START → Bildschirmsuche / Aufnahme",
                 2 => "HOLD STOP",
                 _ => "unbekannt",
             };

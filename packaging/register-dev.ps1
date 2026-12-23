@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-Registriert pilotlight.exe als Sparse-Paket "CircleToSearch.App" für den aktuellen Benutzer.
+Registriert pilotlight.exe als Sparse-Paket "Pilotlight.App" für den aktuellen Benutzer.
 
 .DESCRIPTION
 Lose Registrierung im Entwicklermodus: keine Signatur, keine Adminrechte. Das Paket enthält
@@ -20,8 +20,9 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$packageName = 'CircleToSearch.App'
 if (-not $ExternalLocation) { $ExternalLocation = Join-Path $repo 'target\release' }
+[xml]$manifest = Get-Content -Raw -Encoding UTF8 (Join-Path $PSScriptRoot 'AppxManifest.xml')
+$packageName = $manifest.Package.Identity.Name
 
 $devMode = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock' -ErrorAction SilentlyContinue).AllowDevelopmentWithoutDevLicense
 if ($devMode -ne 1) {
@@ -38,10 +39,10 @@ $exe = Join-Path $ExternalLocation 'pilotlight.exe'
 if (-not (Test-Path $exe)) { throw "pilotlight.exe nicht gefunden: $exe" }
 $ExternalLocation = (Resolve-Path $ExternalLocation).Path
 
-# Both packages declare the cts-copilotkey protocol and the provider extension.
-if (Get-AppxPackage -Name 'CircleToSearch.Dev') {
-    Write-Warning ('Das Testpaket CircleToSearch.Dev (spikes\copilot-provider) ist noch registriert. ' +
-        'Beide melden das Protokoll cts-copilotkey an; vorher spikes\copilot-provider\unregister.ps1 ausführen.')
+# Both packages declare the pilotlight-copilotkey protocol and the provider extension.
+if (Get-AppxPackage -Name 'Pilotlight.Dev') {
+    Write-Warning ('Das Testpaket Pilotlight.Dev (spikes\copilot-provider) ist noch registriert. ' +
+        'Beide melden das Protokoll pilotlight-copilotkey an; vorher spikes\copilot-provider\unregister.ps1 ausführen.')
 }
 
 # The provider extension's PublicFolder must also exist next to the exe.
@@ -67,5 +68,5 @@ Get-AppxPackage -Name $packageName |
     Format-List
 Write-Host 'Registriert. Nächste Schritte:'
 Write-Host '  1. Einstellungen > Personalisierung > Texteingabe > Copilot-Taste auf der Tastatur anpassen:'
-Write-Host '     "Circle to Search" auswählen.'
+Write-Host '     "Pilotlight" auswählen.'
 Write-Host "  2. Hintergrundprozess starten: $exe"

@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-Installiert pilotlight.exe als signiertes Sparse-Paket "CircleToSearch.App" (für die Copilot-Taste).
+Installiert pilotlight.exe als signiertes Sparse-Paket "Pilotlight.App" (für die Copilot-Taste).
 
 .DESCRIPTION
 Windows bietet nur signierte Pakete als Ziel der Copilot-Taste an. Das Skript
@@ -15,7 +15,7 @@ Windows bietet nur signierte Pakete als Ziel der Copilot-Taste an. Das Skript
   4. startet den Hintergrundprozess wieder, falls er vorher lief.
 
 Rückgängig: unregister-dev.ps1 entfernt das Paket. Das Vertrauen entfernt (als Administrator):
-  Get-ChildItem Cert:\LocalMachine\TrustedPeople | Where-Object Subject -eq 'CN=CircleToSearchDev' | Remove-Item
+  Get-ChildItem Cert:\LocalMachine\TrustedPeople | Where-Object Subject -eq 'CN=Pilotlight' | Remove-Item
 
 .EXAMPLE
 powershell -ExecutionPolicy Bypass -File packaging\register-signed.ps1
@@ -28,7 +28,6 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$packageName = 'CircleToSearch.App'
 if (-not $ExternalLocation) { $ExternalLocation = Join-Path $repo 'target\release' }
 $sdk = 'C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\arm64'
 foreach ($tool in 'makeappx.exe', 'signtool.exe') {
@@ -38,6 +37,7 @@ foreach ($tool in 'makeappx.exe', 'signtool.exe') {
 # The certificate subject must match the manifest's Publisher exactly.
 [xml]$manifest = Get-Content -Raw -Encoding UTF8 (Join-Path $PSScriptRoot 'AppxManifest.xml')
 $publisher = $manifest.Package.Identity.Publisher
+$packageName = $manifest.Package.Identity.Name
 
 # 1. Certificate. Non-exportable: signtool signs straight from the store, so no PFX file
 #    (and no password) ever exists on disk.
@@ -49,14 +49,14 @@ $cert = Get-ChildItem Cert:\CurrentUser\My |
 if (-not $cert) {
     $cert = New-SelfSignedCertificate -Type Custom -Subject $publisher `
         -KeyUsage DigitalSignature -KeyExportPolicy NonExportable `
-        -FriendlyName 'Circle to Search (Dev)' -NotAfter (Get-Date).AddYears(3) `
+        -FriendlyName 'Pilotlight (Dev)' -NotAfter (Get-Date).AddYears(3) `
         -CertStoreLocation 'Cert:\CurrentUser\My' `
         -TextExtension @("2.5.29.37={text}$codeSigning", '2.5.29.19={text}')
     Write-Host "Zertifikat erzeugt: $($cert.Thumbprint)"
 }
 $signingDir = Join-Path $env:LOCALAPPDATA 'Pilotlight\signing'
 New-Item -ItemType Directory -Force $signingDir | Out-Null
-$cer = Join-Path $signingDir 'CircleToSearchDev.cer'
+$cer = Join-Path $signingDir 'Pilotlight.cer'
 Export-Certificate -Cert $cert -FilePath $cer | Out-Null
 
 # 2. Trust. Package deployment only accepts publishers trusted machine-wide.
@@ -79,7 +79,7 @@ function Get-RunningFrom([string]$path) {
 }
 if (Get-RunningFrom $clientExe) {
     # Closing it for the user could drop unsaved settings.
-    throw 'Die Circle-to-Search-App ist geöffnet. Bitte schließen und das Skript erneut starten.'
+    throw 'Die App Pilotlight ist geöffnet. Bitte schließen und das Skript erneut starten.'
 }
 # The running exe cannot be overwritten by the build, and a running daemon keeps the
 # package identity it started with.
@@ -119,7 +119,7 @@ $manifest.Save((Join-Path $stage 'AppxManifest.xml'))
 Copy-Item -Recurse (Join-Path $PSScriptRoot 'Assets') $stage
 Copy-Item -Recurse (Join-Path $PSScriptRoot 'Public') $stage
 
-$msix = Join-Path $repo 'target\CircleToSearch.msix'
+$msix = Join-Path $repo 'target\Pilotlight.msix'
 # /nv: the semantic check fails for sparse packages because pilotlight.exe is not inside.
 & (Join-Path $sdk 'makeappx.exe') pack /d $stage /p $msix /nv /o | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'makeappx fehlgeschlagen' }
@@ -147,5 +147,5 @@ if ($installed) {
     Write-Host "Aktualisiert auf $version."
 } else {
     Write-Host 'Installiert. Jetzt in den Einstellungen unter Personalisierung > Texteingabe >'
-    Write-Host '"Copilot-Taste auf der Tastatur anpassen" die App "Circle to Search" auswählen.'
+    Write-Host '"Copilot-Taste auf der Tastatur anpassen" die App "Pilotlight" auswählen.'
 }

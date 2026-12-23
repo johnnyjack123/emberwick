@@ -182,6 +182,32 @@ pub fn app_user_model_id(family_name: &str) -> String {
     format!("{family_name}!App")
 }
 
+/// Package family name as Windows derives it from name and publisher, so no
+/// publisher hash has to be written down anywhere (it changes with the
+/// certificate subject).
+pub fn family_name(name: &str, publisher: &str) -> String {
+    format!("{name}_{}", publisher_id(publisher))
+}
+
+/// Windows' publisher id: the first 64 bits of SHA-256 over the UTF-16LE
+/// publisher, padded with one zero bit to 65 and written as 13 digits of
+/// Crockford's base32 in lower case.
+pub fn publisher_id(publisher: &str) -> String {
+    use sha2::{Digest, Sha256};
+    const DIGITS: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
+    let utf16: Vec<u8> = publisher
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let hash = Sha256::digest(&utf16);
+    let mut first = [0u8; 8];
+    first.copy_from_slice(&hash[..8]);
+    let bits = u128::from(u64::from_be_bytes(first)) << 1;
+    (0..13)
+        .map(|i| DIGITS[((bits >> (60 - 5 * i)) & 31) as usize] as char)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -216,7 +242,7 @@ mod tests {
     }
 
     const MANIFEST: &str = r#"<Package>
-  <Identity Name="CircleToSearch.App" Publisher="CN=CircleToSearchDev" Version="0.1.0.0" ProcessorArchitecture="arm64" />
+  <Identity Name="Example.App" Publisher="CN=Example" Version="0.1.0.0" ProcessorArchitecture="arm64" />
   <Properties><DisplayName>Version="9.9.9.9"</DisplayName></Properties>
 </Package>"#;
 
@@ -225,8 +251,8 @@ mod tests {
         let out = stamp_manifest(MANIFEST, "x64", v("0.1.721.754")).unwrap();
         assert!(out.contains(r#"Version="0.1.721.754" ProcessorArchitecture="x64""#));
         assert!(out.contains(r#"<DisplayName>Version="9.9.9.9"</DisplayName>"#));
-        assert_eq!(identity(&out, "Name").unwrap(), "CircleToSearch.App");
-        assert_eq!(identity(&out, "Publisher").unwrap(), "CN=CircleToSearchDev");
+        assert_eq!(identity(&out, "Name").unwrap(), "Example.App");
+        assert_eq!(identity(&out, "Publisher").unwrap(), "CN=Example");
         let undone = out
             .replace("0.1.721.754", "0.1.0.0")
             .replace("\"x64\"", "\"arm64\"");
@@ -252,7 +278,7 @@ mod tests {
     fn installed(version: &str, external: &str, dev_mode: bool) -> Installed {
         Installed {
             full_name: "Pilotlight.App_x".into(),
-            family_name: "Pilotlight.App_k7v6dsx1w8ga2".into(),
+            family_name: family_name("Pilotlight.App", "CN=Pilotlight"),
             version: v(version),
             external: Some(external.into()),
             dev_mode,
@@ -264,7 +290,7 @@ mod tests {
         let dir = Path::new(r"C:\Users\u\AppData\Local\Programs\Pilotlight");
         let payload = v("0.1.721.754");
         let here = r"c:\users\u\appdata\local\programs\pilotlight\";
-        let dev = r"C:\src\circle_to_search\target\release";
+        let dev = r"C:\src\pilotlight\target\release";
         assert_eq!(plan(None, payload, dir), Plan::Register);
         assert_eq!(
             plan(Some(&installed("0.1.721.754", here, false)), payload, dir),
@@ -293,9 +319,28 @@ mod tests {
         assert_eq!(package_arch("aarch64"), Some("arm64"));
         assert_eq!(package_arch("x86_64"), Some("x64"));
         assert_eq!(package_arch("x86"), None);
+        assert_eq!(app_user_model_id("Example.App_123"), "Example.App_123!App");
+    }
+
+    #[test]
+    fn family_names_match_what_windows_derives() {
+        // Read from a registration of the former package name on Windows 11.
         assert_eq!(
-            app_user_model_id("Pilotlight.App_k7v6dsx1w8ga2"),
-            "Pilotlight.App_k7v6dsx1w8ga2!App"
+            family_name("CircleToSearch.App", "CN=CircleToSearchDev"),
+            "CircleToSearch.App_k7v6dsx1w8ga2"
+        );
+        // The publisher id of Microsoft's own store apps.
+        assert_eq!(
+            publisher_id(
+                "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+            ),
+            "8wekyb3d8bbwe"
+        );
+        let id = publisher_id(pilotlight_core::app::PACKAGE_PUBLISHER);
+        assert_eq!(id.len(), 13);
+        assert!(
+            id.bytes()
+                .all(|b| b.is_ascii_digit() || b.is_ascii_lowercase())
         );
     }
 }
