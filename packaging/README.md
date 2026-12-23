@@ -227,8 +227,10 @@ je Architektur `tests` und `setup`.
 
 Jeder Job hat seinen eigenen Cache. Ein neuer Lauf auf demselben Branch bricht den laufenden ab.
 
-Dauer (gemessen 2026-12-23, ohne Cache): ein Lauf 18 Minuten (vorher nacheinander 36–45), davon
-`tests` 12 (ARM64) und 18 Minuten (x64), `setup` 15 und 14 Minuten. Bei einem privaten Repo zählen diese Minuten gegen das
+Dauer (gemessen 2026-12-23): ohne Cache ein Lauf 18 Minuten (vorher nacheinander 36–45), davon
+`tests` 12 (ARM64) und 18 Minuten (x64), `setup` 15 und 14 Minuten; mit Cache 9 Minuten (vorher 14–16),
+davon `tests` 4–5 und `setup` 8–9 Minuten. Das Setup bestimmt die Dauer: `lto = "fat"` beim Linken der
+ausgelieferten Programme ist gewollt (Größe, RAM). Bei einem privaten Repo zählen diese Minuten gegen das
 Freikontingent des Kontos (Windows-Runner nach GitHubs Preisliste mit Faktor), bei einem öffentlichen
 nicht.
 
