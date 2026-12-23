@@ -12,9 +12,12 @@ Plan, Entscheidungen und Messergebnisse stehen in `PLAN.md`; die Prototypen und 
 
 ## Aufbau
 
-- `crates/*`: Bibliotheken (`cts-core`, `cts-store`, `cts-ui`, `cts-markdown`, `cts-ocr`, `cts-net`, `cts-speech`).
+- `crates/*`: Bibliotheken (`cts-core`, `cts-store`, `cts-ui`, `cts-markdown`, `cts-ocr`, `cts-net`, `cts-speech`,
+  `cts-models` für Modellkatalog und Downloads).
 - `apps/cts`: ein Programm für Hintergrundprozess, `--circle` und `--assist`.
 - `apps/cts-app`: Client-App (Slint).
+- `apps/cts-setup`: Installer für Nutzer (`cts-setup.exe`) und sein Packwerkzeug `cts-pack`; gebaut mit
+  `packaging\build-setup.ps1`, beschrieben in `packaging/README.md`.
 - `spikes/*`: Prototypen aus Phase 0, jeweils eigener Cargo-Workspace. Nur als Referenz; neue Arbeit gehört in `crates/` und `apps/`.
 - „cts“ ist ein Arbeitsname. App-Name und Pfade kommen aus Konstanten in `cts-core`, damit ein Umbenennen trivial bleibt.
 
@@ -22,7 +25,8 @@ Plan, Entscheidungen und Messergebnisse stehen in `PLAN.md`; die Prototypen und 
 
 - `third_party\onnxruntime-win-arm64-1.32.0\` im Haupt-Checkout `C:\Users\jonat\Documents\Programmieren\circle_to_search\` –
   ONNX Runtime (DLL, wird mit `ort` und `load-dynamic` geladen). In einem Git-Worktree fehlt der Ordner:
-  dort den absoluten Pfad des Haupt-Checkouts verwenden.
+  dort den absoluten Pfad des Haupt-Checkouts verwenden. Daneben `onnxruntime-win-x64-1.32.0\` (offizielles
+  Release ohne PDBs) für das x64-Setup.
 - Modelle liegen außerhalb des Repos in `%LOCALAPPDATA%\CircleToSearch\models\`, dort sucht sie auch die App
   (`cts_core::paths::models_dir()`, Tests und Beispiele ebenso):
   `ocr\` (PP-OCRv5 mobile det + latin mobile rec) und `stt\` (Parakeet TDT 0.6B v3 int8, Silero VAD).
@@ -45,3 +49,9 @@ Plan, Entscheidungen und Messergebnisse stehen in `PLAN.md`; die Prototypen und 
 - Unter `$ErrorActionPreference = 'Stop'` wird cargos stderr-Ausgabe zum Fehler; cargo über `cmd /c "… 2>&1"` aufrufen.
 - Adreno-Treiber: Das erste Antialiasing auf großen Flächen kostet einmalig ~64 MB (siehe `spikes/overlay-ui/RESULTS.md`).
 - Laufende Programme mit sichtbaren Fenstern nur kurz und mit automatischem Beenden starten; der Nutzer arbeitet am Rechner.
+- Installiert (`cts-setup.exe`) und Entwicklerstand (`target\release`, `register-signed.ps1`) teilen sich Paket,
+  Einstellungen und den Autostart-Wert; es läuft immer nur ein Hintergrundprozess (Mutex). `register-signed.ps1`
+  biegt das Paket auf `target\release` um, ein erneutes `cts-setup.exe` wieder auf den Programmordner.
+  Setup ohne Systemänderungen testen: `cts-setup.exe --dry-run --target <Ordner>` (Protokoll in `<Ordner>\setup.log`).
+- Programme ohne Manifest, deren Name „setup“ enthält, startet Windows mit Adminrechten (Installer-Erkennung);
+  deshalb bekommen alle gelinkten Ziele von `cts-setup` das `asInvoker`-Manifest, auch die Test-Programme.
