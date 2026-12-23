@@ -12,6 +12,7 @@
 
 pub mod acrylic;
 pub mod anim;
+pub mod brand;
 pub mod capture;
 pub mod clipboard;
 pub mod gfx;
