@@ -1,0 +1,26 @@
+//! Client of the local AI runtime: OCR and speech recognition for other
+//! programs, over a named pipe that only the current user can open.
+//!
+//! [`Client::connect`] starts the runtime if it is not running (it exits again
+//! when idle), so callers need nothing else installed or running beforehand.
+//!
+//! ```no_run
+//! use cts_runtime_client::Client;
+//! use serde_json::json;
+//!
+//! let mut client = Client::connect()?;
+//! client.hello("mein-skript")?;
+//! let result = client.call("ocr.recognize", json!({ "image": { "path": r"C:\scan.png" } }))?;
+//! println!("{}", result["text"]);
+//! # Ok::<(), cts_runtime_client::Error>(())
+//! ```
+//!
+//! [`protocol`] holds what the runtime itself shares with its clients: framing,
+//! error codes, method names. The protocol is described in `docs/runtime-api.md`.
+
+mod client;
+pub mod protocol;
+mod start;
+
+pub use client::{Client, Error, Notification};
+pub use start::{runtime_exe, start_runtime};

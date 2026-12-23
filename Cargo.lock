@@ -1085,6 +1085,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cts-runtime-client"
+version = "0.1.0"
+dependencies = [
+ "cts-core",
+ "serde_json",
+ "windows 0.101.0",
+]
+
+[[package]]
 name = "cts-setup"
 version = "0.1.0"
 dependencies = [

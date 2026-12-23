@@ -1,0 +1,282 @@
+//! Blocking client: one request at a time, notifications collected on the way.
+
+use std::collections::VecDeque;
+use std::fmt;
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Write};
+use std::os::windows::fs::OpenOptionsExt;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use windows::Win32::System::Pipes::WaitNamedPipeW;
+use windows::core::HSTRING;
+
+use crate::protocol::{Frame, LineBuffer, MAX_MESSAGE_BYTES, PROTOCOL_VERSION, method};
+
+const ERROR_FILE_NOT_FOUND: i32 = 2;
+/// A cold start of the runtime takes well under a second; this leaves room for
+/// a busy machine and for an exiting instance to hand over.
+const START_TIMEOUT: Duration = Duration::from_secs(15);
+/// Start again if the pipe has not appeared after this long (the first start may
+/// have met an instance that was about to exit).
+const RESTART_AFTER: Duration = Duration::from_secs(5);
+const POLL: Duration = Duration::from_millis(25);
+const ERROR_PIPE_BUSY: i32 = 231;
+/// `SECURITY_IDENTIFICATION`: whoever owns the pipe may learn who we are, but
+/// cannot act as us. Guards against a program that squats the pipe name.
+const SECURITY_IDENTIFICATION: u32 = 0x0001_0000;
+
+/// A message the runtime sent without being asked, e.g. `stt.segment`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Notification {
+    pub method: String,
+    pub params: Value,
+}
+
+#[derive(Debug)]
+pub enum Error {
+    /// Nothing listens on the pipe, and the runtime did not come up in time (or
+    /// was not to be started).
+    NotRunning {
+        pipe: String,
+    },
+    /// No runtime executable found: neither installed nor next to this program.
+    NotInstalled,
+    /// The runtime executable could not be started.
+    Start(String),
+    /// Every instance of the pipe stayed busy until the timeout.
+    Busy {
+        pipe: String,
+    },
+    Io(std::io::Error),
+    /// The runtime answered with a JSON-RPC error.
+    Rpc {
+        code: i64,
+        message: String,
+        data: Option<Value>,
+    },
+    /// The runtime sent something that is not JSON-RPC, or hung up.
+    Protocol(String),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::NotRunning { pipe } => write!(
+                f,
+                "Die lokale KI-Laufzeit ist nicht erreichbar ({pipe}); sie ließ sich nicht \
+                 rechtzeitig starten."
+            ),
+            Error::NotInstalled => write!(
+                f,
+                "Die lokale KI-Laufzeit ist nicht installiert. Bitte {} installieren.",
+                cts_core::app::DISPLAY_NAME
+            ),
+            Error::Start(detail) => write!(f, "Die lokale KI-Laufzeit startet nicht: {detail}"),
+            Error::Busy { pipe } => write!(f, "Die lokale KI-Laufzeit ist ausgelastet ({pipe})."),
+            Error::Io(e) => write!(f, "Verbindung zur lokalen KI-Laufzeit gestört: {e}"),
+            Error::Rpc { code, message, .. } => write!(f, "{message} (Code {code})"),
+            Error::Protocol(detail) => {
+                write!(f, "Unerwartete Antwort der lokalen KI-Laufzeit: {detail}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<std::io::Error> for Error {
+    fn from(e: std::io::Error) -> Self {
+        Error::Io(e)
+    }
+}
+
+pub struct Client {
+    pipe: File,
+    lines: LineBuffer,
+    /// Complete lines received but not handled yet.
+    inbox: VecDeque<Vec<u8>>,
+    notifications: VecDeque<Notification>,
+    next_id: u64,
+    read_buf: Vec<u8>,
+}
+
+impl Client {
+    /// Connects to the runtime of this installation (`\\.\pipe\CircleToSearch.Runtime`,
+    /// or `CTS_RUNTIME_PIPE`) and starts it first if it is not running
+    /// ([`crate::start_runtime`]).
+    pub fn connect() -> Result<Client, Error> {
+        Self::connect_or_start(
+            &cts_core::paths::runtime_pipe(),
+            START_TIMEOUT,
+            &mut crate::start_runtime,
+        )
+    }
+
+    /// Connects to `pipe` (a full `\\.\pipe\…` path) without starting anything,
+    /// waiting up to `timeout` while all of its instances are busy.
+    pub fn connect_to(pipe: &str, timeout: Duration) -> Result<Client, Error> {
+        Self::connect_or_start(pipe, timeout, &mut || {
+            Err(Error::NotRunning { pipe: pipe.into() })
+        })
+    }
+
+    /// Connects to `pipe`; while it does not exist, calls `start` (again after a
+    /// few seconds if the pipe still does not show up) until `timeout`.
+    pub fn connect_or_start(
+        pipe: &str,
+        timeout: Duration,
+        start: &mut dyn FnMut() -> Result<(), Error>,
+    ) -> Result<Client, Error> {
+        let deadline = Instant::now() + timeout;
+        let mut started: Option<Instant> = None;
+        loop {
+            let opened = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .security_qos_flags(SECURITY_IDENTIFICATION)
+                .open(pipe);
+            let left = deadline.saturating_duration_since(Instant::now());
+            match opened {
+                Ok(file) => {
+                    return Ok(Client {
+                        pipe: file,
+                        lines: LineBuffer::new(MAX_MESSAGE_BYTES),
+                        inbox: VecDeque::new(),
+                        notifications: VecDeque::new(),
+                        next_id: 1,
+                        read_buf: vec![0; 64 * 1024],
+                    });
+                }
+                // Not running, or an idle runtime just stopped accepting: start
+                // one. A runtime that is still exiting hands over to it.
+                Err(e) if e.raw_os_error() == Some(ERROR_FILE_NOT_FOUND) => {
+                    if started.is_none_or(|t| t.elapsed() >= RESTART_AFTER) {
+                        start()?;
+                        started = Some(Instant::now());
+                    }
+                    if left.is_zero() {
+                        return Err(Error::NotRunning { pipe: pipe.into() });
+                    }
+                    std::thread::sleep(POLL.min(left));
+                }
+                Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) => {
+                    if left.is_zero() {
+                        return Err(Error::Busy { pipe: pipe.into() });
+                    }
+                    // Returns once an instance is free (or the pipe vanished); the
+                    // next open attempt tells which.
+                    // SAFETY: plain call with a valid string.
+                    let _ = unsafe {
+                        WaitNamedPipeW(
+                            &HSTRING::from(pipe),
+                            left.as_millis().clamp(1, u32::MAX as u128) as u32,
+                        )
+                    };
+                }
+                Err(e) => return Err(Error::Io(e)),
+            }
+        }
+    }
+
+    /// Introduces this client; the result names the runtime's version, protocol
+    /// and services.
+    pub fn hello(&mut self, client_name: &str) -> Result<Value, Error> {
+        self.call(
+            method::HELLO,
+            json!({
+                "client": client_name,
+                "version": env!("CARGO_PKG_VERSION"),
+                "protocol": PROTOCOL_VERSION,
+            }),
+        )
+    }
+
+    /// Calls `method` and waits for its result. Notifications that arrive meanwhile
+    /// are kept for [`Client::take_notifications`].
+    pub fn call(&mut self, method: &str, params: Value) -> Result<Value, Error> {
+        let mut seen = Vec::new();
+        let result = self.call_with(method, params, &mut |n| seen.push(n));
+        self.notifications.extend(seen);
+        result
+    }
+
+    /// Like [`Client::call`], with notifications handed to `on_notification` as
+    /// they arrive (e.g. `stt.segment` during a long transcription).
+    pub fn call_with(
+        &mut self,
+        method: &str,
+        params: Value,
+        on_notification: &mut dyn FnMut(Notification),
+    ) -> Result<Value, Error> {
+        let id = self.next_id;
+        self.next_id += 1;
+        let mut line = serde_json::to_vec(&json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": params,
+        }))
+        .map_err(|e| Error::Protocol(e.to_string()))?;
+        line.push(b'\n');
+        self.pipe.write_all(&line)?;
+        loop {
+            let message = self.next_message()?;
+            if let Some(name) = message.get("method").and_then(Value::as_str) {
+                if message.get("id").is_none() {
+                    on_notification(Notification {
+                        method: name.to_string(),
+                        params: message.get("params").cloned().unwrap_or(Value::Null),
+                    });
+                }
+                continue;
+            }
+            // `null` answers a message the runtime could not even parse: ours.
+            let reply_id = message.get("id");
+            if reply_id != Some(&json!(id)) && reply_id != Some(&Value::Null) {
+                continue;
+            }
+            if let Some(err) = message.get("error") {
+                return Err(Error::Rpc {
+                    code: err.get("code").and_then(Value::as_i64).unwrap_or(0),
+                    message: err
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .unwrap_or("unbekannter Fehler")
+                        .to_string(),
+                    data: err.get("data").cloned(),
+                });
+            }
+            return message
+                .get("result")
+                .cloned()
+                .ok_or_else(|| Error::Protocol("Antwort ohne „result“".into()));
+        }
+    }
+
+    /// Notifications received during earlier calls, oldest first.
+    pub fn take_notifications(&mut self) -> Vec<Notification> {
+        self.notifications.drain(..).collect()
+    }
+
+    fn next_message(&mut self) -> Result<Value, Error> {
+        loop {
+            if let Some(line) = self.inbox.pop_front() {
+                return serde_json::from_slice(&line).map_err(|e| Error::Protocol(e.to_string()));
+            }
+            let n = self.pipe.read(&mut self.read_buf)?;
+            if n == 0 {
+                return Err(Error::Protocol("Verbindung wurde beendet".into()));
+            }
+            let (lines, inbox) = (&mut self.lines, &mut self.inbox);
+            let mut too_large = false;
+            lines.push(&self.read_buf[..n], |frame| match frame {
+                Frame::Line(l) => inbox.push_back(l.to_vec()),
+                Frame::TooLarge => too_large = true,
+            });
+            if too_large {
+                return Err(Error::Protocol("Antwort zu groß".into()));
+            }
+        }
+    }
+}
