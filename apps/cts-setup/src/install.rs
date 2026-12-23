@@ -53,8 +53,10 @@ pub fn cannot_stop(e: &IpcError) -> String {
 }
 
 /// Why an unsigned setup cannot set up the Copilot key.
-pub const UNSIGNED: &str =
-    "Dieses Setup ist eine unsignierte Testversion und enthält das Paket dafür nicht.";
+pub const UNSIGNED: cts_core::i18n::Text = cts_core::i18n::Text::new(
+    "Dieses Setup ist eine unsignierte Testversion und enthält das Paket dafür nicht.",
+    "This setup is an unsigned test version and does not include the package for it.",
+);
 
 #[derive(Clone, Copy, Debug)]
 pub struct Request {
@@ -364,7 +366,7 @@ fn keep_registered_package(env: &Env) -> Copilot {
             );
             key_state(&i.family_name)
         }
-        Ok(_) => Copilot::Failed(UNSIGNED.into()),
+        Ok(_) => Copilot::Failed(UNSIGNED.get().into()),
         Err(e) => Copilot::Failed(e),
     }
 }
