@@ -110,10 +110,22 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
   nimmt dann Parakeet); Bilddekodierung (WIC) doppelt sich mit der App; Oberfläche zum Deinstallieren von Modulen.
 - **Reihenfolge:**
   1. Laufzeit-Kern mit OCR und Spracherkennung (Datei), Rust-Client, Befehlszeile zum Testen, API-Doku.
-  2. Spike Einbettungsmodelle (Deutsch, Größe, RAM, Tempo, Tokenizer in Rust) und Index (SQLite).
+  2. Spike Einbettungsmodelle (Deutsch, Größe, RAM, Tempo, Tokenizer in Rust) und Index (SQLite) – ✅
+     `spikes/embed-bench`, Ergebnis unter „Semantische Suche“.
   3. Semantische Suche als Dienst.
   4. Kleines JS-SDK und Obsidian-Plugin.
   5. Circle und Pille auf die Laufzeit umstellen, wenn es sich lohnt (warmer Dienst gegen einen Prozesswechsel).
+- **Semantische Suche** (Ergebnis von `spikes/embed-bench`):
+  - Modell: embeddinggemma-300m als 4-Bit-ONNX (`onnx-community/embeddinggemma-300m-ONNX`, `model_q4`, 207 MB,
+    Gemma Terms of Use). Kleine Alternative: multilingual-e5-small (`model_quantized`, MIT, 129 MB, 5–7× weniger
+    CPU, etwas schwächer, sprachübergreifend deutlich schwächer). Beide liegen unter `models\embed\`.
+  - Tokenizer: `tokenizers` 1.0 mit Feature `regex` (reines Rust).
+  - Vektoren int8 je Vektor in SQLite, Chunks ~256 Tokens mit Überschriftenpfad, Suche per Brute Force im RAM.
+    Eine Datenbank je Ordner unter `%LOCALAPPDATA%\CircleToSearch\index\`, FTS5 für den Stichwortmodus.
+  - Methoden: `embed.texts`, `index.add_folder`, `index.sync`, `index.search` (`semantic` | `hybrid` |
+    `keyword`), `index.status`/`list`/`remove`, Notification `index.progress`; Präfixe setzt die Laufzeit.
+  - Kein Dateiwächter: Das Plugin meldet Änderungen, die Suche gleicht vorher per stat ab. Erstaufbau nur am
+    Netzteil, EcoQoS, 2 Threads, fortsetzbar (2.000 Notizen ≈ 25–35 min mit Gemma, ≈ 5 min mit e5).
 - **Weckwort („Hey …“):** Die Sprachaktivierung von Windows (`ConversationalAgent`) ist ein „Limited Access
   Feature“. Sie braucht einen Freischalt-Token und ein Schlüsselwortmodell von Microsoft, ist für uns also nicht
   nutzbar. Stattdessen ein eigenes, optionales Modul (Spike `spikes/wakeword`, Prototyp 6):
@@ -145,9 +157,11 @@ Code, der sich bewährt, wandert in Phase 1 in die echten Crates.
 | 4 | `openrouter-lens` | DeepSeek-Streaming, Modellfähigkeiten aus `/api/v1/models`, Bildanfrage; Lens-HTML im Standardbrowser | ✅ Client 805 KB / ~4 MB RAM (SChannel). V4.1 Flash nimmt Bilder, V4 Pro nur Text; Denkmodus standardmäßig „hoch“ → für die Pille niedrig. Lens akzeptiert `file://`-Seiten (Origin `null`). Echter Chat braucht noch den API-Key des Nutzers |
 | 5 | `overlay-ui` | Transparentes Overlay mit Glow-Animation + Einkreisen, Acryl-Pille; flüssig? RAM? | ✅ Overlay 110–183 ms bis zum ersten Bild, 60 fps; ~56 MB, nach dem ersten Zeichnen einmalig +64 MB vom Adreno-Treiber. Pille 63–70 ms, ~20 MB. Offizielles Acryl nur mit Fokus → undokumentierte Accent-API |
 | 6 | `wakeword` | Lokales Weckwort: openWakeWord vs. KWS mit offenem Vokabular (sherpa-onnx), eigenes Wort, „nur meine Stimme“; CPU, RAM, Fehlauslösungen | ✅ openWakeWord „Hey Jarvis“: 97 % bei deutschen/englischen Stimmen (englisch ausgesprochen; deutsch gelesen 11–29 %), 0,2 Fehlauslösungen/h auf 5 h deutscher Sprache, 0 auf Geräusch, Auslösung ~60 ms nach dem Wort; mit Silero-Gate 2–5 % eines Kerns, ~27 MB. KWS ohne Deutsch und zu taub (35–46 %). Eigenes Wort im Mini-Training (50 min CPU): 16 Fehlauslösungen/h → volle Pipeline auf GPU nötig. Sprecherprüfung (CAM++): EER 5 % bei 1 s, 2 % bei 3 s – Komfort, keine Sicherheit |
+| 7 | `embed-bench` | Einbettungsmodell und Index für die semantische Notizsuche: Deutsch/Englisch, RAM, Tempo, Tokenizer in Rust, SQLite | ✅ embeddinggemma-300m 4 Bit: beste Qualität (GermanQuAD MRR@10 0,84, englische Fragen über deutsche Texte 0,92; besser als bge-m3), 120–230 MB RAM, ~0,4 CPU-s je Chunk, Anfrage 20–35 ms. multilingual-e5-small: MRR 0,79 / 0,82, 5–7× weniger CPU, ~400 MB RAM (davon 275 MB Tokenizer). `tokenizers` 1.0 ohne Clang, IDs identisch zur Referenz. int8-Vektoren verlustfrei; 2.000 Notizen → ~7.000 Chunks, 17 MB Datenbank, Brute Force < 1 ms (100.000 Chunks: 2,6 ms) |
 
 ### Erkenntnisse für die nächsten Phasen
 
+- **Quantisierte ONNX-Modelle auf der CPU:** Exporte mit DequantizeLinear faltet ONNX Runtime beim Laden zu fp32 (embeddinggemma-300m: 1,2 GB statt ~200 MB) oder entpackt bei jedem Lauf (langsam); 4-Bit-Exporte mit MatMulNBits sind kleiner und schneller. Bei int8 von Xenova `model_quantized` (je Kanal) statt `model_int8` (je Tensor) nehmen. Eigene int8-Schleifen in Rust nur mit vorab geschnittenen Blöcken schreiben und mit `dotprod` übersetzen (11× schneller als mit Indexzugriffen).
 - **OCR-Ablauf:** Overlay sofort zeigen, Textstellen nach ~0,8 s, eingekreisten Bereich zuerst erkennen, Rest im Hintergrund.
 - **Spracherkennung:** Mikrofon sofort beim Tastendruck starten, Modell währenddessen laden (1–1,3 s). Stille zweistufig: Segment nach 600 ms schließen, erst nach ~1,2 s Stille an die KI senden. Assistent während des Diktats mit erhöhter Priorität.
 - **Bildschirmaufnahme:** erstes Bild kann schwarz sein (wiederholen); auf Sperrbildschirm/UAC schlägt sie mit `E_ACCESSDENIED` fehl.
