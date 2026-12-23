@@ -1,0 +1,203 @@
+# Builds, lints and tests the workspace natively on x64 and ARM64 and produces the
+# installers. Runs only on pushes to main and on demand:
+#   gh workflow run build.yml --ref main
+# See packaging/README.md ("CI") for caching, test assets and signing.
+name: Build
+
+on:
+  push:
+    branches: [main, ci/github-actions] # TEMPORARY: ci/github-actions, until the workflow is green
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUSTUP_TOOLCHAIN: 1.100.0
+  ORT_VERSION: 1.32.0
+  CARGO_TERM_COLOR: always
+  CARGO_NET_RETRY: 5
+
+jobs:
+  build:
+    name: ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+            # SHA-256 of the release asset, as GitHub lists it for v1.32.0.
+            ort_sha256: aaa1d04fcf86bd31e84b90bc0cbde80e632bd0720dcc5d8ba05c4fe45c09d127
+          - arch: arm64
+            runner: windows-11-arm
+            ort_sha256: 5eacf4eb3bee0cc99e280ddef563c90c561de61b1e08809fe648922326e3ce50
+    env:
+      CTS_ORT_DLL: ${{ github.workspace }}\third_party\onnxruntime-win-${{ matrix.arch }}-1.32.0\lib\onnxruntime.dll
+      CTS_MODELS_DIR: ${{ github.workspace }}\models
+      # Tests that need these must run here; the rest (Parakeet, test audio) skip.
+      CTS_TEST_REQUIRE: ort,ocr,vad
+      # Only builds of main get the certificate; everything else is unsigned.
+      SIGNING: ${{ github.ref == 'refs/heads/main' && secrets.SIGNING_PFX_BASE64 != '' && secrets.SIGNING_PFX_PASSWORD != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust
+        shell: pwsh
+        run: |
+          rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --component clippy --no-self-update
+          rustc -vV
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.arch }}
+          cache-on-failure: true # TEMPORARY: while fixing the workflow on ci/github-actions
+
+      - name: ONNX Runtime from cache
+        id: ort-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: third_party/onnxruntime-win-${{ matrix.arch }}-${{ env.ORT_VERSION }}
+          key: ort-${{ matrix.arch }}-${{ env.ORT_VERSION }}-${{ matrix.ort_sha256 }}
+
+      - name: ONNX Runtime download
+        if: steps.ort-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        env:
+          ARCH: ${{ matrix.arch }}
+          ORT_SHA256: ${{ matrix.ort_sha256 }}
+        run: |
+          $name = "onnxruntime-win-$env:ARCH-$env:ORT_VERSION"
+          $zip = Join-Path $env:RUNNER_TEMP "$name.zip"
+          Invoke-WebRequest "https://github.com/microsoft/onnxruntime/releases/download/v$env:ORT_VERSION/$name.zip" -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
+          if ($hash -ne $env:ORT_SHA256) { throw "SHA-256 of $name.zip is $hash, expected $env:ORT_SHA256" }
+          $unpacked = Join-Path $env:RUNNER_TEMP 'ort'
+          Expand-Archive $zip $unpacked -Force
+          # Only what the app ships: the DLL and its license files, not the PDBs.
+          $dest = "third_party/$name"
+          New-Item -ItemType Directory -Force "$dest/lib" | Out-Null
+          Copy-Item "$unpacked/$name/lib/onnxruntime.dll" "$dest/lib/"
+          Copy-Item "$unpacked/$name/LICENSE", "$unpacked/$name/ThirdPartyNotices.txt", "$unpacked/$name/VERSION_NUMBER" $dest
+
+      - name: ONNX Runtime check
+        shell: pwsh
+        run: |
+          $sig = Get-AuthenticodeSignature $env:CTS_ORT_DLL
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+            throw "onnxruntime.dll is not signed by Microsoft: $($sig.Status) $($sig.SignerCertificate.Subject)"
+          }
+          "$env:CTS_ORT_DLL, $($sig.SignerCertificate.Subject)"
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Test models from cache
+        id: models-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: models
+          key: models-ocr-vad-${{ hashFiles('crates/models/src/lib.rs') }}
+
+      # URLs, sizes and SHA-256 come from the catalog in crates/models.
+      - name: Test models download
+        if: steps.models-cache.outputs.cache-hit != 'true'
+        run: cargo run --release --locked -p cts-models --example fetch -- models ocr vad
+
+      - name: Tests
+        shell: bash
+        env:
+          CTS_TEST_SKIP_LOG: ${{ runner.temp }}\skipped-tests.txt
+        run: |
+          set -o pipefail
+          cargo test --workspace --release --locked -- --test-threads=1 2>&1 | tee "${RUNNER_TEMP//\\//}/tests.log"
+
+      - name: Test summary
+        if: always()
+        shell: pwsh
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'tests.log'
+          $skipLog = Join-Path $env:RUNNER_TEMP 'skipped-tests.txt'
+          $md = [System.Collections.Generic.List[string]]::new()
+          $md.Add("## Tests $env:ARCH")
+          if (Test-Path $log) {
+            $binary = ''; $passed = 0; $failed = 0; $ignored = @(); $failures = @()
+            foreach ($line in Get-Content $log -Encoding utf8) {
+              $line = $line -replace "$([char]27)\[[0-9;]*m", ''
+              if ($line -match '^\s*Running (?:unittests )?(\S+) \((.+)\)$') {
+                $binary = ((Split-Path $Matches[2] -Leaf) -replace '-[0-9a-f]+\.exe$', '') + ' ' + ($Matches[1] -replace '\\', '/')
+              }
+              elseif ($line -match '^\s*Doc-tests (\S+)') { $binary = "Doc-Tests $($Matches[1])" }
+              elseif ($line -match '^test (.+?) \.\.\. ignored') { $ignored += "| ``$binary`` | ``$($Matches[1])`` |" }
+              elseif ($line -match '^test (.+?) \.\.\. FAILED') { $failures += "| ``$binary`` | ``$($Matches[1])`` |" }
+              elseif ($line -match '^test result: \w+\. (\d+) passed; (\d+) failed') { $passed += [int]$Matches[1]; $failed += [int]$Matches[2] }
+            }
+            $md.Add("$passed passed, $failed failed, $($ignored.Count) ignored (``#[ignore]``).")
+            if ($failures) { $md.Add(''); $md.Add('### Failed'); $md.Add('| Binary | Test |'); $md.Add('|---|---|'); $failures | ForEach-Object { $md.Add($_) } }
+            if ($ignored) { $md.Add(''); $md.Add('### Ignored'); $md.Add('| Binary | Test |'); $md.Add('|---|---|'); $ignored | ForEach-Object { $md.Add($_) } }
+          } else {
+            $md.Add('No test log: the tests did not run.')
+          }
+          $md.Add('')
+          $md.Add('### Skipped for missing assets')
+          if (Test-Path $skipLog) {
+            $md.Add("Intended: only the groups outside ``CTS_TEST_REQUIRE=$env:CTS_TEST_REQUIRE`` may skip (Parakeet and the Hedda test audio are not on the runner).")
+            $md.Add(''); $md.Add('| Test | Missing |'); $md.Add('|---|---|')
+            Get-Content $skipLog -Encoding utf8 | ForEach-Object {
+              $test, $missing = $_ -split "`t", 2
+              $md.Add("| ``$test`` | $($missing -replace [regex]::Escape($env:GITHUB_WORKSPACE), '…') |")
+            }
+          } else {
+            $md.Add('None.')
+          }
+          $md -join "`n" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+
+      - name: Installer (signed)
+        if: env.SIGNING == 'true'
+        shell: powershell
+        env:
+          SIGNING_PFX_BASE64: ${{ secrets.SIGNING_PFX_BASE64 }}
+          CTS_SIGNING_PFX_PASSWORD: ${{ secrets.SIGNING_PFX_PASSWORD }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'signing.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGNING_PFX_BASE64))
+          try {
+            & .\packaging\build-setup.ps1 -Arch ${{ matrix.arch }} -Pfx $pfx
+          } finally {
+            Remove-Item $pfx -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: Installer (unsigned)
+        if: env.SIGNING != 'true'
+        shell: powershell
+        run: '& .\packaging\build-setup.ps1 -Arch ${{ matrix.arch }} -Unsigned'
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cts-setup-${{ matrix.arch }}
+          path: out/setup/cts-setup*.exe
+          if-no-files-found: error
+          retention-days: 7
+          # Already Brotli-compressed.
+          compression-level: 0
+
+      - name: Upload test log
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-log-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/tests.log
+            ${{ runner.temp }}/skipped-tests.txt
+          if-no-files-found: ignore
+          retention-days: 7
