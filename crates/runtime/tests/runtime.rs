@@ -20,6 +20,10 @@ use cts_runtime_client::{Client, Error};
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
+/// Messages are checked in German; without this the runtime would follow the
+/// Windows display language, which is English on CI runners.
+const GERMAN: &str = "[general]\nlanguage = \"de\"\n";
+
 /// The source checkout with `spikes/` and `third_party/`: this one, or the main
 /// checkout when running in a git worktree (`<main>\.claude\worktrees\<name>`).
 fn checkout_with(sub: &str) -> Option<PathBuf> {
@@ -75,7 +79,11 @@ impl Setup {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("config")).unwrap();
         std::fs::create_dir_all(dir.join("data")).unwrap();
-        std::fs::write(dir.join("config").join("config.toml"), config).unwrap();
+        std::fs::write(
+            dir.join("config").join("config.toml"),
+            format!("{GERMAN}{config}"),
+        )
+        .unwrap();
         Setup {
             pipe: format!(r"\\.\pipe\{name}"),
             dir,
@@ -507,7 +515,7 @@ fn modules_follow_their_switches() {
     );
 
     // Switched on in the settings: the running runtime follows without a restart.
-    std::fs::write(setup.dir.join("config").join("config.toml"), "").unwrap();
+    std::fs::write(setup.dir.join("config").join("config.toml"), GERMAN).unwrap();
     let status = c.call("runtime.status", json!({})).unwrap();
     assert_eq!(status["modules"]["ocr"]["enabled"], true);
     assert_ne!(status["modules"]["ocr"]["state"], "disabled");
