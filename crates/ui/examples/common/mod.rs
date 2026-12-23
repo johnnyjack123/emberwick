@@ -83,12 +83,13 @@ pub fn arm_watchdog(secs: f64) {
     });
 }
 
-pub fn ensure_parent(path: &str) {
-    if let Some(dir) = std::path::Path::new(path).parent()
-        && !dir.as_os_str().is_empty()
-    {
-        let _ = std::fs::create_dir_all(dir);
-    }
+/// The folder of `path` (created if missing) is writable while the result lives.
+pub fn ensure_parent(path: &str) -> Option<emberwick_core::files::UserFile> {
+    use emberwick_core::files;
+    files::init(files::Role::Tool);
+    let dir = std::path::Path::new(path).parent()?;
+    let dir = if dir.as_os_str().is_empty() { std::path::Path::new(".") } else { dir };
+    files::grant_output_dir(std::path::absolute(dir).ok()?).ok()
 }
 
 pub fn mb(v: usize) -> f64 {
@@ -473,7 +474,7 @@ pub fn compose_popup(
         gfx.stroke_rrect(inflate(win, 1.0), 9.0, border, 1.0);
         dc.EndDraw(None, None)?;
     }
-    ensure_parent(path);
+    let _out = ensure_parent(path);
     gfx.save_png(&canvas, path, None)
 }
 
@@ -518,6 +519,6 @@ pub fn save_on_background(
         }
         dc.EndDraw(None, None)?;
     }
-    ensure_parent(path);
+    let _out = ensure_parent(path);
     gfx.save_png(&canvas, path, None)
 }

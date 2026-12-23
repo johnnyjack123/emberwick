@@ -4,7 +4,6 @@
 
 use std::path::Path;
 
-use windows::Win32::Foundation::GENERIC_READ;
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT,
 };
@@ -19,7 +18,6 @@ use windows::Win32::Graphics::Imaging::{
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
 };
-use windows::core::HSTRING;
 
 use emberwick_ui::gfx::Gfx;
 
@@ -95,20 +93,10 @@ fn decode(factory: &IWICImagingFactory, decoder: &IWICBitmapDecoder) -> Result<P
     }
 }
 
+/// Read through the guard and decoded from memory, so WIC never opens the file itself.
 pub fn decode_file(path: &Path) -> Result<Pixels, String> {
-    let _com = Com::init();
-    let f = factory()?;
-    // SAFETY: valid path string for the call.
-    let decoder = unsafe {
-        f.CreateDecoderFromFilename(
-            &HSTRING::from(path.as_os_str()),
-            None,
-            GENERIC_READ,
-            WICDecodeMetadataCacheOnDemand,
-        )
-    }
-    .map_err(|e| format!("{}: {}", path.display(), e.message()))?;
-    decode(&f, &decoder)
+    let bytes = emberwick_core::files::read(path).map_err(|e| e.to_string())?;
+    decode_bytes(&bytes).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 pub fn decode_bytes(bytes: &[u8]) -> Result<Pixels, String> {
@@ -227,17 +215,17 @@ mod tests {
 
     #[test]
     fn png_bytes_decode() {
-        let path =
-            std::env::temp_dir().join(format!("emberwick-assist-{}.png", std::process::id()));
+        let dir = emberwick_core::files::TestDir::new("assist-png");
+        let path = dir.join("a.png");
         let w = 3u32;
         let mut bgra = Vec::new();
         for i in 0..(w * 2) {
             bgra.extend_from_slice(&[i as u8 * 10, 0, 200, 255]);
         }
         emberwick_ui::gfx::write_png(path.to_str().unwrap(), w, 2, w * 4, &bgra).unwrap();
-        let bytes = std::fs::read(&path).unwrap();
-        let _ = std::fs::remove_file(&path);
-        let p = decode_bytes(&bytes).unwrap();
+        let p = decode_file(&path).unwrap();
+        let bytes = emberwick_core::files::read(&path).unwrap();
+        assert_eq!(decode_bytes(&bytes).unwrap().data, p.data);
         assert_eq!((p.width, p.height), (3, 2));
         assert_eq!(&p.data[4..8], &[10, 0, 200, 255]);
         assert!(decode_bytes(b"not a png").is_err());

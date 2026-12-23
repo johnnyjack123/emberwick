@@ -3,12 +3,12 @@
 //! The file is written to `<name>.part` and only renamed into place once size and
 //! hash match, so an aborted or corrupted download never looks like a model.
 
-use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use emberwick_core::files;
 use emberwick_core::i18n::{Lang, Text};
 use emberwick_core::tr;
 use sha2::{Digest, Sha256};
@@ -91,17 +91,18 @@ pub fn fetch(
     progress: &mut dyn FnMut(u64),
 ) -> Result<(), Error> {
     if let Some(dir) = dest.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| Error::Io(e.to_string()))?;
+        files::create_dirs(dir).map_err(|e| Error::Io(e.to_string()))?;
     }
     let part = part_path(dest);
     let result = fetch_to(agent, url, &part, expected, cancel, progress);
     match result {
-        Ok(()) => std::fs::rename(&part, dest).map_err(|e| {
-            let _ = std::fs::remove_file(&part);
+        // Replaces a file that failed verification.
+        Ok(()) => files::rename(&part, dest, true).map_err(|e| {
+            let _ = files::delete_file(&part);
             Error::Io(e.to_string())
         }),
         Err(e) => {
-            let _ = std::fs::remove_file(&part);
+            let _ = files::delete_file_if_present(&part);
             Err(e)
         }
     }
@@ -129,7 +130,8 @@ fn fetch_to(
         // Allow a little slack; the hash check below decides.
         .limit(expected.size + 1024 * 1024)
         .reader();
-    let mut file = File::create(part).map_err(|e| Error::Io(e.to_string()))?;
+    let mut file =
+        files::open(part, files::OpenMode::Write).map_err(|e| Error::Io(e.to_string()))?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 256 * 1024];
     let mut written = 0u64;
@@ -177,7 +179,7 @@ pub fn hash_file(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64),
 ) -> std::io::Result<Option<String>> {
-    let mut file = File::open(path)?;
+    let mut file = files::open(path, files::OpenMode::Read)?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 1024 * 1024];
     let mut done = 0u64;
@@ -240,11 +242,12 @@ mod tests {
         url
     }
 
-    fn temp(tag: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("emberwick-app-dl-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        dir
+    fn temp(tag: &str) -> files::TestDir {
+        files::TestDir::new(&format!("dl-{tag}"))
+    }
+
+    fn gone(p: &Path) -> bool {
+        !files::exists(p).unwrap()
     }
 
     #[test]
@@ -267,14 +270,13 @@ mod tests {
             &mut |n| seen.push(n),
         )
         .unwrap();
-        assert_eq!(std::fs::read(&dest).unwrap(), BODY);
-        assert!(!part_path(&dest).exists());
+        assert_eq!(files::read(&dest).unwrap(), BODY);
+        assert!(gone(&part_path(&dest)));
         assert_eq!(*seen.last().unwrap(), BODY.len() as u64);
         let again = hash_file(&dest, &AtomicBool::new(false), &mut |_| {})
             .unwrap()
             .unwrap();
         assert_eq!(again, hash);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -296,8 +298,7 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(err, Error::Mismatch(_)), "{err:?}");
-        assert!(!dest.exists() && !part_path(&dest).exists());
-        let _ = std::fs::remove_dir_all(dir);
+        assert!(gone(&dest) && gone(&part_path(&dest)));
     }
 
     #[test]
@@ -334,7 +335,6 @@ mod tests {
             ),
             Err(Error::Cancelled)
         );
-        assert!(!dest.exists() && !part_path(&dest).exists());
-        let _ = std::fs::remove_dir_all(dir);
+        assert!(gone(&dest) && gone(&part_path(&dest)));
     }
 }

@@ -24,12 +24,16 @@ fn main() {
     embed_resources(&dir);
 }
 
+// A build script: reads the source of the settings and writes into OUT_DIR, at build time.
+#[allow(clippy::disallowed_methods)]
 fn generate_schema(dir: &Path, out: &Path) {
     let config_rs = dir.join("../../crates/core/src/config.rs");
     println!("cargo:rerun-if-changed={}", config_rs.display());
     println!("cargo:rerun-if-changed=build/schema.rs");
+    // fsguard: allow(build script: the source of the settings)
     let src = std::fs::read_to_string(&config_rs).expect("reading crates/core/src/config.rs");
     let parsed = schema::parse(&src);
+    // fsguard: allow(build script: writes into OUT_DIR)
     std::fs::write(out.join("config_schema.rs"), schema::to_rust(&parsed))
         .expect("writing config_schema.rs");
 }
@@ -73,12 +77,15 @@ fn embed_resources(dir: &Path) {
 
 /// The checked-in manifest names arm64; other targets get their own architecture,
 /// since side-by-side activation may refuse a manifest that names another one.
+// A build script: reads the checked-in manifest and writes into OUT_DIR, at build time.
+#[allow(clippy::disallowed_methods)]
 fn manifest_for_target(src: &Path) -> PathBuf {
     let arch = match std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
         Ok("x86_64") => "amd64",
         Ok("x86") => "x86",
         _ => "arm64",
     };
+    // fsguard: allow(build script: the checked-in manifest)
     let text = std::fs::read_to_string(src).expect("reading the manifest");
     let text = text.replacen(
         "processorArchitecture=\"arm64\"",
@@ -87,6 +94,7 @@ fn manifest_for_target(src: &Path) -> PathBuf {
     );
     let out = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"))
         .join(src.file_name().expect("manifest file name"));
+    // fsguard: allow(build script: writes into OUT_DIR)
     std::fs::write(&out, text).expect("writing the manifest");
     out
 }

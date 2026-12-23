@@ -72,6 +72,15 @@ pub fn run(ipc: &Ipc, via: &str) -> i32 {
     for p in &problems {
         warn!("Option: {p}");
     }
+    // Development flags name files outside the worker's folders: readable while it runs.
+    let named = opts.wav.iter().chain(opts.screen_image.as_ref());
+    let _granted = match named.map(emberwick_core::files::grant_read).collect::<Result<Vec<_>, _>>() {
+        Ok(g) => g,
+        Err(e) => {
+            warn!("Datei nicht lesbar: {e}");
+            return 1;
+        }
+    };
     if let Some(dir) = &opts.snapshot_dir {
         return match snapshot::render_all(dir, &opts) {
             Ok(()) => 0,

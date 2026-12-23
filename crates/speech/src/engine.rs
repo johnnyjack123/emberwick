@@ -135,11 +135,7 @@ impl EngineChoice {
                 if !cfg!(feature = "whisper") {
                     return Err(SpeechError::EngineUnavailable("Whisper"));
                 }
-                if model.is_file() {
-                    Ok(())
-                } else {
-                    Err(SpeechError::ModelMissing(model.clone()))
-                }
+                crate::ort_env::check_model(model)
             }
             Self::Custom { .. } => Ok(()),
         }

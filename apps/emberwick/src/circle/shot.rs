@@ -289,6 +289,10 @@ impl Readback {
 
 /// Decodes an image file to BGRA with WIC.
 pub fn decode_png(path: &Path) -> Result<Pixels> {
+    // WIC opens the file itself; it gets only a path this process may read.
+    emberwick_core::files::check(emberwick_core::files::Op::Read, path).map_err(|e| {
+        windows::core::Error::new(windows::Win32::Foundation::E_ACCESSDENIED, e.to_string())
+    })?;
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let wic: IWICImagingFactory =

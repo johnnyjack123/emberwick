@@ -23,6 +23,18 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
     let dir = PathBuf::from(dir);
+    // The folder named on the command line is the only one this program may change.
+    emberwick_core::files::init(emberwick_core::files::Role::Tool);
+    let _grant = match emberwick_core::files::grant_dir(
+        &dir,
+        emberwick_core::files::model_download_perms(),
+    ) {
+        Ok(g) => g,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+    };
     let cancel = AtomicBool::new(false);
     for id in wanted {
         let Some(pkg) = Package::by_id(id) else {

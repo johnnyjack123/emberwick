@@ -58,9 +58,12 @@ fn main() -> Result<()> {
     let path = std::env::args()
         .nth(1)
         .unwrap_or_else(|| "out/brand_glyph.png".to_string());
-    if let Some(dir) = std::path::Path::new(&path).parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
+    // The output folder (created if missing) is the only one this example may write.
+    use emberwick_core::files;
+    files::init(files::Role::Tool);
+    let dir = std::path::Path::new(&path).parent().filter(|d| !d.as_os_str().is_empty());
+    let _out = files::grant_output_dir(std::path::absolute(dir.unwrap_or(std::path::Path::new(".")))?)
+        .map_err(|e| windows::core::Error::new(windows::Win32::Foundation::E_FAIL, e.to_string()))?;
     let gfx = Gfx::new()?;
     let flame = Flame::new(&gfx)?;
     let modes = [Mode::Light, Mode::Dark];

@@ -147,10 +147,9 @@ impl PaddleOcr {
         let rt = &cfg.runtime;
         let mut dict = CharDict::load(&cfg.rec_dict)?;
         dict.restrict(cfg.rec.charset);
+        // ORT opens the models itself (`commit_from_file`, mapped instead of copied into RAM).
         for model in [&cfg.det_model, &cfg.rec_model] {
-            if !model.is_file() {
-                return Err(OcrError::Model { path: model.clone(), detail: "Datei nicht gefunden".into() });
-            }
+            emberwick_ort::check_file(model).map_err(|detail| OcrError::Model { path: model.clone(), detail })?;
         }
 
         // Without the registration (another engine in this process holds it,

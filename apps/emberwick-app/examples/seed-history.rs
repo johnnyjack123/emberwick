@@ -169,8 +169,17 @@ fn main() {
         eprintln!("EMBERWICK_DATA_DIR ist nicht gesetzt. Dieses Beispiel schreibt nur in einen Testordner.");
         std::process::exit(2);
     }
+    // Only the scratch history folder.
+    use emberwick_core::files::{self, Perms};
+    files::init(files::Role::Tool);
+    let _history = files::grant_dir(
+        emberwick_core::paths::history_dir(),
+        Perms::READ | Perms::CREATE | Perms::MODIFY | Perms::DELETE,
+    )
+    .expect("Verlaufsordner");
     let db_path = emberwick_core::paths::history_db();
     let history = History::open_default().expect("Verlauf öffnen");
+    files::check_sqlite(&db_path).expect("Datenbank");
     let sql = rusqlite::Connection::open(&db_path).expect("Datenbank öffnen");
     let now = now_ms();
     let extra = std::env::args().nth(1).and_then(|n| n.parse::<usize>().ok()).unwrap_or(0);

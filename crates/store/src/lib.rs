@@ -73,6 +73,12 @@ impl From<std::io::Error> for StoreError {
     }
 }
 
+impl From<emberwick_core::files::FileError> for StoreError {
+    fn from(e: emberwick_core::files::FileError) -> Self {
+        StoreError::Io(e.into())
+    }
+}
+
 impl From<windows::core::Error> for StoreError {
     fn from(e: windows::core::Error) -> Self {
         StoreError::Windows(e)

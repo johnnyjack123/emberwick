@@ -30,9 +30,20 @@ fn second_request_reuses_the_environment() {
 
 #[test]
 fn missing_dll_is_reported_in_german() {
-    let err = emberwick_ort::environment(std::path::Path::new("Z:/gibt/es/nicht/onnxruntime.dll"));
+    // Missing inside a folder the guard allows; outside one the guard refuses first.
+    let tmp = emberwick_core::files::TestDir::new("ort-missing");
+    let err = emberwick_ort::environment(&tmp.join("onnxruntime.dll"));
     // Only meaningful while no environment exists yet in this test process.
     if let Err(e) = err {
-        assert!(e.to_string().contains("nicht gefunden"));
+        assert!(e.to_string().contains("nicht gefunden"), "{e}");
+    }
+}
+
+#[test]
+fn a_dll_outside_the_allowed_folders_is_refused() {
+    emberwick_core::files::init_for_tests();
+    let err = emberwick_ort::environment(std::path::Path::new(r"C:\Windows\System32\onnxruntime.dll"));
+    if let Err(e) = err {
+        assert!(e.to_string().contains("outside-roots"), "{e}");
     }
 }

@@ -48,6 +48,8 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
+use emberwick_core::files;
+
 use crate::error::{Error, Result};
 use crate::image::EncodedImage;
 
@@ -113,11 +115,9 @@ impl Default for LensOptions {
     }
 }
 
-/// `%TEMP%\emberwick\lens`: per-user and only readable by the user.
+/// `%TEMP%\Emberwick\lens`: per-user and only readable by the user.
 pub fn default_handoff_dir() -> PathBuf {
-    std::env::temp_dir()
-        .join(emberwick_core::app::APP_ID)
-        .join("lens")
+    emberwick_core::paths::lens_dir()
 }
 
 /// Handoff files older than this are certainly loaded (or abandoned).
@@ -220,6 +220,10 @@ impl Prepared {
     /// Starts the default browser with the page.
     pub fn launch(self) -> Result<Handoff> {
         let url = self.url();
+        // The browser opens the page itself; it gets only a file this process may read.
+        if let Page::File(path) = &self.page {
+            files::check(files::Op::Read, path)?;
+        }
         open_with_https_handler(&url, &self.browser)?;
         let server = match self.page {
             Page::File(_) => None,
@@ -392,13 +396,9 @@ fn html_attr_escape(s: &str) -> String {
 // ---------------------------------------------------------------------------
 
 fn write_handoff_file(dir: &Path, html: &str) -> Result<PathBuf> {
-    std::fs::create_dir_all(dir)?;
+    files::create_dirs(dir)?;
     let path = dir.join(format!("lens-{}.html", crate::win::random_hex::<8>()));
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)?;
-    f.write_all(html.as_bytes())?;
+    files::write_new(&path, html)?;
     Ok(path)
 }
 
@@ -407,24 +407,22 @@ fn write_handoff_file(dir: &Path, html: &str) -> Result<PathBuf> {
 /// handoff (or the resident process, e.g. [`STALE_AFTER`] after a handoff)
 /// cleans up instead of waiting for the browser.
 pub fn cleanup_stale(dir: &Path, max_age: Duration) -> usize {
-    let Ok(rd) = std::fs::read_dir(dir) else {
+    let Ok(entries) = files::list_dir(dir) else {
         return 0;
     };
     let now = SystemTime::now();
     let mut n = 0;
-    for e in rd.flatten() {
-        let name = e.file_name();
-        let name = name.to_string_lossy();
-        if !(name.starts_with("lens-") && name.ends_with(".html")) {
+    for e in entries {
+        let name = e.name.to_string_lossy();
+        if e.kind != files::Kind::File || !(name.starts_with("lens-") && name.ends_with(".html")) {
             continue;
         }
-        let old = e
-            .metadata()
-            .and_then(|m| m.modified())
+        let old = files::metadata(&e.path)
             .ok()
+            .and_then(|m| m.modified)
             .and_then(|t| now.duration_since(t).ok())
             .is_some_and(|age| age >= max_age);
-        if old && std::fs::remove_file(e.path()).is_ok() {
+        if old && files::delete_file(&e.path).is_ok() {
             n += 1;
         }
     }
@@ -760,7 +758,8 @@ fn handler_exe(info: &BrowserInfo) -> Option<(String, String)> {
     info.https_command
         .as_deref()
         .and_then(split_command)
-        .filter(|(exe, _)| Path::new(exe).is_file())
+        // A program to start, not a file to open: only whether it is there.
+        .filter(|(exe, _)| files::probe(exe) == Some(files::Kind::File))
 }
 
 /// Opens `url` with the https handler. A `file://` URL must not go through
@@ -891,17 +890,15 @@ mod tests {
         crate::image::encode_bgra(&px, 32, 24, 32 * 4, &crate::image::ImageLimits::LENS).unwrap()
     }
 
-    fn temp_dir(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("emberwick-net-test-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        dir
+    fn temp_dir(name: &str) -> files::TestDir {
+        files::TestDir::new(&format!("lens-{name}"))
     }
 
     /// Prepares both modes without launching anything.
     #[test]
     fn prepare_builds_the_page_without_a_browser() {
-        let dir = temp_dir("lens");
+        let tmp = temp_dir("lens");
+        let dir = tmp.join("lens");
         let img = tiny_jpeg();
         let opts = LensOptions {
             handoff_dir: dir.clone(),
@@ -912,7 +909,7 @@ mod tests {
             let path = p.file().unwrap().to_owned();
             assert!(path.starts_with(&dir));
             assert!(p.url().starts_with("file:///"));
-            let html = std::fs::read_to_string(&path).unwrap();
+            let html = files::read_to_string(&path).unwrap();
             assert!(html.contains("lens.google.com/v3/upload?hl=de&amp;re=df"));
             assert!(p.command().contains(&p.url()));
         }
@@ -927,15 +924,15 @@ mod tests {
         assert_eq!(s.mode(), LensMode::Server);
         assert!(s.url().starts_with("http://127.0.0.1:"));
         assert!(s.file().is_none());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn stale_handoff_files_are_removed() {
-        let dir = temp_dir("stale");
+        let tmp = temp_dir("stale");
+        let dir = tmp.join("lens");
         let page = write_handoff_file(&dir, "<p></p>").unwrap();
         let other = dir.join("keep.txt");
-        std::fs::write(&other, "x").unwrap();
+        files::write(&other, "x").unwrap();
         assert_eq!(
             cleanup_stale(&dir, Duration::from_secs(3600)),
             0,
@@ -943,9 +940,8 @@ mod tests {
         );
         assert_eq!(cleanup_stale(&dir, Duration::ZERO), 1);
         assert!(
-            !page.exists() && other.exists(),
+            !files::exists(&page).unwrap() && files::exists(&other).unwrap(),
             "only handoff pages are touched"
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -9,7 +9,6 @@
 //! Unknown keys are ignored so older builds can read newer files.
 
 use std::fmt;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde::de::DeserializeOwned;
@@ -781,12 +780,14 @@ impl Config {
     }
 
     pub fn load_from(path: &Path) -> Loaded {
-        let (config, missing, problems) = match std::fs::read_to_string(path) {
+        let (config, missing, problems) = match crate::files::read_to_string(path) {
             Ok(text) => {
                 let (config, problems) = Self::from_toml(&text);
                 (config, false, problems)
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // A file that is not there is outside every root (a root is only
+            // registered for what exists): missing, not a problem.
+            Err(e) if e.is_not_found() || crate::files::probe(path).is_none() => {
                 (Config::default(), true, Vec::new())
             }
             Err(e) => (
@@ -871,21 +872,13 @@ impl Config {
         self.save_to(&crate::paths::config_file())
     }
 
-    /// Writes a temp file next to `path` and renames it over the target, so a crash
-    /// or a concurrent reader never sees a half-written file.
+    /// Writes atomically ([`crate::files::write`]), so a crash or a concurrent reader
+    /// never sees a half-written file.
     pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
         if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
+            crate::files::create_dirs(dir)?;
         }
-        let tmp = path.with_extension("toml.tmp");
-        {
-            let mut file = std::fs::File::create(&tmp)?;
-            file.write_all(self.to_toml().as_bytes())?;
-            file.sync_all()?;
-        }
-        std::fs::rename(&tmp, path).inspect_err(|_| {
-            let _ = std::fs::remove_file(&tmp);
-        })
+        Ok(crate::files::write(path, self.to_toml())?)
     }
 }
 
@@ -948,13 +941,7 @@ fn first_line(s: &str) -> String {
 mod tests {
     use super::*;
 
-    fn temp_dir(tag: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("emberwick-config-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
+    use crate::files::{self, TestDir};
 
     #[test]
     fn defaults_match_the_plan() {
@@ -1076,28 +1063,42 @@ mod tests {
 
     #[test]
     fn missing_file_is_not_a_problem() {
-        let dir = temp_dir("missing");
+        let dir = TestDir::new("config-missing");
         let loaded = Config::load_from(&dir.join("nope.toml"));
         assert!(loaded.missing);
         assert!(loaded.problems.is_empty());
         assert_eq!(loaded.config, Config::default());
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
     fn save_is_atomic_and_loadable() {
-        let dir = temp_dir("save");
+        let dir = TestDir::new("config-save");
         let path = dir.join("sub").join("config.toml");
         let mut c = Config::default();
         c.history.retention_days = 7;
         c.save_to(&path).unwrap();
         c.history.retention_days = 8;
         c.save_to(&path).unwrap();
-        assert!(!path.with_extension("toml.tmp").exists());
+        let names: Vec<String> = files::list_dir(dir.join("sub"))
+            .unwrap()
+            .into_iter()
+            .map(|e| e.name.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["config.toml"], "no temporary file is left");
         let loaded = Config::load_from(&path);
         assert!(!loaded.missing && loaded.problems.is_empty());
         assert_eq!(loaded.config.history.retention_days, 8);
-        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_file_outside_the_roots_is_a_problem_not_a_crash() {
+        files::init_for_tests();
+        let loaded = Config::load_from(Path::new(r"C:\Windows\win.ini"));
+        assert!(!loaded.missing);
+        assert_eq!(loaded.problems.len(), 1, "{:?}", loaded.problems);
+        // One that does not exist is simply missing, wherever it is.
+        let loaded = Config::load_from(Path::new(r"C:\emberwick-gibt-es-nicht\config.toml"));
+        assert!(loaded.missing && loaded.problems.is_empty(), "{:?}", loaded.problems);
     }
 
     #[test]

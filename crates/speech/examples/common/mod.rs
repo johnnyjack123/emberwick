@@ -21,6 +21,8 @@ pub struct Args {
 
 impl Args {
     pub fn parse() -> Self {
+        // Models, ONNX Runtime and test data readable; files named here get grants.
+        emberwick_core::files::init_for_tests();
         let mut kv = HashMap::new();
         let mut flags = Vec::new();
         let mut positional = Vec::new();

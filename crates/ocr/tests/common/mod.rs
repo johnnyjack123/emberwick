@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use emberwick_core::files;
 use emberwick_ocr::PaddleConfig;
 
 const ORT_DLL: &str = "third_party/onnxruntime-win-arm64-1.32.0/lib/onnxruntime.dll";
@@ -14,6 +15,7 @@ const ORT_DLL: &str = "third_party/onnxruntime-win-arm64-1.32.0/lib/onnxruntime.
 /// Models fall back to where the app keeps them (`%LOCALAPPDATA%`).
 /// The files need not exist; see [`paddle_config`].
 pub fn paddle_paths() -> PaddleConfig {
+    files::init_for_tests();
     let models = env_path("EMBERWICK_MODELS_DIR")
         .or_else(|| find_up("models/ocr").and_then(|p| p.parent().map(Path::to_path_buf)))
         .unwrap_or_else(emberwick_core::paths::models_dir);
@@ -24,7 +26,7 @@ pub fn paddle_paths() -> PaddleConfig {
 /// [`paddle_paths`], or `None` if a file is missing.
 pub fn paddle_config() -> Option<PaddleConfig> {
     let cfg = paddle_paths();
-    let complete = [&cfg.ort_dylib, &cfg.det_model, &cfg.rec_model, &cfg.rec_dict].iter().all(|p| p.is_file());
+    let complete = [&cfg.ort_dylib, &cfg.det_model, &cfg.rec_model, &cfg.rec_dict].iter().all(files::is_file);
     complete.then_some(cfg)
 }
 
@@ -33,7 +35,7 @@ fn env_path(name: &str) -> Option<PathBuf> {
 }
 
 fn find_up(rel: &str) -> Option<PathBuf> {
-    Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().map(|dir| dir.join(rel)).find(|p| p.exists())
+    Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().map(|dir| dir.join(rel)).find(|p| files::exists(p).unwrap_or(false))
 }
 
 /// Renders `lines` in Segoe UI on white with grayscale antialiasing (like a

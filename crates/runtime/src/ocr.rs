@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use emberwick_core::tr;
+use emberwick_core::{files, tr};
 use serde_json::{Value, json};
 
 use emberwick_core::config::{Charset, Config};
@@ -141,16 +141,17 @@ pub fn decode(source: Source) -> Result<Image, RpcError> {
             });
         }
         Source::Path(path) => {
-            let len = std::fs::metadata(&path)
-                .map_err(|e| {
-                    RpcError::invalid_input(tr!(
-                        "Bild nicht lesbar ({path}): {e}",
-                        "Can't read the image ({path}): {e}",
-                        path = path.display(),
-                        e = e
-                    ))
-                })?
-                .len();
+            let unreadable = |e: files::FileError| {
+                RpcError::invalid_input(tr!(
+                    "Bild nicht lesbar ({path}): {e}",
+                    "Can't read the image ({path}): {e}",
+                    path = path.display(),
+                    e = e
+                ))
+            };
+            // The client's file is readable for this request only.
+            let _grant = files::grant_read(&path).map_err(unreadable)?;
+            let len = files::metadata(&path).map_err(unreadable)?.size;
             if len > MAX_FILE_BYTES {
                 return Err(RpcError::invalid_input(tr!(
                     "Die Bilddatei ist mit {size} MB zu groß (höchstens {max} MB).",
@@ -159,6 +160,8 @@ pub fn decode(source: Source) -> Result<Image, RpcError> {
                     max = MAX_FILE_BYTES >> 20
                 )));
             }
+            // WIC opens the file itself; the grant above covers exactly this file.
+            files::check(files::Op::Read, &path).map_err(unreadable)?;
             crate::image::decode_file(&path)
         }
         Source::Encoded(bytes) => crate::image::decode_bytes(&bytes),
@@ -325,7 +328,7 @@ mod tests {
 
     #[test]
     fn missing_files_and_oversized_images_are_input_errors() {
-        let missing = Source::Path(std::env::temp_dir().join("emberwick-gibt-es-nicht.png"));
+        let missing = Source::Path(PathBuf::from(r"C:\emberwick-gibt-es-nicht\bild.png"));
         assert_eq!(decode(missing).err().unwrap().code, code::INVALID_INPUT);
         let huge = Source::Bgra {
             data: Vec::new(),

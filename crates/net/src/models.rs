@@ -12,6 +12,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use emberwick_core::files;
+
 use crate::client::Client;
 use crate::error::Result;
 
@@ -171,8 +173,8 @@ impl ModelCatalog {
     /// The cached list of any age, without touching the network. `None` if
     /// there is no readable cache in `dir`.
     pub fn cached(dir: &Path) -> Option<Self> {
-        let file = std::fs::File::open(cache_path(dir)).ok()?;
-        let list = read_list(file).ok()?;
+        let bytes = files::read(cache_path(dir)).ok()?;
+        let list = read_list(bytes.as_slice()).ok()?;
         let fetched_at = UNIX_EPOCH + Duration::from_secs(list.fetched_at?);
         Some(ModelCatalog { models: list.data, fetched_at })
     }
@@ -197,15 +199,13 @@ impl ModelCatalog {
         Ok(catalog)
     }
 
-    /// Writes the cache atomically, so a concurrent reader never sees half a
-    /// file.
+    /// Writes the cache atomically ([`files::write`]), so a concurrent reader never
+    /// sees half a file.
     pub fn store(&self, dir: &Path) -> Result<()> {
-        std::fs::create_dir_all(dir)?;
+        files::create_dirs(dir)?;
         let fetched_at = self.fetched_at.duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let list = ModelList { fetched_at: Some(fetched_at), data: self.models.clone() };
-        let tmp = dir.join(format!("{}.tmp", Self::CACHE_FILE));
-        std::fs::write(&tmp, serde_json::to_vec(&list)?)?;
-        std::fs::rename(&tmp, cache_path(dir))?;
+        files::write(cache_path(dir), serde_json::to_vec(&list)?)?;
         Ok(())
     }
 
@@ -277,11 +277,8 @@ mod tests {
         assert_eq!(m[2].prompt_per_mtok(), None, "variable price must not show as $0");
     }
 
-    fn temp_dir(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("emberwick-net-test-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        dir
+    fn temp_dir(name: &str) -> files::TestDir {
+        files::TestDir::new(&format!("net-{name}"))
     }
 
     fn offline() -> Client {
@@ -292,7 +289,8 @@ mod tests {
 
     #[test]
     fn cache_roundtrip_and_lookup() {
-        let dir = temp_dir("roundtrip");
+        let tmp = temp_dir("roundtrip");
+        let dir = tmp.join("cache");
         let models = parse_models(SAMPLE.as_bytes()).unwrap();
         ModelCatalog::new(models, SystemTime::now()).store(&dir).unwrap();
         let c = ModelCatalog::cached(&dir).unwrap();
@@ -302,14 +300,14 @@ mod tests {
         assert_eq!(c.accepts_images("deepseek/deepseek-v4-pro:nitro"), Some(false), "routing suffix");
         assert_eq!(c.accepts_images("unknown/model"), None);
         assert_eq!(c.get("deepseek/deepseek-v4-pro").unwrap().prompt_per_mtok().map(|p| (p * 1e5).round()), Some(79613.0));
-        let size = std::fs::metadata(dir.join(ModelCatalog::CACHE_FILE)).unwrap().len();
+        let size = files::metadata(dir.join(ModelCatalog::CACHE_FILE)).unwrap().size;
         assert!(size < 4096, "cache keeps typed fields only ({size} bytes)");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn fresh_cache_needs_no_network_and_stale_cache_beats_offline() {
-        let dir = temp_dir("offline");
+        let tmp = temp_dir("offline");
+        let dir = tmp.join("cache");
         let models = parse_models(SAMPLE.as_bytes()).unwrap();
         let old = SystemTime::now() - Duration::from_secs(3 * 24 * 3600);
         ModelCatalog::new(models, old).store(&dir).unwrap();
@@ -317,13 +315,14 @@ mod tests {
         assert_eq!(c.models().len(), 3);
         let stale = ModelCatalog::load(&offline(), &dir, ModelCatalog::MAX_AGE).unwrap();
         assert!(stale.age() > ModelCatalog::MAX_AGE, "stale list instead of an error");
-        let _ = std::fs::remove_dir_all(&dir);
+        files::delete_file(dir.join(ModelCatalog::CACHE_FILE)).unwrap();
         assert!(ModelCatalog::load(&offline(), &dir, ModelCatalog::MAX_AGE).is_err(), "no cache, no network");
     }
 
     #[test]
     fn missing_cache_is_fetched_and_stored() {
-        let dir = temp_dir("fetch");
+        let tmp = temp_dir("fetch");
+        let dir = tmp.join("cache");
         let (base, rx) = crate::mock::mock(|s| {
             use std::io::Write;
             let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{SAMPLE}", SAMPLE.len());
@@ -335,7 +334,6 @@ mod tests {
         assert!(req.starts_with("GET /api/v1/models "));
         assert!(!req.to_ascii_lowercase().contains("authorization"), "the models list needs no key");
         assert_eq!(ModelCatalog::cached(&dir).unwrap().models().len(), 3);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

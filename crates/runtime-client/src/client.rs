@@ -2,6 +2,8 @@
 
 use std::collections::VecDeque;
 use std::fmt;
+#[allow(clippy::disallowed_types)]
+// fsguard: allow(opens the runtime's named pipe, not a file)
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::os::windows::fs::OpenOptionsExt;
@@ -152,6 +154,9 @@ impl Client {
         let deadline = Instant::now() + timeout;
         let mut started: Option<Instant> = None;
         loop {
+            // A named pipe, not a file: outside what the guard is for.
+            #[allow(clippy::disallowed_methods, clippy::disallowed_types)]
+            // fsguard: allow(the runtime's named pipe, not a file)
             let opened = OpenOptions::new()
                 .read(true)
                 .write(true)

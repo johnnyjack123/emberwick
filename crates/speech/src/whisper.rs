@@ -30,9 +30,8 @@ pub struct WhisperEngine {
 
 impl WhisperEngine {
     pub fn load(model: &Path, threads: usize) -> Result<Self, SpeechError> {
-        if !model.is_file() {
-            return Err(SpeechError::ModelMissing(model.to_path_buf()));
-        }
+        // whisper.cpp opens the model itself.
+        crate::ort_env::check_model(model)?;
         // Route whisper.cpp/ggml logging into the `log` facade (no subscriber
         // installed = silent) instead of spamming stderr. EMBERWICK_WHISPER_LOG=1
         // keeps the native log, which lists every buffer whisper.cpp allocates.

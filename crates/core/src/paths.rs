@@ -1,8 +1,10 @@
 //! Where things live on disk.
 //!
 //! - Config (roams with the user): `%APPDATA%\Emberwick\config.toml`
-//! - Data (machine-local): `%LOCALAPPDATA%\Emberwick\` with the history database,
-//!   attachments, logs and the default models folder.
+//! - Data (machine-local): `%LOCALAPPDATA%\Emberwick\` with one folder per purpose, so each
+//!   process can be given exactly the folders it needs ([`crate::files`]): `history\` (database
+//!   and attachments), `handoff\`, `cache\`, `logs\`, `index\` and the default `models\`.
+//! - Temporary files: `%TEMP%\Emberwick\` (the Lens page in `lens\`).
 //!
 //! Development overrides: `EMBERWICK_CONFIG_DIR`, `EMBERWICK_DATA_DIR`, `EMBERWICK_MODELS_DIR`, `EMBERWICK_ORT_DLL`,
 //! `EMBERWICK_RUNTIME_PIPE`, `EMBERWICK_RUNTIME_EXE`.
@@ -85,23 +87,74 @@ pub fn data_dir() -> PathBuf {
         .unwrap_or_else(|| known_folder(&FOLDERID_LocalAppData, "LOCALAPPDATA").join(APP_ID))
 }
 
+/// Folder names below the data folder.
+pub const HISTORY: &str = "history";
+pub const HANDOFF: &str = "handoff";
+pub const CACHE: &str = "cache";
+pub const LOGS: &str = "logs";
+pub const MODELS: &str = "models";
+pub const INDEX: &str = "index";
+/// The runtime modules' own data ([`crate::files::Role::Runtime`]).
+pub const MODULES: &str = "modules";
+/// Below [`temp_dir`].
+pub const LENS: &str = "lens";
+pub const HISTORY_DB: &str = "history.db";
+pub const ATTACHMENTS: &str = "attachments";
+
+/// The history database with its SQLite side files and the attachments; a folder of
+/// its own, so the processes that keep the history get exactly this.
+pub fn history_dir() -> PathBuf {
+    data_dir().join(HISTORY)
+}
+
 pub fn history_db() -> PathBuf {
-    data_dir().join("history.db")
+    history_dir().join(HISTORY_DB)
 }
 
 /// Attachment files; the database stores paths relative to this folder.
 pub fn attachments_dir() -> PathBuf {
-    data_dir().join("attachments")
+    history_dir().join(ATTACHMENTS)
 }
 
 /// Where the circle worker leaves a selection for the assistant
 /// ([`crate::ipc::Command::AskAbout`]); the assistant deletes it after reading.
 pub fn handoff_dir() -> PathBuf {
-    data_dir().join("handoff")
+    data_dir().join(HANDOFF)
+}
+
+/// Caches that can be fetched again (the model list of the LLM service).
+pub fn cache_dir() -> PathBuf {
+    data_dir().join(CACHE)
 }
 
 pub fn logs_dir() -> PathBuf {
-    data_dir().join("logs")
+    data_dir().join(LOGS)
+}
+
+/// The search indexes of the local AI runtime.
+pub fn index_dir() -> PathBuf {
+    data_dir().join(INDEX)
+}
+
+/// `%TEMP%\Emberwick`.
+// Only the location: the folders below it are created and used through the guard, and
+// fsguard's own temp files are not wanted here (the Lens page outlives the process).
+#[allow(clippy::disallowed_methods)]
+pub fn temp_dir() -> PathBuf {
+    std::env::temp_dir().join(APP_ID)
+}
+
+/// The Lens page of the screen search; the browser loads it after the worker has exited.
+pub fn lens_dir() -> PathBuf {
+    temp_dir().join(LENS)
+}
+
+fn is_dir(p: &Path) -> bool {
+    crate::files::probe(p) == Some(crate::files::Kind::Dir)
+}
+
+fn is_file(p: &Path) -> bool {
+    crate::files::probe(p) == Some(crate::files::Kind::File)
 }
 
 /// OCR and speech models (`ocr\`, `stt\`).
@@ -109,13 +162,13 @@ pub fn models_dir() -> PathBuf {
     if let Some(p) = env_path(ENV_MODELS_DIR) {
         return p;
     }
-    let installed = data_dir().join("models");
-    if installed.is_dir() {
+    let installed = data_dir().join(MODELS);
+    if is_dir(&installed) {
         return installed;
     }
     dev_checkout()
         .map(|root| root.join("models"))
-        .filter(|p| p.is_dir())
+        .filter(|p| is_dir(p))
         .unwrap_or(installed)
 }
 
@@ -125,7 +178,7 @@ pub fn ort_dll() -> PathBuf {
         return p;
     }
     let shipped = exe_dir().map(|d| d.join(ORT_DLL));
-    if let Some(p) = shipped.as_ref().filter(|p| p.is_file()) {
+    if let Some(p) = shipped.as_ref().filter(|p| is_file(p)) {
         return p.clone();
     }
     dev_checkout()
@@ -135,7 +188,7 @@ pub fn ort_dll() -> PathBuf {
                 .join("lib")
                 .join(ORT_DLL)
         })
-        .filter(|p| p.is_file())
+        .filter(|p| is_file(p))
         .or(shipped)
         .unwrap_or_else(|| PathBuf::from(ORT_DLL))
 }
@@ -162,7 +215,7 @@ pub fn client_exe() -> PathBuf {
 pub fn dev_checkout() -> Option<PathBuf> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent()?.parent()?;
     let root = strip_worktree(root);
-    root.is_dir().then_some(root)
+    is_dir(&root).then_some(root)
 }
 
 fn strip_worktree(root: &Path) -> PathBuf {
@@ -198,11 +251,6 @@ fn known_folder(id: &GUID, env_fallback: &str) -> PathBuf {
     PathBuf::from(std::env::var_os(env_fallback).unwrap_or_else(|| OsString::from(".")))
 }
 
-/// Creates `dir` (and parents) if missing.
-pub fn ensure_dir(dir: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -211,8 +259,12 @@ mod tests {
     fn known_folders_resolve_to_absolute_app_dirs() {
         let cfg = known_folder(&FOLDERID_RoamingAppData, "APPDATA");
         let data = known_folder(&FOLDERID_LocalAppData, "LOCALAPPDATA");
-        assert!(cfg.is_absolute() && cfg.is_dir(), "{cfg:?}");
-        assert!(data.is_absolute() && data.is_dir(), "{data:?}");
+        let guard = fsguard::Guard::new();
+        for dir in [&cfg, &data] {
+            assert!(dir.is_absolute(), "{dir:?}");
+            // Registering a root fails for a folder that does not exist.
+            guard.add_root(dir, fsguard::Perms::READ).unwrap();
+        }
         assert_ne!(cfg, data);
     }
 
@@ -251,9 +303,12 @@ mod tests {
     #[test]
     fn derived_paths_live_under_their_roots() {
         assert!(config_file().starts_with(config_dir()));
-        for p in [history_db(), attachments_dir(), logs_dir()] {
+        for p in [history_db(), attachments_dir(), logs_dir(), cache_dir(), index_dir()] {
             assert!(p.starts_with(data_dir()), "{p:?}");
         }
+        assert!(history_db().starts_with(history_dir()));
+        assert!(attachments_dir().starts_with(history_dir()));
+        assert!(lens_dir().starts_with(temp_dir()));
         assert!(ort_dll().ends_with(ORT_DLL));
     }
 }

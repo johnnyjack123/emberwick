@@ -195,7 +195,7 @@ pub fn image_support(cfg: &Assistant, opts: &Options, wake: Wake) -> Receiver<Im
                     let client = Client::openrouter();
                     match ModelCatalog::load(
                         &client,
-                        &emberwick_core::paths::data_dir(),
+                        &emberwick_core::paths::cache_dir(),
                         ModelCatalog::MAX_AGE,
                     ) {
                         Ok(c) => Some(c),

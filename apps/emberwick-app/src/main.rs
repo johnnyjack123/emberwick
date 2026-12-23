@@ -115,7 +115,7 @@ fn parse_options() -> Options {
 fn main() {
     let started = Instant::now();
     let options = parse_options();
-    emberwick_core::log::init("app");
+    emberwick_core::files::init(emberwick_core::files::Role::App);
 
     let Some(_instance) = instance::acquire() else {
         let to_front = !options.offscreen;
@@ -484,12 +484,5 @@ fn write_bench(
         mb(private),
         mb(ws),
     );
-    use std::io::Write;
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-    {
-        let _ = f.write_all(line.as_bytes());
-    }
+    let _ = emberwick_core::files::append_user_file(path, line);
 }

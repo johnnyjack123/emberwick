@@ -19,8 +19,15 @@ pub struct WavInfo {
     pub duration_ms: u64,
 }
 
+/// Opens through the guard; hound's own `open` would bypass it.
+fn reader(path: &Path) -> Result<hound::WavReader<std::io::BufReader<std::fs::File>>, SpeechError> {
+    let file = emberwick_core::files::open(path, emberwick_core::files::OpenMode::Read)
+        .map_err(|e| wav_err(path, e))?;
+    hound::WavReader::new(std::io::BufReader::new(file)).map_err(|e| wav_err(path, e))
+}
+
 pub fn probe(path: &Path) -> Result<WavInfo, SpeechError> {
-    let r = hound::WavReader::open(path).map_err(|e| wav_err(path, e))?;
+    let r = reader(path)?;
     let spec = r.spec();
     Ok(WavInfo {
         sample_rate: spec.sample_rate,
@@ -31,7 +38,7 @@ pub fn probe(path: &Path) -> Result<WavInfo, SpeechError> {
 
 /// Loads any PCM/float WAV as 16 kHz mono f32.
 pub fn load_16k_mono(path: &Path) -> Result<Vec<f32>, SpeechError> {
-    let r = hound::WavReader::open(path).map_err(|e| wav_err(path, e))?;
+    let r = reader(path)?;
     read_16k_mono(r).map_err(|e| wav_err(path, e))
 }
 
@@ -105,12 +112,15 @@ pub fn save_16k_mono(path: &Path, pcm: &[f32]) -> Result<(), SpeechError> {
         bits_per_sample: 16,
         sample_format: hound::SampleFormat::Int,
     };
-    let mut w = hound::WavWriter::create(path, spec).map_err(|e| wav_err(path, e))?;
+    // Built in memory and written atomically through the guard; a recording is small.
+    let mut bytes = std::io::Cursor::new(Vec::with_capacity(44 + pcm.len() * 2));
+    let mut w = hound::WavWriter::new(&mut bytes, spec).map_err(|e| wav_err(path, e))?;
     for &s in pcm {
         w.write_sample((s.clamp(-1.0, 1.0) * 32_767.0) as i16)
             .map_err(|e| wav_err(path, e))?;
     }
-    w.finalize().map_err(|e| wav_err(path, e))
+    w.finalize().map_err(|e| wav_err(path, e))?;
+    emberwick_core::files::write(path, bytes.into_inner()).map_err(|e| wav_err(path, e))
 }
 
 /// Deterministic low-level noise for synthetic pauses. Digital silence
@@ -129,11 +139,11 @@ pub fn comfort_noise(len: usize, seed: &mut u32) -> Vec<f32> {
 mod tests {
     use super::*;
 
+    use emberwick_core::files::{self, TestDir};
+
     #[test]
     fn stereo_48k_is_downmixed_and_resampled() {
-        let dir =
-            std::env::temp_dir().join(format!("emberwick-speech-wav48-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = TestDir::new("speech-wav48");
         let path = dir.join("s.wav");
         let spec = hound::WavSpec {
             channels: 2,
@@ -141,13 +151,15 @@ mod tests {
             bits_per_sample: 16,
             sample_format: hound::SampleFormat::Int,
         };
-        let mut w = hound::WavWriter::create(&path, spec).unwrap();
+        let mut wav = std::io::Cursor::new(Vec::new());
+        let mut w = hound::WavWriter::new(&mut wav, spec).unwrap();
         // One second: left at +0.5, right at -0.25, so mono is +0.125.
         for _ in 0..48_000 {
             w.write_sample((0.5 * 32_767.0) as i16).unwrap();
             w.write_sample((-0.25 * 32_767.0) as i16).unwrap();
         }
         w.finalize().unwrap();
+        files::write(&path, wav.into_inner()).unwrap();
         let info = probe(&path).unwrap();
         assert_eq!(
             (info.sample_rate, info.channels, info.duration_ms),
@@ -157,22 +169,18 @@ mod tests {
         assert!((15_900..=16_100).contains(&pcm.len()), "{}", pcm.len());
         let mid = pcm[8000];
         assert!((mid - 0.125).abs() < 0.01, "{mid}");
-        let bytes = std::fs::read(&path).unwrap();
+        let bytes = files::read(&path).unwrap();
         assert_eq!(decode_16k_mono(&bytes).unwrap(), pcm);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
     fn save_and_load_round_trip() {
-        let dir =
-            std::env::temp_dir().join(format!("emberwick-speech-wav-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = TestDir::new("speech-wav");
         let path = dir.join("t.wav");
         let pcm: Vec<f32> = (0..1600).map(|i| ((i as f32) * 0.05).sin() * 0.5).collect();
         save_16k_mono(&path, &pcm).unwrap();
         let back = load_16k_mono(&path).unwrap();
         assert_eq!(back.len(), pcm.len());
         assert!(back.iter().zip(&pcm).all(|(a, b)| (a - b).abs() < 1e-3));
-        let _ = std::fs::remove_dir_all(dir);
     }
 }

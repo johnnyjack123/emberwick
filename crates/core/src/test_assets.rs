@@ -9,8 +9,9 @@
 //! - `EMBERWICK_TEST_SKIP_LOG` names a file that collects every skip, one line each,
 //!   for the job summary.
 
-use std::io::Write;
 use std::path::Path;
+
+use crate::files;
 
 pub const ENV_REQUIRE: &str = "EMBERWICK_TEST_REQUIRE";
 pub const ENV_SKIP_LOG: &str = "EMBERWICK_TEST_SKIP_LOG";
@@ -30,7 +31,13 @@ pub const TEST_IMAGES: &str = "testimages";
 /// file belongs to a required group.
 #[track_caller]
 pub fn available(needs: &[(&str, &Path)]) -> bool {
-    let missing: Vec<(&str, &Path)> = needs.iter().copied().filter(|(_, p)| !p.exists()).collect();
+    files::init_for_tests();
+    // Outside the test roots counts as missing: such a file could not be used anyway.
+    let missing: Vec<(&str, &Path)> = needs
+        .iter()
+        .copied()
+        .filter(|(_, p)| !files::exists(p).unwrap_or(false))
+        .collect();
     if missing.is_empty() {
         return true;
     }
@@ -47,11 +54,7 @@ pub fn available(needs: &[(&str, &Path)]) -> bool {
     eprintln!("übersprungen: {test}, fehlt {list}");
     if let Some(log) = std::env::var_os(ENV_SKIP_LOG).filter(|v| !v.is_empty()) {
         let line = format!("{test}\t{list}\n");
-        let _ = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(log)
-            .and_then(|mut f| f.write_all(line.as_bytes()));
+        let _ = files::append_user_file(log, line);
     }
     false
 }

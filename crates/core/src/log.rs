@@ -3,9 +3,13 @@
 //!
 //! Lines are written unbuffered, so a crash or a killed worker loses nothing.
 //! Never log user content (keystrokes, transcripts, prompts): logs are not private data.
+//!
+//! The file is opened once through the guard ([`crate::files`]) and the handle kept, so a
+//! line costs one write, not a policy check; only opening and rotating go through the
+//! guard. The folder must be a root of the process's role (see [`crate::files::init`]).
 
 use std::fmt;
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -49,7 +53,6 @@ pub fn init(name: &str) {
 
 /// Like [`init`], with an explicit folder and size cap.
 pub fn init_at(dir: &Path, name: &str, max: u64) {
-    let _ = std::fs::create_dir_all(dir);
     let path = dir.join(format!("{name}.log"));
     let sink = open(&path).map(|(file, written)| Sink {
         file: Some(file),
@@ -61,11 +64,7 @@ pub fn init_at(dir: &Path, name: &str, max: u64) {
 }
 
 fn open(path: &Path) -> Option<(File, u64)> {
-    let file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .ok()?;
+    let file = crate::files::open(path, crate::files::OpenMode::Append).ok()?;
     let len = file.metadata().map(|m| m.len()).unwrap_or(0);
     Some((file, len))
 }
@@ -101,8 +100,7 @@ fn rotate(sink: &mut Sink) {
     let old = sink.path.with_extension("old.log");
     // Close first so the handle does not keep writing into the renamed file.
     sink.file = None;
-    let _ = std::fs::remove_file(&old);
-    let _ = std::fs::rename(&sink.path, &old);
+    let _ = crate::files::rename(&sink.path, &old, true);
     if let Some((file, written)) = open(&sink.path) {
         sink.file = Some(file);
         sink.written = written;
@@ -128,29 +126,47 @@ macro_rules! error {
 mod tests {
     use super::*;
 
+    use crate::files;
+
     // One test only: the sink is process-global.
     #[test]
-    fn writes_and_rotates() {
-        let dir = std::env::temp_dir().join(format!("emberwick-log-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        init_at(&dir, "test", 300);
+    fn writes_rotates_and_stays_cheap() {
+        let dir = files::TestDir::new("log");
+        init_at(dir.path(), "test", 300);
         crate::info!("hallo {}", 1);
         crate::warn!("zweite Zeile");
         let path = current_path().unwrap();
-        let text = std::fs::read_to_string(&path).unwrap();
+        let text = files::read_to_string(&path).unwrap();
         assert!(text.contains("INFO  hallo 1"), "{text}");
         assert!(text.contains("WARN  zweite Zeile"));
 
         for i in 0..20 {
             crate::error!("füllen {i}");
         }
-        let old = std::fs::read_to_string(dir.join("test.old.log")).unwrap();
-        let new = std::fs::read_to_string(&path).unwrap();
+        let old = files::read_to_string(dir.join("test.old.log")).unwrap();
+        let new = files::read_to_string(&path).unwrap();
         assert!(!old.is_empty() && !new.is_empty());
-        assert!(std::fs::metadata(&path).unwrap().len() <= 300);
+        assert!(files::metadata(&path).unwrap().size <= 300);
         assert!(new.contains("füllen 19"));
 
+        // A line is one write on the kept handle; only rotation goes through the guard.
+        init_at(dir.path(), "cheap", MAX_BYTES);
+        let n = 2000;
+        let t = std::time::Instant::now();
+        for i in 0..n {
+            crate::info!("Zeile {i} mit etwas Text, wie sie im Alltag vorkommt");
+        }
+        let per_line = t.elapsed() / n;
+        eprintln!("Protokoll: {per_line:?} pro Zeile");
+        assert!(per_line < std::time::Duration::from_millis(1), "{per_line:?}");
+
         *SINK.lock().unwrap() = None;
-        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_folder_outside_the_roots_disables_logging() {
+        files::init_for_tests();
+        let outside = std::path::Path::new(r"C:\Windows\Temp\emberwick-log-test");
+        assert!(open(&outside.join("x.log")).is_none());
     }
 }

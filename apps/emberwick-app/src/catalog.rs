@@ -8,7 +8,7 @@ use crate::settings::form::ModelInfo;
 
 /// Where the catalog cache lives; workers read the same file.
 pub fn cache_dir() -> PathBuf {
-    emberwick_core::paths::data_dir()
+    emberwick_core::paths::cache_dir()
 }
 
 /// Loads the list (cache if fresh, else network). Blocking: call off the UI thread.

@@ -216,9 +216,8 @@ fn push_to_talk_transcribes_everything_at_the_end() {
 
 #[test]
 fn missing_model_is_reported_before_recording() {
-    let models = emberwick_speech::ModelPaths::new(
-        std::env::temp_dir().join("emberwick-speech-no-models"),
-    );
+    let tmp = emberwick_core::files::TestDir::new("speech-no-models");
+    let models = emberwick_speech::ModelPaths::new(tmp.join("models"));
     let cfg = DictationConfig::new(
         EngineChoice::recommended(EngineKind::Parakeet, &models),
         models.silero_vad(),

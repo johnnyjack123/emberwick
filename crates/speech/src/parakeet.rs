@@ -43,10 +43,7 @@ pub struct ParakeetEngine {
 impl ParakeetEngine {
     pub fn check_files(dir: &Path) -> Result<(), SpeechError> {
         for file in [PREPROCESSOR, ENCODER, DECODER, VOCAB] {
-            let path = dir.join(file);
-            if !path.is_file() {
-                return Err(SpeechError::ModelMissing(path));
-            }
+            ort_env::check_model(&dir.join(file))?;
         }
         Ok(())
     }
@@ -62,7 +59,7 @@ impl ParakeetEngine {
         let decoder = ort_env::load_session(env, &dir.join(DECODER), SessionOpts::threads(1))?;
 
         let vocab_text =
-            std::fs::read_to_string(dir.join(VOCAB)).map_err(|e| SpeechError::engine(VOCAB, e))?;
+            emberwick_core::files::read_to_string(dir.join(VOCAB)).map_err(|e| SpeechError::engine(VOCAB, e))?;
         let vocab = parse_vocab(&vocab_text)?;
         let blank = vocab
             .iter()

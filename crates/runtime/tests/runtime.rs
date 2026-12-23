@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use emberwick_core::files::{self, Kind, TestDir};
 use emberwick_core::test_assets;
 use emberwick_runtime_client::protocol::{base64, code};
 use emberwick_runtime_client::{Client, Error};
@@ -27,15 +28,12 @@ const GERMAN: &str = "[general]\nlanguage = \"de\"\n";
 /// The source checkout with `spikes/` and `third_party/`: this one, or the main
 /// checkout when running in a git worktree (`<main>\.claude\worktrees\<name>`).
 fn checkout_with(sub: &str) -> Option<PathBuf> {
-    let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
-    let mut candidates = vec![here.clone()];
-    let text = here.canonicalize().ok()?.to_string_lossy().into_owned();
-    let text = text.trim_start_matches(r"\\?\");
-    candidates[0] = PathBuf::from(text);
-    if let Some(i) = text.find(r"\.claude\worktrees\") {
-        candidates.push(PathBuf::from(&text[..i]));
-    }
-    candidates.into_iter().find(|c| c.join(sub).exists())
+    files::init_for_tests();
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let here = manifest.ancestors().nth(2).map(Path::to_path_buf);
+    here.into_iter()
+        .chain(emberwick_core::paths::dev_checkout())
+        .find(|c| files::probe(c.join(sub)).is_some())
 }
 
 fn testdata(rel: &str) -> Option<PathBuf> {
@@ -48,7 +46,7 @@ fn models_dir() -> PathBuf {
 
 fn ort_dll() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("EMBERWICK_ORT_DLL").map(PathBuf::from) {
-        return p.is_file().then_some(p);
+        return (files::probe(&p) == Some(Kind::File)).then_some(p);
     }
     let rel = r"third_party\onnxruntime-win-arm64-1.32.0\lib\onnxruntime.dll";
     checkout_with(rel).map(|root| root.join(rel))
@@ -59,6 +57,7 @@ fn ort_dll() -> Option<PathBuf> {
 struct Setup {
     pipe: String,
     dir: PathBuf,
+    _tmp: TestDir,
     grace_ms: u32,
     started: Mutex<Vec<Child>>,
 }
@@ -71,14 +70,11 @@ impl Setup {
     fn with_grace(config: &str, grace_ms: u32) -> Setup {
         let n = NEXT.fetch_add(1, Ordering::SeqCst);
         let name = format!("Emberwick.Test.{}.{n}", std::process::id());
-        let dir = std::env::temp_dir().join(format!(
-            "emberwick-runtime-test-{}-{n}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("config")).unwrap();
-        std::fs::create_dir_all(dir.join("data")).unwrap();
-        std::fs::write(
+        let tmp = TestDir::new(&format!("runtime-{n}"));
+        let dir = tmp.path().to_path_buf();
+        files::create_dirs(dir.join("config")).unwrap();
+        files::create_dirs(dir.join("data")).unwrap();
+        files::write(
             dir.join("config").join("config.toml"),
             format!("{GERMAN}{config}"),
         )
@@ -86,6 +82,7 @@ impl Setup {
         Setup {
             pipe: format!(r"\\.\pipe\{name}"),
             dir,
+            _tmp: tmp,
             grace_ms,
             started: Mutex::new(Vec::new()),
         }
@@ -149,7 +146,6 @@ impl Drop for Setup {
             let _ = child.kill();
             let _ = child.wait();
         }
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -174,8 +170,11 @@ fn status_memory(c: &mut Client) -> (Value, Value) {
 
 /// Opens the pipe without the client crate (and without its retry on
 /// `ERROR_PIPE_BUSY`), as a simple client in any language would.
+// A named pipe, not a file: outside what the guard is for.
+#[allow(clippy::disallowed_methods, clippy::disallowed_types)]
 fn raw(setup: &Setup) -> std::fs::File {
     drop(setup.client());
+    // fsguard: allow(the runtime's named pipe, not a file)
     std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -311,7 +310,7 @@ fn ocr_and_stt_end_to_end() {
     assert!(first["confidence"].as_f64().unwrap() > 0.8);
     assert!(!first["words"].as_array().unwrap().is_empty());
     assert!(r["timing_ms"]["load"].as_u64().is_some(), "cold call loads");
-    let png = base64::encode(&std::fs::read(&crop).unwrap());
+    let png = base64::encode(&files::read(&crop).unwrap());
     let t = Instant::now();
     let warm_r = c
         .call("ocr.recognize", json!({"image": {"png_base64": png}}))
@@ -514,7 +513,7 @@ fn modules_follow_their_switches() {
     );
 
     // Switched on in the settings: the running runtime follows without a restart.
-    std::fs::write(setup.dir.join("config").join("config.toml"), GERMAN).unwrap();
+    files::write(setup.dir.join("config").join("config.toml"), GERMAN).unwrap();
     let status = c.call("runtime.status", json!({})).unwrap();
     assert_eq!(status["modules"]["ocr"]["enabled"], true);
     assert_ne!(status["modules"]["ocr"]["state"], "disabled");

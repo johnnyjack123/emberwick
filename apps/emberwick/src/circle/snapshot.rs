@@ -41,7 +41,8 @@ type Scenario = (&'static str, f64, Vec<(f64, Step)>);
 
 fn render(opts: &Options, dir: &Path) -> Result<(), Error> {
     let image = opts.image.as_ref().ok_or("--snapshot braucht --image")?;
-    std::fs::create_dir_all(dir)?;
+    // The output folder named on the command line, for this run only.
+    let _out = emberwick_core::files::grant_output_dir(dir)?;
     let gfx = Gfx::new()?;
     let px = shot::decode_png(image)?;
     let scale = opts.image_scale.unwrap_or(1.5);
@@ -157,7 +158,7 @@ fn render(opts: &Options, dir: &Path) -> Result<(), Error> {
             );
         }
     }
-    std::fs::write(dir.join("snapshots.txt"), log)?;
+    emberwick_core::files::write(dir.join("snapshots.txt"), log)?;
     Ok(())
 }
 

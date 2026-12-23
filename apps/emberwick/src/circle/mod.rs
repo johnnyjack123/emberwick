@@ -26,6 +26,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 use emberwick_core::config::{Config, LensHandoff};
+use emberwick_core::files;
 use emberwick_core::ipc::Command;
 use emberwick_core::{error, info, warn};
 use emberwick_net::image::{ImageLimits, encode_bgra};
@@ -100,6 +101,14 @@ impl Options {
 
 pub fn run(ipc: &Ipc, via: &str) -> i32 {
     let opts = Options::parse(std::env::args().skip(1));
+    // `--image` (a development flag) names a file outside the worker's folders.
+    let _image = match opts.image.as_ref().map(files::grant_read).transpose() {
+        Ok(g) => g,
+        Err(e) => {
+            error!("Bild nicht lesbar: {e}");
+            return 1;
+        }
+    };
     if let Some(dir) = &opts.snapshot {
         return snapshot::run(&opts, dir);
     }
@@ -133,7 +142,7 @@ fn start_ocr(cfg: &Config, waker: Arc<OnceLock<emberwick_ui::host::Waker>>) -> O
         emberwick_core::config::Charset::Latin => emberwick_ocr::Charset::Latin,
         emberwick_core::config::Charset::Full => emberwick_ocr::Charset::All,
     };
-    if !paddle.det_model.is_file() || !paddle.ort_dylib.is_file() {
+    if !files::is_file(&paddle.det_model) || !files::is_file(&paddle.ort_dylib) {
         warn!("Texterkennung nicht verfügbar: Modelle oder ONNX Runtime fehlen");
         return OcrFeed::Off;
     }
@@ -259,7 +268,7 @@ fn live(ipc: &Ipc, via: &str, opts: &Options) -> windows::core::Result<i32> {
         let _ = writeln!(r, "shot_ready_ms = {ms_shot:.1}");
         let _ = writeln!(r, "window_ready_ms = {ms_window:.1}");
         write_report(&mut r, &report, &stats, &mem_shot);
-        if let Err(e) = std::fs::write(path, r) {
+        if let Err(e) = files::write_user_file(path, r) {
             warn!("Messbericht nicht geschrieben: {e}");
         }
     }

@@ -45,9 +45,8 @@ pub fn environment(dll: &Path) -> Result<Environment, InitError> {
         return Ok(env.clone());
     }
     let fail = |detail: String| InitError { path: dll.to_path_buf(), detail };
-    if !dll.is_file() {
-        return Err(fail("Datei nicht gefunden".into()));
-    }
+    // LoadLibrary opens the DLL itself; it gets only a path the guard allows to read.
+    check_file(dll).map_err(fail)?;
     let env = ort::init_from(dll)
         .map_err(|e| fail(e.to_string()))?
         .with_name("shared")
@@ -56,6 +55,18 @@ pub fn environment(dll: &Path) -> Result<Environment, InitError> {
         .map_err(|e| fail(e.to_string()))?;
     *slot = Some(env.clone());
     Ok(env)
+}
+
+/// Checks a file before ONNX Runtime opens it itself (the DLL, `commit_from_file`): the
+/// library gets only paths this process may read ([`emberwick_core::files`]). `Err` is
+/// the reason.
+pub fn check_file(path: &Path) -> Result<(), String> {
+    use emberwick_core::files;
+    match files::check(files::Op::Read, path) {
+        Ok(_) if files::is_file(path) => Ok(()),
+        Ok(_) => Err("Datei nicht gefunden".into()),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 /// Registers an environment created elsewhere (e.g. by a test harness), so

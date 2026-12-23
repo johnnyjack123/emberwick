@@ -70,7 +70,7 @@ pub struct CharDict {
 impl CharDict {
     pub fn load(path: &Path) -> Result<Self, OcrError> {
         let fail = |detail: String| OcrError::Dictionary { path: path.to_path_buf(), detail };
-        let text = std::fs::read_to_string(path).map_err(|e| fail(e.to_string()))?;
+        let text = emberwick_core::files::read_to_string(path).map_err(|e| fail(e.to_string()))?;
         let chars = if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("yml") || e.eq_ignore_ascii_case("yaml")) {
             parse_yml_dict(&text).map_err(fail)?
         } else {

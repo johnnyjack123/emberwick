@@ -38,7 +38,13 @@ fn main() {
     request.messages.push(Message::system("Antworte knapp auf Deutsch, in Markdown."));
     match opt("--image") {
         Some(path) => {
-            let cache = std::env::temp_dir().join("emberwick");
+            // The image named here, and a cache folder of its own, nothing else.
+            use emberwick_core::files::{self, Perms};
+            files::init(files::Role::Tool);
+            let cache = emberwick_core::paths::temp_dir().join("example-cache");
+            let _cache = files::grant_dir(&cache, Perms::READ | Perms::CREATE | Perms::MODIFY)
+                .unwrap_or_else(|e| fail(e.to_string()));
+            let _image = files::grant_read(&path).unwrap_or_else(|e| fail(e.to_string()));
             match ModelCatalog::load(&client, &cache, ModelCatalog::MAX_AGE).map(|c| c.accepts_images(&model)) {
                 Ok(Some(false)) => fail(format!("{model} nimmt keine Bilder an.")),
                 Ok(None) => eprintln!("Hinweis: {model} steht nicht in der Modellliste."),

@@ -189,8 +189,8 @@ mod tests {
 
     #[test]
     fn an_empty_models_folder_installs_nothing() {
-        let dir =
-            std::env::temp_dir().join(format!("emberwick-modules-empty-{}", std::process::id()));
+        let tmp = emberwick_core::files::TestDir::new("modules-empty");
+        let dir = tmp.join("models");
         let cfg = Config::default();
         for m in MODULES {
             assert!(!m.installed(&cfg, &dir));

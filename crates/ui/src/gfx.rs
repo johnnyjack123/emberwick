@@ -26,7 +26,7 @@ use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
 };
-use windows::core::{Interface, PCWSTR, Result};
+use windows::core::{Interface, Result};
 use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::theme::{Color, mix};
@@ -835,14 +835,26 @@ pub fn get_transform(dc: &ID2D1DeviceContext) -> Matrix3x2 {
 /// Forces alpha to 255 and writes PNG. Snapshots are composed onto an
 /// opaque background; dropping alpha keeps the files viewable everywhere.
 pub fn write_png(path: &str, w: u32, h: u32, pitch: u32, bgra: &[u8]) -> Result<()> {
+    let png = encode_png(w, h, pitch, bgra)?;
+    // Encoded in memory and written through the guard (atomically), instead of
+    // letting WIC open the file itself.
+    emberwick_core::files::write(path, png).map_err(|e| {
+        windows::core::Error::new(windows::Win32::Foundation::E_FAIL, e.to_string())
+    })
+}
+
+/// [`write_png`] without the file: the PNG bytes.
+pub fn encode_png(w: u32, h: u32, pitch: u32, bgra: &[u8]) -> Result<Vec<u8>> {
+    use windows::Win32::System::Com::STREAM_SEEK_END;
+    use windows::Win32::System::Com::StructuredStorage::{
+        CreateStreamOnHGlobal, GetHGlobalFromStream,
+    };
+    use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let wic: IWICImagingFactory =
             CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
-        let stream = wic.CreateStream()?;
-        let wpath: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
-        stream
-            .InitializeFromFilename(PCWSTR(wpath.as_ptr()), 0x40000000 /* GENERIC_WRITE */)?;
+        let stream = CreateStreamOnHGlobal(Default::default(), true)?;
         let encoder = wic.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
         encoder.Initialize(&stream, WICBitmapEncoderNoCache)?;
         let mut frame = None;
@@ -862,6 +874,16 @@ pub fn write_png(path: &str, w: u32, h: u32, pitch: u32, bgra: &[u8]) -> Result<
         frame.WritePixels(h, pitch, &buf)?;
         frame.Commit()?;
         encoder.Commit()?;
-        Ok(())
+        // The HGLOBAL may be larger than what was written; the stream's end is the size.
+        let mut len = 0u64;
+        stream.Seek(0, STREAM_SEEK_END, Some(&mut len))?;
+        let memory = GetHGlobalFromStream(&stream)?;
+        let ptr = GlobalLock(memory) as *const u8;
+        if ptr.is_null() {
+            return Err(windows::core::Error::from_thread());
+        }
+        let out = std::slice::from_raw_parts(ptr, len as usize).to_vec();
+        let _ = GlobalUnlock(memory);
+        Ok(out)
     }
 }

@@ -167,6 +167,14 @@ fn too_long(ms: u64) -> RpcError {
 pub fn decode(source: Source) -> Result<Vec<f32>, RpcError> {
     let pcm = match source {
         Source::Path(path) => {
+            // The client's file is readable for this request only.
+            let _grant = emberwick_core::files::grant_read(&path).map_err(|e| {
+                RpcError::invalid_input(tr!(
+                    "Keine lesbare WAV-Datei: {e}",
+                    "Not a readable WAV file: {e}",
+                    e = e
+                ))
+            })?;
             let info = emberwick_speech::wav::probe(&path).map_err(|e| {
                 RpcError::invalid_input(tr!(
                     "Keine lesbare WAV-Datei: {e}",
@@ -318,7 +326,7 @@ mod tests {
 
     #[test]
     fn unreadable_audio_is_an_input_error() {
-        let missing = Source::Path(std::env::temp_dir().join("emberwick-gibt-es-nicht.wav"));
+        let missing = Source::Path(std::path::PathBuf::from(r"C:\emberwick-gibt-es-nicht\ton.wav"));
         assert_eq!(decode(missing).err().unwrap().code, code::INVALID_INPUT);
         assert_eq!(
             decode(Source::Wav(b"RIFF kaputt".to_vec()))

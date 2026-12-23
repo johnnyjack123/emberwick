@@ -71,9 +71,9 @@ pub fn init(ui: &AppWindow, config: &Config) {
         let dir = emberwick_core::paths::models_dir();
         let target = Package::by_id(&id)
             .map(|p| dir.join(p.folder.replace('/', "\\")))
-            .filter(|p| p.is_dir())
+            .filter(|p| emberwick_core::files::is_dir(p))
             .unwrap_or(dir);
-        if !target.is_dir() || !crate::win::open_in_explorer(&target) {
+        if !emberwick_core::files::is_dir(&target) || !crate::win::open_in_explorer(&target) {
             ui::toast(
                 &w.unwrap(),
                 tr!(

@@ -24,14 +24,19 @@ pub fn runtime_exe() -> Option<PathBuf> {
     {
         return Some(PathBuf::from(p));
     }
-    if let Some(p) = registered_exe().filter(|p| p.is_file()) {
+    if let Some(p) = registered_exe().filter(|p| is_program(p)) {
         return Some(p);
     }
     let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
     [app::RUNTIME_EXE_NAME, app::EXE_NAME]
         .into_iter()
         .map(|name| dir.join(name))
-        .find(|p| p.is_file())
+        .find(|p| is_program(p))
+}
+
+/// A program to start, not a file to open: only whether it is there.
+fn is_program(p: &std::path::Path) -> bool {
+    emberwick_core::files::probe(p) == Some(emberwick_core::files::Kind::File)
 }
 
 fn registered_exe() -> Option<PathBuf> {

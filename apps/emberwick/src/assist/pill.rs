@@ -765,12 +765,12 @@ impl<'a> Pill<'a> {
     fn load_handoff(&mut self) {
         let dir = emberwick_core::paths::handoff_dir();
         let (png_path, txt_path) = (dir.join("selection.png"), dir.join("selection.txt"));
-        let png = std::fs::read(&png_path).ok();
-        let text = std::fs::read_to_string(&txt_path)
+        let png = emberwick_core::files::read(&png_path).ok();
+        let text = emberwick_core::files::read_to_string(&txt_path)
             .ok()
             .filter(|t| !t.trim().is_empty());
-        let _ = std::fs::remove_file(&png_path);
-        let _ = std::fs::remove_file(&txt_path);
+        let _ = emberwick_core::files::delete_file_if_present(&png_path);
+        let _ = emberwick_core::files::delete_file_if_present(&txt_path);
         if png.is_none() && text.is_none() {
             warn!("Übergabe der Bildschirmsuche ist leer");
             self.set_banner(

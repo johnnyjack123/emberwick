@@ -164,10 +164,7 @@ pub fn save_snapshot(ui: &AppWindow, path: &Path) -> Result<(), String> {
         chroma_444: true,
     };
     let jpeg = emberwick_net::image::encode_bgra(&bgra, w, h, w * 4, &limits).map_err(|e| e.to_string())?;
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    std::fs::write(path, jpeg.bytes).map_err(|e| e.to_string())
+    emberwick_core::files::write_user_file(path, jpeg.bytes).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

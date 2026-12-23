@@ -236,7 +236,8 @@ impl Drop for Workers {
 /// handles its own single instance.
 pub fn launch_client() {
     let exe = emberwick_core::paths::client_exe();
-    if !exe.is_file() {
+    // A program to start, not a file to open: only whether it is there.
+    if emberwick_core::files::probe(&exe) != Some(emberwick_core::files::Kind::File) {
         warn!("Client-App nicht gefunden: {}", exe.display());
         return;
     }

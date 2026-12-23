@@ -1,7 +1,9 @@
 //! What leaves the overlay: the files for the assistant and the text search.
 
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+
+use emberwick_core::files;
 
 pub const SELECTION_PNG: &str = "selection.png";
 pub const SELECTION_TXT: &str = "selection.txt";
@@ -18,50 +20,33 @@ pub struct Crop {
 
 /// Writes `selection.png` / `selection.txt` for the assistant into `dir`.
 ///
-/// Each file is written under a `.tmp` name and renamed, so the assistant
-/// never reads a half-written file. A part that is missing this time is
-/// deleted, so it cannot pair a new image with the text of an older handoff.
+/// Each file is written atomically ([`files::write`]), so the assistant never reads a
+/// half-written file. A part that is missing this time is deleted, so it cannot pair
+/// a new image with the text of an older handoff.
 pub fn write_assist(dir: &Path, crop: Option<&Crop>, text: Option<&str>) -> io::Result<()> {
-    std::fs::create_dir_all(dir)?;
+    files::create_dirs(dir)?;
     let png = dir.join(SELECTION_PNG);
     match crop {
-        Some(c) => {
-            let tmp = tmp_name(&png);
-            emberwick_ui::gfx::write_png(
-                &tmp.to_string_lossy(),
-                c.width,
-                c.height,
-                c.width * 4,
-                &c.bgra,
-            )
-            .map_err(io::Error::other)?;
-            std::fs::rename(&tmp, &png)?;
+        Some(c) => emberwick_ui::gfx::write_png(
+            &png.to_string_lossy(),
+            c.width,
+            c.height,
+            c.width * 4,
+            &c.bgra,
+        )
+        .map_err(io::Error::other)?,
+        None => {
+            files::delete_file_if_present(&png)?;
         }
-        None => remove_if_present(&png)?,
     }
     let txt = dir.join(SELECTION_TXT);
     match text.filter(|t| !t.trim().is_empty()) {
-        Some(t) => {
-            let tmp = tmp_name(&txt);
-            std::fs::write(&tmp, t.as_bytes())?;
-            std::fs::rename(&tmp, &txt)?;
+        Some(t) => files::write(&txt, t.as_bytes())?,
+        None => {
+            files::delete_file_if_present(&txt)?;
         }
-        None => remove_if_present(&txt)?,
     }
     Ok(())
-}
-
-fn tmp_name(p: &Path) -> PathBuf {
-    let mut s = p.as_os_str().to_owned();
-    s.push(".tmp");
-    PathBuf::from(s)
-}
-
-fn remove_if_present(p: &Path) -> io::Result<()> {
-    match std::fs::remove_file(p) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
-    }
 }
 
 /// Google web search for selected text (Lens is for images; for text the
@@ -113,30 +98,29 @@ mod tests {
 
     #[test]
     fn assist_files_are_written_and_replaced() {
-        let dir =
-            std::env::temp_dir().join(format!("emberwick-handoff-test-{}", std::process::id()));
+        let tmp = files::TestDir::new("handoff");
+        let dir = tmp.join("handoff");
         let crop = Crop {
             width: 2,
             height: 2,
             bgra: vec![255; 16],
         };
         write_assist(&dir, Some(&crop), Some("Hallo Welt")).unwrap();
-        assert!(dir.join(SELECTION_PNG).is_file());
+        assert!(files::is_file(dir.join(SELECTION_PNG)));
         assert_eq!(
-            std::fs::read_to_string(dir.join(SELECTION_TXT)).unwrap(),
+            files::read_to_string(dir.join(SELECTION_TXT)).unwrap(),
             "Hallo Welt"
         );
         // The next handoff without text must not leave the old text behind.
         write_assist(&dir, Some(&crop), None).unwrap();
-        assert!(!dir.join(SELECTION_TXT).exists());
+        assert!(!files::exists(dir.join(SELECTION_TXT)).unwrap());
         write_assist(&dir, None, Some("nur Text")).unwrap();
-        assert!(!dir.join(SELECTION_PNG).exists());
-        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+        assert!(!files::exists(dir.join(SELECTION_PNG)).unwrap());
+        let names: Vec<_> = files::list_dir(&dir)
             .unwrap()
-            .filter_map(|e| e.ok())
-            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .into_iter()
+            .map(|e| e.name.to_string_lossy().into_owned())
             .collect();
-        assert!(leftovers.is_empty());
-        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(names, [SELECTION_TXT], "no temporary files are left");
     }
 }

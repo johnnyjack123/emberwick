@@ -101,7 +101,7 @@ fn pop() -> Option<Event> {
 }
 
 pub fn run(opts: Options) -> i32 {
-    emberwick_core::log::init("daemon");
+    emberwick_core::files::init(emberwick_core::files::Role::Daemon);
     info!(
         "Start {} {} (PID {}), Paket: {}",
         app::DISPLAY_NAME,

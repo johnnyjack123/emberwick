@@ -20,6 +20,12 @@ fn main() {
         std::process::exit(2);
     };
     let mode = if args.iter().any(|a| a == "--server") { LensMode::Server } else { LensMode::File };
+    // The image named here, and the folder of the handoff pages, nothing else.
+    use emberwick_core::files::{self, Perms};
+    files::init(files::Role::Tool);
+    let _image = files::grant_read(path).unwrap_or_else(|e| fail(e));
+    let _pages = files::grant_dir(lens::default_handoff_dir(), Perms::READ | Perms::CREATE | Perms::DELETE)
+        .unwrap_or_else(|e| fail(e));
     let image = encode_file(Path::new(path), &ImageLimits::LENS).unwrap_or_else(|e| fail(e));
     eprintln!("Bild {}×{}, JPEG {} KB", image.width, image.height, image.bytes.len() / 1024);
 

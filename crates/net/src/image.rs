@@ -108,6 +108,8 @@ fn factory() -> Result<IWICImagingFactory> {
 
 /// Encodes an image file (any format WIC can read) for an LLM or Lens.
 pub fn encode_file(path: &Path, lim: &ImageLimits) -> Result<EncodedImage> {
+    // WIC opens the file itself; it gets only a path this process may read.
+    emberwick_core::files::check(emberwick_core::files::Op::Read, path)?;
     let _com = ComGuard::init()?;
     let f = factory()?;
     let decoder = unsafe {

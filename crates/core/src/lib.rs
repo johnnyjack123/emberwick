@@ -5,6 +5,7 @@
 
 pub mod app;
 pub mod config;
+pub mod files;
 pub mod hotkey;
 pub mod i18n;
 pub mod ipc;

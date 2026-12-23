@@ -14,6 +14,7 @@ use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 
 use crate::meta::{AnswerMeta, CostSource, Tariff, TariffSource};
 use crate::{Result, StoreError};
+use emberwick_core::files;
 use emberwick_core::time::{LocalTime, now_ms};
 use emberwick_core::tr;
 
@@ -380,8 +381,10 @@ impl History {
     /// Opens (and creates or upgrades) a history database.
     pub fn open(db_path: &Path, attachments_dir: &Path) -> Result<History> {
         if let Some(dir) = db_path.parent() {
-            std::fs::create_dir_all(dir)?;
+            files::create_dirs(dir)?;
         }
+        // SQLite opens the database and its side files itself.
+        files::check_sqlite(db_path)?;
         let mut conn = Connection::open(db_path)?;
         conn.busy_timeout(Duration::from_secs(5))?;
         // journal_mode answers with a row, so it cannot go through execute.
@@ -675,11 +678,11 @@ impl History {
             kind.as_str(),
             extension_for(mime)
         );
-        let abs = self.attachment_path(&rel);
+        let abs = self.attachment_path(&rel)?;
         if let Some(dir) = abs.parent() {
-            std::fs::create_dir_all(dir)?;
+            files::create_dirs(dir)?;
         }
-        std::fs::write(&abs, bytes)?;
+        files::write(&abs, bytes)?;
         let committed = tx
             .execute(
                 "UPDATE attachments SET path = ?2 WHERE id = ?1",
@@ -687,7 +690,7 @@ impl History {
             )
             .and_then(|_| tx.commit());
         if let Err(e) = committed {
-            let _ = std::fs::remove_file(&abs);
+            let _ = files::delete_file(&abs);
             return Err(e.into());
         }
         Ok(Attachment {
@@ -711,9 +714,10 @@ impl History {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Absolute path of an attachment's stored relative path.
-    pub fn attachment_path(&self, relative: &str) -> PathBuf {
-        self.attachments_dir.join(relative.replace('/', "\\"))
+    /// Absolute path of an attachment's stored relative path. The path comes from the
+    /// database, so it is joined safely: it cannot leave the attachments folder.
+    pub fn attachment_path(&self, relative: &str) -> Result<PathBuf> {
+        Ok(files::safe_join(&self.attachments_dir, relative)?)
     }
 
     fn attachment_paths(&self, conversation_id: i64) -> Result<Vec<String>> {
@@ -725,11 +729,13 @@ impl History {
     }
 
     /// Best effort: a file that cannot be removed now is only wasted space.
-    fn remove_files(&self, conversation_id: i64, files: &[String]) {
-        for rel in files.iter().filter(|r| !r.is_empty()) {
-            let _ = std::fs::remove_file(self.attachment_path(rel));
+    fn remove_files(&self, conversation_id: i64, stored: &[String]) {
+        for rel in stored.iter().filter(|r| !r.is_empty()) {
+            if let Ok(path) = self.attachment_path(rel) {
+                let _ = files::delete_file(path);
+            }
         }
-        let _ = std::fs::remove_dir(self.attachments_dir.join(conversation_id.to_string()));
+        let _ = files::delete_dir(self.attachments_dir.join(conversation_id.to_string()));
     }
 
     // -- search -------------------------------------------------------------
@@ -1122,25 +1128,23 @@ fn human_size(bytes: u64) -> String {
 mod tests {
     use super::*;
 
-    struct TempDir(PathBuf);
+    use emberwick_core::files::TestDir;
+
+    struct TempDir(TestDir);
     impl TempDir {
         fn new(tag: &str) -> TempDir {
-            let dir = std::env::temp_dir().join(format!(
-                "emberwick-history-{tag}-{}-{}",
-                std::process::id(),
-                now_ms()
-            ));
-            std::fs::create_dir_all(&dir).unwrap();
-            TempDir(dir)
+            TempDir(TestDir::new(&format!("history-{tag}")))
+        }
+        fn path(&self) -> &Path {
+            self.0.path()
         }
         fn open(&self) -> History {
-            History::open(&self.0.join("history.db"), &self.0.join("attachments")).unwrap()
+            History::open(&self.path().join("history.db"), &self.path().join("attachments")).unwrap()
         }
     }
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
+
+    fn gone(p: impl AsRef<Path>) -> bool {
+        !files::exists(p).unwrap()
     }
 
     fn conversation_with(h: &History, title: &str, user: &str, answer: &str) -> i64 {
@@ -1166,7 +1170,7 @@ mod tests {
         assert_eq!(h.delete_all().unwrap(), 2);
         assert_eq!(h.conversation_count().unwrap(), 0);
         assert!(h.search("Frage", 10).unwrap().is_empty());
-        assert!(!dir.0.join("attachments").join(a.to_string()).exists());
+        assert!(gone(dir.path().join("attachments").join(a.to_string())));
     }
 
     #[test]
@@ -1194,8 +1198,9 @@ mod tests {
     #[test]
     fn answers_from_schema_2_stay_readable() {
         let dir = TempDir::new("v2");
-        let path = dir.0.join("history.db");
+        let path = dir.path().join("history.db");
         {
+            files::check_sqlite(&path).unwrap();
             let mut conn = Connection::open(&path).unwrap();
             let tx = conn.transaction().unwrap();
             migration_1_tables(&tx).unwrap();
@@ -1231,7 +1236,7 @@ mod tests {
             .conn
             .pragma_update(None, "user_version", 99)
             .unwrap();
-        let err = History::open(&dir.0.join("history.db"), &dir.0)
+        let err = History::open(&dir.path().join("history.db"), dir.path())
             .err()
             .unwrap();
         assert!(
@@ -1481,7 +1486,7 @@ mod tests {
         assert!(shot.path.ends_with(".png") && text.path.ends_with(".txt"));
         assert!(!Path::new(&shot.path).is_absolute());
         assert_eq!(
-            std::fs::read(h.attachment_path(&shot.path)).unwrap(),
+            files::read(h.attachment_path(&shot.path).unwrap()).unwrap(),
             b"\x89PNG fake"
         );
         assert_eq!(
@@ -1490,9 +1495,9 @@ mod tests {
         );
 
         assert!(h.delete_conversation(conv).unwrap());
-        assert!(!h.attachment_path(&shot.path).exists());
-        assert!(!h.attachment_path(&text.path).exists());
-        assert!(!dir.0.join("attachments").join(conv.to_string()).exists());
+        assert!(gone(h.attachment_path(&shot.path).unwrap()));
+        assert!(gone(h.attachment_path(&text.path).unwrap()));
+        assert!(gone(dir.path().join("attachments").join(conv.to_string())));
         assert!(h.attachments(conv).unwrap().is_empty());
         assert!(h.messages(conv).unwrap().is_empty());
         assert!(!h.delete_conversation(conv).unwrap());
@@ -1519,7 +1524,7 @@ mod tests {
         assert_eq!(h.purge_older_than(30).unwrap(), 1);
         assert!(h.conversation(old).unwrap().is_none());
         assert!(h.conversation(fresh).unwrap().is_some());
-        assert!(!h.attachment_path(&file.path).exists());
+        assert!(gone(h.attachment_path(&file.path).unwrap()));
     }
 
     #[test]

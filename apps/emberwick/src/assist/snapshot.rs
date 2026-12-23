@@ -71,7 +71,8 @@ const FOLLOW_UP_QUESTION: Text =
 type Prepare = fn(&mut Pill, &Option<Pixels>);
 
 pub fn render_all(dir: &Path, opts: &Options) -> Result<()> {
-    std::fs::create_dir_all(dir).map_err(|e| {
+    // The output folder named on the command line, for this run only.
+    let _out = emberwick_core::files::grant_output_dir(dir).map_err(|e| {
         windows::core::Error::new(windows::core::HRESULT(0x8007_0003u32 as i32), e.to_string())
     })?;
     let gfx = Gfx::new()?;

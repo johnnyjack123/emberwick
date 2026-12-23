@@ -42,12 +42,12 @@ pub fn init(ui: &AppWindow, renderer: &str) {
             return;
         };
         // The config folder holds only the file; showing it selected is clearer.
-        let target = if id == "config" && emberwick_core::paths::config_file().is_file() {
+        let target = if id == "config" && emberwick_core::files::is_file(emberwick_core::paths::config_file()) {
             emberwick_core::paths::config_file()
         } else {
             path
         };
-        if !target.exists() || !crate::win::open_in_explorer(&target) {
+        if emberwick_core::files::probe(&target).is_none() || !crate::win::open_in_explorer(&target) {
             ui::toast(
                 &w.unwrap(),
                 tr!(
@@ -76,7 +76,8 @@ pub fn refresh(ui: &AppWindow) {
         .map(|(id, label, path)| InfoPath {
             id: id.into(),
             label: label.into(),
-            exists: path.exists(),
+            // Only whether it is there: a folder may lie outside this process's roots.
+            exists: emberwick_core::files::probe(&path).is_some(),
             path: path.display().to_string().into(),
         })
         .collect();

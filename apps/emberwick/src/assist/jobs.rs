@@ -3,7 +3,7 @@
 //! and drops its large buffers (capture, OCR models) when done, so the pill
 //! falls back to its idle footprint.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Instant;
 
@@ -228,7 +228,7 @@ fn ocr(p: &Pixels, dpi_scale: f32, charset: Charset) -> Result<String, String> {
     };
     let missing = [&cfg.det_model, &cfg.rec_model]
         .into_iter()
-        .any(|m| !Path::new(m).is_file());
+        .any(|m| !emberwick_core::files::is_file(m));
     if missing {
         return Err("Die Texterkennung ist nicht installiert. \
              Die Modelle lassen sich in der App herunterladen."

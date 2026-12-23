@@ -92,10 +92,12 @@ mod tests {
 
     /// `@tr("…")` texts of the .slint files.
     fn slint_texts() -> Vec<String> {
+        use emberwick_core::files;
+        files::init_for_tests();
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui");
         let mut out = Vec::new();
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let src = std::fs::read_to_string(entry.unwrap().path()).unwrap();
+        for entry in files::list_dir(dir).unwrap() {
+            let src = files::read_to_string(entry.path).unwrap();
             for part in src.split("@tr(\"").skip(1) {
                 let end = part.find('"').expect("closing quote");
                 out.push(part[..end].to_string());

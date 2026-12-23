@@ -21,7 +21,10 @@ use emberwick_core::{info, warn};
 use crate::{process, win};
 
 pub fn run(mode: WorkerMode, via: &str) -> i32 {
-    emberwick_core::log::init(mode.name());
+    emberwick_core::files::init(match mode {
+        WorkerMode::Circle => emberwick_core::files::Role::Circle,
+        WorkerMode::Assist => emberwick_core::files::Role::Assist,
+    });
     // Snapshot modes render before any config is read; `--lang` still applies.
     if let Some(lang) = emberwick_core::i18n::from_args() {
         emberwick_core::i18n::set(lang);

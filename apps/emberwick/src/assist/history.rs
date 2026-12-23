@@ -81,7 +81,7 @@ impl Writer {
 }
 
 fn run(enabled: bool, days: u32, rx: Receiver<Op>) {
-    let exists = emberwick_core::paths::history_db().is_file();
+    let exists = emberwick_core::files::is_file(emberwick_core::paths::history_db());
     // A disabled history is not created just to purge it.
     let history = if enabled || exists {
         match History::open_default() {
@@ -230,9 +230,7 @@ mod tests {
 
     #[test]
     fn writes_a_conversation_with_follow_up() {
-        let dir =
-            std::env::temp_dir().join(format!("emberwick-assist-hist-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = emberwick_core::files::TestDir::new("assist-history");
         let h = History::open(&dir.join("h.db"), &dir.join("att")).unwrap();
         let (mut c, mut a) = (None, None);
         for (q, content) in [
@@ -300,6 +298,5 @@ mod tests {
         assert_eq!(h.messages(conv).unwrap().len(), 4);
         assert_eq!(h.attachments(conv).unwrap().len(), 2);
         drop(h);
-        let _ = std::fs::remove_dir_all(dir);
     }
 }

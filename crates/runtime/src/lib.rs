@@ -200,7 +200,7 @@ impl Drop for Instance {
 /// `--runtime`: serves the pipe until there are no clients and no loaded models.
 /// Exit code 0 also when another instance already serves the pipe.
 pub fn run() -> i32 {
-    emberwick_core::log::init("runtime");
+    emberwick_core::files::init(emberwick_core::files::Role::Runtime);
     let pipe = emberwick_core::paths::runtime_pipe();
     let instance = match Instance::acquire(&pipe) {
         Ok(Some(i)) => i,

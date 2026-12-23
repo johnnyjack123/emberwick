@@ -97,7 +97,8 @@ pub fn style_title_bar(hwnd: HWND, dark: bool) {
 
 /// Opens a folder in Explorer, or shows a file selected in its folder.
 pub fn open_in_explorer(path: &Path) -> bool {
-    if path.is_dir() {
+    // Explorer shows it; only whether it is a folder matters here.
+    if emberwick_core::files::probe(path) == Some(emberwick_core::files::Kind::Dir) {
         return shell_open(&HSTRING::from(path.as_os_str()), None);
     }
     let args = HSTRING::from(format!("/select,\"{}\"", path.display()));

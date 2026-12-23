@@ -77,14 +77,25 @@ impl SessionOpts {
     }
 }
 
+/// A model file that ONNX Runtime or whisper.cpp opens itself: it must exist, and this
+/// process must be allowed to read it ([`emberwick_core::files`]).
+pub(crate) fn check_model(model: &Path) -> Result<(), SpeechError> {
+    use emberwick_core::files;
+    match files::check(files::Op::Read, model) {
+        Ok(_) if files::is_file(model) => Ok(()),
+        Ok(_) => Err(SpeechError::ModelMissing(model.to_path_buf())),
+        Err(e) if e.is_not_found() => Err(SpeechError::ModelMissing(model.to_path_buf())),
+        Err(e) => Err(SpeechError::Engine(e.to_string())),
+    }
+}
+
 pub(crate) fn load_session(
     env: &Environment,
     model: &Path,
     opts: SessionOpts,
 ) -> Result<Session, SpeechError> {
-    if !model.is_file() {
-        return Err(SpeechError::ModelMissing(model.to_path_buf()));
-    }
+    // ORT opens the file itself (`commit_from_file`, mapped instead of copied into RAM).
+    check_model(model)?;
     build(env, model, opts).map_err(|e| SpeechError::Engine(format!("{}: {e}", model.display())))
 }
 

@@ -32,6 +32,7 @@ const USAGE: emberwick_core::i18n::Text = emberwick_core::i18n::Text::new(
 
 pub fn run(args: &[String]) -> i32 {
     attach_console();
+    emberwick_core::files::init(emberwick_core::files::Role::Rpc);
     emberwick_core::i18n::init(&emberwick_core::config::Config::load().config);
     let Some(method) = args.first() else {
         eprintln!("{USAGE}");
@@ -41,7 +42,9 @@ pub fn run(args: &[String]) -> i32 {
         None => json!({}),
         Some(arg) => {
             let text = match arg.strip_prefix('@') {
-                Some(path) => match std::fs::read_to_string(path) {
+                Some(path) => match emberwick_core::files::grant_read(path)
+                    .and_then(|_grant| emberwick_core::files::read_to_string(path))
+                {
                     Ok(t) => t,
                     Err(e) => {
                         eprintln!(

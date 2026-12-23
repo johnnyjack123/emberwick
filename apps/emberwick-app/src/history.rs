@@ -550,11 +550,12 @@ fn attachment_label(a: &Attachment, index: usize) -> String {
 fn open_attachment(ui: &AppWindow, id: i64) {
     let path: Option<PathBuf> = with(|c| {
         let a = c.attachments.iter().find(|a| a.id == id)?;
-        Some(c.db.as_ref()?.attachment_path(&a.path))
+        c.db.as_ref()?.attachment_path(&a.path).ok()
     })
     .flatten();
     match path {
-        Some(p) if p.is_file() => {
+        // The default program opens the file itself; it gets only one this process may read.
+        Some(p) if emberwick_core::files::is_file(&p) => {
             if !crate::win::open_file(&p) {
                 ui::toast(
                     ui,
@@ -612,7 +613,7 @@ fn export(ui: &AppWindow) {
     else {
         return;
     };
-    match std::fs::write(&path, md.as_bytes()) {
+    match emberwick_core::files::write_user_file(&path, md.as_bytes()) {
         Ok(()) => ui::toast(
             ui,
             &tr!(

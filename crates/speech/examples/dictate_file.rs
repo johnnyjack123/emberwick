@@ -30,7 +30,8 @@ use emberwick_speech::{
 };
 
 fn expected_text(wav: &Path) -> Option<String> {
-    let manifest = std::fs::read_to_string(wav.parent()?.join("manifest.jsonl")).ok()?;
+    let manifest =
+        emberwick_core::files::read_to_string(wav.parent()?.join("manifest.jsonl")).ok()?;
     let name = wav.file_name()?.to_str()?;
     let line = manifest.lines().find(|l| l.contains(name))?;
     let rest = &line[line.find("\"text\"")? + 6..];
@@ -64,6 +65,12 @@ fn main() {
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
+    // Files named on the command line are readable while the example runs.
+    let _grants = args
+        .positional
+        .iter()
+        .map(emberwick_core::files::grant_read)
+        .collect::<Result<Vec<_>, _>>()?;
     let clips: Vec<PathBuf> = if args.positional.is_empty() {
         default_clips(args.flag("fleurs"))
     } else {

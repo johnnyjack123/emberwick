@@ -261,10 +261,8 @@ impl Dictation {
     /// errors arrive as [`DictationEvent::Error`].
     pub fn start(cfg: DictationConfig) -> Result<(Self, Receiver<DictationEvent>), SpeechError> {
         cfg.engine.check()?;
-        if let VadChoice::Silero(path) = &cfg.vad
-            && !path.is_file()
-        {
-            return Err(SpeechError::ModelMissing(path.clone()));
+        if let VadChoice::Silero(path) = &cfg.vad {
+            crate::ort_env::check_model(path)?;
         }
         let (tx, rx) = mpsc::channel();
         let events = EventTx {

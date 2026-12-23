@@ -19,6 +19,7 @@ use windows::core::HSTRING;
 
 use emberwick_core::config::{Config, OcrEngineKind, SpeechEngineKind};
 use emberwick_core::i18n::Text;
+use emberwick_core::files;
 use emberwick_core::tr;
 
 pub struct ModelFile {
@@ -36,7 +37,8 @@ impl ModelFile {
     }
 
     pub fn path(&self, models_dir: &Path) -> PathBuf {
-        models_dir.join(self.rel.replace('/', "\\"))
+        files::safe_join(models_dir, self.rel)
+            .expect("package_table_is_consistent checks every name")
     }
 }
 
@@ -181,7 +183,7 @@ impl Package {
     pub fn incomplete_files(&self, dir: &Path) -> Vec<&'static ModelFile> {
         self.files
             .iter()
-            .filter(|f| std::fs::metadata(f.path(dir)).map(|m| m.len()).ok() != Some(f.size))
+            .filter(|f| files::metadata(f.path(dir)).map(|m| m.size).ok() != Some(f.size))
             .collect()
     }
 
@@ -191,13 +193,13 @@ impl Package {
         let mut found = 0;
         let mut problems = Vec::new();
         for f in self.files {
-            match std::fs::metadata(f.path(dir)) {
-                Ok(m) if m.len() == f.size => {
-                    present += m.len();
+            match files::metadata(f.path(dir)) {
+                Ok(m) if m.size == f.size => {
+                    present += m.size;
                     found += 1;
                 }
                 Ok(m) => {
-                    present += m.len();
+                    present += m.size;
                     found += 1;
                     problems.push(tr!(
                         "{f} hat die falsche Größe",
@@ -225,7 +227,7 @@ impl Package {
         self.files
             .iter()
             .map(|f| {
-                let mark = match std::fs::metadata(f.path(dir)).map(|m| m.len()) {
+                let mark = match files::metadata(f.path(dir)).map(|m| m.size) {
                     Ok(len) if len == f.size => "✓",
                     Ok(_) => "≠",
                     Err(_) => "–",
@@ -280,15 +282,17 @@ fn walk(root: &Path, dir: &Path, depth: usize, known: &[PathBuf], out: &mut Vec<
     if depth > 4 {
         return;
     }
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    let Ok(entries) = files::list_dir(dir) else {
         return;
     };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Ok(meta) = entry.metadata() else { continue };
-        if meta.is_dir() {
+    for entry in entries {
+        let path = entry.path;
+        if entry.kind == files::Kind::Dir {
             walk(root, &path, depth + 1, known, out);
-        } else if !known.contains(&path) {
+            continue;
+        }
+        let Ok(meta) = files::metadata(&path) else { continue };
+        if meta.kind == files::Kind::File && !known.contains(&path) {
             let rel = path
                 .strip_prefix(root)
                 .unwrap_or(&path)
@@ -296,7 +300,7 @@ fn walk(root: &Path, dir: &Path, depth: usize, known: &[PathBuf], out: &mut Vec<
                 .replace('\\', "/");
             // Model cards and notes next to the models are not worth listing.
             if !rel.to_ascii_lowercase().ends_with("readme.md") {
-                out.push((rel, meta.len()));
+                out.push((rel, meta.size));
             }
         }
     }
@@ -309,7 +313,7 @@ pub fn verify(
     cancel: &std::sync::atomic::AtomicBool,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<Vec<String>, String> {
-    let present: Vec<&ModelFile> = pkg.files.iter().filter(|f| f.path(dir).is_file()).collect();
+    let present: Vec<&ModelFile> = pkg.files.iter().filter(|f| files::is_file(f.path(dir))).collect();
     let total: u64 = present.iter().map(|f| f.size).sum();
     let mut done = 0u64;
     let mut bad = Vec::new();
@@ -389,7 +393,7 @@ pub fn download(
 /// existing parent).
 pub fn free_disk_space(path: &Path) -> Option<u64> {
     let mut dir = path;
-    while !dir.exists() {
+    while files::probe(dir).is_none() {
         dir = dir.parent()?;
     }
     let mut free = 0u64;
@@ -415,6 +419,7 @@ mod tests {
                     p.folder
                 );
                 assert_eq!(f.sha256.len(), 64, "{}", f.rel);
+                assert!(files::safe_join(r"C:\m", f.rel).is_ok(), "{}", f.rel);
                 assert!(f.url().starts_with("https://"), "{}", f.rel);
                 assert!(f.url().ends_with(file_name(f.rel)) || f.rel.ends_with("silero_vad.onnx"));
             }
@@ -437,15 +442,14 @@ mod tests {
 
     #[test]
     fn scan_tells_missing_from_incomplete() {
-        let dir =
-            std::env::temp_dir().join(format!("emberwick-app-models-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let tmp = files::TestDir::new("models-scan");
+        let dir = tmp.join("models");
         let vad = Package::by_id("vad").unwrap();
         assert_eq!(vad.scan(&dir).state, State::Missing);
         let ocr = Package::by_id("ocr").unwrap();
         let yml = &ocr.files[1];
-        std::fs::create_dir_all(yml.path(&dir).parent().unwrap()).unwrap();
-        std::fs::write(yml.path(&dir), vec![b'x'; yml.size as usize]).unwrap();
+        files::create_dirs(yml.path(&dir).parent().unwrap()).unwrap();
+        files::write(yml.path(&dir), vec![b'x'; yml.size as usize]).unwrap();
         let scan = ocr.scan(&dir);
         assert_eq!(scan.state, State::Incomplete);
         assert_eq!(scan.problems.len(), 3);
@@ -459,14 +463,14 @@ mod tests {
         )
         .unwrap();
         assert_eq!(bad, ["inference.yml"]);
-        std::fs::write(dir.join("ocr").join("extra.onnx"), b"1234").unwrap();
+        files::write(dir.join("ocr").join("extra.onnx"), b"1234").unwrap();
         assert_eq!(extra_files(&dir), [("ocr/extra.onnx".to_string(), 4)]);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn free_space_is_known_for_missing_folders() {
-        assert!(free_disk_space(&std::env::temp_dir().join("gibt-es-nicht")).is_some());
+        let dir = files::TestDir::new("models-free");
+        assert!(free_disk_space(&dir.join("gibt-es").join("nicht")).is_some());
     }
 
     #[test]
