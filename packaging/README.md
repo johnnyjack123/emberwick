@@ -208,22 +208,27 @@ gh run watch                           # verfolgen
 gh run download <Lauf-ID>              # Setups holen (Artefakte cts-setup-x64, cts-setup-arm64)
 ```
 
-Zwei Jobs, beide nativ und unabhängig voneinander (ein Fehler auf x64 bricht ARM64 nicht ab):
+Vier Jobs, alle nativ, gleichzeitig und unabhängig voneinander (ein Fehler bricht die anderen nicht ab):
+je Architektur `tests` und `setup`.
 
-| Job | Runner | Ziel |
+| Architektur | Runner | Ziel |
 |---|---|---|
 | `x64` | `windows-latest` | `x86_64-pc-windows-msvc` |
 | `arm64` | `windows-11-arm` | `aarch64-pc-windows-msvc` |
 
-Ablauf je Job: Rust 1.100.0 über rustup, Clippy (`--workspace --all-targets`, `-D warnings`), Tests
-(`cargo test --workspace --release -- --test-threads=1`), dann `build-setup.ps1` und
-`cts-setup*.exe` als Artefakt (7 Tage). Die Zusammenfassung eines Laufs listet Zahl der Tests,
-fehlgeschlagene, mit `#[ignore]` ausgelassene und mangels Dateien übersprungene Tests. Ein neuer Lauf
-auf demselben Branch bricht den laufenden ab.
+- `tests`: Rust 1.100.0 über rustup, Clippy (`--workspace --all-targets`, `-D warnings`), Tests
+  (`cargo test --workspace --profile ci -- --test-threads=1`). Das Profil `ci` optimiert wie
+  `release`, aber ohne `lto = "fat"`, das nur die ausgelieferten Programme kleiner macht und beim
+  Linken jedes einzelnen Test-Binarys den Großteil der Zeit kostete. Die Zusammenfassung eines Laufs
+  listet Zahl der Tests, fehlgeschlagene, mit `#[ignore]` ausgelassene und mangels Dateien
+  übersprungene Tests.
+- `setup`: `build-setup.ps1` (Release-Profil wie lokal), `cts-setup*.exe` als Artefakt (7 Tage). Das
+  Setup entsteht also auch, wenn Tests fehlschlagen; der Lauf ist dann rot.
 
-Dauer (gemessen 2026-12-23): ohne Cache ~33 (ARM64) und ~35 Minuten (x64), mit Cache 14 und
-16 Minuten. Den größten Teil kosten Tests und Setup, weil `lto = "fat"` jedes Test- und
-Programm-Binary einzeln optimiert. Bei einem privaten Repo zählen diese Minuten gegen das
+Jeder Job hat seinen eigenen Cache. Ein neuer Lauf auf demselben Branch bricht den laufenden ab.
+
+Dauer (gemessen 2026-12-23, ohne Cache): ein Lauf 18 Minuten (vorher nacheinander 36–45), davon
+`tests` 12 (ARM64) und 18 Minuten (x64), `setup` 15 und 14 Minuten. Bei einem privaten Repo zählen diese Minuten gegen das
 Freikontingent des Kontos (Windows-Runner nach GitHubs Preisliste mit Faktor), bei einem öffentlichen
 nicht.
 
