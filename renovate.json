@@ -1,0 +1,56 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "From fsguard's docs/consumer/renovate.json (v0.1.0), narrowed to Emberwick: only fsguard is updated. Renovate's cargo manager updates Cargo.toml and Cargo.lock together (the CI builds with --locked); the regex manager keeps FSGUARD_TAG in the workflows in step.",
+  "extends": [
+    "config:recommended"
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "tag of the fsguard tools (update check, bypass scan) in workflows",
+      "managerFilePatterns": [
+        "/(^|/)\\.github/workflows/[^/]+\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "FSGUARD_TAG:\\s*v(?<currentValue>\\S+)"
+      ],
+      "depNameTemplate": "johnnyjack123/fsguard",
+      "datasourceTemplate": "github-tags",
+      "extractVersionTemplate": "^v(?<version>.*)$"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Only fsguard; every other dependency is updated by hand.",
+      "matchPackageNames": [
+        "*"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "One PR per fsguard release, Cargo.toml, Cargo.lock and workflows together; the build workflow decides.",
+      "matchPackageNames": [
+        "johnnyjack123/fsguard"
+      ],
+      "enabled": true,
+      "groupName": "fsguard",
+      "labels": [
+        "fsguard"
+      ],
+      "automerge": false,
+      "minimumReleaseAge": "2 days"
+    },
+    {
+      "description": "Patch releases merge on their own once the build workflow is green; minor and major releases wait for review.",
+      "matchPackageNames": [
+        "johnnyjack123/fsguard"
+      ],
+      "matchUpdateTypes": [
+        "patch"
+      ],
+      "automerge": true,
+      "automergeType": "pr",
+      "platformAutomerge": true
+    }
+  ]
+}

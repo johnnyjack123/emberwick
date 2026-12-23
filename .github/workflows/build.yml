@@ -1,5 +1,6 @@
 # Builds, lints and tests the workspace natively on x64 and ARM64 and produces the
-# installers. Runs only on pushes to main and on demand:
+# installers. Runs on pushes to main, on demand and on Renovate's update PRs (no other
+# PR starts it):
 #   gh workflow run build.yml --ref main
 # See packaging/README.md ("CI") for caching, test assets and signing.
 name: Build
@@ -15,6 +16,10 @@ on:
       - 'docs/**'
       - '*.md'
       - 'packaging/*.md'
+  # Only for Renovate's branches (see the job's `if`): an fsguard patch update merges on
+  # its own once this run is green. No `paths-ignore`, so every such PR gets a result.
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -36,6 +41,8 @@ jobs:
   # LTO is wasted on test binaries, see the `ci` profile in Cargo.toml).
   build:
     name: ${{ matrix.part }} ${{ matrix.arch }}
+    # Pull requests other than Renovate's do not run (and never see the signing secrets).
+    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'renovate/')
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     strategy:
@@ -56,8 +63,9 @@ jobs:
       EMBERWICK_MODELS_DIR: ${{ github.workspace }}\models
       # Tests that need these must run here; the rest (Parakeet, test audio) skip.
       EMBERWICK_TEST_REQUIRE: ort,ocr,vad
-      # Only builds of main get the certificate; everything else is unsigned.
-      SIGNING: ${{ github.ref == 'refs/heads/main' && secrets.SIGNING_PFX_BASE64 != '' && secrets.SIGNING_PFX_PASSWORD != '' }}
+      # Only builds of main get the certificate; everything else, pull requests included
+      # (their ref is refs/pull/<n>/merge), is unsigned.
+      SIGNING: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && secrets.SIGNING_PFX_BASE64 != '' && secrets.SIGNING_PFX_PASSWORD != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
