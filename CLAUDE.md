@@ -53,5 +53,7 @@ Plan, Entscheidungen und Messergebnisse stehen in `PLAN.md`; die Prototypen und 
   Einstellungen und den Autostart-Wert; es läuft immer nur ein Hintergrundprozess (Mutex). `register-signed.ps1`
   biegt das Paket auf `target\release` um, ein erneutes `cts-setup.exe` wieder auf den Programmordner.
   Setup ohne Systemänderungen testen: `cts-setup.exe --dry-run --target <Ordner>` (Protokoll in `<Ordner>\setup.log`).
+- Neue Version auf diesem Rechner installieren: `packaging\build-setup.ps1`, dann
+  `out\setup\cts-setup.exe --silent --copilot-key yes --models ocr` (Parakeet liegt schon in AppData).
 - Programme ohne Manifest, deren Name „setup“ enthält, startet Windows mit Adminrechten (Installer-Erkennung);
   deshalb bekommen alle gelinkten Ziele von `cts-setup` das `asInvoker`-Manifest, auch die Test-Programme.
