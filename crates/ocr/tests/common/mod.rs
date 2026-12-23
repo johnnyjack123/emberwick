@@ -11,9 +11,12 @@ const ORT_DLL: &str = "third_party/onnxruntime-win-arm64-1.32.0/lib/onnxruntime.
 /// Models and ONNX Runtime are not in the repo. `CTS_MODELS_DIR` and
 /// `CTS_ORT_DLL` point at them; otherwise the first ancestor of this crate
 /// that has them is used, which finds the main checkout from a worktree too.
+/// Models fall back to where the app keeps them (`%LOCALAPPDATA%`).
 /// `None` if they are missing, so tests can skip.
 pub fn paddle_config() -> Option<PaddleConfig> {
-    let models = env_path("CTS_MODELS_DIR").or_else(|| find_up("models/ocr").and_then(|p| p.parent().map(Path::to_path_buf)))?;
+    let models = env_path("CTS_MODELS_DIR")
+        .or_else(|| find_up("models/ocr").and_then(|p| p.parent().map(Path::to_path_buf)))
+        .unwrap_or_else(cts_core::paths::models_dir);
     let ort = env_path("CTS_ORT_DLL").or_else(|| find_up(ORT_DLL))?;
     let cfg = PaddleConfig::from_models_dir(ort, models);
     let complete = [&cfg.ort_dylib, &cfg.det_model, &cfg.rec_model, &cfg.rec_dict].iter().all(|p| p.is_file());

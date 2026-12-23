@@ -18,6 +18,7 @@ version = "0.101"
 features = ["Win32_System_Threading"]
 
 [dev-dependencies]
+cts-core = { path = "../core" }
 # PNG decoding for the timing example only; the library takes raw pixels.
 image = { version = "0.25", default-features = false, features = ["png"] }
 

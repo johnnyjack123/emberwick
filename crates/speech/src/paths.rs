@@ -46,7 +46,8 @@ impl ModelPaths {
 ///
 /// `CTS_MODELS_DIR` and `CTS_ORT_DLL` override them. Without overrides the
 /// workspace's own `models/` and `third_party/` are used if present, else the
-/// main checkout's (a git worktree has neither).
+/// main checkout's (a git worktree has neither). Models fall back to where the
+/// app keeps them, since the checkout usually has none.
 pub mod dev {
     use super::*;
 
@@ -66,10 +67,13 @@ pub mod dev {
         if let Some(p) = std::env::var_os("CTS_MODELS_DIR") {
             return PathBuf::from(p);
         }
-        first_existing([
+        [
             workspace_root().join("models"),
             Path::new(MAIN_CHECKOUT).join("models"),
-        ])
+        ]
+        .into_iter()
+        .find(|p| p.is_dir())
+        .unwrap_or_else(cts_core::paths::models_dir)
     }
 
     pub fn model_paths() -> ModelPaths {

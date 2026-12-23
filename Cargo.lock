@@ -1025,6 +1025,7 @@ dependencies = [
 name = "cts-ocr"
 version = "0.1.0"
 dependencies = [
+ "cts-core",
  "cts-ort",
  "image",
  "ort",
@@ -1042,6 +1043,7 @@ dependencies = [
 name = "cts-speech"
 version = "0.1.0"
 dependencies = [
+ "cts-core",
  "cts-ort",
  "hound",
  "ort",

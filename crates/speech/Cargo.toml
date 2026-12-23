@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+cts-core = { path = "../core" }
 cts-ort = { path = "../ort" }
 # load-dynamic: onnxruntime.dll is mapped only once dictation starts, from an
 # absolute path (System32 ships an older copy for Windows ML). Same version and
