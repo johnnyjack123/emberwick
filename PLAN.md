@@ -52,23 +52,42 @@ Der Arbeitsprozess beendet sich nach jeder Nutzung. So gibt Windows garantiert a
 | 4 – Pille | Live-Transkript, Bildschirm-Bestätigung (Text/Bild), Streaming, Rückfragen, Verlauf | ✅ mit Testaudio, Testbild und Test-Server durchgespielt: erstes Bild nach 56–88 ms, Pille 17,5–21 MB privat, Diktat bis ~775 MB, danach 33 MB (ONNX Runtime bleibt bis Prozessende), OCR bis 183 MB; Sprechende → Anfrage ~1,0–1,25 s, Halten loslassen → Anfrage 0,23 s. Schließt beim Klick daneben; eine laufende Antwort holt der Prozess ohne Fenster zu Ende und speichert sie im Verlauf. Eigene Stimme, echter Schlüssel und Fokus nach der Copilot-Taste noch von Hand prüfen |
 | 5 – Client-App | Verlauf, Einstellungen, Modell-Downloads | ✅ Slint mit Software-Renderer: Fenster nach ~30 ms, 14 MB privat. Verlauf mit Suche und Export, alle Einstellungen aus dem Schema erzeugt, API-Key nur im Anmeldeinformationsspeicher, Modell-Downloads mit SHA-256 (nur Silero real getestet). Echter Key, Downloads großer Modelle und Tastenkürzel-Aufnahme noch von Hand prüfen |
 | 6 – Feinschliff | RAM-Ziele messen, mehrere Monitore/DPI, Admin-Fenster; Installer `cts-setup.exe` für arm64 und x64 (`packaging/build-setup.ps1`, siehe `packaging/README.md`): installiert pro Nutzer ohne Adminrechte, Autostart, Startmenü, Deinstallation, Modelle zum Auswählen; fragt nach der Copilot-Taste und erkennt sie, indem man sie einmal drückt (Windows bietet keine Abfrage). Nur dann Zertifikat nach UAC-Abfrage in `TrustedPeople` und Paket registrieren, sonst ein freies Tastenkürzel; Halten beim zusätzlichen Tastenkürzel erkennen, damit Push-to-Talk auch ohne Copilot-Taste geht; DLLs der Worker verzögert laden (Hintergrundprozess wieder ~2 MB); `speech.language` und `ocr.engine = windows` sind noch ohne Wirkung | Installer gebaut und im Probelauf (`--dry-run --target`) mit allen Seiten geprüft, Modell-Download und Reparatur echt getestet; die echte Installation macht der Nutzer. Tastenkürzel unterscheidet Tippen und Halten (300 ms; Ablauf per Unit-Test geprüft, an der Tastatur noch von Hand prüfen). Rest offen |
-| 7 – Lokale KI-Laufzeit | siehe „Idee: eigene lokale KI-Laufzeit“ | Idee |
+| 7 – Lokale KI-Laufzeit | siehe „Phase 7: eigene lokale KI-Laufzeit“ | in Arbeit |
 | später | NPU-Experimente, Windows-OCR als zweite Engine | offen |
 
-### Idee: eigene lokale KI-Laufzeit
+### Phase 7: eigene lokale KI-Laufzeit
 
-Ein schlanker Gegenentwurf zum KI-Stack von Windows: Der Hintergrundprozess wird zum Vermittler für lokale
-KI-Dienste, und Circle to Search, die Pille und künftige „Apps“ docken nur noch über eine lokale Schnittstelle an.
+Ein schlanker Gegenentwurf zum KI-Stack von Windows: lokale KI-Dienste hinter einer Schnittstelle, die jedes
+Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-Plugin), statt sie neu zu bauen.
 
-- **Dienste (wählbar, einzeln installierbar):** OCR, Spracherkennung (live), später Einbettungen und semantische
-  Suche über Ordner (z. B. ein Obsidian-Vault, eigene Explorer-Suche, ein „Spotlight“).
-- **Speicher:** Jeder Dienst läuft in einem eigenen kurzlebigen Prozess, der erst bei Bedarf startet und sich nach
-  einer Leerlaufzeit wieder beendet. Der Hintergrundprozess bleibt bei < 5 MB, weil er nur vermittelt.
-- **Schnittstelle:** JSON-RPC über eine Named Pipe, nur für den eigenen Benutzer (ACL). Für Werkzeuge wie Obsidian
-  optional eine HTTP-Brücke auf `127.0.0.1` mit Token und Origin-Prüfung, standardmäßig aus.
-- **Reihenfolge:** Schnittstelle im Hintergrundprozess → OCR als Dienst → Spracherkennung als Dienst → Circle und
-  Pille auf die Schnittstelle umstellen → kleines SDK und Beispiel-App → Einbettungsmodell (ONNX) mit SQLite-Index
-  für die semantische Suche.
+- **Aufbau:**
+  - Der Hintergrundprozess (`cts.exe`, < 5 MB) nimmt nur Verbindungen an. Beim ersten Client startet er
+    `cts.exe --runtime` und reicht ihm die verbundene Pipe weiter (`DuplicateHandle`). Er selbst parst kein JSON und
+    bekommt keine zusätzlichen Threads.
+  - Der Laufzeit-Prozess spricht das Protokoll und lädt Dienste erst bei Bedarf in den Prozess (OCR,
+    Spracherkennung, später Einbettungen). Jeder Dienst gibt sein Modell nach einer eigenen Leerlaufzeit wieder frei.
+    Ohne Clients und ohne geladene Dienste beendet sich der Prozess.
+- **Schnittstelle:**
+  - JSON-RPC 2.0 als zeilenweises UTF-8-JSON über die Named Pipe `\\.\pipe\CircleToSearch.Runtime` (Name aus
+    `cts-core`).
+  - Zugriff nur für den eigenen Benutzer (ACL), keine Verbindungen übers Netz (`PIPE_REJECT_REMOTE_CLIENTS`).
+  - Fortschritt und Live-Ergebnisse kommen als Notifications. Bilder und Audio gehen als Dateipfad oder Base64.
+  - Node/Electron (Obsidian) erreicht Named Pipes direkt über `net.connect`; eine HTTP-Brücke ist deshalb nicht
+    nötig und bleibt höchstens eine spätere Option.
+- **Methoden v1:** `runtime.hello` (Version, Client-Name), `runtime.status` (Dienste, Modelle, Speicher),
+  `ocr.recognize`, `stt.transcribe`. Danach `embed.texts` und `index.*` (Ordner indizieren, `index.search`).
+- **Dienste wählbar:** Modelle kommen aus `cts-models` (Installer bzw. Client-App). Ein Dienst ohne Modell meldet
+  das in `runtime.status` und als Fehler mit Hinweis.
+- **Reihenfolge:**
+  1. Laufzeit-Kern mit OCR und Spracherkennung (Datei), Rust-Client, Befehlszeile zum Testen, API-Doku.
+  2. Spike Einbettungsmodelle (Deutsch, Größe, RAM, Tempo, Tokenizer in Rust) und Index (SQLite).
+  3. Semantische Suche als Dienst.
+  4. Kleines JS-SDK und Obsidian-Plugin.
+  5. Circle und Pille auf die Laufzeit umstellen, wenn es sich lohnt (warmer Dienst gegen einen Prozesswechsel).
+- **Weckwort („Hey …“):** Die Sprachaktivierung von Windows (`ConversationalAgent`) ist ein „Limited Access
+  Feature“. Sie braucht einen Freischalt-Token und ein Schlüsselwortmodell von Microsoft, ist für uns also nicht
+  nutzbar. Ein eigenes lokales Weckwort (z. B. openWakeWord, ONNX) wäre ein späterer, abschaltbarer Dienst. Er hält
+  das Mikrofon dauerhaft offen (Mikrofon-Symbol in der Taskleiste) und kostet ständig etwas CPU und RAM.
 
 ## Phase 0: Prototypen (`spikes/`)
 
