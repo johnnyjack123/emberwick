@@ -51,6 +51,13 @@ pub enum VoiceEvent {
     Ready(String),
     NoSpeech,
     Notice(String),
+    /// No microphone, no access to it or another app holds it: typing still
+    /// works, so this is a hint and not an error. `denied` means the privacy
+    /// settings block it, which the user can change.
+    MicUnavailable {
+        text: String,
+        denied: bool,
+    },
     Failed(String),
     /// Microphone closed and engine released. Always last.
     Ended,
@@ -170,7 +177,13 @@ impl Voice {
                 DictationEvent::Warning(w) => out.push(VoiceEvent::Notice(w.to_string())),
                 DictationEvent::Error(e) => {
                     warn!("Diktat fehlgeschlagen: {e}");
-                    out.push(VoiceEvent::Failed(e.to_string()));
+                    out.push(match mic_unavailable_text(&e) {
+                        Some(text) => VoiceEvent::MicUnavailable {
+                            text,
+                            denied: e == SpeechError::MicrophoneAccessDenied,
+                        },
+                        None => VoiceEvent::Failed(e.to_string()),
+                    });
                 }
                 DictationEvent::Ended => out.push(VoiceEvent::Ended),
             }
@@ -236,6 +249,27 @@ pub fn start_error_text(e: &SpeechError) -> String {
     }
 }
 
+/// Hint for a microphone the pill cannot use, pointing to the keyboard.
+/// `None` for errors that are not about the microphone itself.
+pub fn mic_unavailable_text(e: &SpeechError) -> Option<String> {
+    let text = match e {
+        SpeechError::NoMicrophone => pilotlight_core::tr!(
+            "Kein Mikrofon gefunden. Du kannst deine Frage eintippen.",
+            "No microphone found. You can type your question."
+        ),
+        SpeechError::MicrophoneAccessDenied => pilotlight_core::tr!(
+            "Kein Zugriff auf das Mikrofon. Du kannst deine Frage eintippen oder den Zugriff in den Einstellungen erlauben.",
+            "No access to the microphone. You can type your question, or allow access in Settings."
+        ),
+        SpeechError::MicrophoneInUse => pilotlight_core::tr!(
+            "Eine andere App belegt das Mikrofon. Du kannst deine Frage eintippen.",
+            "Another app is using the microphone. You can type your question."
+        ),
+        _ => return None,
+    };
+    Some(text.into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -251,5 +285,21 @@ mod tests {
     fn missing_models_give_a_keyboard_hint() {
         let t = start_error_text(&SpeechError::ModelMissing("x".into()));
         assert!(t.contains("tippen"));
+    }
+
+    #[test]
+    fn an_unusable_microphone_points_to_the_keyboard() {
+        for e in [
+            SpeechError::NoMicrophone,
+            SpeechError::MicrophoneAccessDenied,
+            SpeechError::MicrophoneInUse,
+        ] {
+            let t = mic_unavailable_text(&e).expect("microphone error");
+            assert!(t.contains("eintippen"), "{t}");
+        }
+        assert_eq!(
+            mic_unavailable_text(&SpeechError::MicrophoneDisconnected),
+            None
+        );
     }
 }

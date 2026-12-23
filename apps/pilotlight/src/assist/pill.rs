@@ -214,6 +214,17 @@ pub enum BannerKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BannerAction {
     OpenSettings,
+    /// Windows' microphone privacy page, where blocked access is allowed.
+    OpenMicSettings,
+}
+
+impl BannerAction {
+    fn label(self) -> &'static str {
+        match self {
+            Self::OpenSettings => tr!("Einstellungen öffnen", "Open settings"),
+            Self::OpenMicSettings => tr!("Mikrofon-Einstellungen", "Microphone settings"),
+        }
+    }
 }
 
 pub struct Banner {
@@ -489,7 +500,7 @@ impl<'a> Pill<'a> {
             as_image: Button::new(tr!("Als Bild", "As image")).with_tooltip(TIP_AS_IMAGE.get()),
             choice_cancel: Button::icon(icon::CANCEL).with_tooltip(TIP_CANCEL_CHOICE.get()),
             chip_remove: Button::icon(icon::CANCEL).with_tooltip(TIP_REMOVE.get()),
-            banner_btn: Button::new(tr!("Einstellungen öffnen", "Open settings")),
+            banner_btn: Button::new(BannerAction::OpenSettings.label()),
             scroll: ScrollView::new(MarkdownView::new().with_padding(16.0, 4.0, 22.0, 14.0))
                 .with_follow_tail(true),
             w: s.width,
@@ -524,6 +535,9 @@ impl<'a> Pill<'a> {
         text: impl Into<String>,
         action: Option<BannerAction>,
     ) {
+        if let Some(a) = action {
+            self.banner_btn.set_text(a.label());
+        }
         self.banner = Some(Banner::new(kind, text, action));
     }
 
@@ -595,14 +609,20 @@ impl<'a> Pill<'a> {
         let mut ended = false;
         let mut banner = None;
         let mut transcript = false;
+        let mut type_instead = false;
         for ev in v.poll() {
             match ev {
                 VoiceEvent::Listening { ms } => info!("Mikrofon offen nach {ms:.0} ms"),
                 VoiceEvent::Transcript => transcript = true,
                 VoiceEvent::Ready(text) => ready = Some(text),
                 VoiceEvent::NoSpeech => info!("Diktat: nichts gehört"),
-                VoiceEvent::Notice(t) => banner = Some((BannerKind::Info, t)),
-                VoiceEvent::Failed(t) => banner = Some((BannerKind::Error, t)),
+                VoiceEvent::Notice(t) => banner = Some((BannerKind::Info, t, None)),
+                VoiceEvent::MicUnavailable { text, denied } => {
+                    type_instead = true;
+                    let action = denied.then_some(BannerAction::OpenMicSettings);
+                    banner = Some((BannerKind::Info, text, action));
+                }
+                VoiceEvent::Failed(t) => banner = Some((BannerKind::Error, t, None)),
                 VoiceEvent::Ended => ended = true,
             }
         }
@@ -618,8 +638,11 @@ impl<'a> Pill<'a> {
             self.field.set_preview(&format!("{sep}{partial}"));
         }
         let speech_end = v.speech_end;
-        if let Some((kind, t)) = banner {
-            self.set_banner(kind, t, None);
+        if let Some((kind, t, action)) = banner {
+            self.set_banner(kind, t, action);
+        }
+        if type_instead {
+            self.focus_field(cx);
         }
         if ended || ready.is_some() {
             // The crate has released microphone and models by now.
@@ -1350,7 +1373,12 @@ impl<'a> Pill<'a> {
                     self.pending_submit = None;
                     self.focus_field(cx);
                 }
-                Action::Clicked(id) if id == self.banner_btn.id() => self.open_settings(),
+                Action::Clicked(id) if id == self.banner_btn.id() => {
+                    match self.banner.as_ref().and_then(|b| b.action) {
+                        Some(BannerAction::OpenMicSettings) => open_mic_settings(),
+                        _ => self.open_settings(),
+                    }
+                }
                 Action::Clicked(id) if id == self.close_btn.id() => self.close(cx, "X"),
                 Action::Clicked(id) if id == self.copy_btn.id() => {
                     let plain = pilotlight_markdown::to_plain_text(&pilotlight_markdown::parse(
@@ -2126,6 +2154,18 @@ impl Pill<'_> {
 
 /// Starts a dictation from the settings, taking the next test WAV if any
 /// were given (and then never the microphone).
+fn open_mic_settings() {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    use windows::core::{HSTRING, w};
+    let uri = HSTRING::from("ms-settings:privacy-microphone");
+    let ok = unsafe { ShellExecuteW(None, w!("open"), &uri, None, None, SW_SHOWNORMAL) };
+    // ShellExecute reports success as a value above 32.
+    if ok.0 as usize <= 32 {
+        warn!("Mikrofon-Einstellungen ließen sich nicht öffnen");
+    }
+}
+
 pub fn start_voice(
     config: &Config,
     mode: Mode,
