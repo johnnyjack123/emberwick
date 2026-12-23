@@ -1514,7 +1514,13 @@ impl<'a> Pill<'a> {
         }
         if let Some(f) = &self.flame {
             let c = v2(28.0, self.h - INPUT_H / 2.0);
-            f.draw(dc.gfx, c, 9.0, 1.0, self.busy.value, self.t as f32);
+            // Without animation effects the flame stays still, like every other motion.
+            let busy = if pilotlight_ui::anim::animations_enabled() {
+                self.busy.value
+            } else {
+                0.0
+            };
+            f.draw(dc.gfx, c, 9.0, 1.0, busy, self.t as f32);
         }
         Ok(())
     }

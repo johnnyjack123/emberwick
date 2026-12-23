@@ -124,17 +124,11 @@ cmd /c "cargo run --release --manifest-path packaging/icon/render/Cargo.toml -- 
 cmd /c "cargo run --release --manifest-path packaging/icon/render/Cargo.toml -- --gallery <ordner> <datei.png> 96 2>&1"
 ```
 
-## Noch zu tun (nach der Umbenennung)
+## Nach dem Rendern
 
-1. `out/pilotlight.ico` als App-Symbol übernehmen (heute `apps/pilotlight/res/pilotlight.ico`, das auch `pilotlight-app`
-   und `pilotlight-setup` einbinden; der Infobereich lädt dasselbe Symbol).
-2. Die drei Logos aus `out/` nach `packaging/Assets/` kopieren.
-3. `packaging/tools/make-icons.ps1` löschen (es erzeugt das alte Symbol und würde die Dateien
-   überschreiben) und die Zeile zu `Assets/` in `packaging/README.md` auf dieses Verzeichnis verweisen.
-4. Die drei `draw_sparkle`-Stellen durch `brand::Flame` ersetzen (Pille, Overlay, `pill_demo`). Die
-   Pille reicht `self.busy.value` und `self.t` durch; die Drehung des Funkelns (`sparkle_angle`) und
-   das Warten auf die Ruhelage entfallen. Bei ausgeschalteten Animationseffekten
-   (`anim::animations_enabled()`) `busy = 0` übergeben.
+`out/pilotlight.ico` ist das Programmsymbol in `apps/pilotlight/res/pilotlight.ico` (auch `pilotlight-app`
+und `pilotlight-setup` binden es ein; der Infobereich lädt dasselbe Symbol). Die drei Logos aus `out/`
+gehören nach `packaging/Assets/`. Beide Kopien nach jedem Rendern aktualisieren.
 
 `Square44x44Logo.targetsize-*`-Varianten bringen nur etwas mit einer `resources.pri` (makepri). Das Paket
 wird ohne gepackt, Windows nimmt also nur die im Manifest genannte Datei; deshalb gibt es sie hier nicht.

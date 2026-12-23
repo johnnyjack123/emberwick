@@ -9,7 +9,7 @@ in ihrem Ordner (`-ExternalLocation`). Das `<msix>`-Element im eingebetteten Man
 | Datei | Zweck |
 |---|---|
 | `AppxManifest.xml` | Paket `Pilotlight.App`, Herausgeber `CN=Pilotlight`, Protokoll `pilotlight-copilotkey`, Erweiterung `com.microsoft.windows.copilotkeyprovider` |
-| `Assets/` | Logos, erzeugt von `tools/make-icons.ps1` (zusammen mit `apps/pilotlight/res/pilotlight.ico`) |
+| `Assets/` | Paket-Logos, kopiert aus `icon/out/` (siehe `icon/README.md`, ebenso `apps/pilotlight/res/pilotlight.ico`) |
 | `Public/` | Pflichtordner der Erweiterung (`PublicFolder`) |
 | `register-dev.ps1` / `unregister-dev.ps1` | Registrierung im Entwicklermodus, ohne Signatur (entfernt auch die signierte Variante) |
 | `register-signed.ps1` | Signiertes Paket, nötig für die Auswahl in den Einstellungen |

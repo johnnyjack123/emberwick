@@ -285,10 +285,10 @@ pub mod size {
 /// Colours of the glow effects, taken from the brand flame (`brand`), so the
 /// overlay edge and the busy ring carry our own look.
 pub const GLOW_COLORS: [Color; 4] = [
-    rgba(0x2F8CF5, 1.0), // flame blue
-    rgba(0x46BEFF, 1.0), // light blue
-    rgba(0xFFC24D, 1.0), // amber core
-    rgba(0x1D4FD6, 1.0), // deep blue
+    crate::brand::FLAME_BASE,
+    crate::brand::FLAME_TIP,
+    crate::brand::PILOT_TIP,
+    crate::brand::PILOT_BASE,
 ];
 
 /// Everything needed to draw in one theme.
