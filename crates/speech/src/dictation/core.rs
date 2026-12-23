@@ -14,7 +14,7 @@ pub(crate) fn ms_to_samples(ms: u32) -> usize {
     ms as usize * SAMPLE_RATE / 1000
 }
 
-fn samples_to_ms(samples: usize) -> u32 {
+pub(crate) fn samples_to_ms(samples: usize) -> u32 {
     (samples * 1000 / SAMPLE_RATE) as u32
 }
 
@@ -34,6 +34,9 @@ pub(crate) enum Out {
         /// Unpadded end of speech when the VAD closed the segment; `None`
         /// for forced splits and for user stops.
         speech_end: Option<usize>,
+        /// The decoded stretch of audio, padding included.
+        start: usize,
+        end: usize,
     },
 }
 
@@ -290,6 +293,8 @@ impl Core {
                     audio_ms: samples_to_ms(c.end - c.start),
                     decode_ms,
                     speech_end: c.speech_end,
+                    start: c.start,
+                    end: c.end,
                 });
             }
         }

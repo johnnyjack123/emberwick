@@ -11,36 +11,81 @@ fn wav_err(path: &Path, e: impl std::fmt::Display) -> SpeechError {
     SpeechError::Audio(format!("{}: {e}", path.display()))
 }
 
+/// Length and layout of a WAV file, read from its header only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WavInfo {
+    pub sample_rate: u32,
+    pub channels: u16,
+    pub duration_ms: u64,
+}
+
+pub fn probe(path: &Path) -> Result<WavInfo, SpeechError> {
+    let r = hound::WavReader::open(path).map_err(|e| wav_err(path, e))?;
+    let spec = r.spec();
+    Ok(WavInfo {
+        sample_rate: spec.sample_rate,
+        channels: spec.channels,
+        duration_ms: r.duration() as u64 * 1000 / spec.sample_rate.max(1) as u64,
+    })
+}
+
 /// Loads any PCM/float WAV as 16 kHz mono f32.
 pub fn load_16k_mono(path: &Path) -> Result<Vec<f32>, SpeechError> {
-    let mut r = hound::WavReader::open(path).map_err(|e| wav_err(path, e))?;
+    let r = hound::WavReader::open(path).map_err(|e| wav_err(path, e))?;
+    read_16k_mono(r).map_err(|e| wav_err(path, e))
+}
+
+/// Like [`load_16k_mono`], for a WAV file already in memory.
+pub fn decode_16k_mono(bytes: &[u8]) -> Result<Vec<f32>, SpeechError> {
+    let fail = |e: String| SpeechError::Audio(format!("WAV: {e}"));
+    let r = hound::WavReader::new(std::io::Cursor::new(bytes)).map_err(|e| fail(e.to_string()))?;
+    read_16k_mono(r).map_err(fail)
+}
+
+/// Downmixes and resamples while reading, so a long 48 kHz stereo file never
+/// exists as interleaved floats in memory, only as the 16 kHz result.
+fn read_16k_mono<R: std::io::Read>(mut r: hound::WavReader<R>) -> Result<Vec<f32>, String> {
     let spec = r.spec();
     let channels = spec.channels.max(1) as usize;
-    let interleaved: Vec<f32> = match (spec.sample_format, spec.bits_per_sample) {
-        (hound::SampleFormat::Float, 32) => r.samples::<f32>().collect::<Result<_, _>>(),
+    let mut resampler = Resampler::new(spec.sample_rate, SAMPLE_RATE as u32)?;
+    let mut out = Vec::with_capacity(
+        r.duration() as usize * SAMPLE_RATE / spec.sample_rate.max(1) as usize + 64,
+    );
+    let mut block = Vec::with_capacity(4096);
+    let mut frame = 0.0f32;
+    let mut in_frame = 0;
+    let mut push = |v: f32, block: &mut Vec<f32>, out: &mut Vec<f32>| {
+        frame += v;
+        in_frame += 1;
+        if in_frame == channels {
+            block.push(frame / channels as f32);
+            frame = 0.0;
+            in_frame = 0;
+            if block.len() == block.capacity() {
+                resampler.process(block, out);
+                block.clear();
+            }
+        }
+    };
+    match (spec.sample_format, spec.bits_per_sample) {
+        (hound::SampleFormat::Float, 32) => {
+            for s in r.samples::<f32>() {
+                push(s.map_err(|e| e.to_string())?, &mut block, &mut out);
+            }
+        }
         (hound::SampleFormat::Int, bits @ 8..=32) => {
             let scale = 1.0 / (1i64 << (bits - 1)) as f32;
-            r.samples::<i32>()
-                .map(|s| s.map(|v| v as f32 * scale))
-                .collect::<Result<_, _>>()
+            for s in r.samples::<i32>() {
+                push(
+                    s.map_err(|e| e.to_string())? as f32 * scale,
+                    &mut block,
+                    &mut out,
+                );
+            }
         }
-        (f, b) => {
-            return Err(wav_err(
-                path,
-                format!("{f:?}/{b} bit wird nicht unterstützt"),
-            ));
-        }
+        (f, b) => return Err(format!("{f:?}/{b} bit wird nicht unterstützt")),
     }
-    .map_err(|e| wav_err(path, e))?;
-    let mono: Vec<f32> = interleaved
-        .chunks_exact(channels)
-        .map(|f| f.iter().sum::<f32>() / channels as f32)
-        .collect();
-    let mut resampler =
-        Resampler::new(spec.sample_rate, SAMPLE_RATE as u32).map_err(|e| wav_err(path, e))?;
-    let mut out =
-        Vec::with_capacity(mono.len() * SAMPLE_RATE / spec.sample_rate.max(1) as usize + 64);
-    resampler.process(&mono, &mut out);
+    resampler.process(&block, &mut out);
     resampler.flush(&mut out);
     Ok(out)
 }
@@ -76,6 +121,38 @@ pub fn comfort_noise(len: usize, seed: &mut u32) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stereo_48k_is_downmixed_and_resampled() {
+        let dir = std::env::temp_dir().join(format!("cts-speech-wav48-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s.wav");
+        let spec = hound::WavSpec {
+            channels: 2,
+            sample_rate: 48_000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut w = hound::WavWriter::create(&path, spec).unwrap();
+        // One second: left at +0.5, right at -0.25, so mono is +0.125.
+        for _ in 0..48_000 {
+            w.write_sample((0.5 * 32_767.0) as i16).unwrap();
+            w.write_sample((-0.25 * 32_767.0) as i16).unwrap();
+        }
+        w.finalize().unwrap();
+        let info = probe(&path).unwrap();
+        assert_eq!(
+            (info.sample_rate, info.channels, info.duration_ms),
+            (48_000, 2, 1000)
+        );
+        let pcm = load_16k_mono(&path).unwrap();
+        assert!((15_900..=16_100).contains(&pcm.len()), "{}", pcm.len());
+        let mid = pcm[8000];
+        assert!((mid - 0.125).abs() < 0.01, "{mid}");
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(decode_16k_mono(&bytes).unwrap(), pcm);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn save_and_load_round_trip() {

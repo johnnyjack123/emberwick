@@ -27,6 +27,8 @@ pub enum SpeechError {
     UnknownEngine(String),
     /// Inference or model loading failed.
     Engine(String),
+    /// The caller stopped the work (e.g. its client went away).
+    Cancelled,
 }
 
 impl SpeechError {
@@ -58,6 +60,7 @@ impl fmt::Display for SpeechError {
             Self::EngineUnavailable(name) => write!(f, "Die Spracherkennung „{name}“ ist in dieser Version nicht enthalten."),
             Self::UnknownEngine(id) => write!(f, "Unbekannte Spracherkennung „{id}“."),
             Self::Engine(detail) => write!(f, "Fehler in der Spracherkennung: {detail}"),
+            Self::Cancelled => f.write_str("Die Spracherkennung wurde abgebrochen."),
         }
     }
 }

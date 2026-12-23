@@ -23,7 +23,7 @@ pub mod whisper;
 pub use capture::{CaptureConfig, DeviceRole, MicCapture, MicProcessing};
 pub use dictation::{
     AudioInput, Dictation, DictationConfig, DictationEvent, DictationSettings, FinalTiming, Mode,
-    VadChoice,
+    RecordingTranscript, Segment, VadChoice, transcribe_recording,
 };
 pub use engine::{EngineChoice, EngineKind, SAMPLE_RATE, SpeechEngine, Transcript};
 pub use error::{SpeechError, SpeechWarning};

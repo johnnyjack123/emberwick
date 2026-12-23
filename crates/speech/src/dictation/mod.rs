@@ -34,6 +34,7 @@
 //! ```
 
 mod core;
+mod recording;
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -49,6 +50,7 @@ use windows::Win32::System::Threading::{
 };
 
 use self::core::{Core, End, Out};
+pub use self::recording::{RecordingTranscript, Segment, transcribe_recording};
 use crate::capture::{CaptureConfig, CaptureMsg, MicCapture};
 use crate::engine::{EngineChoice, SAMPLE_RATE, SpeechEngine};
 use crate::error::{SpeechError, SpeechWarning};
@@ -743,6 +745,7 @@ impl Session<'_> {
                     audio_ms,
                     decode_ms,
                     speech_end,
+                    ..
                 } => {
                     let reference = match speech_end {
                         Some(pos) => self.clock.time_of(pos),
