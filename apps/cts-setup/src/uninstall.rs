@@ -108,8 +108,9 @@ pub fn run(env: &Env, delete_data: bool, progress: &Progress) -> Result<(), Stri
         env.change(
             "API-Schlüssel aus der Anmeldeinformationsverwaltung löschen",
             || {
-                cts_store::secrets::delete_openrouter_api_key()
-                    .map(drop)
+                cts_store::secrets::ALL_API_KEYS
+                    .into_iter()
+                    .try_for_each(|name| cts_store::secrets::delete(name).map(drop))
                     .map_err(|e| e.to_string())
             },
         )?;

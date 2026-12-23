@@ -21,6 +21,8 @@ pub const OPENROUTER_API_KEY: &str = "openrouter-api-key";
 pub const OPENAI_COMPATIBLE_API_KEY: &str = "openai-compatible-api-key";
 /// Name of the Anthropic API key.
 pub const ANTHROPIC_API_KEY: &str = "anthropic-api-key";
+/// Every key the app may have stored, for a full removal.
+pub const ALL_API_KEYS: [&str; 3] = [OPENROUTER_API_KEY, OPENAI_COMPATIBLE_API_KEY, ANTHROPIC_API_KEY];
 
 /// Credential name of a service's API key.
 pub fn api_key_name(service: AiService) -> &'static str {
