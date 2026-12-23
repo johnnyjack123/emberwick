@@ -16,9 +16,7 @@ use cts_ui::anim::{
     self, FLUENT_DECELERATE, ease_in_out_cubic, ease_out_cubic, lerp, progress, smoothstep,
 };
 use cts_ui::clipboard;
-use cts_ui::gfx::{
-    Gfx, Rect, RectExt, Shadow, catmull_rom, get_transform, inflate, rect, rrect, snap, v2,
-};
+use cts_ui::gfx::{Gfx, Rect, RectExt, Shadow, get_transform, inflate, rect, rrect, snap, v2};
 use cts_ui::glow::GlowLayer;
 use cts_ui::host::{Presence, Scene};
 use cts_ui::metrics::ms_since_process_start;
@@ -1269,11 +1267,17 @@ impl<'a> Overlay<'a> {
         }
     }
 
+    /// The stroke as drawn (glow and line share it); a few hundred points
+    /// at most, cheap to redo per frame.
+    fn smoothed_stroke(&self) -> Option<Vec<Vector2>> {
+        self.current_stroke().map(gesture::smooth_stroke)
+    }
+
     fn draw_stroke_glow(&self, gfx: &Gfx, th: &Theme, d: &Deferred, alpha: f32, phase: f32) {
-        let Some(stroke) = self.current_stroke() else {
+        let Some(stroke) = self.smoothed_stroke() else {
             return;
         };
-        let total = gesture::path_len(stroke).max(1.0);
+        let total = gesture::path_len(&stroke).max(1.0);
         let (mut acc, mut seg_len) = (0.0, 0.0);
         let mut seg_start = stroke[0];
         let n = stroke.len() - 1;
@@ -1300,7 +1304,7 @@ impl<'a> Overlay<'a> {
     }
 
     fn draw_lasso(&self, gfx: &Gfx, d: &Deferred, now: f64) -> Result<()> {
-        let Some(stroke) = self.current_stroke() else {
+        let Some(stroke) = self.smoothed_stroke() else {
             return Ok(());
         };
         let drawing = matches!(self.gesture, Gesture::Lasso(_));
@@ -1314,12 +1318,11 @@ impl<'a> Overlay<'a> {
         if retract >= 0.999 {
             return Ok(());
         }
-        let trimmed = gesture::trim_polyline(stroke, retract);
+        let trimmed = gesture::trim_polyline(&stroke, retract);
         if trimmed.len() < 2 {
             return Ok(());
         }
-        let smooth = catmull_rom(&trimmed, 2.5);
-        let pts = gesture::simplify(&smooth, 0.6, LASSO_MAX_POINTS);
+        let pts = gesture::simplify(&trimmed, LASSO_MAX_POINTS);
         let path = gfx.path(|s| unsafe {
             s.BeginFigure(pts[0], D2D1_FIGURE_BEGIN_HOLLOW);
             s.AddLines(&pts[1..]);
