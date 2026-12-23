@@ -1,0 +1,189 @@
+//! Modules of the local AI runtime: each one a service with its own lifecycle.
+//!
+//! A module is *installed* when the model packages it needs with the current
+//! settings are complete, *enabled* by its switch in `[runtime.<id>]`, and
+//! *loaded* while the runtime holds its model in memory. Disabling keeps models
+//! and data; uninstalling removes everything a module owns: its [`Module::packages`]
+//! and its [`Module::data`] folders. Apps (Circle to Search, the assistant,
+//! third-party tools) can name the modules they need by [`Module::id`].
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use cts_core::config::{Config, SpeechEngineKind};
+
+use crate::{Package, State};
+
+pub struct Module {
+    /// Stable id, also the config table (`[runtime.<id>]`) and the method prefix.
+    pub id: &'static str,
+    pub name_de: &'static str,
+    pub name_en: &'static str,
+    pub description_de: &'static str,
+    pub description_en: &'static str,
+    /// Runtime methods and notifications it provides.
+    pub methods: &'static [&'static str],
+    pub notifications: &'static [&'static str],
+    /// Every model package that belongs to it (all are removed on uninstall,
+    /// including alternatives not in use).
+    pub packages: &'static [&'static str],
+    /// The packages it needs with these settings.
+    pub required: fn(&Config) -> Vec<&'static str>,
+    /// Folders below the app data folder that belong to it (removed on uninstall).
+    pub data: &'static [&'static str],
+    enabled: fn(&Config) -> bool,
+    idle_s: fn(&Config) -> u32,
+    pub default_idle_s: u32,
+}
+
+pub static MODULES: &[Module] = &[
+    Module {
+        id: "ocr",
+        name_de: "Texterkennung",
+        name_en: "Text recognition",
+        description_de: "Liest Text aus Bildern (PaddleOCR PP-OCRv5), mit Zeilen, Wörtern und Positionen.",
+        description_en: "Reads text from images (PaddleOCR PP-OCRv5), with lines, words and positions.",
+        methods: &["ocr.recognize"],
+        notifications: &[],
+        packages: &["ocr"],
+        required: |_| vec!["ocr"],
+        data: &["modules/ocr"],
+        enabled: |c| c.runtime.ocr.enabled,
+        idle_s: |c| c.runtime.ocr.idle_s,
+        default_idle_s: 60,
+    },
+    Module {
+        id: "stt",
+        name_de: "Spracherkennung",
+        name_en: "Speech recognition",
+        description_de: "Macht aus Aufnahmen Text (Parakeet oder Whisper, Silero VAD), mit Zeitmarken.",
+        description_en: "Turns recordings into text (Parakeet or Whisper, Silero VAD), with timestamps.",
+        methods: &["stt.transcribe"],
+        notifications: &["stt.segment"],
+        packages: &["vad", "parakeet", "whisper"],
+        required: |c| match c.speech.engine {
+            SpeechEngineKind::Parakeet => vec!["vad", "parakeet"],
+            SpeechEngineKind::Whisper => vec!["vad", "whisper"],
+        },
+        data: &["modules/stt"],
+        enabled: |c| c.runtime.stt.enabled,
+        idle_s: |c| c.runtime.stt.idle_s,
+        default_idle_s: 120,
+    },
+];
+
+/// Shortest idle time before a model is dropped; shorter values would reload
+/// it between the requests of one task.
+pub const MIN_IDLE_S: u32 = 5;
+
+impl Module {
+    pub fn by_id(id: &str) -> Option<&'static Module> {
+        MODULES.iter().find(|m| m.id == id)
+    }
+
+    pub fn enabled(&self, cfg: &Config) -> bool {
+        (self.enabled)(cfg)
+    }
+
+    /// How long the runtime keeps the model without requests.
+    pub fn idle_unload(&self, cfg: &Config) -> Duration {
+        Duration::from_secs((self.idle_s)(cfg).clamp(MIN_IDLE_S, 86_400) as u64)
+    }
+
+    /// Required packages that are not complete in `models_dir`, with what is
+    /// wrong with each. Empty means installed.
+    pub fn missing(&self, cfg: &Config, models_dir: &Path) -> Vec<(&'static Package, Vec<String>)> {
+        (self.required)(cfg)
+            .into_iter()
+            .filter_map(Package::by_id)
+            .filter_map(|p| {
+                let scan = p.scan(models_dir);
+                (scan.state != State::Complete).then_some((p, scan.problems))
+            })
+            .collect()
+    }
+
+    pub fn installed(&self, cfg: &Config, models_dir: &Path) -> bool {
+        self.missing(cfg, models_dir).is_empty()
+    }
+
+    /// The data folders it owns, below `data_dir`.
+    pub fn data_dirs(&self, data_dir: &Path) -> Vec<PathBuf> {
+        self.data
+            .iter()
+            .map(|d| data_dir.join(d.replace('/', "\\")))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manifests_are_consistent() {
+        let cfg = Config::default();
+        for m in MODULES {
+            assert!(Module::by_id(m.id).is_some());
+            for id in m.packages {
+                assert!(
+                    Package::by_id(id).is_some(),
+                    "{}: unknown package {id}",
+                    m.id
+                );
+            }
+            for id in (m.required)(&cfg) {
+                assert!(
+                    m.packages.contains(&id),
+                    "{}: requires {id} it does not own",
+                    m.id
+                );
+            }
+            assert!(
+                m.methods
+                    .iter()
+                    .all(|x| x.starts_with(&format!("{}.", m.id)))
+            );
+            assert_eq!(
+                m.idle_unload(&cfg),
+                Duration::from_secs(m.default_idle_s as u64)
+            );
+            assert!(m.enabled(&cfg));
+        }
+        // No package belongs to two modules: uninstalling one must not break another.
+        let mut owned: Vec<&str> = MODULES
+            .iter()
+            .flat_map(|m| m.packages.iter().copied())
+            .collect();
+        let all = owned.len();
+        owned.sort();
+        owned.dedup();
+        assert_eq!(owned.len(), all);
+    }
+
+    #[test]
+    fn requirements_follow_the_settings() {
+        let mut cfg = Config::default();
+        let stt = Module::by_id("stt").unwrap();
+        assert_eq!((stt.required)(&cfg), ["vad", "parakeet"]);
+        cfg.speech.engine = SpeechEngineKind::Whisper;
+        assert_eq!((stt.required)(&cfg), ["vad", "whisper"]);
+        cfg.runtime.stt.enabled = false;
+        cfg.runtime.stt.idle_s = 1;
+        assert!(!stt.enabled(&cfg));
+        assert_eq!(
+            stt.idle_unload(&cfg),
+            Duration::from_secs(MIN_IDLE_S as u64)
+        );
+    }
+
+    #[test]
+    fn an_empty_models_folder_installs_nothing() {
+        let dir = std::env::temp_dir().join(format!("cts-modules-empty-{}", std::process::id()));
+        let cfg = Config::default();
+        for m in MODULES {
+            assert!(!m.installed(&cfg, &dir));
+            assert_eq!(m.missing(&cfg, &dir).len(), (m.required)(&cfg).len());
+        }
+    }
+}

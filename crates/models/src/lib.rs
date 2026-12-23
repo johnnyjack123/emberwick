@@ -1,6 +1,7 @@
 //! The local models the OCR and speech engines need: where they come from, whether
-//! they are present, verification and download. Shared by the client app and the
-//! installer, so both fetch the same pinned files.
+//! they are present, verification and download. Shared by the client app, the
+//! installer and the local AI runtime (whose [`modules`] own these packages), so
+//! all of them agree on the same pinned files.
 //!
 //! Sources are pinned to a commit, and every file has its size and SHA-256, checked
 //! against the upstream metadata (Hugging Face LFS ids, GitHub blob ids) on
@@ -9,6 +10,7 @@
 
 pub mod download;
 pub mod http;
+pub mod modules;
 
 use std::path::{Path, PathBuf};
 
