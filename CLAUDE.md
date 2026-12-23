@@ -42,7 +42,13 @@ Plan, Entscheidungen und Messergebnisse stehen in `PLAN.md`; die Prototypen und 
 
 ## Konventionen
 
-- Code-Kommentare auf Englisch und nur zum *Warum*. Alles, was der Nutzer sieht, auf Deutsch. Dokumente (`PLAN.md`, `RESULTS.md`) auf Deutsch.
+- Code-Kommentare auf Englisch und nur zum *Warum*. Dokumente (`PLAN.md`, `RESULTS.md`) auf Deutsch.
+- Alles, was der Nutzer sieht, gibt es auf Deutsch und Englisch (Einstellung `general.language`: `auto`, `de`,
+  `en`). Rust: `cts_core::tr!("Deutsch", "English")` bzw. `cts_core::i18n::Text`; Slint: `@tr("Deutsch")` mit der
+  Übersetzung in `apps/cts-app/translations/en/LC_MESSAGES/cts-app.po`; Einstellungen: Doc-Kommentar mit
+  `en:`-Zeile in `config.rs`. Tests prüfen, dass keine Sprache fehlt. Logs bleiben deutsch. Den App-Namen nie
+  ausschreiben, sondern `cts_core::app::DISPLAY_NAME` einsetzen; die Funktionen heißen `app::SCREEN_SEARCH` und
+  `app::ASSISTANT`. Offscreen-Snapshots mit `--lang de|en` prüfen.
 - Git: Conventional Commits auf Englisch nach dem Skill `git-flow`, Hygiene-Check vor jedem Commit.
   Nie Modelle, `third_party/`, Testdaten, `out/` oder Signier-Material committen.
 - Ziel: `aarch64-pc-windows-msvc`, Rust 1.100, `windows`-Crate 0.101. Clang ist nicht global installiert;
