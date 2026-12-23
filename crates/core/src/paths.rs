@@ -1,11 +1,11 @@
 //! Where things live on disk.
 //!
-//! - Config (roams with the user): `%APPDATA%\CircleToSearch\config.toml`
-//! - Data (machine-local): `%LOCALAPPDATA%\CircleToSearch\` with the history database,
+//! - Config (roams with the user): `%APPDATA%\Pilotlight\config.toml`
+//! - Data (machine-local): `%LOCALAPPDATA%\Pilotlight\` with the history database,
 //!   attachments, logs and the default models folder.
 //!
-//! Development overrides: `CTS_CONFIG_DIR`, `CTS_DATA_DIR`, `CTS_MODELS_DIR`, `CTS_ORT_DLL`,
-//! `CTS_RUNTIME_PIPE`, `CTS_RUNTIME_EXE`.
+//! Development overrides: `PILOTLIGHT_CONFIG_DIR`, `PILOTLIGHT_DATA_DIR`, `PILOTLIGHT_MODELS_DIR`, `PILOTLIGHT_ORT_DLL`,
+//! `PILOTLIGHT_RUNTIME_PIPE`, `PILOTLIGHT_RUNTIME_EXE`.
 //! Without them, models and ONNX Runtime fall back to the source checkout this crate
 //! was built from, so dev builds find the large local assets without setup.
 
@@ -24,19 +24,19 @@ use crate::app::APP_ID;
 pub const ORT_DIST_DIR: &str = "onnxruntime-win-arm64-1.32.0";
 const ORT_DLL: &str = "onnxruntime.dll";
 
-pub const ENV_CONFIG_DIR: &str = "CTS_CONFIG_DIR";
-pub const ENV_DATA_DIR: &str = "CTS_DATA_DIR";
-pub const ENV_MODELS_DIR: &str = "CTS_MODELS_DIR";
-pub const ENV_ORT_DLL: &str = "CTS_ORT_DLL";
+pub const ENV_CONFIG_DIR: &str = "PILOTLIGHT_CONFIG_DIR";
+pub const ENV_DATA_DIR: &str = "PILOTLIGHT_DATA_DIR";
+pub const ENV_MODELS_DIR: &str = "PILOTLIGHT_MODELS_DIR";
+pub const ENV_ORT_DLL: &str = "PILOTLIGHT_ORT_DLL";
 /// Pipe of the local AI runtime, as a name or a full `\\.\pipe\…` path. Lets tests
 /// run their own runtime next to an installed one.
-pub const ENV_RUNTIME_PIPE: &str = "CTS_RUNTIME_PIPE";
+pub const ENV_RUNTIME_PIPE: &str = "PILOTLIGHT_RUNTIME_PIPE";
 /// Executable clients start when the runtime is not running, before the registry.
-pub const ENV_RUNTIME_EXE: &str = "CTS_RUNTIME_EXE";
+pub const ENV_RUNTIME_EXE: &str = "PILOTLIGHT_RUNTIME_EXE";
 
 const PIPE_PREFIX: &str = r"\\.\pipe\";
 
-/// `\\.\pipe\CircleToSearch.Runtime`, or what `CTS_RUNTIME_PIPE` says.
+/// `\\.\pipe\CircleToSearch.Runtime`, or what `PILOTLIGHT_RUNTIME_PIPE` says.
 pub fn runtime_pipe() -> String {
     match std::env::var(ENV_RUNTIME_PIPE) {
         Ok(v) if !v.trim().is_empty() => pipe_path(v.trim()),
@@ -56,7 +56,7 @@ pub fn pipe_path(name: &str) -> String {
     }
 }
 
-/// `%APPDATA%\CircleToSearch`.
+/// `%APPDATA%\Pilotlight`.
 pub fn config_dir() -> PathBuf {
     env_path(ENV_CONFIG_DIR)
         .unwrap_or_else(|| known_folder(&FOLDERID_RoamingAppData, "APPDATA").join(APP_ID))
@@ -66,7 +66,7 @@ pub fn config_file() -> PathBuf {
     config_dir().join("config.toml")
 }
 
-/// `%LOCALAPPDATA%\CircleToSearch`.
+/// `%LOCALAPPDATA%\Pilotlight`.
 pub fn data_dir() -> PathBuf {
     env_path(ENV_DATA_DIR)
         .unwrap_or_else(|| known_folder(&FOLDERID_LocalAppData, "LOCALAPPDATA").join(APP_ID))

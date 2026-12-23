@@ -16,7 +16,7 @@ use pilotlight_store::secrets;
 /// Development override of the credential names, so tests never touch the
 /// real keys: OpenRouter's key is stored under this name, the others under
 /// `<name>-<service>`.
-pub const ENV_KEY_NAME: &str = "CTS_API_KEY_NAME";
+pub const ENV_KEY_NAME: &str = "PILOTLIGHT_API_KEY_NAME";
 
 pub const OPENROUTER_API: &str = "https://openrouter.ai/api/v1";
 

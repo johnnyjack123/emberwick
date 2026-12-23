@@ -14,8 +14,7 @@ use pilotlight_core::info;
 use crate::system;
 
 /// Uninstall entry and the autostart value, both under HKCU.
-pub const UNINSTALL_KEY: &str =
-    r"Software\Microsoft\Windows\CurrentVersion\Uninstall\CircleToSearch";
+pub const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Pilotlight";
 pub const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
 /// The setup without payload, left in the install folder for the uninstall entry.
@@ -23,12 +22,12 @@ pub const UNINSTALLER: &str = "uninstall.exe";
 
 #[derive(Clone, Debug)]
 pub struct Layout {
-    /// `%LOCALAPPDATA%\Programs\CircleToSearch`.
+    /// `%LOCALAPPDATA%\Programs\Pilotlight`.
     pub install_dir: PathBuf,
     pub start_menu_link: PathBuf,
-    /// `%APPDATA%\CircleToSearch`.
+    /// `%APPDATA%\Pilotlight`.
     pub config_dir: PathBuf,
-    /// `%LOCALAPPDATA%\CircleToSearch`.
+    /// `%LOCALAPPDATA%\Pilotlight`.
     pub data_dir: PathBuf,
     pub models_dir: PathBuf,
     pub logs_dir: PathBuf,
@@ -138,11 +137,11 @@ mod tests {
     fn user_layout_matches_the_app() {
         let l = Layout::for_user();
         assert!(
-            l.install_dir.ends_with(r"Programs\CircleToSearch"),
+            l.install_dir.ends_with(r"Programs\Pilotlight"),
             "{:?}",
             l.install_dir
         );
-        assert!(l.start_menu_link.ends_with("Circle to Search.lnk"));
+        assert!(l.start_menu_link.ends_with("Pilotlight.lnk"));
         assert_eq!(l.config_file(), pilotlight_core::paths::config_file());
         assert!(l.models_dir.starts_with(&l.data_dir));
         assert!(l.daemon_exe().ends_with("pilotlight.exe"));

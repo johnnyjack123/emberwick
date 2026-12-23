@@ -38,7 +38,7 @@ fn main() {
     request.messages.push(Message::system("Antworte knapp auf Deutsch, in Markdown."));
     match opt("--image") {
         Some(path) => {
-            let cache = std::env::temp_dir().join("circle-to-search");
+            let cache = std::env::temp_dir().join("pilotlight");
             match ModelCatalog::load(&client, &cache, ModelCatalog::MAX_AGE).map(|c| c.accepts_images(&model)) {
                 Ok(Some(false)) => fail(format!("{model} nimmt keine Bilder an.")),
                 Ok(None) => eprintln!("Hinweis: {model} steht nicht in der Modellliste."),

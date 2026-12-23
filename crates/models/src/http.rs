@@ -6,7 +6,7 @@ use std::time::Duration;
 use ureq::Agent;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
-pub const USER_AGENT: &str = concat!("circle-to-search/", env!("CARGO_PKG_VERSION"));
+pub const USER_AGENT: &str = concat!("pilotlight/", env!("CARGO_PKG_VERSION"));
 
 /// `per_read` bounds the silence between two reads of a body, so a stalled
 /// download fails instead of hanging; `None` keeps reads unbounded.

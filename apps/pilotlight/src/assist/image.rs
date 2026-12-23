@@ -1,4 +1,4 @@
-//! Pixels for attachments: WIC decoding (the Circle to Search handoff and
+//! Pixels for attachments: WIC decoding (the screen search handoff and
 //! the `--screen-image` test input), box-filtered thumbnails and Direct2D
 //! bitmaps from memory.
 

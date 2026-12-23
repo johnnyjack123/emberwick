@@ -1,7 +1,7 @@
 //! Secrets in the Windows Credential Manager (generic credentials), encrypted with
 //! the user's logon credentials by Windows and never written to our files.
 //!
-//! Target names are `CircleToSearch:<name>`; they show up under
+//! Target names are `Pilotlight:<name>`; they show up under
 //! „Anmeldeinformationsverwaltung › Windows-Anmeldeinformationen › Generische“.
 
 use windows::Win32::Foundation::ERROR_NOT_FOUND;

@@ -54,7 +54,7 @@ if (-not $cert) {
         -TextExtension @("2.5.29.37={text}$codeSigning", '2.5.29.19={text}')
     Write-Host "Zertifikat erzeugt: $($cert.Thumbprint)"
 }
-$signingDir = Join-Path $env:LOCALAPPDATA 'CircleToSearch\signing'
+$signingDir = Join-Path $env:LOCALAPPDATA 'Pilotlight\signing'
 New-Item -ItemType Directory -Force $signingDir | Out-Null
 $cer = Join-Path $signingDir 'CircleToSearchDev.cer'
 Export-Certificate -Cert $cert -FilePath $cer | Out-Null

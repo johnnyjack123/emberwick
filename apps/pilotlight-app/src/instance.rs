@@ -125,7 +125,7 @@ mod tests {
 
     #[test]
     fn second_acquire_fails_while_the_first_lives() {
-        let name = HSTRING::from(format!("Local\\CircleToSearch.Test.{}", std::process::id()));
+        let name = HSTRING::from(format!("Local\\Pilotlight.Test.{}", std::process::id()));
         let first = acquire_named(&name).expect("first instance");
         assert!(acquire_named(&name).is_none());
         drop(first);

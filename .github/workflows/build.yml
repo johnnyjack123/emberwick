@@ -52,10 +52,10 @@ jobs:
             runner: windows-11-arm
             ort_sha256: 5eacf4eb3bee0cc99e280ddef563c90c561de61b1e08809fe648922326e3ce50
     env:
-      CTS_ORT_DLL: ${{ github.workspace }}\third_party\onnxruntime-win-${{ matrix.arch }}-1.32.0\lib\onnxruntime.dll
-      CTS_MODELS_DIR: ${{ github.workspace }}\models
+      PILOTLIGHT_ORT_DLL: ${{ github.workspace }}\third_party\onnxruntime-win-${{ matrix.arch }}-1.32.0\lib\onnxruntime.dll
+      PILOTLIGHT_MODELS_DIR: ${{ github.workspace }}\models
       # Tests that need these must run here; the rest (Parakeet, test audio) skip.
-      CTS_TEST_REQUIRE: ort,ocr,vad
+      PILOTLIGHT_TEST_REQUIRE: ort,ocr,vad
       # Only builds of main get the certificate; everything else is unsigned.
       SIGNING: ${{ github.ref == 'refs/heads/main' && secrets.SIGNING_PFX_BASE64 != '' && secrets.SIGNING_PFX_PASSWORD != '' }}
     steps:
@@ -103,11 +103,11 @@ jobs:
       - name: ONNX Runtime check
         shell: pwsh
         run: |
-          $sig = Get-AuthenticodeSignature $env:CTS_ORT_DLL
+          $sig = Get-AuthenticodeSignature $env:PILOTLIGHT_ORT_DLL
           if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
             throw "onnxruntime.dll is not signed by Microsoft: $($sig.Status) $($sig.SignerCertificate.Subject)"
           }
-          "$env:CTS_ORT_DLL, $($sig.SignerCertificate.Subject)"
+          "$env:PILOTLIGHT_ORT_DLL, $($sig.SignerCertificate.Subject)"
 
       - name: Clippy
         if: matrix.part == 'tests'
@@ -130,7 +130,7 @@ jobs:
         if: matrix.part == 'tests'
         shell: bash
         env:
-          CTS_TEST_SKIP_LOG: ${{ runner.temp }}\skipped-tests.txt
+          PILOTLIGHT_TEST_SKIP_LOG: ${{ runner.temp }}\skipped-tests.txt
         run: |
           set -o pipefail
           cargo test --workspace --profile ci --locked -- --test-threads=1 2>&1 | tee "${RUNNER_TEMP//\\//}/tests.log"
@@ -166,7 +166,7 @@ jobs:
           $md.Add('')
           $md.Add('### Skipped for missing assets')
           if (Test-Path $skipLog) {
-            $md.Add("Intended: only the groups outside ``CTS_TEST_REQUIRE=$env:CTS_TEST_REQUIRE`` may skip (Parakeet and the Hedda test audio are not on the runner).")
+            $md.Add("Intended: only the groups outside ``PILOTLIGHT_TEST_REQUIRE=$env:PILOTLIGHT_TEST_REQUIRE`` may skip (Parakeet and the Hedda test audio are not on the runner).")
             $md.Add(''); $md.Add('| Test | Missing |'); $md.Add('|---|---|')
             Get-Content $skipLog -Encoding utf8 | ForEach-Object {
               $test, $missing = $_ -split "`t", 2
@@ -184,7 +184,7 @@ jobs:
         shell: powershell
         env:
           SIGNING_PFX_BASE64: ${{ secrets.SIGNING_PFX_BASE64 }}
-          CTS_SIGNING_PFX_PASSWORD: ${{ secrets.SIGNING_PFX_PASSWORD }}
+          PILOTLIGHT_SIGNING_PFX_PASSWORD: ${{ secrets.SIGNING_PFX_PASSWORD }}
         run: |
           $pfx = Join-Path $env:RUNNER_TEMP 'signing.pfx'
           [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGNING_PFX_BASE64))

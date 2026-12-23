@@ -14,7 +14,7 @@
 //! let key = ApiKey::new(key_from_credential_store).expect("Schlüssel fehlt");
 //! let client = Client::new(ClientConfig::with_key(key));
 //! let mut request = ChatRequest::new("deepseek/deepseek-v4.1-flash");
-//! request.messages.push(Message::user("Was ist ein Circle to Search?"));
+//! request.messages.push(Message::user("Was ist eine Zündflamme?"));
 //! let session = ChatSession::start(&client, request, None);
 //! // On the UI thread, e.g. per frame or after the waker fired:
 //! while let Some(event) = session.try_recv() {

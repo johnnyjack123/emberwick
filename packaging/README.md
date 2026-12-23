@@ -42,7 +42,7 @@ powershell -ExecutionPolicy Bypass -File packaging\unregister-dev.ps1   # entfer
 - Das Testpaket aus `spikes/copilot-provider` (`CircleToSearch.Dev`) meldet dasselbe Protokoll an.
   Vorher mit `spikes\copilot-provider\unregister.ps1` entfernen; das Skript warnt, falls es noch da ist.
 - Nach `cargo clean` fehlen Paketkopie und Programmdatei: erneut registrieren.
-- Prüfen: Das Protokoll unter `%LOCALAPPDATA%\CircleToSearch\logs\daemon.log` nennt beim Start
+- Prüfen: Das Protokoll unter `%LOCALAPPDATA%\Pilotlight\logs\daemon.log` nennt beim Start
   den Paketnamen statt „keine Paket-Identität“.
 
 ## Signierte Variante
@@ -57,7 +57,7 @@ powershell -ExecutionPolicy Bypass -File packaging\register-signed.ps1
 
 Das Skript erzeugt beim ersten Mal ein selbstsigniertes Zertifikat im Benutzerspeicher (privater
 Schlüssel nicht exportierbar, keine PFX-Datei) und legt den öffentlichen Teil unter
-`%LOCALAPPDATA%\CircleToSearch\signing\CircleToSearchDev.cer` ab. Vertraut der Rechner ihm noch nicht,
+`%LOCALAPPDATA%\Pilotlight\signing\CircleToSearchDev.cer` ab. Vertraut der Rechner ihm noch nicht,
 nennt es den einen Befehl, der als Administrator nötig ist, und bricht ab. Beim zweiten Lauf baut,
 packt, signiert und installiert es das Paket ohne Adminrechte.
 
@@ -137,7 +137,7 @@ Für die CI (siehe unten) gibt es zwei weitere Arten:
   frühere signierte Installation für denselben Programmordner registriert hat, bleibt und gilt weiter
   (die Identität in `pilotlight.exe` nennt Paketname und Herausgeber, keine Version).
 - `-Pfx <Datei>`: signiert mit dem Zertifikat aus der PFX-Datei, Passwort in der Umgebungsvariable
-  `CTS_SIGNING_PFX_PASSWORD`. Das Zertifikat liegt nur während des Signierens im Benutzerspeicher;
+  `PILOTLIGHT_SIGNING_PFX_PASSWORD`. Das Zertifikat liegt nur während des Signierens im Benutzerspeicher;
   passt es nicht (Betreff ≠ `Publisher`, keine Codesignatur, abgelaufen), bricht das Skript ab, statt
   ein neues zu erzeugen.
 
@@ -148,7 +148,7 @@ Alles für den angemeldeten Nutzer und ohne Adminrechte, außer dem Zertifikat (
 1. beendet einen laufenden Hintergrundprozess (`Command::Quit` wie `pilotlight.exe --quit`) und wartet darauf;
    ist die Client-App offen, bittet es, sie zu schließen (und macht von selbst weiter),
 2. entpackt `pilotlight.exe`, `pilotlight-app.exe`, `onnxruntime.dll` und `Public\` nach
-   `%LOCALAPPDATA%\Programs\CircleToSearch\` und legt sich selbst ohne Nutzlast als `uninstall.exe` dazu,
+   `%LOCALAPPDATA%\Programs\Pilotlight\` und legt sich selbst ohne Nutzlast als `uninstall.exe` dazu,
 3. legt im Startmenü „Circle to Search.lnk“ für die Client-App an,
 4. nur mit Copilot-Taste: vertraut der Rechner dem Zertifikat noch nicht, startet es sich selbst mit
    `--trust-certificate` per UAC und trägt das Zertifikat aus der eigenen Nutzlast in
@@ -156,11 +156,11 @@ Alles für den angemeldeten Nutzer und ohne Adminrechte, außer dem Zertifikat (
    `ExternalLocation` = Programmordner, als Aktualisierung an Ort und Stelle, falls es schon da ist,
 5. schreibt `general.autostart`, `hotkeys.copilot_key` und, ohne Copilot-Taste, ein freies
    Tastenkürzel (`Strg+Alt+Leertaste`, sonst die nächste Alternative aus `DEFAULT_EXTRA_HOTKEYS`;
-   ein vorhandenes bleibt) in `%APPDATA%\CircleToSearch\config.toml`,
-6. setzt den Autostart `HKCU\…\Run\CircleToSearch` (derselbe Wert, den `pilotlight.exe` selbst schreibt) und
-   den Deinstallationseintrag `HKCU\…\Uninstall\CircleToSearch`,
+   ein vorhandenes bleibt) in `%APPDATA%\Pilotlight\config.toml`,
+6. setzt den Autostart `HKCU\…\Run\Pilotlight` (derselbe Wert, den `pilotlight.exe` selbst schreibt) und
+   den Deinstallationseintrag `HKCU\…\Uninstall\Pilotlight`,
 7. startet den Hintergrundprozess und lädt die gewählten Modelle nach
-   `%LOCALAPPDATA%\CircleToSearch\models\` (vorhandene werden per SHA-256 geprüft, nicht neu geladen).
+   `%LOCALAPPDATA%\Pilotlight\models\` (vorhandene werden per SHA-256 geprüft, nicht neu geladen).
 
 Ein erneuter Start aktualisiert an Ort und Stelle und fragt nicht noch einmal nach der Copilot-Taste
 (die Wahl steht im Deinstallationseintrag). `uninstall.exe` entfernt Programmordner, Verknüpfung,
@@ -175,7 +175,7 @@ vertrauenswürdig (Entfernen bräuchte wieder Adminrechte).
 | `pilotlight-setup.exe --dry-run --target <Ordner> [--models-dir <Ordner>] …` | Probelauf (auch mit Dialog): entpackt nur nach `<Ordner>` und protokolliert jede Änderung am System in `<Ordner>\setup.log`, statt sie auszuführen. Modelle werden ohne `--models-dir` nur geprüft |
 | `uninstall.exe [--uninstall] [--silent] [--delete-data]` | Entfernen |
 
-Protokoll: `%LOCALAPPDATA%\CircleToSearch\logs\setup.log`.
+Protokoll: `%LOCALAPPDATA%\Pilotlight\logs\setup.log`.
 
 ### Copilot-Taste: Erkennen und Auswahl in den Einstellungen
 
@@ -238,10 +238,10 @@ nicht.
 
 - ONNX Runtime 1.32.0 aus dem offiziellen Release `microsoft/onnxruntime` (SHA-256 im Workflow
   festgeschrieben, dazu Prüfung der Microsoft-Signatur der DLL). Nur DLL und Lizenzen landen in
-  `third_party\onnxruntime-win-<Arch>-1.32.0\` wie lokal; `CTS_ORT_DLL` zeigt darauf.
+  `third_party\onnxruntime-win-<Arch>-1.32.0\` wie lokal; `PILOTLIGHT_ORT_DLL` zeigt darauf.
 - Testmodelle: OCR und Silero VAD (zusammen ~15 MB) über den Katalog in `crates/models`
   (`cargo run --release -p pilotlight-models --example fetch -- models ocr vad`, Adressen und SHA-256 also nur
-  an einer Stelle) nach `models\`; `CTS_MODELS_DIR` zeigt darauf.
+  an einer Stelle) nach `models\`; `PILOTLIGHT_MODELS_DIR` zeigt darauf.
 - **Parakeet (630 MB) nicht:** Jeder Test mit Parakeet braucht auch die Hedda-Aufnahmen aus
   `spikes/stt-bench/testdata`. Die dürfen nicht ins Repo, und auf dem Runner lassen sie sich nicht
   erzeugen (dort fehlt die deutsche Stimme). Ein Cache für Parakeet kostete also 630 MB je Architektur
@@ -253,10 +253,10 @@ höchstens 10 GB je Repo und räumt Einträge weg, die eine Woche ungenutzt sind
 können alle Branches lesen, die eines Branches nur er selbst.
 
 **Übersprungene Tests:** Tests, die ORT, Modelle oder Testaudio brauchen, bestehen lokal mit einem
-Hinweis, wenn etwas fehlt (`pilotlight_core::test_assets`). In der CI listet `CTS_TEST_REQUIRE=ort,ocr,vad`
+Hinweis, wenn etwas fehlt (`pilotlight_core::test_assets`). In der CI listet `PILOTLIGHT_TEST_REQUIRE=ort,ocr,vad`
 die Gruppen, die da sein müssen: Fehlt davon etwas, schlägt der Test fehl, statt still zu bestehen.
 Übersprungen werden dort also nur die Tests mit Parakeet oder Testaudio; sie stehen mit dem fehlenden
-Pfad in der Zusammenfassung (`CTS_TEST_SKIP_LOG`).
+Pfad in der Zusammenfassung (`PILOTLIGHT_TEST_SKIP_LOG`).
 
 **Signieren:** Das lokale Zertifikat ist nicht exportierbar und verlässt den Rechner nicht.
 

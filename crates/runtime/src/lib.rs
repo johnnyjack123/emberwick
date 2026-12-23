@@ -54,7 +54,7 @@ use service::Service;
 /// How long the runtime stays without clients and loaded models before it exits.
 const EXIT_GRACE: Duration = Duration::from_secs(10);
 /// Tests shorten the grace period to see the runtime come and go.
-const ENV_GRACE_MS: &str = "CTS_RUNTIME_GRACE_MS";
+const ENV_GRACE_MS: &str = "PILOTLIGHT_RUNTIME_GRACE_MS";
 /// Reading a connection needs little stack; model work runs on its own threads.
 const CONNECTION_STACK: usize = 256 * 1024;
 

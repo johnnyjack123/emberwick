@@ -26,7 +26,7 @@ pub enum Mode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Models {
     None,
-    /// Text recognition, needed to select text in Circle to Search.
+    /// Text recognition, needed to select text in the screen search.
     Ocr,
     /// Plus speech recognition (voice activity detection and Parakeet).
     All,

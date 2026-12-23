@@ -34,9 +34,9 @@ impl WhisperEngine {
             return Err(SpeechError::ModelMissing(model.to_path_buf()));
         }
         // Route whisper.cpp/ggml logging into the `log` facade (no subscriber
-        // installed = silent) instead of spamming stderr. CTS_WHISPER_LOG=1
+        // installed = silent) instead of spamming stderr. PILOTLIGHT_WHISPER_LOG=1
         // keeps the native log, which lists every buffer whisper.cpp allocates.
-        if std::env::var_os("CTS_WHISPER_LOG").is_none() {
+        if std::env::var_os("PILOTLIGHT_WHISPER_LOG").is_none() {
             whisper_rs::install_logging_hooks();
         }
         let mut params = WhisperContextParameters::default();

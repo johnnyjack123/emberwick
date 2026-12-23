@@ -15,8 +15,8 @@ use pilotlight_core::app;
 use crate::Error;
 
 /// The program that runs the runtime with `--runtime`, in this order:
-/// `CTS_RUNTIME_EXE`; the installer's registry value
-/// (`HKCU\Software\CircleToSearch\Runtime`, `Path`); `pilotlight-runtime.exe` or
+/// `PILOTLIGHT_RUNTIME_EXE`; the installer's registry value
+/// (`HKCU\Software\Pilotlight\Runtime`, `Path`); `pilotlight-runtime.exe` or
 /// `pilotlight.exe` next to the current program (development builds).
 pub fn runtime_exe() -> Option<PathBuf> {
     if let Some(p) =

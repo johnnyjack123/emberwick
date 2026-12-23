@@ -51,7 +51,7 @@ pub enum OcrEvent {
     Failed(OcrError),
 }
 
-/// Staged OCR for the Circle to Search overlay.
+/// Staged OCR for the screen search overlay.
 ///
 /// [`start`](Self::start) loads the engine on a background thread right
 /// away, so loading overlaps with screen capture. [`detect`](Self::detect)

@@ -1,5 +1,5 @@
 //! Background work for attachments: OCR of a screen capture, JPEG encoding,
-//! decoding the Circle to Search handoff. Each job runs on its own thread
+//! decoding the screen search handoff. Each job runs on its own thread
 //! and drops its large buffers (capture, OCR models) when done, so the pill
 //! falls back to its idle footprint.
 
@@ -146,7 +146,7 @@ impl Jobs {
         });
     }
 
-    /// The selection Circle to Search left behind: image and/or text.
+    /// The selection the screen search left behind: image and/or text.
     pub fn handoff(&self, id: u64, png: Option<Vec<u8>>, text: Option<String>) {
         self.spawn("pilotlight-handoff", move |send| {
             let Some(png) = png else {

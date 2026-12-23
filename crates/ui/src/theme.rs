@@ -224,7 +224,7 @@ pub struct AcrylicTokens {
     pub fallback: Color,
 }
 
-/// Values only the Circle-to-Search overlay uses, kept here so light/dark
+/// Values only the screen search overlay uses, kept here so light/dark
 /// tuning lives in one place.
 #[derive(Clone, Copy, Debug)]
 pub struct OverlayTokens {

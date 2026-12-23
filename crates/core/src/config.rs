@@ -1002,7 +1002,7 @@ mod tests {
     #[test]
     fn saved_file_is_human_readable() {
         let text = Config::default().to_toml();
-        assert!(text.starts_with("# Einstellungen von Circle to Search"));
+        assert!(text.starts_with("# Einstellungen von Pilotlight"));
         for header in [
             "[hotkeys]",
             "[assistant]",

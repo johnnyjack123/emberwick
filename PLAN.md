@@ -69,7 +69,7 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
   Konstanten in `pilotlight-core`.
 - **Lebenszyklus:**
   - Die Laufzeit besitzt die Pipe, solange sie läuft. Clients starten sie bei Bedarf: Fehlt die Pipe, startet der
-    Client das Programm aus `HKCU\Software\CircleToSearch\Runtime` (`Path`, schreibt der Installer) und verbindet
+    Client das Programm aus `HKCU\Software\Pilotlight\Runtime` (`Path`, schreibt der Installer) und verbindet
     sich, sobald die Pipe da ist.
   - Ohne Clients und geladene Modelle beendet sie sich nach 10 s. Eine Installation ohne Nutzung kostet also 0 MB.
   - Eine Instanz pro Sitzung über einen Mutex. Beim Beenden nimmt sie zuerst keine Verbindungen mehr an, dann gibt
@@ -121,7 +121,7 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
     CPU, etwas schwächer, sprachübergreifend deutlich schwächer). Beide liegen unter `models\embed\`.
   - Tokenizer: `tokenizers` 1.0 mit Feature `regex` (reines Rust).
   - Vektoren int8 je Vektor in SQLite, Chunks ~256 Tokens mit Überschriftenpfad, Suche per Brute Force im RAM.
-    Eine Datenbank je Ordner unter `%LOCALAPPDATA%\CircleToSearch\index\`, FTS5 für den Stichwortmodus.
+    Eine Datenbank je Ordner unter `%LOCALAPPDATA%\Pilotlight\index\`, FTS5 für den Stichwortmodus.
   - Methoden: `embed.texts`, `index.add_folder`, `index.sync`, `index.search` (`semantic` | `hybrid` |
     `keyword`), `index.status`/`list`/`remove`, Notification `index.progress`; Präfixe setzt die Laufzeit.
   - Kein Dateiwächter: Das Plugin meldet Änderungen, die Suche gleicht vorher per stat ab. Erstaufbau nur am
@@ -173,7 +173,7 @@ Code, der sich bewährt, wandert in Phase 1 in die echten Crates.
 - **KI-Dienste und Kosten:** `pilotlight-net` bleibt beim blockierenden `ureq` mit SChannel und eigenem SSE-Decoder und spricht drei Formate: OpenRouter, OpenAI-kompatibel (`/chat/completions`; Token-Zahlen über `stream_options.include_usage`, Server, die das mit 400/422 ablehnen, bekommen die Anfrage noch einmal ohne) und Anthropic (`/messages`, `anthropic-version: 2026-10-21`, Denken als `thinking`-Blöcke mit `display: summarized`; `temperature` lehnt diese Version ab und wird nie geschickt). Das offizielle Anthropic-SDK wäre asynchron (tokio) und brächte eine eigene TLS-Schicht mit, daher rohes HTTP. Echte Kosten meldet nur OpenRouter (`usage.cost`, bei eigenem Anbieter-Schlüssel plus `upstream_inference_cost`), den Tarif liefert die zwischengespeicherte Modellliste. Für die anderen Dienste gibt es keine verlässliche Preisquelle über die API; statt einer eingebauten Preistabelle, die still veraltet, trägt der Nutzer Preise selbst ein, die Kosten erscheinen dann als Schätzung. Der Verlauf (Schema 3) speichert je Antwort Dienst, Anbieter, Tarif, Cache-Tokens und Kostenquelle; ältere Programmversionen öffnen eine Datenbank mit Schema 3 nicht mehr. Gegen die echten Dienste nicht live getestet, nur mit Parser-Tests und dem Mock-Server der Pille (`--mock-llm` spricht das Format des eingestellten Dienstes).
 - **Hintergrund-Threads wecken die UI** über `Host::waker()` (eine zusammengefasste Fenstermeldung), statt dass die UI pollt.
 - **Messungen nur mit eingeschaltetem Bildschirm:** Bei gesperrter Sitzung oder aus geschaltetem Display drosselt DWM auf ~1 Bild pro Sekunde; der Overlay-Bericht warnt dann (`display_refreshes`).
-- **Werkzeuge und Modelle:** Modelle liegen nicht mehr im Repo, sondern in `%LOCALAPPDATA%\CircleToSearch\models` (dort sucht sie die App, und dort legt sie später der Installer bzw. der Modell-Download ab). Gelöscht, um Platz zu schaffen: das LLVM für whisper.cpp (5,8 GB), die Whisper-ggml-Modelle (2,2 GB) und die nicht genutzten OCR-Server-, fp16- und int8-Modelle. Whisper lässt sich nur nach erneutem Laden von LLVM und Modell wieder bauen.
+- **Werkzeuge und Modelle:** Modelle liegen nicht mehr im Repo, sondern in `%LOCALAPPDATA%\Pilotlight\models` (dort sucht sie die App, und dort legt sie später der Installer bzw. der Modell-Download ab). Gelöscht, um Platz zu schaffen: das LLVM für whisper.cpp (5,8 GB), die Whisper-ggml-Modelle (2,2 GB) und die nicht genutzten OCR-Server-, fp16- und int8-Modelle. Whisper lässt sich nur nach erneutem Laden von LLVM und Modell wieder bauen.
 - **Installer:** Assistent aus `TaskDialogIndirect`-Seiten (systemeigen, ohne UI-Bibliothek; bleibt allerdings auch im
   dunklen Modus hell). Die Nutzlast hängt als Overlay hinter der exe (je Datei Brotli in reinem Rust, SHA-256); dieselbe
   exe ohne Nutzlast wird zu `uninstall.exe`. arm64: 12,8 MB (Stub 1,3 MB, entpackt 36 MB, Packen ~36 s mit Qualität 11).

@@ -124,7 +124,7 @@ pub struct Client {
 
 impl Client {
     /// Connects to the runtime of this installation (`\\.\pipe\CircleToSearch.Runtime`,
-    /// or `CTS_RUNTIME_PIPE`) and starts it first if it is not running
+    /// or `PILOTLIGHT_RUNTIME_PIPE`) and starts it first if it is not running
     /// ([`crate::start_runtime`]).
     pub fn connect() -> Result<Client, Error> {
         Self::connect_or_start(

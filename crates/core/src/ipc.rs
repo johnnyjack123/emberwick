@@ -56,7 +56,7 @@ impl WorkerMode {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
-    /// Start (or forward to) Circle to Search.
+    /// Start (or forward to) the screen search.
     OpenCircle,
     /// Start (or forward to) the assistant.
     OpenAssist,
@@ -365,7 +365,7 @@ mod tests {
 
     #[test]
     fn send_reaches_a_window_found_by_class() {
-        let class = w!("CircleToSearch.Test.IpcReceiver");
+        let class = w!("Pilotlight.Test.IpcReceiver");
         unsafe {
             let instance = GetModuleHandleW(None).unwrap();
             let wc = WNDCLASSW {

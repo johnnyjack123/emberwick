@@ -1,10 +1,10 @@
-//! Staged OCR of an image file, timed like the Circle to Search worker.
+//! Staged OCR of an image file, timed like the screen search worker.
 //!
 //! ```text
 //! cargo run --release -p pilotlight-ocr --example staged -- <image.png> [--rect x,y,w,h] [--dpi 1.5] [--print]
 //! ```
 //!
-//! Model and ONNX Runtime paths come from `CTS_MODELS_DIR` / `CTS_ORT_DLL`
+//! Model and ONNX Runtime paths come from `PILOTLIGHT_MODELS_DIR` / `PILOTLIGHT_ORT_DLL`
 //! or the main checkout.
 
 #[path = "../tests/common/mod.rs"]
@@ -24,7 +24,7 @@ fn main() {
         std::process::exit(2);
     };
     let Some(cfg) = common::paddle_config() else {
-        eprintln!("Modelle oder onnxruntime.dll nicht gefunden (CTS_MODELS_DIR / CTS_ORT_DLL setzen).");
+        eprintln!("Modelle oder onnxruntime.dll nicht gefunden (PILOTLIGHT_MODELS_DIR / PILOTLIGHT_ORT_DLL setzen).");
         std::process::exit(1);
     };
     let rect = opt("--rect").map(|r| {

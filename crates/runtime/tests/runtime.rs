@@ -43,15 +43,15 @@ fn testdata(rel: &str) -> Option<PathBuf> {
 }
 
 fn models_dir() -> PathBuf {
-    std::env::var_os("CTS_MODELS_DIR")
+    std::env::var_os("PILOTLIGHT_MODELS_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            PathBuf::from(std::env::var("LOCALAPPDATA").unwrap()).join(r"CircleToSearch\models")
+            PathBuf::from(std::env::var("LOCALAPPDATA").unwrap()).join(r"Pilotlight\models")
         })
 }
 
 fn ort_dll() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("CTS_ORT_DLL").map(PathBuf::from) {
+    if let Some(p) = std::env::var_os("PILOTLIGHT_ORT_DLL").map(PathBuf::from) {
         return p.is_file().then_some(p);
     }
     let rel = r"third_party\onnxruntime-win-arm64-1.32.0\lib\onnxruntime.dll";
@@ -74,7 +74,7 @@ impl Setup {
 
     fn with_grace(config: &str, grace_ms: u32) -> Setup {
         let n = NEXT.fetch_add(1, Ordering::SeqCst);
-        let name = format!("CircleToSearch.Test.{}.{n}", std::process::id());
+        let name = format!("Pilotlight.Test.{}.{n}", std::process::id());
         let dir = std::env::temp_dir().join(format!(
             "pilotlight-runtime-test-{}-{n}",
             std::process::id()
@@ -98,13 +98,13 @@ impl Setup {
     fn command(&self) -> Command {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_pilotlight-runtime"));
         cmd.arg("--runtime")
-            .env("CTS_RUNTIME_PIPE", &self.pipe)
-            .env("CTS_CONFIG_DIR", self.dir.join("config"))
-            .env("CTS_DATA_DIR", self.dir.join("data"))
-            .env("CTS_MODELS_DIR", models_dir())
-            .env("CTS_RUNTIME_GRACE_MS", self.grace_ms.to_string());
+            .env("PILOTLIGHT_RUNTIME_PIPE", &self.pipe)
+            .env("PILOTLIGHT_CONFIG_DIR", self.dir.join("config"))
+            .env("PILOTLIGHT_DATA_DIR", self.dir.join("data"))
+            .env("PILOTLIGHT_MODELS_DIR", models_dir())
+            .env("PILOTLIGHT_RUNTIME_GRACE_MS", self.grace_ms.to_string());
         if let Some(dll) = ort_dll() {
-            cmd.env("CTS_ORT_DLL", dll);
+            cmd.env("PILOTLIGHT_ORT_DLL", dll);
         }
         cmd
     }

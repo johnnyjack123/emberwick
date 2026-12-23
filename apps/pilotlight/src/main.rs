@@ -1,4 +1,4 @@
-//! Resident process (hotkey, tray) plus the short-lived Circle to Search and assistant modes.
+//! Resident process (hotkey, tray) plus the short-lived screen search and assistant modes.
 //!
 //! - `pilotlight.exe`: resident process (see `daemon`).
 //! - `pilotlight.exe cts-copilotkey://?state=Tap`: protocol activation; forwarded to the

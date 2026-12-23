@@ -65,8 +65,8 @@ fn remove_if_present(p: &Path) -> io::Result<()> {
 }
 
 /// Google web search for selected text (Lens is for images; for text the
-/// plain search gives the better answer, like "Search" on selected text in
-/// Android's Circle to Search).
+/// plain search gives the better answer, like "Search" on selected text on
+/// Android).
 pub fn text_search_url(text: &str) -> Option<String> {
     let words: Vec<&str> = text.split_whitespace().collect();
     if words.is_empty() {

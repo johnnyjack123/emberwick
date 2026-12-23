@@ -1,4 +1,4 @@
-//! Conversation history in SQLite (`%LOCALAPPDATA%\CircleToSearch\history.db`).
+//! Conversation history in SQLite (`%LOCALAPPDATA%\Pilotlight\history.db`).
 //!
 //! Attachments (screenshots, crops, OCR text) are files under the attachments folder;
 //! the database stores their path relative to it, so the data folder can move.

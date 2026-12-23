@@ -553,14 +553,14 @@ mod tests {
 
     #[test]
     fn inside_checks_whole_folder_names() {
-        let dir = Path::new(r"C:\Users\u\AppData\Local\Programs\CircleToSearch");
+        let dir = Path::new(r"C:\Users\u\AppData\Local\Programs\Pilotlight");
         assert!(is_inside(
-            Path::new(r"c:\users\u\appdata\local\programs\circletosearch\pilotlight.exe"),
+            Path::new(r"c:\users\u\appdata\local\programs\pilotlight\pilotlight.exe"),
             dir
         ));
         assert!(is_inside(dir, dir));
         assert!(!is_inside(
-            Path::new(r"C:\Users\u\AppData\Local\Programs\CircleToSearch2\pilotlight.exe"),
+            Path::new(r"C:\Users\u\AppData\Local\Programs\Pilotlight2\pilotlight.exe"),
             dir
         ));
     }
@@ -580,7 +580,7 @@ mod tests {
 
     #[test]
     fn registry_round_trip_in_a_test_key() {
-        let key = r"Software\CircleToSearch.SetupTest";
+        let key = r"Software\Pilotlight.SetupTest";
         set_reg_string(key, "Text", "äöü \"x\"").unwrap();
         set_reg_dword(key, "Zahl", 7).unwrap();
         assert_eq!(reg_string(key, "Text").as_deref(), Some("äöü \"x\""));

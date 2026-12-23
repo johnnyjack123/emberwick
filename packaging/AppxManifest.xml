@@ -55,7 +55,7 @@
         </uap:Extension>
         <uap3:Extension Category="windows.appExtension">
           <uap3:AppExtension Name="com.microsoft.windows.copilotkeyprovider"
-            Id="CircleToSearch"
+            Id="Pilotlight"
             DisplayName="Circle to Search"
             Description="Assistent und Circle to Search per Copilot-Taste"
             PublicFolder="Public">

@@ -1,6 +1,6 @@
 //! Swappable OCR engines; PaddleOCR PP-OCRv5 on ONNX Runtime by default.
 //!
-//! The Circle to Search worker uses it in stages through [`OcrSession`]:
+//! The screen search worker uses it in stages through [`OcrSession`]:
 //! detect all text lines of the frozen frame first (fast, so the overlay can
 //! show text regions), recognize the lines under the user's selection next,
 //! and the rest in the background. Results stream back as events.

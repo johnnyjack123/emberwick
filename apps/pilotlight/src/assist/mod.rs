@@ -133,7 +133,7 @@ pub fn run(ipc: &Ipc, via: &str) -> i32 {
     let left = work.left + ((work.right - work.left) - pw) / 2;
     let bottom = work.bottom - (12.0 * s).round() as i32;
     let mut spec = WindowSpec::popup(
-        "CtsAssist",
+        "PilotlightAssist",
         "Assistent",
         RECT {
             left,

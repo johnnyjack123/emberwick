@@ -1,4 +1,4 @@
-//! Circle to Search worker (`pilotlight.exe --circle`): capture, glowing overlay,
+//! Screen search worker (`pilotlight.exe --circle`): capture, glowing overlay,
 //! circling, OCR text selection, Google Lens and the hand-off to the
 //! assistant.
 //!
@@ -47,7 +47,7 @@ use crate::worker::Ipc;
 use scene::{At, OcrFeed, Outcome, Overlay, Step};
 use shot::Shot;
 
-const WINDOW_CLASS: &str = "CtsCircleOverlay";
+const WINDOW_CLASS: &str = "PilotlightCircleOverlay";
 
 #[derive(Default, Debug)]
 struct Options {
@@ -106,7 +106,7 @@ pub fn run(ipc: &Ipc, via: &str) -> i32 {
     match live(ipc, via, &opts) {
         Ok(code) => code,
         Err(e) => {
-            error!("Circle to Search fehlgeschlagen: {e}");
+            error!("Bildschirmsuche fehlgeschlagen: {e}");
             1
         }
     }

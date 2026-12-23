@@ -251,8 +251,8 @@ mod tests {
 
     fn installed(version: &str, external: &str, dev_mode: bool) -> Installed {
         Installed {
-            full_name: "CircleToSearch.App_x".into(),
-            family_name: "CircleToSearch.App_k7v6dsx1w8ga2".into(),
+            full_name: "Pilotlight.App_x".into(),
+            family_name: "Pilotlight.App_k7v6dsx1w8ga2".into(),
             version: v(version),
             external: Some(external.into()),
             dev_mode,
@@ -261,9 +261,9 @@ mod tests {
 
     #[test]
     fn plans_follow_version_and_folder() {
-        let dir = Path::new(r"C:\Users\u\AppData\Local\Programs\CircleToSearch");
+        let dir = Path::new(r"C:\Users\u\AppData\Local\Programs\Pilotlight");
         let payload = v("0.1.721.754");
-        let here = r"c:\users\u\appdata\local\programs\circletosearch\";
+        let here = r"c:\users\u\appdata\local\programs\pilotlight\";
         let dev = r"C:\src\circle_to_search\target\release";
         assert_eq!(plan(None, payload, dir), Plan::Register);
         assert_eq!(
@@ -294,8 +294,8 @@ mod tests {
         assert_eq!(package_arch("x86_64"), Some("x64"));
         assert_eq!(package_arch("x86"), None);
         assert_eq!(
-            app_user_model_id("CircleToSearch.App_k7v6dsx1w8ga2"),
-            "CircleToSearch.App_k7v6dsx1w8ga2!App"
+            app_user_model_id("Pilotlight.App_k7v6dsx1w8ga2"),
+            "Pilotlight.App_k7v6dsx1w8ga2!App"
         );
     }
 }

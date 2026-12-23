@@ -16,8 +16,8 @@ BEGIN
     BEGIN
         BLOCK "040704b0"
         BEGIN
-            VALUE "FileDescription", "Circle to Search – Installation"
-            VALUE "ProductName", "Circle to Search"
+            VALUE "FileDescription", "Pilotlight – Installation"
+            VALUE "ProductName", "Pilotlight"
             VALUE "FileVersion", APP_VERSION_STR
             VALUE "ProductVersion", APP_VERSION_STR
             VALUE "InternalName", "pilotlight-setup"

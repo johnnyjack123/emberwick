@@ -2,11 +2,11 @@
 //! client app:
 //!
 //! ```text
-//! set CTS_DATA_DIR=C:\scratch\pilotlight-data
+//! set PILOTLIGHT_DATA_DIR=C:\scratch\pilotlight-data
 //! cargo run --release -p pilotlight-app --example seed-history
 //! ```
 //!
-//! Refuses to run without `CTS_DATA_DIR`, so it never writes into a real history.
+//! Refuses to run without `PILOTLIGHT_DATA_DIR`, so it never writes into a real history.
 
 use pilotlight_core::time::now_ms;
 use pilotlight_store::{AttachmentKind, History, MessageStatus, NewMessage, Role, Source};
@@ -166,7 +166,7 @@ const PNG: &[u8] = &[
 
 fn main() {
     if std::env::var_os(pilotlight_core::paths::ENV_DATA_DIR).is_none() {
-        eprintln!("CTS_DATA_DIR ist nicht gesetzt. Dieses Beispiel schreibt nur in einen Testordner.");
+        eprintln!("PILOTLIGHT_DATA_DIR ist nicht gesetzt. Dieses Beispiel schreibt nur in einen Testordner.");
         std::process::exit(2);
     }
     let db_path = pilotlight_core::paths::history_db();

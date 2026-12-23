@@ -137,7 +137,7 @@ pub fn run(opts: Options) -> i32 {
 
     let hwnd = match win::create_window(
         app::DAEMON_WINDOW_CLASS_W,
-        w!("Circle to Search"),
+        w!("Pilotlight"),
         Some(wndproc),
         WS_EX_TOOLWINDOW,
         WS_POPUP,
@@ -430,7 +430,7 @@ impl Daemon {
         };
         match action {
             HotkeyAction::None => {}
-            // Circle to Search does the same for tap and hold, so it need not wait.
+            // The screen search does the same for tap and hold, so it need not wait.
             HotkeyAction::Circle => {
                 self.trigger(WorkerMode::Circle, Command::OpenCircle, Via::Hotkey)
             }

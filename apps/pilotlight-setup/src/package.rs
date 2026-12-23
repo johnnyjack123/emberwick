@@ -119,13 +119,13 @@ mod tests {
     #[test]
     fn file_uris_escape_what_uris_cannot_hold() {
         let uri = file_uri(Path::new(
-            r"C:\Users\Jörg K\AppData\Local\Programs\CircleToSearch",
+            r"C:\Users\Jörg K\AppData\Local\Programs\Pilotlight",
         ))
         .unwrap();
         let text = uri.AbsoluteUri().unwrap().to_string_lossy();
         assert!(text.starts_with("file:///C:/Users/J"), "{text}");
         assert!(
-            text.contains("K/AppData/Local/Programs/CircleToSearch"),
+            text.contains("K/AppData/Local/Programs/Pilotlight"),
             "{text}"
         );
         assert!(!text.contains(' '));

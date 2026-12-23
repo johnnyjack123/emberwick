@@ -37,12 +37,12 @@ Welches Programm die Laufzeit ist, steht in der Registry des Benutzers:
 
 | | |
 |---|---|
-| Schlüssel | `HKEY_CURRENT_USER\Software\CircleToSearch\Runtime` |
+| Schlüssel | `HKEY_CURRENT_USER\Software\Pilotlight\Runtime` |
 | Wert | `Path` (REG_SZ): vollständiger Pfad zur Programmdatei |
 | Aufruf | `"<Path>" --runtime`, ohne Fenster, ohne auf das Ende zu warten |
 
-Der Installer trägt den Wert ein (heute `…\Programs\CircleToSearch\pilotlight.exe`) und entfernt ihn beim Deinstallieren.
-Der Rust-Client sucht außerdem `CTS_RUNTIME_EXE` (Umgebungsvariable, für Entwicklung) und `pilotlight-runtime.exe` bzw.
+Der Installer trägt den Wert ein (heute `…\Programs\Pilotlight\pilotlight.exe`) und entfernt ihn beim Deinstallieren.
+Der Rust-Client sucht außerdem `PILOTLIGHT_RUNTIME_EXE` (Umgebungsvariable, für Entwicklung) und `pilotlight-runtime.exe` bzw.
 `pilotlight.exe` neben dem eigenen Programm.
 
 - Den Prozess losgelöst starten (Node: `spawn(path, ["--runtime"], {detached: true, stdio: "ignore"}).unref()`),
@@ -86,7 +86,7 @@ Der Rust-Client sucht außerdem `CTS_RUNTIME_EXE` (Umgebungsvariable, für Entwi
   Namen handeln kann.
 - **Dateipfade** liest die Laufzeit mit den Rechten des Benutzers, also genau die Dateien, die der Client selbst lesen
   könnte. Pfade müssen absolut sein.
-- **Keine Inhalte im Log.** Das Log (`%LOCALAPPDATA%\CircleToSearch\logs\runtime.log`) enthält Client-Namen, PIDs,
+- **Keine Inhalte im Log.** Das Log (`%LOCALAPPDATA%\Pilotlight\logs\runtime.log`) enthält Client-Namen, PIDs,
   Methoden und Zeiten, aber keine erkannten Texte, Bilder oder Audiodaten.
 - Grenzen gegen versehentliche Überlast: 64 MiB pro Nachricht, 40 Megapixel pro Bild, 256 MB pro Bilddatei,
   60 Minuten Audio.
@@ -109,11 +109,11 @@ Ein Modul ist ein Dienst mit eigenem Lebenszyklus:
   es noch nicht.
 - Das Manifest jedes Moduls (in `pilotlight-models`, `crates/models/src/modules.rs`): `id`, Name und Beschreibung auf
   Deutsch und Englisch, Methoden und Notifications, die Modellpakete, die ihm gehören (und welche davon mit den
-  aktuellen Einstellungen gebraucht werden), seine Datenordner (`%LOCALAPPDATA%\CircleToSearch\modules\<id>`) und die
+  aktuellen Einstellungen gebraucht werden), seine Datenordner (`%LOCALAPPDATA%\Pilotlight\modules\<id>`) und die
   Standard-Leerlaufzeit. Kein Paket gehört zwei Modulen.
 - Programme prüfen damit, ob die Module, die sie brauchen, installiert und eingeschaltet sind (ein Diktat-Plugin
   braucht `stt`, eine semantische Suche später `embed` und `index`, der Assistent optional `wakeword`).
-- Die Einstellungen (`%APPDATA%\CircleToSearch\config.toml`, Abschnitte `[runtime.ocr]`, `[runtime.stt]` mit
+- Die Einstellungen (`%APPDATA%\Pilotlight\config.toml`, Abschnitte `[runtime.ocr]`, `[runtime.stt]` mit
   `enabled` und `idle_s`) liest die Laufzeit bei jeder Modell-Anfrage und jedem `runtime.status` neu; Änderungen
   wirken ohne Neustart. Ein abgeschaltetes Modul gibt sein Modell dann sofort frei.
 - Die Schalter gelten für Programme, die die Laufzeit nutzen. Circle to Search und der Assistent laden dieselben
@@ -187,7 +187,7 @@ Zustand der Laufzeit und ihrer Module. Lädt nichts.
       "engine":"paddle","active_requests":0,"idle_unload_s":60,"last_load_ms":null,
       "packages":[
         {"id":"ocr","name":"Texterkennung (PP-OCRv5 mobile, lateinisch)","required":true,"state":"complete",
-         "size":12876261,"folder":"C:\\Users\\me\\AppData\\Local\\CircleToSearch\\models\\ocr","problems":[]}
+         "size":12876261,"folder":"C:\\Users\\me\\AppData\\Local\\Pilotlight\\models\\ocr","problems":[]}
       ]
     },
     "stt":{
@@ -245,7 +245,7 @@ Installationswerkzeuge.
     "methods":["stt.transcribe"],"notifications":["stt.segment"],
     "installed":true,"enabled":true,"default_idle_unload_s":120,
     "packages":[ … wie in runtime.status … ],
-    "data":["C:\\Users\\…\\CircleToSearch\\modules\\stt"]
+    "data":["C:\\Users\\…\\Pilotlight\\modules\\stt"]
   }
 ]}}
 ```
@@ -392,7 +392,7 @@ const readline = require("readline");
 const { execFileSync, spawn } = require("child_process");
 
 const PIPE = "\\\\.\\pipe\\CircleToSearch.Runtime";
-const REG_KEY = "HKCU\\Software\\CircleToSearch\\Runtime";
+const REG_KEY = "HKCU\\Software\\Pilotlight\\Runtime";
 
 // Pfad der Laufzeit aus der Registry (vom Installer eingetragen).
 function runtimeExe() {
@@ -529,8 +529,8 @@ pilotlight.exe --rpc stt.transcribe '@C:\Users\me\anfrage.json' | Out-String
 
 ## Für Entwickler
 
-- `CTS_RUNTIME_PIPE` überschreibt den Pipe-Namen (Laufzeit, Rust-Client, `--rpc`), `CTS_RUNTIME_EXE` das Programm,
+- `PILOTLIGHT_RUNTIME_PIPE` überschreibt den Pipe-Namen (Laufzeit, Rust-Client, `--rpc`), `PILOTLIGHT_RUNTIME_EXE` das Programm,
   das der Rust-Client startet. Damit laufen Tests neben einer installierten Laufzeit, ohne sie zu berühren; die
   Sperre hängt am Pipe-Namen.
-- `CTS_RUNTIME_GRACE_MS` verkürzt die Wartezeit, bevor sich eine leere Laufzeit beendet.
+- `PILOTLIGHT_RUNTIME_GRACE_MS` verkürzt die Wartezeit, bevor sich eine leere Laufzeit beendet.
 - Integrationstests: `crates/runtime/tests/runtime.rs` (starten `pilotlight-runtime.exe` auf eigenen Pipes).

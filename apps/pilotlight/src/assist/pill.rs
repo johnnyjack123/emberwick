@@ -744,7 +744,7 @@ impl<'a> Pill<'a> {
         })
     }
 
-    /// `AskAbout`: what Circle to Search left in the handoff folder.
+    /// `AskAbout`: what the screen search left in the handoff folder.
     fn load_handoff(&mut self) {
         let dir = pilotlight_core::paths::handoff_dir();
         let (png_path, txt_path) = (dir.join("selection.png"), dir.join("selection.txt"));
@@ -755,7 +755,7 @@ impl<'a> Pill<'a> {
         let _ = std::fs::remove_file(&png_path);
         let _ = std::fs::remove_file(&txt_path);
         if png.is_none() && text.is_none() {
-            warn!("Übergabe von Circle to Search ist leer");
+            warn!("Übergabe der Bildschirmsuche ist leer");
             self.set_banner(
                 BannerKind::Info,
                 tr!(

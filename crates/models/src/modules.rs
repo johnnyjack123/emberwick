@@ -4,7 +4,7 @@
 //! settings are complete, *enabled* by its switch in `[runtime.<id>]`, and
 //! *loaded* while the runtime holds its model in memory. Disabling keeps models
 //! and data; uninstalling removes everything a module owns: its [`Module::packages`]
-//! and its [`Module::data`] folders. Apps (Circle to Search, the assistant,
+//! and its [`Module::data`] folders. Apps (screen search, the assistant,
 //! third-party tools) can name the modules they need by [`Module::id`].
 
 use std::path::{Path, PathBuf};

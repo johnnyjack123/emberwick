@@ -113,9 +113,9 @@ impl Default for LensOptions {
     }
 }
 
-/// `%TEMP%\circle-to-search\lens`: per-user and only readable by the user.
+/// `%TEMP%\pilotlight\lens`: per-user and only readable by the user.
 pub fn default_handoff_dir() -> PathBuf {
-    std::env::temp_dir().join("circle-to-search").join("lens")
+    std::env::temp_dir().join("pilotlight").join("lens")
 }
 
 /// Handoff files older than this are certainly loaded (or abandoned).
@@ -839,11 +839,10 @@ mod tests {
 
     #[test]
     fn file_urls_are_encoded() {
-        let p =
-            Path::new(r"C:\Users\Jörg Müller\AppData\Local\Temp\circle-to-search\lens\lens-1.html");
+        let p = Path::new(r"C:\Users\Jörg Müller\AppData\Local\Temp\pilotlight\lens\lens-1.html");
         assert_eq!(
             file_url(p),
-            "file:///C:/Users/J%C3%B6rg%20M%C3%BCller/AppData/Local/Temp/circle-to-search/lens/lens-1.html"
+            "file:///C:/Users/J%C3%B6rg%20M%C3%BCller/AppData/Local/Temp/pilotlight/lens/lens-1.html"
         );
     }
 

@@ -49,7 +49,7 @@ models/stt/silero-vad/silero_vad.onnx
 models/stt/whisper/ggml-small-q8_0.bin   (nur mit Feature „whisper“)
 ```
 
-Die App übergibt ihre Pfade. Tests und Beispiele nehmen `CTS_MODELS_DIR` und `CTS_ORT_DLL`, sonst
+Die App übergibt ihre Pfade. Tests und Beispiele nehmen `PILOTLIGHT_MODELS_DIR` und `PILOTLIGHT_ORT_DLL`, sonst
 `models/` bzw. `third_party/onnxruntime-win-arm64-1.32.0/lib/onnxruntime.dll` dieses Checkouts oder des
 Haupt-Checkouts. Fehlen Modelle, überspringen sich die Tests in `tests/models.rs`.
 
@@ -63,7 +63,7 @@ Mit Whisper (whisper.cpp braucht auf ARM64 clang-cl, siehe `spikes/stt-bench/RES
 powershell -ExecutionPolicy Bypass -File crates\speech\cargo-whisper.ps1 build --release -p pilotlight-speech --features whisper
 ```
 
-Das Skript sucht LLVM in `CTS_LLVM_DIR`, `third_party\clang+llvm-*` oder `spikes\stt-bench\.toolchain\`.
+Das Skript sucht LLVM in `PILOTLIGHT_LLVM_DIR`, `third_party\clang+llvm-*` oder `spikes\stt-bench\.toolchain\`.
 
 ## Beispiele
 

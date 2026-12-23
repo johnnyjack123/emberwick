@@ -44,7 +44,7 @@ impl ModelPaths {
 
 /// Defaults for tests, examples and development builds.
 ///
-/// `CTS_MODELS_DIR` and `CTS_ORT_DLL` override them. Without overrides the
+/// `PILOTLIGHT_MODELS_DIR` and `PILOTLIGHT_ORT_DLL` override them. Without overrides the
 /// workspace's own `models/` and `third_party/` are used if present, else the
 /// main checkout's (a git worktree has neither). Models fall back to where the
 /// app keeps them, since the checkout usually has none.
@@ -81,7 +81,7 @@ pub mod dev {
     }
 
     pub fn models_dir() -> PathBuf {
-        if let Some(p) = std::env::var_os("CTS_MODELS_DIR") {
+        if let Some(p) = std::env::var_os("PILOTLIGHT_MODELS_DIR") {
             return PathBuf::from(p);
         }
         Some(in_checkout(Path::new("models")))
@@ -94,7 +94,7 @@ pub mod dev {
     }
 
     pub fn ort_dll() -> PathBuf {
-        if let Some(p) = std::env::var_os("CTS_ORT_DLL") {
+        if let Some(p) = std::env::var_os("PILOTLIGHT_ORT_DLL") {
             return PathBuf::from(p);
         }
         in_checkout(Path::new(ORT_DLL))

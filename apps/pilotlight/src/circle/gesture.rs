@@ -9,7 +9,7 @@ const TAP_SIZE: f32 = 24.0;
 /// Margin around a circled region, so the frame does not cut through glyphs.
 const REGION_PAD: f32 = 8.0;
 const REGION_MIN: f32 = 48.0;
-/// Region a tap on empty space selects, like Android's Circle to Search.
+/// Region a tap on empty space selects, as on Android.
 const TAP_REGION: (f32, f32) = (220.0, 160.0);
 /// Distance kept between a region and the screen edges.
 const EDGE_MARGIN: f32 = 6.0;

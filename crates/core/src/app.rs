@@ -18,7 +18,7 @@ macro_rules! name_pair {
 
 /// Name shown to the user (tray tooltip, window titles, exported files). Product
 /// name, the same in every language; user-visible text interpolates it.
-pub const DISPLAY_NAME: &str = "Circle to Search";
+pub const DISPLAY_NAME: &str = "Pilotlight";
 
 /// The two features as the UI names them. Descriptive on purpose: the screen
 /// search must not borrow the name of Google's feature.
@@ -26,7 +26,7 @@ pub const SCREEN_SEARCH: Text = Text::new("Bildschirmsuche", "Screen search");
 pub const ASSISTANT: Text = Text::new("Assistent", "Assistant");
 
 /// Folder name under %APPDATA% / %LOCALAPPDATA%, credential prefix, autostart value name.
-pub const APP_ID: &str = "CircleToSearch";
+pub const APP_ID: &str = "Pilotlight";
 
 /// The resident process and its worker modes.
 pub const EXE_NAME: &str = "pilotlight.exe";
@@ -47,22 +47,22 @@ name_pair!(
     /// because the shell looks up the Copilot fast-path property on it and
     /// `FindWindowW` only sees top-level windows.
     DAEMON_WINDOW_CLASS,
-    DAEMON_WINDOW_CLASS_W = "CircleToSearch.Daemon"
+    DAEMON_WINDOW_CLASS_W = "Pilotlight.Daemon"
 );
 name_pair!(
     /// IPC window of the `--circle` worker.
     CIRCLE_WINDOW_CLASS,
-    CIRCLE_WINDOW_CLASS_W = "CircleToSearch.Worker.Circle"
+    CIRCLE_WINDOW_CLASS_W = "Pilotlight.Worker.Circle"
 );
 name_pair!(
     /// IPC window of the `--assist` worker.
     ASSIST_WINDOW_CLASS,
-    ASSIST_WINDOW_CLASS_W = "CircleToSearch.Worker.Assist"
+    ASSIST_WINDOW_CLASS_W = "Pilotlight.Worker.Assist"
 );
 name_pair!(
     /// Single-instance guard of the resident process, per session.
     DAEMON_MUTEX,
-    DAEMON_MUTEX_W = "Local\\CircleToSearch.Daemon"
+    DAEMON_MUTEX_W = "Local\\Pilotlight.Daemon"
 );
 
 /// Message the shell sends for the Copilot key ("fast path"), stored as a window
@@ -100,5 +100,5 @@ pub const RUNTIME_EXE_NAME: &str = "pilotlight-runtime.exe";
 
 /// Per-user registry key (under HKCU) where the installer records how to start the
 /// runtime: value [`RUNTIME_REG_PATH`] is the executable, started with [`ARG_RUNTIME`].
-pub const RUNTIME_REG_KEY: &str = "Software\\CircleToSearch\\Runtime";
+pub const RUNTIME_REG_KEY: &str = "Software\\Pilotlight\\Runtime";
 pub const RUNTIME_REG_PATH: &str = "Path";

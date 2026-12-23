@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use pilotlight_core::test_assets::{self, ORT};
 
 fn dll() -> PathBuf {
-    std::env::var_os("CTS_ORT_DLL")
+    std::env::var_os("PILOTLIGHT_ORT_DLL")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             PathBuf::from(env!("CARGO_MANIFEST_DIR"))

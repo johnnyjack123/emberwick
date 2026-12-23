@@ -34,7 +34,7 @@ Plan, Entscheidungen und Messergebnisse stehen in `PLAN.md`; die Prototypen und 
   ONNX Runtime (DLL, wird mit `ort` und `load-dynamic` geladen). In einem Git-Worktree fehlt der Ordner:
   dort den absoluten Pfad des Haupt-Checkouts verwenden. Daneben `onnxruntime-win-x64-1.32.0\` (offizielles
   Release ohne PDBs) für das x64-Setup.
-- Modelle liegen außerhalb des Repos in `%LOCALAPPDATA%\CircleToSearch\models\`, dort sucht sie auch die App
+- Modelle liegen außerhalb des Repos in `%LOCALAPPDATA%\Pilotlight\models\`, dort sucht sie auch die App
   (`pilotlight_core::paths::models_dir()`, Tests und Beispiele ebenso):
   `ocr\` (PP-OCRv5 mobile det + latin mobile rec) und `stt\` (Parakeet TDT 0.6B v3 int8, Silero VAD).
   Whisper-ggml-Modelle und das LLVM für whisper.cpp sind gelöscht (Platz); bei Bedarf neu laden.

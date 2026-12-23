@@ -13,7 +13,7 @@ Baut pilotlight-setup.exe: Programme, ONNX Runtime, signiertes Sparse-Paket und 
   5. hängt alles komprimiert an pilotlight-setup.exe an.
 
 Für die CI: -Pfx signiert mit dem Zertifikat aus einer PFX-Datei (Passwort in der Umgebungsvariable
-CTS_SIGNING_PFX_PASSWORD), das dafür nur während des Signierens im Benutzerspeicher liegt.
+PILOTLIGHT_SIGNING_PFX_PASSWORD), das dafür nur während des Signierens im Benutzerspeicher liegt.
 -Unsigned lässt die Schritte 2 bis 4 weg: Das Setup enthält dann weder Paket noch Zertifikat und
 richtet statt der Copilot-Taste ein Tastenkürzel ein.
 
@@ -38,7 +38,7 @@ param(
     [switch]$NoBuild,
     # Ohne Paket und Zertifikat: nichts signieren, keine Copilot-Taste.
     [switch]$Unsigned,
-    # Mit dem Zertifikat aus dieser PFX-Datei signieren, Passwort in CTS_SIGNING_PFX_PASSWORD.
+    # Mit dem Zertifikat aus dieser PFX-Datei signieren, Passwort in PILOTLIGHT_SIGNING_PFX_PASSWORD.
     [string]$Pfx
 )
 $ErrorActionPreference = 'Stop'
@@ -53,7 +53,7 @@ if (-not $Unsigned) {
     }
 }
 if ($Pfx -and -not (Test-Path $Pfx)) { throw "PFX-Datei nicht gefunden: $Pfx" }
-if ($Pfx -and -not $env:CTS_SIGNING_PFX_PASSWORD) { throw 'CTS_SIGNING_PFX_PASSWORD ist nicht gesetzt' }
+if ($Pfx -and -not $env:PILOTLIGHT_SIGNING_PFX_PASSWORD) { throw 'PILOTLIGHT_SIGNING_PFX_PASSWORD ist nicht gesetzt' }
 if (-not $OnnxRuntime) {
     $OnnxRuntime = Join-Path $repo "third_party\onnxruntime-win-$Arch-1.32.0\lib\onnxruntime.dll"
 }
@@ -102,7 +102,7 @@ if ($Unsigned) {
     $codeSigning = '1.3.6.1.5.5.7.3.3'
     $imported = @()
     if ($Pfx) {
-        $password = ConvertTo-SecureString $env:CTS_SIGNING_PFX_PASSWORD -AsPlainText -Force
+        $password = ConvertTo-SecureString $env:PILOTLIGHT_SIGNING_PFX_PASSWORD -AsPlainText -Force
         $imported = @(Import-PfxCertificate -FilePath $Pfx -CertStoreLocation 'Cert:\CurrentUser\My' -Password $password)
         $cert = $imported | Where-Object { $_.HasPrivateKey } | Select-Object -First 1
         $usable = $cert -and $cert.Subject -eq $publisher -and $cert.NotAfter -gt (Get-Date) -and
