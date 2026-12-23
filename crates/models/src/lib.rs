@@ -268,17 +268,16 @@ pub fn human_size(bytes: u64) -> String {
 /// Files in the models folder that belong to no package (other model variants,
 /// leftovers), with their sizes.
 pub fn extra_files(dir: &Path) -> Vec<(String, u64)> {
-    let known: Vec<PathBuf> = PACKAGES
-        .iter()
-        .flat_map(|p| p.files.iter().map(|f| f.path(dir)))
-        .collect();
+    // Compared by the path relative to `dir`, built from the entry names: a listing returns
+    // resolved paths (long names instead of 8.3 short forms), which need not start with `dir`.
+    let known: Vec<&str> = PACKAGES.iter().flat_map(|p| p.files.iter().map(|f| f.rel)).collect();
     let mut out = Vec::new();
-    walk(dir, dir, 0, &known, &mut out);
+    walk(dir, "", 0, &known, &mut out);
     out.sort();
     out
 }
 
-fn walk(root: &Path, dir: &Path, depth: usize, known: &[PathBuf], out: &mut Vec<(String, u64)>) {
+fn walk(dir: &Path, rel: &str, depth: usize, known: &[&str], out: &mut Vec<(String, u64)>) {
     if depth > 4 {
         return;
     }
@@ -286,18 +285,16 @@ fn walk(root: &Path, dir: &Path, depth: usize, known: &[PathBuf], out: &mut Vec<
         return;
     };
     for entry in entries {
-        let path = entry.path;
+        let Some(name) = entry.path.file_name() else { continue };
+        let name = name.to_string_lossy();
+        let rel = if rel.is_empty() { name.into_owned() } else { format!("{rel}/{name}") };
         if entry.kind == files::Kind::Dir {
-            walk(root, &path, depth + 1, known, out);
+            walk(&entry.path, &rel, depth + 1, known, out);
             continue;
         }
-        let Ok(meta) = files::metadata(&path) else { continue };
-        if meta.kind == files::Kind::File && !known.contains(&path) {
-            let rel = path
-                .strip_prefix(root)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .replace('\\', "/");
+        let Ok(meta) = files::metadata(&entry.path) else { continue };
+        // Windows compares names without regard to case.
+        if meta.kind == files::Kind::File && !known.iter().any(|k| k.eq_ignore_ascii_case(&rel)) {
             // Model cards and notes next to the models are not worth listing.
             if !rel.to_ascii_lowercase().ends_with("readme.md") {
                 out.push((rel, meta.size));

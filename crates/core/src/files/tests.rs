@@ -330,7 +330,10 @@ fn the_setup_creates_folders_only_while_installing() {
     for p in [&s.install_dir, &s.config_dir, &s.scratch, &s.models_dir] {
         assert!(probe(p).is_none(), "{}", p.display());
     }
-    assert_eq!(code(g.write(s.install_dir.join("x.exe"), b"x")), Code::OutsideRoots);
+    assert_eq!(
+        code(g.write(s.install_dir.join("x.exe"), b"x")),
+        Code::OutsideRoots
+    );
 
     // Installing creates the program, settings and models folders with markers, but
     // not the scratch folder, which only a package registration needs.
@@ -343,8 +346,14 @@ fn the_setup_creates_folders_only_while_installing() {
     g.write(s.install_dir.join("emberwick.exe"), b"x").unwrap();
     // The data folder itself is never a root of the setup: only `remove_owned_dir`
     // deletes it, with its own checks.
-    assert_eq!(code(g.write(s.data_dir.join("x.txt"), b"x")), Code::OutsideRoots);
-    assert_eq!(code(g.delete_file(s.own_exe.clone())), Code::PermissionMissing);
+    assert_eq!(
+        code(g.write(s.data_dir.join("x.txt"), b"x")),
+        Code::OutsideRoots
+    );
+    assert_eq!(
+        code(g.delete_file(s.own_exe.clone())),
+        Code::PermissionMissing
+    );
 
     // A models folder given for a dry run is only read.
     let s = setup(true, true);
@@ -353,4 +362,24 @@ fn the_setup_creates_folders_only_while_installing() {
         code(g.write(s.models_dir.join("ocr.onnx"), b"x")),
         Code::PermissionMissing
     );
+}
+
+#[test]
+fn short_names_are_spelled_out() {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use windows::Win32::Storage::FileSystem::GetShortPathNameW;
+    let tmp = TestDir::new("long-path");
+    let dir = tmp.join("a rather long folder name");
+    create_dirs(&dir).unwrap();
+    let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut buf = vec![0u16; 1024];
+    // SAFETY: `wide` is NUL-terminated, `buf` is writable.
+    let n =
+        unsafe { GetShortPathNameW(windows::core::PCWSTR(wide.as_ptr()), Some(&mut buf)) } as usize;
+    assert!(n > 0 && n < buf.len());
+    let short = PathBuf::from(std::ffi::OsString::from_wide(&buf[..n]));
+    // Volumes without 8.3 names give the long name back; the comparison still has to hold.
+    let rest = Path::new("not yet").join("x.txt");
+    assert_eq!(long_path(&short.join(&rest)), long_path(&dir).join(&rest));
+    assert!(long_path(&short).ends_with("a rather long folder name"));
 }

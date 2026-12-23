@@ -305,8 +305,13 @@ mod tests {
         files::write(dir.join("sub").join("f.txt"), b"x").unwrap();
         files::write(&inside, b"exe").unwrap();
         assert!(clear_program_folder(&dir, &inside).unwrap());
-        let left: Vec<_> = files::list_dir(&dir).unwrap().into_iter().map(|e| e.path).collect();
-        assert_eq!(left, std::slice::from_ref(&inside));
+        // Listings give resolved paths; `inside` may be spelled with 8.3 short names.
+        let left: Vec<_> = files::list_dir(&dir)
+            .unwrap()
+            .into_iter()
+            .map(|e| files::long_path(&e.path))
+            .collect();
+        assert_eq!(left, [files::long_path(&inside)]);
         assert!(files::exists(dir.join(files::MARKER)).unwrap());
     }
 }

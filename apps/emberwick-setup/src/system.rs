@@ -65,8 +65,12 @@ pub fn known_folder(id: &GUID) -> Option<PathBuf> {
 }
 
 pub fn is_inside(path: &Path, dir: &Path) -> bool {
+    // Short names would make the same folder look like two (`RUNNER~1` and `runneradmin`).
     let norm = |p: &Path| {
-        let mut s = p.to_string_lossy().replace('/', "\\").to_lowercase();
+        let mut s = emberwick_core::files::long_path(p)
+            .to_string_lossy()
+            .replace('/', "\\")
+            .to_lowercase();
         if !s.ends_with('\\') {
             s.push('\\');
         }

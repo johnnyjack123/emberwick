@@ -583,6 +583,48 @@ fn register(g: &Guard, specs: &[RootSpec]) -> Vec<String> {
     problems
 }
 
+/// `path` with every 8.3 short name (`RUNNER~1`) spelled out, for comparing paths from
+/// different sources: listings and `current_exe` give long names, `%TEMP%` and typed paths
+/// can be short. Only names are looked up, nothing is opened; the part of `path` that does
+/// not exist is kept as given.
+pub fn long_path(path: &Path) -> PathBuf {
+    let mut tail = Vec::new();
+    let mut cur = path;
+    loop {
+        if let Some(mut long) = long_name(cur) {
+            long.extend(tail.iter().rev());
+            return long;
+        }
+        match (cur.parent(), cur.file_name()) {
+            (Some(parent), Some(name)) if !parent.as_os_str().is_empty() => {
+                tail.push(name.to_owned());
+                cur = parent;
+            }
+            _ => return path.to_path_buf(),
+        }
+    }
+}
+
+fn long_name(path: &Path) -> Option<PathBuf> {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use windows::Win32::Storage::FileSystem::GetLongPathNameW;
+    use windows::core::PCWSTR;
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut buf = vec![0u16; 512];
+    loop {
+        // SAFETY: `wide` is NUL-terminated and outlives the call; `buf` is writable.
+        let n = unsafe { GetLongPathNameW(PCWSTR(wide.as_ptr()), Some(&mut buf)) } as usize;
+        if n == 0 {
+            return None;
+        }
+        if n < buf.len() {
+            buf.truncate(n);
+            return Some(PathBuf::from(std::ffi::OsString::from_wide(&buf)));
+        }
+        buf.resize(n, 0);
+    }
+}
+
 /// What `path` is, for choosing which path becomes a root (the models folder, ONNX
 /// Runtime, the build checkout) or where creating starts, before any root exists: a
 /// guard of its own that may read only this path's metadata.
