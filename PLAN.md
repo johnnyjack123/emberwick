@@ -173,7 +173,9 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
     - **Aufnahmen (Standard in der App):** Phrase eintippen und 3× sprechen; Vergleich der openWakeWord-Merkmale
       (Googles `speech_embedding`) per DTW mit diesen Vorlagen. Im Spike 96–98 % für die eigene Stimme bei ≤ 0,2
       Fehlauslösungen/h, Auslösung am Wortende, Kosten wie openWakeWord (~27 MB, 2–5 % eines Kerns). Weitere Personen
-      sprechen selbst ein. Nur mit synthetischen Stimmen geprüft: vor der Festlegung mit echten Stimmen messen.
+      sprechen selbst ein. Im Spike nur mit synthetischen Stimmen geprüft; der Nutzer testet es im Alltag. Dafür
+      protokolliert das Modul jede Auslösung mit Sicherheit und Zeit (ohne Audio); schließt der Nutzer die Pille
+      danach ohne Eingabe, zählt das als vermutliche Fehlauslösung.
     - **Nur Text** (API-Apps, oder ohne Aufnahme): Lautmodell ZIPA-CR small (71 MB, CC BY 4.0) + Keyword-Spotting
       über eine regelbasierte Aussprache (de/en), Schwelle beim Anmelden gegen mitgelieferte Posteriors kalibriert
       (~7 s). 69–91 % sprecherunabhängig, ~140 MB, ~5 % (Ruhe) bzw. ~18 % (Sprache) eines Kerns, ~0,4 s nach dem
@@ -188,8 +190,10 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
   - Kein Produktwort trainieren: vortrainierte openWakeWord-Wörter sind CC BY-NC-SA, frei lizenzierte fertige Wörter
     gibt es praktisch nicht, und ein eigenes Training lohnt erst, wenn ein festes Wort ohne Aufnahme gewünscht ist
     (dann mit sauber lizenzierten Negativdaten).
-  - „Nur meine Stimme“ optional als Komfortfilter (keine Sicherheit): CAM++-Embedding in der Pille nach der
-    Auslösung, Anmeldung mit 5× Weckwort + ~4 s Satz.
+  - Kette: Sprache erkannt (Silero) → Weckwort → optional „Nur meine Stimme“ → Pille. Die Sprecherprüfung steht
+    bewusst hinter dem Weckwort: Sie ist teurer, braucht 1–3 s Sprache und liefe vorn auf jeder Stimme aus Fernseher
+    und Gesprächen; dahinter prüft sie nur die seltenen Treffer, und zwar genau das Weckwort, auf das sie angelernt
+    ist. CAM++-Embedding (Komfortfilter, keine Sicherheit), Anmeldung mit den Weckwort-Aufnahmen + ~4 s Satz.
   - Deaktivieren: Prozess aus, Modelle, Vorlagen und Stimmprofil bleiben. Deinstallieren: Merkmal-Teil, Lautmodell
     mit Kalibrierdaten, Vorlagen, Sprechermodell und Stimmprofil löschen (~3 MB, mit Text-Weg ~80 MB, mit
     Sprecherprüfung +30 MB).
