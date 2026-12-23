@@ -19,3 +19,13 @@ codegen-units = 1
 # Unwinding tables cost size and nothing here recovers from a panic.
 panic = "abort"
 strip = "symbols"
+
+# Optimized like release (OCR and speech tests time themselves), but without
+# the whole-program optimization that only pays off in the shipped binaries'
+# size: linking every test binary with fat LTO took most of a CI run.
+# `cargo test --profile ci`; output in target\ci.
+[profile.ci]
+inherits = "release"
+lto = "off"
+codegen-units = 16
+strip = "none"
