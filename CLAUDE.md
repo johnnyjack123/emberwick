@@ -13,8 +13,12 @@ Plan, Entscheidungen und Messergebnisse stehen in `PLAN.md`; die Prototypen und 
 ## Aufbau
 
 - `crates/*`: Bibliotheken (`cts-core`, `cts-store`, `cts-ui`, `cts-markdown`, `cts-ocr`, `cts-net`, `cts-speech`,
-  `cts-models` für Modellkatalog und Downloads).
-- `apps/cts`: ein Programm für Hintergrundprozess, `--circle` und `--assist`.
+  `cts-models` für Modellkatalog, Downloads und Modul-Manifeste).
+- `crates/runtime` (`cts-runtime`, Bibliothek und `cts-runtime.exe`) und `crates/runtime-client`
+  (`cts-runtime-client`): lokale KI-Laufzeit für andere Programme, ein eigenes Produkt ohne UI-Code. Clients starten
+  sie bei Bedarf; Protokoll in `docs/runtime-api.md`.
+- `apps/cts`: ein Programm für Hintergrundprozess, `--circle` und `--assist`; `--runtime` und `--rpc` reichen an
+  `cts-runtime` weiter.
 - `apps/cts-app`: Client-App (Slint).
 - `apps/cts-setup`: Installer für Nutzer (`cts-setup.exe`) und sein Packwerkzeug `cts-pack`; gebaut mit
   `packaging\build-setup.ps1`, beschrieben in `packaging/README.md`.

@@ -34,6 +34,8 @@ lens.exe            läuft dauerhaft (< 5 MB): Hook, Tray, startet die anderen
 lens.exe --circle   Circle to Search: Overlay, PaddleOCR, Lens   → beendet sich danach
 lens.exe --assist   Pille: Spracherkennung, KI-Dienst, Markdown  → beendet sich danach
 lens-app.exe        Client-App (Slint): Verlauf, Einstellungen, Modell-Downloads
+lens-runtime.exe    lokale KI-Laufzeit für andere Programme (eigenes Produkt, auch `lens.exe --runtime`)
+                    → startet bei Bedarf, beendet sich ohne Clients und geladene Modelle
 
 Austauschbar:  OcrEngine (Paddle | Windows)   SpeechEngine (Whisper | Parakeet)   LLM-Dienst (OpenRouter | OpenAI-kompatibel | Anthropic)
 ```
@@ -52,7 +54,7 @@ Der Arbeitsprozess beendet sich nach jeder Nutzung. So gibt Windows garantiert a
 | 4 – Pille | Live-Transkript, Bildschirm-Bestätigung (Text/Bild), Streaming, Rückfragen, Verlauf | ✅ mit Testaudio, Testbild und Test-Server durchgespielt: erstes Bild nach 56–88 ms, Pille 17,5–21 MB privat, Diktat bis ~775 MB, danach 33 MB (ONNX Runtime bleibt bis Prozessende), OCR bis 183 MB; Sprechende → Anfrage ~1,0–1,25 s, Halten loslassen → Anfrage 0,23 s. Schließt beim Klick daneben; eine laufende Antwort holt der Prozess ohne Fenster zu Ende und speichert sie im Verlauf. Eigene Stimme, echter Schlüssel und Fokus nach der Copilot-Taste noch von Hand prüfen |
 | 5 – Client-App | Verlauf, Einstellungen, Modell-Downloads | ✅ Slint mit Software-Renderer: Fenster nach ~30 ms, 14 MB privat. Verlauf mit Suche und Export, alle Einstellungen aus dem Schema erzeugt, API-Key nur im Anmeldeinformationsspeicher, Modell-Downloads mit SHA-256 (nur Silero real getestet). Echter Key, Downloads großer Modelle und Tastenkürzel-Aufnahme noch von Hand prüfen |
 | 6 – Feinschliff | RAM-Ziele messen, mehrere Monitore/DPI, Admin-Fenster; Installer `cts-setup.exe` für arm64 und x64 (`packaging/build-setup.ps1`, siehe `packaging/README.md`): installiert pro Nutzer ohne Adminrechte, Autostart, Startmenü, Deinstallation, Modelle zum Auswählen; fragt nach der Copilot-Taste und erkennt sie, indem man sie einmal drückt (Windows bietet keine Abfrage). Nur dann Zertifikat nach UAC-Abfrage in `TrustedPeople` und Paket registrieren, sonst ein freies Tastenkürzel; Halten beim zusätzlichen Tastenkürzel erkennen, damit Push-to-Talk auch ohne Copilot-Taste geht; DLLs der Worker verzögert laden (Hintergrundprozess wieder ~2 MB); `speech.language` und `ocr.engine = windows` sind noch ohne Wirkung | Installer gebaut und im Probelauf (`--dry-run --target`) mit allen Seiten geprüft, Modell-Download und Reparatur echt getestet; die echte Installation macht der Nutzer. Tastenkürzel unterscheidet Tippen und Halten (300 ms; Ablauf per Unit-Test geprüft, an der Tastatur noch von Hand prüfen). Rest offen |
-| 7 – Lokale KI-Laufzeit | siehe „Phase 7: eigene lokale KI-Laufzeit“ | in Arbeit |
+| 7 – Lokale KI-Laufzeit | siehe „Phase 7: eigene lokale KI-Laufzeit“ | Schritt 1 ✅ (Branch `feat/runtime-core`): Laufzeit-Kern mit Modulen `ocr` und `stt`, Start bei Bedarf, Rust-Client, `--rpc`, API-Doku `docs/runtime-api.md`. Im Leerlauf 0 MB (kein Prozess), gestartet ohne Modelle 1,8 MB privat; Messwerte unten. Schritte 2–5 offen |
 | später | NPU-Experimente, Windows-OCR als zweite Engine | offen |
 
 ### Phase 7: eigene lokale KI-Laufzeit
@@ -60,24 +62,52 @@ Der Arbeitsprozess beendet sich nach jeder Nutzung. So gibt Windows garantiert a
 Ein schlanker Gegenentwurf zum KI-Stack von Windows: lokale KI-Dienste hinter einer Schnittstelle, die jedes
 Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-Plugin), statt sie neu zu bauen.
 
-- **Aufbau:**
-  - Der Hintergrundprozess (`cts.exe`, < 5 MB) nimmt nur Verbindungen an. Beim ersten Client startet er
-    `cts.exe --runtime` und reicht ihm die verbundene Pipe weiter (`DuplicateHandle`). Er selbst parst kein JSON und
-    bekommt keine zusätzlichen Threads.
-  - Der Laufzeit-Prozess spricht das Protokoll und lädt Dienste erst bei Bedarf in den Prozess (OCR,
-    Spracherkennung, später Einbettungen). Jeder Dienst gibt sein Modell nach einer eigenen Leerlaufzeit wieder frei.
-    Ohne Clients und ohne geladene Dienste beendet sich der Prozess.
+- **Eigenes Produkt:** Die Laufzeit braucht weder Circle to Search noch den Assistenten noch deren
+  Hintergrundprozess. Crates `cts-runtime` (Bibliothek und `cts-runtime.exe`) und `cts-runtime-client`; `cts.exe
+  --runtime` startet dieselbe Laufzeit, solange der Installer `cts-runtime.exe` noch nicht mitliefert. Die Laufzeit
+  zieht keinen UI-, Overlay- oder Pillen-Code mit. Alle Namen (Pipe, Mutex, Registry, Programm) kommen aus
+  Konstanten in `cts-core`.
+- **Lebenszyklus:**
+  - Die Laufzeit besitzt die Pipe, solange sie läuft. Clients starten sie bei Bedarf: Fehlt die Pipe, startet der
+    Client das Programm aus `HKCU\Software\CircleToSearch\Runtime` (`Path`, schreibt der Installer) und verbindet
+    sich, sobald die Pipe da ist.
+  - Ohne Clients und geladene Modelle beendet sie sich nach 10 s. Eine Installation ohne Nutzung kostet also 0 MB.
+  - Eine Instanz pro Sitzung über einen Mutex. Beim Beenden nimmt sie zuerst keine Verbindungen mehr an, dann gibt
+    sie den Mutex frei; ein Client, der genau dazwischen kommt, startet die nächste Instanz, die auf den Mutex wartet.
+    Getestet mit 8 gleichzeitig startenden Clients und 30 Verbindungen rund um das Beenden.
+- **Module:** Jeder Dienst ist ein Modul mit Manifest in `cts-models` (`crates/models/src/modules.rs`): `id`, Name
+  und Beschreibung (de/en), Methoden, die eigenen Modellpakete und Datenordner, Standard-Leerlaufzeit. Zustände: nicht
+  installiert → installiert und eingeschaltet → installiert und abgeschaltet (`[runtime.<id>] enabled`, Modelle
+  bleiben). Sauberes Deinstallieren löscht Pakete und Datenordner des Moduls (Daten liegen im Manifest, eine
+  Oberfläche fehlt noch). `runtime.modules` liefert die Manifeste, damit Apps ihre Pflicht- und optionalen Module
+  prüfen können. Spätere Module: `embed`, `index`, `wakeword`.
 - **Schnittstelle:**
-  - JSON-RPC 2.0 als zeilenweises UTF-8-JSON über die Named Pipe `\\.\pipe\CircleToSearch.Runtime` (Name aus
-    `cts-core`).
-  - Zugriff nur für den eigenen Benutzer (ACL), keine Verbindungen übers Netz (`PIPE_REJECT_REMOTE_CLIENTS`).
+  - JSON-RPC 2.0 als zeilenweises UTF-8-JSON über die Named Pipe `\\.\pipe\CircleToSearch.Runtime`.
+  - Zugriff nur für den eigenen Benutzer (ACL), keine Verbindungen übers Netz (`PIPE_REJECT_REMOTE_CLIENTS`), erste
+    Instanz exklusiv (`FILE_FLAG_FIRST_PIPE_INSTANCE`).
   - Fortschritt und Live-Ergebnisse kommen als Notifications. Bilder und Audio gehen als Dateipfad oder Base64.
   - Node/Electron (Obsidian) erreicht Named Pipes direkt über `net.connect`; eine HTTP-Brücke ist deshalb nicht
     nötig und bleibt höchstens eine spätere Option.
-- **Methoden v1:** `runtime.hello` (Version, Client-Name), `runtime.status` (Dienste, Modelle, Speicher),
-  `ocr.recognize`, `stt.transcribe`. Danach `embed.texts` und `index.*` (Ordner indizieren, `index.search`).
-- **Dienste wählbar:** Modelle kommen aus `cts-models` (Installer bzw. Client-App). Ein Dienst ohne Modell meldet
-  das in `runtime.status` und als Fehler mit Hinweis.
+- **Methoden v1:** `runtime.hello`, `runtime.status` (Module, Modellpakete, Speicher), `runtime.modules`,
+  `ocr.recognize`, `stt.transcribe` (mit `stt.segment`-Notifications). Danach `embed.texts` und `index.*`.
+- **Messwerte Schritt 1** (Release, Rechner unter Last durch parallele Builds, CPU 85–98 %; Zeiten deshalb eher zu
+  hoch):
+
+  | | privat | Working Set |
+  |---|---|---|
+  | nicht gestartet | 0 MB | 0 MB |
+  | gestartet, keine Modelle | 1,8 MB | 10,7 MB |
+  | OCR geladen | 164 MB | 185 MB |
+  | OCR und Spracherkennung geladen | 1016 MB | 1036 MB |
+  | nach dem Entladen (ONNX Runtime bleibt bis Prozessende) | 16,3 MB | 38 MB |
+  | Hintergrundprozess der Apps | unverändert | |
+
+  Start bis zur ersten Antwort ~30 ms. OCR 900×300: kalt 0,9 s (davon Laden 0,2 s), warm 0,6 s; Bildschirm 150 %
+  (134 Zeilen) 3,6 s. Spracherkennung 5 s Audio: kalt 1,6 s (Laden 1,3 s), warm 0,19 s für 2,9 s Audio.
+- **Offen:** Installer liefert noch kein eigenes `cts-runtime.exe` und trägt `cts.exe` ein; Updates warten, solange
+  eine Laufzeit läuft (der Installer wartet 5 s auf Prozesse im Installationsordner); bei mehreren angemeldeten
+  Benutzern gehört die Pipe dem ersten (rechnerweite Namen); Whisper ist in `cts` nicht einkompiliert (Laufzeit
+  nimmt dann Parakeet); Bilddekodierung (WIC) doppelt sich mit der App; Oberfläche zum Deinstallieren von Modulen.
 - **Reihenfolge:**
   1. Laufzeit-Kern mit OCR und Spracherkennung (Datei), Rust-Client, Befehlszeile zum Testen, API-Doku.
   2. Spike Einbettungsmodelle (Deutsch, Größe, RAM, Tempo, Tokenizer in Rust) und Index (SQLite).
@@ -86,7 +116,7 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
   5. Circle und Pille auf die Laufzeit umstellen, wenn es sich lohnt (warmer Dienst gegen einen Prozesswechsel).
 - **Weckwort („Hey …“):** Die Sprachaktivierung von Windows (`ConversationalAgent`) ist ein „Limited Access
   Feature“. Sie braucht einen Freischalt-Token und ein Schlüsselwortmodell von Microsoft, ist für uns also nicht
-  nutzbar. Ein eigenes lokales Weckwort (z. B. openWakeWord, ONNX) wäre ein späterer, abschaltbarer Dienst. Er hält
+  nutzbar. Ein eigenes lokales Weckwort (z. B. openWakeWord, ONNX) wäre ein späteres, abschaltbares Modul. Er hält
   das Mikrofon dauerhaft offen (Mikrofon-Symbol in der Taskleiste) und kostet ständig etwas CPU und RAM.
 
 ## Phase 0: Prototypen (`spikes/`)
