@@ -56,6 +56,9 @@ const TOAST_SECONDS: f64 = 1.6;
 /// far down selects line by line instead of falling into the lasso. Circling
 /// shows within the first third of a turn, which takes less than this.
 const TEXT_LOCK_SECONDS: f64 = 0.4;
+/// How far a drag that starts on text moves before its first direction
+/// decides: along the line selects text, up or down circles (DIPs).
+const DECIDE_DIST: f32 = 10.0;
 const CLOSE_SECONDS: f64 = 0.16;
 
 /// What the user chose; carried out after the window is gone.
@@ -138,6 +141,8 @@ enum Gesture {
         pts: Vec<Vector2>,
         /// Until then the drag may still become a lasso.
         circle_until: f64,
+        /// The first move has shown which way the drag goes.
+        decided: bool,
     },
 }
 
@@ -479,6 +484,7 @@ impl<'a> Overlay<'a> {
             let m = self.text.as_ref().expect("word implies a model");
             // Shift-click and double-click are text operations from the start.
             let mut circle_until = now;
+            let mut decided = true;
             match (clicks, self.sel) {
                 (_, Selection::Range { anchor, .. }) if mods.shift => {
                     self.set_text_selection(anchor, p, now);
@@ -492,6 +498,7 @@ impl<'a> Overlay<'a> {
                     self.set_text_selection(p, p, now);
                     self.t_sel = now;
                     circle_until = now + TEXT_LOCK_SECONDS;
+                    decided = false;
                 }
             }
             let anchor = match self.sel {
@@ -502,6 +509,7 @@ impl<'a> Overlay<'a> {
                 anchor,
                 pts: vec![pos],
                 circle_until,
+                decided,
             };
         } else {
             self.clear_selection();
@@ -523,15 +531,32 @@ impl<'a> Overlay<'a> {
                 anchor,
                 pts,
                 circle_until,
+                decided,
             } => {
-                if now < *circle_until {
+                if !*decided {
                     pts.push(pos);
-                    if gesture::is_circling(pts) {
+                    let start = pts[0];
+                    let (dx, dy) = (pos.x - start.x, pos.y - start.y);
+                    if dx.hypot(dy) < DECIDE_DIST {
+                        return;
+                    }
+                    *decided = true;
+                    // Text runs sideways; a first move up or down means the
+                    // user is drawing around something, text or not.
+                    if dy.abs() > dx.abs() {
                         let pts = std::mem::take(pts);
                         self.clear_selection();
                         self.gesture = Gesture::Lasso(pts);
                         return;
                     }
+                } else if now < *circle_until {
+                    pts.push(pos);
+                }
+                if now < *circle_until && gesture::is_circling(pts) {
+                    let pts = std::mem::take(pts);
+                    self.clear_selection();
+                    self.gesture = Gesture::Lasso(pts);
+                    return;
                 }
                 let anchor = *anchor;
                 let px = self.px_of(pos);

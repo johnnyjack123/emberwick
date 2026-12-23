@@ -415,11 +415,17 @@ fn carry_out(o: Outcome, gfx: &Gfx, shot: &mut Shot, cfg: &Config, ipc: &Ipc) {
 /// Scripted pointer path around an ellipse, slightly wobbly like a hand,
 /// overshooting the start a little like a real circling motion.
 fn lasso_steps(t0: f64, dur: f64, c: Vector2, rx: f32, ry: f32) -> Vec<(f64, Step)> {
+    circle_steps(t0, dur, c, rx, ry, -2.2)
+}
+
+/// A slightly overlapping hand-drawn ellipse starting at angle `from`
+/// (radians, 0 = rightmost point, moving down first).
+fn circle_steps(t0: f64, dur: f64, c: Vector2, rx: f32, ry: f32, from: f32) -> Vec<(f64, Step)> {
     let n = 120;
     let mut out = Vec::with_capacity(n + 2);
     let p = |i: usize| {
         let u = i as f32 / n as f32;
-        let a = -2.2 + u * std::f32::consts::TAU * 1.08;
+        let a = from + u * std::f32::consts::TAU * 1.08;
         let wob = 1.0 + 0.04 * (u * 17.0).sin();
         tremor(i, v2(c.x + rx * wob * a.cos(), c.y + ry * wob * a.sin()))
     };
