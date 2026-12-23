@@ -13,13 +13,10 @@ use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 
 use windows::Win32::Foundation::{HWND, RECT};
-use windows::Win32::Graphics::Direct2D::Common::{
-    D2D_RECT_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED,
-};
+use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Direct2D::{
-    D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE, D2D1_INTERPOLATION_MODE_LINEAR,
-    D2D1_QUADRATIC_BEZIER_SEGMENT, ID2D1Bitmap1, ID2D1Brush, ID2D1LinearGradientBrush,
-    ID2D1PathGeometry1,
+    D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_ELLIPSE, D2D1_INTERPOLATION_MODE_LINEAR, ID2D1Bitmap1,
+    ID2D1LinearGradientBrush,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_WRAP,
@@ -28,7 +25,6 @@ use windows::Win32::Graphics::DirectWrite::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_BACK, VK_DELETE, VK_ESCAPE, VK_RETURN};
 use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
 use windows::core::Result;
-use windows_numerics::Matrix3x2;
 
 use pilotlight_core::config::{Config, ScreenContext};
 use pilotlight_core::i18n::Text;
@@ -404,8 +400,7 @@ pub struct Pill<'a> {
     rows: Rows,
     level: Follower,
     busy: Follower,
-    sparkle_angle: f32,
-    sparkle: Option<(ID2D1PathGeometry1, ID2D1LinearGradientBrush)>,
+    flame: Option<pilotlight_ui::brand::Flame>,
     ring: Option<ID2D1LinearGradientBrush>,
     labels: Labels,
     question_layout: Option<IDWriteTextLayout>,
@@ -503,8 +498,7 @@ impl<'a> Pill<'a> {
             rows: Rows::default(),
             level: Follower::default(),
             busy: Follower::default(),
-            sparkle_angle: 0.0,
-            sparkle: None,
+            flame: None,
             ring: None,
             labels: Labels::default(),
             question_layout: None,
@@ -1513,50 +1507,14 @@ impl<'a> Pill<'a> {
 
     // ------------------------------------------------------------ drawing
 
-    fn draw_sparkle(&mut self, dc: &DrawCx) -> Result<()> {
-        let gfx = dc.gfx;
-        let r = 9.0;
-        if self.sparkle.is_none() {
-            // Four-pointed star with concave sides.
-            let k = r * 0.14;
-            let geo = gfx.path(|s| unsafe {
-                s.BeginFigure(v2(0.0, -r), D2D1_FIGURE_BEGIN_FILLED);
-                for (ctrl, end) in [
-                    ((k, -k), (r, 0.0)),
-                    ((k, k), (0.0, r)),
-                    ((-k, k), (-r, 0.0)),
-                    ((-k, -k), (0.0, -r)),
-                ] {
-                    s.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT {
-                        point1: v2(ctrl.0, ctrl.1),
-                        point2: v2(end.0, end.1),
-                    });
-                }
-                s.EndFigure(D2D1_FIGURE_END_CLOSED);
-            })?;
-            let g = dc.theme.glow;
-            let brush = gfx.linear_gradient(
-                v2(-r, -r),
-                v2(r, r),
-                &[(0.0, g[0]), (0.4, g[1]), (0.75, g[2]), (1.0, g[3])],
-            )?;
-            self.sparkle = Some((geo, brush));
+    /// The brand flame in the input row; it flickers while an answer is in flight.
+    fn draw_flame(&mut self, dc: &DrawCx) -> Result<()> {
+        if self.flame.is_none() {
+            self.flame = Some(pilotlight_ui::brand::Flame::new(dc.gfx)?);
         }
-        let Some((geo, brush)) = self.sparkle.as_ref() else {
-            return Ok(());
-        };
-        let busy = self.busy.value;
-        let pulse = 1.0 + 0.08 * busy * (self.t as f32 * 5.0).sin();
-        // SAFETY: drawing between BeginDraw/EndDraw of the host.
-        unsafe {
-            let old = pilotlight_ui::gfx::get_transform(&gfx.dc);
-            let m = Matrix3x2::scale(pulse, pulse)
-                * Matrix3x2::rotation(self.sparkle_angle)
-                * Matrix3x2::translation(28.0, self.h - INPUT_H / 2.0)
-                * old;
-            gfx.dc.SetTransform(&m);
-            gfx.dc.FillGeometry(geo, brush, None::<&ID2D1Brush>);
-            gfx.dc.SetTransform(&old);
+        if let Some(f) = &self.flame {
+            let c = v2(28.0, self.h - INPUT_H / 2.0);
+            f.draw(dc.gfx, c, 9.0, 1.0, self.busy.value, self.t as f32);
         }
         Ok(())
     }
@@ -2015,7 +1973,7 @@ impl Scene for Pill<'_> {
             cx.redraw();
         }
 
-        // Motion: level halo, busy ring, sparkle.
+        // Motion: level halo, busy ring, flame.
         let dt = cx.dt;
         let level_target = match (&self.voice, self.demo_listening) {
             (Some(v), _) => v.level(),
@@ -2026,20 +1984,8 @@ impl Scene for Pill<'_> {
         let pending = self.attachment.as_ref().is_some_and(|a| a.pending);
         let busy = self.streaming() || pending;
         self.busy.step(if busy { 1.0 } else { 0.0 }, dt, 0.12, 0.15);
-        if busy {
-            self.sparkle_angle = (self.sparkle_angle + 220.0 * dt) % 360.0;
-        } else {
-            // Come to rest on the next symmetric orientation (every 90°).
-            let target = (self.sparkle_angle / 90.0).ceil() * 90.0;
-            self.sparkle_angle += (target - self.sparkle_angle) * (1.0 - (-dt / 0.12).exp());
-            if (target - self.sparkle_angle).abs() < 0.05 {
-                self.sparkle_angle = target % 360.0;
-            }
-        }
-        let resting = self.sparkle_angle % 90.0 == 0.0;
         let warming = self.voice.as_ref().is_some_and(|v| !v.listening);
-        if busy || self.busy.value > 0.001 || !resting || self.level.moving(level_target) || warming
-        {
+        if busy || self.busy.value > 0.001 || self.level.moving(level_target) || warming {
             cx.animate();
         }
         {
@@ -2073,7 +2019,7 @@ impl Scene for Pill<'_> {
         if let Some(r) = rows.chip {
             self.draw_chip(dc, r)?;
         }
-        self.draw_sparkle(dc)?;
+        self.draw_flame(dc)?;
         self.field.draw(dc)?;
         self.screen_btn.draw(dc)?;
         self.draw_mic_halo(dc);

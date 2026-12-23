@@ -169,7 +169,7 @@ struct Deferred {
     /// Empty until built; the aurora starts invisibly faint.
     wash: Vec<ID2D1RadialGradientBrush>,
     sweep: Option<ID2D1LinearGradientBrush>,
-    sparkle: Option<(ID2D1PathGeometry1, ID2D1LinearGradientBrush)>,
+    flame: Option<pilotlight_ui::brand::Flame>,
     /// Needed by everything on an acrylic surface: hint, buttons, bar, toast.
     acrylic: Option<AcrylicSurface>,
     hint: Option<(Label, Shadow)>,
@@ -261,7 +261,7 @@ impl<'a> Overlay<'a> {
                 .with_icon(icon::COPY)
                 .with_style(ButtonStyle::Subtle)
                 .with_corner(BTN_RADIUS),
-            // The icon slot is reserved with a blank glyph; the sparkle is
+            // The icon slot is reserved with a blank glyph; the flame is
             // painted over it (there is no AI glyph in Segoe Fluent Icons).
             btn_ask: Button::new(pilotlight_core::tr!("Assistent fragen", "Ask assistant"))
                 .with_icon(" ")
@@ -898,7 +898,7 @@ impl<'a> Overlay<'a> {
                 ],
                 wash: Vec::new(),
                 sweep: None,
-                sparkle: None,
+                flame: None,
                 acrylic: None,
                 hint: None,
                 brackets: None,
@@ -934,30 +934,7 @@ impl<'a> Overlay<'a> {
                     (1.0, rgba(0xFFFFFF, 0.0)),
                 ],
             )?);
-            let r = 1.0;
-            let k = r * 0.2;
-            let sparkle = gfx.path(|s| unsafe {
-                s.BeginFigure(v2(0.0, -r), D2D1_FIGURE_BEGIN_FILLED);
-                let pts = [v2(r, 0.0), v2(0.0, r), v2(-r, 0.0), v2(0.0, -r)];
-                let ctrl = [v2(k, -k), v2(k, k), v2(-k, k), v2(-k, -k)];
-                for i in 0..4 {
-                    s.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT {
-                        point1: ctrl[i],
-                        point2: pts[i],
-                    });
-                }
-                s.EndFigure(D2D1_FIGURE_END_CLOSED);
-            })?;
-            let brush = gfx.linear_gradient(
-                v2(-1.0, 1.0),
-                v2(1.0, -1.0),
-                &[
-                    (0.0, rgba(0x4796E3, 1.0)),
-                    (0.55, rgba(0x9177C7, 1.0)),
-                    (1.0, rgba(0xCA6673, 1.0)),
-                ],
-            )?;
-            d.sparkle = Some((sparkle, brush));
+            d.flame = Some(pilotlight_ui::brand::Flame::new(gfx)?);
         } else if d.acrylic.is_none() {
             d.acrylic = Some(AcrylicSurface::new(
                 gfx,
@@ -1583,17 +1560,9 @@ impl<'a> Overlay<'a> {
         Ok(())
     }
 
-    fn draw_sparkle(&self, gfx: &Gfx, d: &Deferred, c: Vector2, r: f32, opacity: f32) {
-        let Some((sparkle, brush)) = &d.sparkle else {
-            return;
-        };
-        unsafe {
-            let old = get_transform(&gfx.dc);
-            gfx.dc
-                .SetTransform(&(Matrix3x2::scale(r, r) * Matrix3x2::translation(c.x, c.y) * old));
-            brush.SetOpacity(opacity);
-            gfx.dc.FillGeometry(sparkle, brush, None);
-            gfx.dc.SetTransform(&old);
+    fn draw_flame(&self, gfx: &Gfx, d: &Deferred, c: Vector2, r: f32, opacity: f32) {
+        if let Some(f) = &d.flame {
+            f.draw(gfx, c, r, opacity, 0.0, 0.0);
         }
     }
 
@@ -1618,7 +1587,7 @@ impl<'a> Overlay<'a> {
         let r = rect(x, y, x + w, y + hh);
         hint_shadow.draw(gfx, r, 4.0, a);
         acrylic.begin(gfx, dc.theme, r, hh / 2.0, a)?;
-        self.draw_sparkle(gfx, d, v2(r.left + 24.0, r.top + hh / 2.0), 8.0, 1.0);
+        self.draw_flame(gfx, d, v2(r.left + 24.0, r.top + hh / 2.0), 8.0, 1.0);
         unsafe {
             gfx.dc.DrawTextLayout(
                 v2(r.left + 40.0, r.top + (hh - hint.height) / 2.0),
@@ -1692,7 +1661,7 @@ impl<'a> Overlay<'a> {
         self.btn_close.draw(dc)?;
         let ask = self.btn_ask.bounds();
         // Icon slot of the button: left padding (11) + half the 16 DIP icon box.
-        self.draw_sparkle(gfx, d, v2(ask.left + 19.0, ask.center().y), 8.0, 1.0);
+        self.draw_flame(gfx, d, v2(ask.left + 19.0, ask.center().y), 8.0, 1.0);
         acrylic.end(gfx, dc.theme, bar, bh / 2.0, a);
         unsafe { gfx.dc.SetTransform(&Matrix3x2::identity()) };
         Ok(())

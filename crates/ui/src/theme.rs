@@ -282,12 +282,13 @@ pub mod size {
     pub const FOCUS_STROKE: f32 = 2.0;
 }
 
-/// Brand colours of the glow effects (Google's four).
-pub const GOOGLE_COLORS: [Color; 4] = [
-    rgba(0x4285F4, 1.0), // blue
-    rgba(0xEA4335, 1.0), // red
-    rgba(0xFBBC04, 1.0), // yellow
-    rgba(0x34A853, 1.0), // green
+/// Colours of the glow effects, taken from the brand flame (`brand`), so the
+/// overlay edge and the busy ring carry our own look.
+pub const GLOW_COLORS: [Color; 4] = [
+    rgba(0x2F8CF5, 1.0), // flame blue
+    rgba(0x46BEFF, 1.0), // light blue
+    rgba(0xFFC24D, 1.0), // amber core
+    rgba(0x1D4FD6, 1.0), // deep blue
 ];
 
 /// Everything needed to draw in one theme.
@@ -432,7 +433,7 @@ impl Theme {
             c,
             acrylic,
             overlay,
-            glow: GOOGLE_COLORS,
+            glow: GLOW_COLORS,
             shadow: if dark {
                 rgba(0x000000, 0.5)
             } else {

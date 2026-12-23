@@ -27,13 +27,10 @@ use pilotlight_ui::widgets::{
 };
 use pilotlight_ui::window;
 use windows::Win32::Foundation::RECT;
-use windows::Win32::Graphics::Direct2D::Common::D2D1_FIGURE_BEGIN_FILLED;
-use windows::Win32::Graphics::Direct2D::Common::D2D1_FIGURE_END_CLOSED;
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows::core::Result;
-use windows_numerics::Matrix3x2;
 
 const QUESTION: &str = "Wie richte ich Rust auf meinem Snapdragon-Laptop ein?";
 const ANSWER: &str = include_str!("common/answer_de.md");
@@ -137,8 +134,7 @@ struct Pill {
     copied_at: Option<f64>,
     /// 0..1: something is in flight (thinking or streaming).
     busy: Follower,
-    sparkle_angle: f32,
-    sparkle: Option<(ID2D1PathGeometry1, ID2D1LinearGradientBrush)>,
+    flame: Option<pilotlight_ui::brand::Flame>,
     ring: Option<ID2D1LinearGradientBrush>,
     thinking: Option<text::Label>,
     m: Measurements,
@@ -174,8 +170,7 @@ impl Pill {
             height: Spring::new(INPUT_H),
             copied_at: None,
             busy: Follower::default(),
-            sparkle_angle: 0.0,
-            sparkle: None,
+            flame: None,
             ring: None,
             thinking: None,
             m: Measurements::default(),
@@ -292,47 +287,14 @@ impl Pill {
         (router, [field, screen, mic, send, scroll, copy, close], n)
     }
 
-    fn draw_sparkle(&mut self, dc: &DrawCx) -> Result<()> {
-        let gfx = dc.gfx;
-        let r = 9.0;
-        if self.sparkle.is_none() {
-            // Four-pointed star with concave sides.
-            let k = r * 0.14;
-            let geo = gfx.path(|s| unsafe {
-                s.BeginFigure(v2(0.0, -r), D2D1_FIGURE_BEGIN_FILLED);
-                for (ctrl, end) in [
-                    ((k, -k), (r, 0.0)),
-                    ((k, k), (0.0, r)),
-                    ((-k, k), (-r, 0.0)),
-                    ((-k, -k), (0.0, -r)),
-                ] {
-                    s.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT {
-                        point1: v2(ctrl.0, ctrl.1),
-                        point2: v2(end.0, end.1),
-                    });
-                }
-                s.EndFigure(D2D1_FIGURE_END_CLOSED);
-            })?;
-            let g = dc.theme.glow;
-            let brush = gfx.linear_gradient(
-                v2(-r, -r),
-                v2(r, r),
-                &[(0.0, g[0]), (0.4, g[1]), (0.75, g[2]), (1.0, g[3])],
-            )?;
-            self.sparkle = Some((geo, brush));
+    /// The brand flame in the input row; it flickers while an answer is in flight.
+    fn draw_flame(&mut self, dc: &DrawCx) -> Result<()> {
+        if self.flame.is_none() {
+            self.flame = Some(pilotlight_ui::brand::Flame::new(dc.gfx)?);
         }
-        let (geo, brush) = self.sparkle.as_ref().unwrap();
-        let busy = self.busy.value;
-        let pulse = 1.0 + 0.08 * busy * (self.t as f32 * 5.0).sin();
-        unsafe {
-            let old = pilotlight_ui::gfx::get_transform(&gfx.dc);
-            let m = Matrix3x2::scale(pulse, pulse)
-                * Matrix3x2::rotation(self.sparkle_angle)
-                * Matrix3x2::translation(28.0, self.h - INPUT_H / 2.0)
-                * old;
-            gfx.dc.SetTransform(&m);
-            gfx.dc.FillGeometry(geo, brush, None::<&ID2D1Brush>);
-            gfx.dc.SetTransform(&old);
+        if let Some(f) = &self.flame {
+            let c = v2(28.0, self.h - INPUT_H / 2.0);
+            f.draw(dc.gfx, c, 9.0, 1.0, self.busy.value, self.t as f32);
         }
         Ok(())
     }
@@ -439,18 +401,7 @@ impl Scene for Pill {
         let busy = self.submitted && !self.stream_done();
         let dt = cx.dt;
         self.busy.step(if busy { 1.0 } else { 0.0 }, dt, 0.12, 0.15);
-        if busy {
-            self.sparkle_angle = (self.sparkle_angle + 220.0 * dt) % 360.0;
-        } else {
-            // Come to rest on the next symmetric orientation (every 90°).
-            let target = (self.sparkle_angle / 90.0).ceil() * 90.0;
-            self.sparkle_angle += (target - self.sparkle_angle) * (1.0 - (-dt / 0.12).exp());
-            if (target - self.sparkle_angle).abs() < 0.05 {
-                self.sparkle_angle = target % 360.0;
-            }
-        }
-        let resting = self.sparkle_angle % 90.0 == 0.0;
-        if busy || self.busy.value > 0.001 || !resting {
+        if busy || self.busy.value > 0.001 {
             cx.animate();
         }
         // Scripted phases need frames even while nothing else moves.
@@ -517,7 +468,7 @@ impl Scene for Pill {
             }
             self.scroll.draw(dc)?;
         }
-        self.draw_sparkle(dc)?;
+        self.draw_flame(dc)?;
         self.field.draw(dc)?;
         self.screen.draw(dc)?;
         self.mic.draw(dc)?;
