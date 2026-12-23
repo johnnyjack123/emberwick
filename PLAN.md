@@ -164,6 +164,22 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
   - Explorer: Ins Suchfeld des Explorers kann sich kein Programm einklinken (keine offizielle Schnittstelle).
     Stattdessen ein Kontextmenü-Eintrag an Ordnern („Mit Emberwick durchsuchen“, `IExplorerCommand` über das
     vorhandene Paket), der den Launcher auf diesen Ordner eingegrenzt öffnet.
+- **Fotosuche und Schlagwörter** (Ergebnis von `spikes/photo-search`, Prototyp 8): eigenes Modul in der Laufzeit.
+  - Modell: SigLIP 2 B/16 (224 px, Apache-2.0), beide Türme 4 Bit (MatMulNBits), die 256k-Tokentabelle des
+    Textturms als int8 (selbst erzeugt, ~350 MB Download). Nie die dynamischen int8-Exporte (R@1 fällt von 0,69
+    auf 0,30). Text kleinschreiben, auf 64 Tokens auffüllen. Alternative für schwache Geräte: OpenCLIP XLM-R
+    B/32 (MIT, 3× billiger, auf Deutsch etwas schwächer).
+  - Bilder über WIC: TwoStage-Skalierung (Fant bis zur doppelten Größe, dann HighQualityCubic), EXIF-Drehung
+    selbst anwenden; HEIC braucht die HEVC-Erweiterung, sonst überspringen und im Status melden.
+  - Indexieren wie bei den Notizen (Aufgabenplanung alle 15 min, nur am Netzteil, EcoQoS, 2 Threads, neueste
+    Fotos zuerst): ~0,45 CPU-s je Foto, 10.000 Handyfotos ≈ 40 min, ~120 MiB RAM; nur der Bildturm geladen.
+  - Je Foto ~1 KB: int8-Vektor (772 B), Schlagwörter über eine feste Kosinus-Schwelle aus einem von Hand
+    übersetzten Vokabular (zero-shot aus demselben Vektor), Metadaten. Nichts wird in die Fotos geschrieben.
+  - Fotos (SigLIP) und Notizen (Gemma) teilen Datenbank, Abgleich und `index.search` mit Filter `kind`
+    (`note`, `photo`, `photo_text` für OCR), aber nicht den Vektorraum: Die Anfrage wird je Art mit dem passenden
+    Textmodell eingebettet (35–70 ms). Bildbeschreibungen (Florence-2) als gemeinsamer Raum sind deutlich
+    schlechter und 15–18× teurer. Dazu `photos.similar` und `photos.tags`.
+  - Fotoordner sind für die Laufzeit read-only-Wurzeln in fsguard.
 - **Weckwort („Hey …“):** Die Sprachaktivierung von Windows (`ConversationalAgent`) ist ein „Limited Access
   Feature“. Sie braucht einen Freischalt-Token und ein Schlüsselwortmodell von Microsoft, ist für uns also nicht
   nutzbar. Stattdessen ein eigenes, optionales Modul (Spike `spikes/wakeword`, Prototyp 6):
@@ -213,6 +229,7 @@ Code, der sich bewährt, wandert in Phase 1 in die echten Crates.
 | 5 | `overlay-ui` | Transparentes Overlay mit Glow-Animation + Einkreisen, Acryl-Pille; flüssig? RAM? | ✅ Overlay 110–183 ms bis zum ersten Bild, 60 fps; ~56 MB, nach dem ersten Zeichnen einmalig +64 MB vom Adreno-Treiber. Pille 63–70 ms, ~20 MB. Offizielles Acryl nur mit Fokus → undokumentierte Accent-API |
 | 6 | `wakeword` | Lokales Weckwort: openWakeWord vs. KWS mit offenem Vokabular (sherpa-onnx), eigenes Wort, „nur meine Stimme“; CPU, RAM, Fehlauslösungen | ✅ openWakeWord „Hey Jarvis“: 97 % bei deutschen/englischen Stimmen (englisch ausgesprochen; deutsch gelesen 11–29 %), 0,2 Fehlauslösungen/h auf 5 h deutscher Sprache, 0 auf Geräusch, Auslösung ~60 ms nach dem Wort; mit Silero-Gate 2–5 % eines Kerns, ~27 MB. KWS ohne Deutsch und zu taub (35–46 %). Eigenes Wort im Mini-Training (50 min CPU): 16 Fehlauslösungen/h → volle Pipeline auf GPU nötig. Sprecherprüfung (CAM++): EER 5 % bei 1 s, 2 % bei 3 s – Komfort, keine Sicherheit. **Frei wählbares Wort ohne Training:** 3× einsprechen (openWakeWord-Merkmale + DTW) 96–98 % für die eigene Stimme bei ≤ 0,2/h, ~27 MB; nur Text (Lautmodell ZIPA + Spotting, Schwelle je Phrase kalibriert) 69–91 %, 0–0,4/h, ~140 MB, ~0,4 s Latenz; Parakeet-Textabgleich schlechter (57–76 %, 2,7 s) |
 | 7 | `embed-bench` | Einbettungsmodell und Index für die semantische Notizsuche: Deutsch/Englisch, RAM, Tempo, Tokenizer in Rust, SQLite | ✅ embeddinggemma-300m 4 Bit: beste Qualität (GermanQuAD MRR@10 0,84, englische Fragen über deutsche Texte 0,92; besser als bge-m3), 120–230 MB RAM, ~0,4 CPU-s je Chunk, Anfrage 20–35 ms. multilingual-e5-small: MRR 0,79 / 0,82, 5–7× weniger CPU, ~400 MB RAM (davon 275 MB Tokenizer). `tokenizers` 1.0 ohne Clang, IDs identisch zur Referenz. int8-Vektoren verlustfrei; 2.000 Notizen → ~7.000 Chunks, 17 MB Datenbank, Brute Force < 1 ms (100.000 Chunks: 2,6 ms) |
+| 8 | `photo-search` | Semantische Fotosuche und Schlagwörter auf Deutsch/Englisch: Dual-Encoder (SigLIP 2, OpenCLIP XLM-R) gegen Beschreibung (Florence-2) + EmbeddingGemma; WIC, HEIC, Kosten | ✅ SigLIP 2 B/16 4 Bit: XM3600 (3.600 Fotos) deutsch R@1 0,69 / R@10 0,93, englisch 0,58 / 0,88 (deckt sich mit Immich), Schlagwörter zero-shot mAP 0,85; 0,45 CPU-s je Foto, 10.000 Fotos ≈ 40 min mit 2 Threads, Anfrage 35–70 ms, ~1 KB je Foto. Dynamische int8-Exporte unbrauchbar (R@1 0,30), Kleinschreibung Pflicht. XLM-R B/32: 3× billiger, deutsch R@1 0,61–0,63. So400m +4,6 Punkte nur deutsch für 6–7× Kosten; Florence-2 + Gemma R@1 0,51 statt 0,82 (1.000 Fotos), 15–18× teurer. WIC: HEIC/RAW/JPEG XL vorhanden, Drehung nicht automatisch. Windows-APIs kein Ersatz |
 
 ### Erkenntnisse für die nächsten Phasen
 
