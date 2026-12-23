@@ -1,0 +1,31 @@
+[package]
+name = "photo-search"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Standalone spike: not part of any parent workspace, own target dir.
+[workspace]
+
+[dependencies]
+# Same pin and features as crates/ort: onnxruntime.dll is loaded from an explicit path.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-31"] }
+tokenizers = { version = "=1.0.0", features = ["regex"] }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+windows-sys = { version = "0.61", features = ["Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_Foundation", "Win32_System_Power"] }
+
+[dependencies.windows]
+version = "0.101"
+features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Imaging",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+    "Win32_UI_Shell_PropertiesSystem",
+]
+
+[profile.release]
+debug = "line-tables-only"

@@ -1,0 +1,38 @@
+# dir	repo	revision	file	(dest name = basename unless given)
+# SigLIP 2 text_model_q4 keeps its 256k-token table in fp32: run scripts/quantize_q4.py gather8 on it
+# (-> text_model_q4g8.onnx) and delete it. xlmr-b32: scripts/quantize_q4.py q4 on both towers, gather8 on textual.
+siglip2-b16-224	onnx-community/siglip2-base-patch16-224-ONNX	dedd1e35000301332db9d8d769b3c0f9d5af72ad	onnx/vision_model.onnx
+siglip2-b16-224	onnx-community/siglip2-base-patch16-224-ONNX	dedd1e35000301332db9d8d769b3c0f9d5af72ad	onnx/vision_model_quantized.onnx
+siglip2-b16-224	onnx-community/siglip2-base-patch16-224-ONNX	dedd1e35000301332db9d8d769b3c0f9d5af72ad	onnx/vision_model_q4.onnx
+siglip2-b16-224	onnx-community/siglip2-base-patch16-224-ONNX	dedd1e35000301332db9d8d769b3c0f9d5af72ad	onnx/text_model_quantized.onnx
+siglip2-b16-224	onnx-community/siglip2-base-patch16-224-ONNX	dedd1e35000301332db9d8d769b3c0f9d5af72ad	onnx/text_model_q4.onnx
+siglip2-b16-224	onnx-community/siglip2-base-patch16-224-ONNX	dedd1e35000301332db9d8d769b3c0f9d5af72ad	tokenizer.json
+siglip2-b16-224	onnx-community/siglip2-base-patch16-224-ONNX	dedd1e35000301332db9d8d769b3c0f9d5af72ad	tokenizer_config.json
+siglip2-b16-224	onnx-community/siglip2-base-patch16-224-ONNX	dedd1e35000301332db9d8d769b3c0f9d5af72ad	preprocessor_config.json
+siglip2-b16-224	onnx-community/siglip2-base-patch16-224-ONNX	dedd1e35000301332db9d8d769b3c0f9d5af72ad	config.json
+siglip2-b16-256	onnx-community/siglip2-base-patch16-256-ONNX	d1114256522a37ffa257a0a58017348ab0058db2	onnx/vision_model_q4.onnx
+siglip2-b16-256	onnx-community/siglip2-base-patch16-256-ONNX	d1114256522a37ffa257a0a58017348ab0058db2	onnx/text_model_q4.onnx
+siglip2-b16-256	onnx-community/siglip2-base-patch16-256-ONNX	d1114256522a37ffa257a0a58017348ab0058db2	tokenizer.json
+siglip2-b16-256	onnx-community/siglip2-base-patch16-256-ONNX	d1114256522a37ffa257a0a58017348ab0058db2	preprocessor_config.json
+siglip2-b16-256	onnx-community/siglip2-base-patch16-256-ONNX	d1114256522a37ffa257a0a58017348ab0058db2	config.json
+siglip2-so400m-14-224	onnx-community/siglip2-so400m-patch14-224-ONNX	550df64f1b9c56b2d1d4b82447e64a5fe2d7312b	onnx/vision_model_q4.onnx
+siglip2-so400m-14-224	onnx-community/siglip2-so400m-patch14-224-ONNX	550df64f1b9c56b2d1d4b82447e64a5fe2d7312b	onnx/text_model_q4.onnx
+siglip2-so400m-14-224	onnx-community/siglip2-so400m-patch14-224-ONNX	550df64f1b9c56b2d1d4b82447e64a5fe2d7312b	tokenizer.json
+siglip2-so400m-14-224	onnx-community/siglip2-so400m-patch14-224-ONNX	550df64f1b9c56b2d1d4b82447e64a5fe2d7312b	preprocessor_config.json
+siglip2-so400m-14-224	onnx-community/siglip2-so400m-patch14-224-ONNX	550df64f1b9c56b2d1d4b82447e64a5fe2d7312b	config.json
+xlmr-b32	immich-app/XLM-Roberta-Base-ViT-B-32__laion5b_s13b_b90k	111f6ddca817bb6cd8343c3e3dc5ce39d9ba54b0	visual/model.onnx	visual_fp32.onnx
+xlmr-b32	immich-app/XLM-Roberta-Base-ViT-B-32__laion5b_s13b_b90k	111f6ddca817bb6cd8343c3e3dc5ce39d9ba54b0	visual/preprocess_cfg.json
+xlmr-b32	immich-app/XLM-Roberta-Base-ViT-B-32__laion5b_s13b_b90k	111f6ddca817bb6cd8343c3e3dc5ce39d9ba54b0	textual/model.onnx	textual_fp32.onnx
+xlmr-b32	immich-app/XLM-Roberta-Base-ViT-B-32__laion5b_s13b_b90k	111f6ddca817bb6cd8343c3e3dc5ce39d9ba54b0	textual/tokenizer.json
+xlmr-b32	immich-app/XLM-Roberta-Base-ViT-B-32__laion5b_s13b_b90k	111f6ddca817bb6cd8343c3e3dc5ce39d9ba54b0	textual/tokenizer_config.json
+xlmr-b32	immich-app/XLM-Roberta-Base-ViT-B-32__laion5b_s13b_b90k	111f6ddca817bb6cd8343c3e3dc5ce39d9ba54b0	config.json
+florence2-base-ft	onnx-community/Florence-2-base-ft	e88a44eaf3791a35eae0c5a47b3dbcd36e67eb6f	onnx/vision_encoder_quantized.onnx
+florence2-base-ft	onnx-community/Florence-2-base-ft	e88a44eaf3791a35eae0c5a47b3dbcd36e67eb6f	onnx/vision_encoder_q4.onnx
+florence2-base-ft	onnx-community/Florence-2-base-ft	e88a44eaf3791a35eae0c5a47b3dbcd36e67eb6f	onnx/embed_tokens_quantized.onnx
+florence2-base-ft	onnx-community/Florence-2-base-ft	e88a44eaf3791a35eae0c5a47b3dbcd36e67eb6f	onnx/encoder_model_quantized.onnx
+florence2-base-ft	onnx-community/Florence-2-base-ft	e88a44eaf3791a35eae0c5a47b3dbcd36e67eb6f	onnx/decoder_model_merged_quantized.onnx
+florence2-base-ft	onnx-community/Florence-2-base-ft	e88a44eaf3791a35eae0c5a47b3dbcd36e67eb6f	onnx/decoder_model_merged_q4.onnx
+florence2-base-ft	onnx-community/Florence-2-base-ft	e88a44eaf3791a35eae0c5a47b3dbcd36e67eb6f	tokenizer.json
+florence2-base-ft	onnx-community/Florence-2-base-ft	e88a44eaf3791a35eae0c5a47b3dbcd36e67eb6f	config.json
+florence2-base-ft	onnx-community/Florence-2-base-ft	e88a44eaf3791a35eae0c5a47b3dbcd36e67eb6f	generation_config.json
+florence2-base-ft	onnx-community/Florence-2-base-ft	e88a44eaf3791a35eae0c5a47b3dbcd36e67eb6f	preprocessor_config.json
