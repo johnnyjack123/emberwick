@@ -39,7 +39,7 @@ fn embed_resources(dir: &Path) {
     println!("cargo:rustc-link-arg-bins=/MANIFEST:EMBED");
     println!(
         "cargo:rustc-link-arg-bins=/MANIFESTINPUT:{}",
-        manifest.display()
+        manifest_for_target(&manifest).display()
     );
 
     let version = std::env::var("CARGO_PKG_VERSION").expect("CARGO_PKG_VERSION");
@@ -64,4 +64,24 @@ fn embed_resources(dir: &Path) {
     embed_resource::compile(&rc, &macros)
         .manifest_optional()
         .expect("compiling res/cts-app.rc");
+}
+
+/// The checked-in manifest names arm64; other targets get their own architecture,
+/// since side-by-side activation may refuse a manifest that names another one.
+fn manifest_for_target(src: &Path) -> PathBuf {
+    let arch = match std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+        Ok("x86_64") => "amd64",
+        Ok("x86") => "x86",
+        _ => "arm64",
+    };
+    let text = std::fs::read_to_string(src).expect("reading the manifest");
+    let text = text.replacen(
+        "processorArchitecture=\"arm64\"",
+        &format!("processorArchitecture=\"{arch}\""),
+        1,
+    );
+    let out = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"))
+        .join(src.file_name().expect("manifest file name"));
+    std::fs::write(&out, text).expect("writing the manifest");
+    out
 }
