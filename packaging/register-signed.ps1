@@ -8,8 +8,11 @@ Windows bietet nur signierte Pakete als Ziel der Copilot-Taste an. Das Skript
      nicht exportierbar) und legt den öffentlichen Teil als .cer-Datei ab,
   2. prüft, ob der Rechner diesem Zertifikat vertraut; falls nicht, nennt es den einen Befehl,
      der als Administrator nötig ist, und bricht ab,
-  3. baut cts.exe, packt Manifest, Logos und Public als MSIX, signiert es und installiert es mit
-     -ExternalLocation (ohne Adminrechte).
+  3. beendet den laufenden Hintergrundprozess, baut cts.exe und cts-app.exe, packt Manifest,
+     Logos und Public als MSIX, signiert es und installiert es mit -ExternalLocation (ohne
+     Adminrechte). Ist das Paket schon installiert, wird es mit höherer Versionsnummer an Ort und
+     Stelle aktualisiert, damit die Auswahl in den Windows-Einstellungen erhalten bleibt,
+  4. startet den Hintergrundprozess wieder, falls er vorher lief.
 
 Rückgängig: unregister-dev.ps1 entfernt das Paket. Das Vertrauen entfernt (als Administrator):
   Get-ChildItem Cert:\LocalMachine\TrustedPeople | Where-Object Subject -eq 'CN=CircleToSearchDev' | Remove-Item
@@ -68,14 +71,32 @@ if (-not $trusted) {
     exit 2
 }
 
-# 3. Build, pack, sign, install.
+# 3. Stop, build, pack, sign, install.
+$exe = Join-Path $ExternalLocation 'cts.exe'
+$clientExe = Join-Path $ExternalLocation 'cts-app.exe'
+function Get-RunningFrom([string]$path) {
+    Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path -ieq $path }
+}
+if (Get-RunningFrom $clientExe) {
+    # Closing it for the user could drop unsaved settings.
+    throw 'Die Circle-to-Search-App ist geöffnet. Bitte schließen und das Skript erneut starten.'
+}
+# The running exe cannot be overwritten by the build, and a running daemon keeps the
+# package identity it started with.
+$wasRunning = [bool](Get-RunningFrom $exe)
+if ($wasRunning) {
+    Start-Process -FilePath $exe -ArgumentList '--quit' -Wait
+    $deadline = (Get-Date).AddSeconds(10)
+    while ((Get-RunningFrom $exe) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
+    if (Get-RunningFrom $exe) { throw 'cts.exe läuft noch (Overlay oder Pille offen?). Bitte schließen und erneut starten.' }
+}
+
 if (-not $NoBuild) {
     # cargo reports progress on stderr, which Windows PowerShell 5.1 turns into a
     # terminating error under 'Stop'; let cmd merge the streams instead.
-    cmd /c "cargo build --release -p cts --manifest-path `"$(Join-Path $repo 'Cargo.toml')`" 2>&1"
+    cmd /c "cargo build --release -p cts -p cts-app --manifest-path `"$(Join-Path $repo 'Cargo.toml')`" 2>&1"
     if ($LASTEXITCODE -ne 0) { throw 'cargo build fehlgeschlagen' }
 }
-$exe = Join-Path $ExternalLocation 'cts.exe'
 if (-not (Test-Path $exe)) { throw "cts.exe nicht gefunden: $exe" }
 $ExternalLocation = (Resolve-Path $ExternalLocation).Path
 New-Item -ItemType Directory -Force (Join-Path $ExternalLocation 'Public') | Out-Null
@@ -83,7 +104,18 @@ New-Item -ItemType Directory -Force (Join-Path $ExternalLocation 'Public') | Out
 $stage = Join-Path $repo 'target\package-signed'
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Force $stage | Out-Null
-Copy-Item (Join-Path $PSScriptRoot 'AppxManifest.xml') $stage
+# Re-adding the same version is refused, and removing the package first may reset the
+# Copilot key choice in Settings; so an update gets the next revision number.
+$version = [version]$manifest.Package.Identity.Version
+$installed = Get-AppxPackage -Name $packageName
+if ($installed) {
+    $current = [version]$installed.Version
+    if ($current -ge $version) {
+        $version = [version]::new($current.Major, $current.Minor, $current.Build, $current.Revision + 1)
+    }
+}
+$manifest.Package.Identity.Version = $version.ToString()
+$manifest.Save((Join-Path $stage 'AppxManifest.xml'))
 Copy-Item -Recurse (Join-Path $PSScriptRoot 'Assets') $stage
 Copy-Item -Recurse (Join-Path $PSScriptRoot 'Public') $stage
 
@@ -94,13 +126,26 @@ if ($LASTEXITCODE -ne 0) { throw 'makeappx fehlgeschlagen' }
 & (Join-Path $sdk 'signtool.exe') sign /fd SHA256 /sha1 $cert.Thumbprint /s My $msix | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'signtool fehlgeschlagen' }
 
-# A running daemon keeps the identity it started with.
-Start-Process -FilePath $exe -ArgumentList '--quit' -Wait
-Get-AppxPackage -Name $packageName | Remove-AppxPackage
-Add-AppxPackage -Path $msix -ExternalLocation $ExternalLocation
+try {
+    Add-AppxPackage -Path $msix -ExternalLocation $ExternalLocation
+} catch {
+    if (-not $installed) { throw }
+    Write-Host "Aktualisieren fehlgeschlagen ($($_.Exception.Message.Trim())), installiere neu." -ForegroundColor Yellow
+    Get-AppxPackage -Name $packageName | Remove-AppxPackage
+    Add-AppxPackage -Path $msix -ExternalLocation $ExternalLocation
+    $installed = $null
+}
 
 Get-AppxPackage -Name $packageName |
     Select-Object Name, PackageFullName, SignatureKind, IsDevelopmentMode |
     Format-List
-Write-Host 'Installiert. Jetzt in den Einstellungen unter Personalisierung > Texteingabe >'
-Write-Host '"Copilot-Taste auf der Tastatur anpassen" die App "Circle to Search" auswählen.'
+if ($wasRunning) {
+    Start-Process -FilePath $exe
+    Write-Host 'Hintergrundprozess neu gestartet.'
+}
+if ($installed) {
+    Write-Host "Aktualisiert auf $version."
+} else {
+    Write-Host 'Installiert. Jetzt in den Einstellungen unter Personalisierung > Texteingabe >'
+    Write-Host '"Copilot-Taste auf der Tastatur anpassen" die App "Circle to Search" auswählen.'
+}
