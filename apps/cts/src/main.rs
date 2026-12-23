@@ -7,6 +7,9 @@
 //! - `cts.exe --quit`: stops the running daemon.
 //! - `cts.exe --send <circle|assist|reload|app|quit>`: sends a command to the running
 //!   daemon (scripts, shortcuts, tests).
+//! - `cts.exe --runtime`: the local AI runtime for other programs (`cts_runtime`); its
+//!   clients start it. Independent of the daemon.
+//! - `cts.exe --rpc <method> [params]`: calls the local runtime and prints the JSON result.
 //! - `--for <seconds>`: hidden debug flag, the daemon exits by itself.
 
 #![windows_subsystem = "windows"]
@@ -55,6 +58,8 @@ enum Launch {
         via: String,
     },
     Send(Option<Command>),
+    Runtime,
+    Rpc(Vec<String>),
 }
 
 fn command_by_name(name: &str) -> Option<Command> {
@@ -70,6 +75,11 @@ fn command_by_name(name: &str) -> Option<Command> {
 
 impl Launch {
     fn parse(args: &[String]) -> Launch {
+        match args.first().map(String::as_str) {
+            Some(a) if a == app::ARG_RUNTIME => return Launch::Runtime,
+            Some(a) if a == app::ARG_RPC => return Launch::Rpc(args[1..].to_vec()),
+            _ => {}
+        }
         let mut initial = None;
         let mut run_for = None;
         let mut via = String::from("ipc");
@@ -113,6 +123,8 @@ fn main() {
             Err(ipc::IpcError::NotRunning) if cmd == Command::Quit => 0,
             Err(_) => 1,
         },
+        Launch::Runtime => cts_runtime::run(),
+        Launch::Rpc(args) => cts_runtime::cli::run(&args),
         Launch::Daemon {
             initial,
             run_for,
@@ -180,6 +192,11 @@ mod tests {
             Launch::Send(Some(Command::ConfigChanged))
         );
         assert_eq!(parse(&["--send", "nonsense"]), Launch::Send(None));
+        assert_eq!(parse(&["--runtime"]), Launch::Runtime);
+        assert_eq!(
+            parse(&["--rpc", "runtime.status", "{}"]),
+            Launch::Rpc(vec!["runtime.status".into(), "{}".into()])
+        );
         assert_eq!(
             parse(&["--bogus"]),
             Launch::Daemon {

@@ -10,6 +10,8 @@ cts-core = { path = "../../crates/core" }
 cts-markdown = { path = "../../crates/markdown" }
 cts-net = { path = "../../crates/net" }
 cts-ocr = { path = "../../crates/ocr" }
+# The local AI runtime, so `cts.exe --runtime` works until it ships as its own exe.
+cts-runtime = { path = "../../crates/runtime" }
 cts-speech = { path = "../../crates/speech" }
 cts-store = { path = "../../crates/store" }
 cts-ui = { path = "../../crates/ui" }
