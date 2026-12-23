@@ -7,6 +7,14 @@ name: Build
 on:
   push:
     branches: [main]
+    # Spikes are workspaces of their own and these documents build nothing; a
+    # push that changes only them would spend a full run on an unchanged build.
+    # Not every .md: crates/ui/examples include one.
+    paths-ignore:
+      - 'spikes/**'
+      - 'docs/**'
+      - '*.md'
+      - 'packaging/*.md'
   workflow_dispatch:
 
 permissions:
