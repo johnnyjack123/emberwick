@@ -51,29 +51,42 @@ impl ModelPaths {
 pub mod dev {
     use super::*;
 
-    const MAIN_CHECKOUT: &str = r"C:\Users\jonat\Documents\Programmieren\circle_to_search";
     const ORT_DLL: &str = r"third_party\onnxruntime-win-arm64-1.32.0\lib\onnxruntime.dll";
 
     fn workspace_root() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
     }
 
-    fn first_existing(candidates: [PathBuf; 2]) -> PathBuf {
-        let [own, main] = candidates;
-        if own.exists() { own } else { main }
+    /// The main checkout when this workspace is a git worktree under
+    /// `<main>\.claude\worktrees\`: worktrees lack the git-ignored files.
+    fn main_checkout() -> Option<PathBuf> {
+        let root = workspace_root().canonicalize().ok()?;
+        let text = root.to_string_lossy();
+        let text = text.trim_start_matches(r"\\?\");
+        text.find(r"\.claude\worktrees\")
+            .map(|i| PathBuf::from(&text[..i]))
+    }
+
+    /// `rel` in this workspace, else in the main checkout; this workspace's
+    /// path if neither has it, so errors name the expected place.
+    fn in_checkout(rel: &Path) -> PathBuf {
+        let own = workspace_root().join(rel);
+        if own.exists() {
+            return own;
+        }
+        main_checkout()
+            .map(|main| main.join(rel))
+            .filter(|p| p.exists())
+            .unwrap_or(own)
     }
 
     pub fn models_dir() -> PathBuf {
         if let Some(p) = std::env::var_os("CTS_MODELS_DIR") {
             return PathBuf::from(p);
         }
-        [
-            workspace_root().join("models"),
-            Path::new(MAIN_CHECKOUT).join("models"),
-        ]
-        .into_iter()
-        .find(|p| p.is_dir())
-        .unwrap_or_else(cts_core::paths::models_dir)
+        Some(in_checkout(Path::new("models")))
+            .filter(|p| p.is_dir())
+            .unwrap_or_else(cts_core::paths::models_dir)
     }
 
     pub fn model_paths() -> ModelPaths {
@@ -84,18 +97,11 @@ pub mod dev {
         if let Some(p) = std::env::var_os("CTS_ORT_DLL") {
             return PathBuf::from(p);
         }
-        first_existing([
-            workspace_root().join(ORT_DLL),
-            Path::new(MAIN_CHECKOUT).join(ORT_DLL),
-        ])
+        in_checkout(Path::new(ORT_DLL))
     }
 
     /// The spike's test audio (FLEURS de_de and Hedda). Not in the repo.
     pub fn testdata_dir() -> PathBuf {
-        let rel = Path::new("spikes").join("stt-bench").join("testdata");
-        first_existing([
-            workspace_root().join(&rel),
-            Path::new(MAIN_CHECKOUT).join(rel),
-        ])
+        in_checkout(&Path::new("spikes").join("stt-bench").join("testdata"))
     }
 }
