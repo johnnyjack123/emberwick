@@ -9,6 +9,7 @@
 
 mod autostart;
 mod copilot;
+mod held;
 mod hook;
 mod tray;
 mod workers;
@@ -57,7 +58,10 @@ pub struct Options {
 const WM_TRAY: u32 = WM_APP + 2;
 const TIMER_EXIT: usize = 1;
 const TIMER_MEMORY: usize = 2;
+const TIMER_HOLD_POLL: usize = 3;
 const MEMORY_REPORT_MS: u32 = 10_000;
+/// Key release shows up within a frame; the timer is idle outside a hold.
+const HOLD_POLL_MS: u32 = 15;
 const HOTKEY_ID: i32 = 1;
 /// NIN_SELECT | NINF_KEY: the icon was activated with the keyboard.
 const NIN_KEYSELECT: u32 = NIN_SELECT | 0x1;
@@ -158,6 +162,7 @@ pub fn run(opts: Options) -> i32 {
         tray: tray::Tray::new(hwnd, WM_TRAY),
         workers: workers::Workers::default(),
         hold_target: None,
+        hold_watch: None,
         hotkey: None,
     };
     if !daemon.tray.add() {
@@ -221,6 +226,8 @@ struct Daemon {
     workers: workers::Workers,
     /// Worker started by the current Copilot hold; receives the hold stop.
     hold_target: Option<WorkerMode>,
+    /// Physical key state during the current hold (see `held`).
+    hold_watch: Option<held::Watch>,
     /// The registered extra hotkey and its action.
     hotkey: Option<(Chord, KeyAction)>,
 }
@@ -291,6 +298,7 @@ impl Daemon {
                     info!("Speicher im Leerlauf: {mem}");
                 }
             }
+            Event::Timer(TIMER_HOLD_POLL) => self.poll_hold(),
             Event::Timer(_) => {}
             Event::Hotkey => {
                 if let Some((_, action)) = self.hotkey {
@@ -323,15 +331,29 @@ impl Daemon {
                 }
             }
             Command::CopilotHoldStart => {
+                let keys = held::Keys::now();
+                info!("Halten beginnt, gedrückt: {keys}");
+                self.hold_watch = Some(held::Watch::start(keys));
+                // SAFETY: own window; replaces a running timer with the same id.
+                unsafe { SetTimer(Some(self.hwnd), TIMER_HOLD_POLL, HOLD_POLL_MS, None) };
                 self.hold_target = mode_for(self.config.hotkeys.hold_action);
                 if let Some(mode) = self.hold_target {
                     self.trigger(mode, cmd, Via::Hold);
                 }
             }
-            Command::CopilotHoldStop => match self.hold_target.take() {
-                Some(mode) => self.workers.forward(mode, cmd, self.hwnd),
-                None => info!("Halten beendet, aber kein Worker wartet darauf"),
-            },
+            Command::CopilotHoldStop => {
+                let keys = held::Keys::now();
+                // Without a watch, the poll already ended this hold.
+                if let Some(w) = self.hold_watch.as_mut() {
+                    match w.on_shell_stop(keys) {
+                        held::Verdict::Holding => info!(
+                            "Windows meldet das Ende nach {} ms, gedrückt ist aber noch {keys}: warte aufs Loslassen",
+                            w.elapsed_ms()
+                        ),
+                        held::Verdict::Ended(why) => self.end_hold(why),
+                    }
+                }
+            }
             Command::OpenCircle => self.trigger(WorkerMode::Circle, cmd, via),
             Command::OpenAssist | Command::AskAbout => self.trigger(WorkerMode::Assist, cmd, via),
             Command::ConfigChanged => self.reload_config(),
@@ -341,6 +363,40 @@ impl Daemon {
                 Some(hwnd) => self.workers.on_ready(mode, hwnd, self.hwnd),
                 None => warn!("Anmeldung ohne Absenderfenster ignoriert"),
             },
+        }
+    }
+
+    fn poll_hold(&mut self) {
+        let Some(w) = self.hold_watch.as_mut() else {
+            // SAFETY: own timer.
+            let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_HOLD_POLL) };
+            return;
+        };
+        let (changed, verdict) = w.on_poll(held::Keys::now());
+        if let Some(keys) = changed {
+            info!("Copilot-Taste nach {} ms: gedrückt {keys}", w.elapsed_ms());
+        }
+        if let held::Verdict::Ended(why) = verdict {
+            self.end_hold(why);
+        }
+    }
+
+    fn end_hold(&mut self, why: &str) {
+        // SAFETY: own timer.
+        let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_HOLD_POLL) };
+        if let Some(w) = self.hold_watch.take() {
+            let late = if w.shell_stopped() {
+                ""
+            } else {
+                ", Windows hat das Ende noch nicht gemeldet"
+            };
+            info!("Halten endet nach {} ms ({why}{late})", w.elapsed_ms());
+        }
+        match self.hold_target.take() {
+            Some(mode) => self
+                .workers
+                .forward(mode, Command::CopilotHoldStop, self.hwnd),
+            None => info!("Halten beendet, aber kein Worker wartet darauf"),
         }
     }
 
