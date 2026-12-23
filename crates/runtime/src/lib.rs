@@ -111,6 +111,8 @@ impl State {
     /// a model; done for every model request and `runtime.status`.
     pub fn reload_config(&self) -> Config {
         let config = Config::load().config;
+        // Error messages follow a language change too.
+        cts_core::i18n::init(&config);
         self.ocr
             .set_idle_unload(idle_unload(self.ocr.module, &config));
         self.stt
@@ -141,8 +143,10 @@ impl State {
 pub fn absolute_path(text: &str, field: &str) -> Result<PathBuf, RpcError> {
     let path = Path::new(text.trim());
     if text.trim().is_empty() || !path.is_absolute() {
-        return Err(RpcError::invalid_params(format!(
-            "„{field}“ muss ein absoluter Pfad sein."
+        return Err(RpcError::invalid_params(cts_core::tr!(
+            "„{field}“ muss ein absoluter Pfad sein.",
+            "\"{field}\" must be an absolute path.",
+            field = field
         )));
     }
     Ok(path.to_path_buf())
@@ -218,6 +222,7 @@ pub fn run() -> i32 {
     for problem in &loaded.problems {
         warn!("Einstellungen: {problem}");
     }
+    cts_core::i18n::init(&loaded.config);
     let state = match State::new(loaded.config) {
         Ok(s) => Arc::new(s),
         Err(e) => {

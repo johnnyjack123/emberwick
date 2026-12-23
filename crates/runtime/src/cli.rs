@@ -23,11 +23,16 @@ use windows::core::w;
 
 use cts_runtime_client::{Client, Error};
 
-const USAGE: &str = "Aufruf: cts.exe --rpc <Methode> [JSON-Parameter | @Datei]\n\
-    Beispiel: cts.exe --rpc ocr.recognize \"{\\\"image\\\":{\\\"path\\\":\\\"C:\\\\\\\\bild.png\\\"}}\"";
+const USAGE: cts_core::i18n::Text = cts_core::i18n::Text::new(
+    "Aufruf: cts.exe --rpc <Methode> [JSON-Parameter | @Datei]\n\
+    Beispiel: cts.exe --rpc ocr.recognize \"{\\\"image\\\":{\\\"path\\\":\\\"C:\\\\\\\\bild.png\\\"}}\"",
+    "Usage: cts.exe --rpc <method> [JSON parameters | @file]\n\
+    Example: cts.exe --rpc ocr.recognize \"{\\\"image\\\":{\\\"path\\\":\\\"C:\\\\\\\\image.png\\\"}}\"",
+);
 
 pub fn run(args: &[String]) -> i32 {
     attach_console();
+    cts_core::i18n::init(&cts_core::config::Config::load().config);
     let Some(method) = args.first() else {
         eprintln!("{USAGE}");
         return 2;
@@ -39,7 +44,15 @@ pub fn run(args: &[String]) -> i32 {
                 Some(path) => match std::fs::read_to_string(path) {
                     Ok(t) => t,
                     Err(e) => {
-                        eprintln!("Parameterdatei {path} nicht lesbar: {e}");
+                        eprintln!(
+                            "{}",
+                            cts_core::tr!(
+                                "Parameterdatei {path} nicht lesbar: {e}",
+                                "Can't read the parameter file {path}: {e}",
+                                path = path,
+                                e = e
+                            )
+                        );
                         return 2;
                     }
                 },
@@ -49,7 +62,14 @@ pub fn run(args: &[String]) -> i32 {
             match serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')) {
                 Ok(v) => v,
                 Err(e) => {
-                    eprintln!("Parameter sind kein gültiges JSON: {e}\n{USAGE}");
+                    eprintln!(
+                        "{}\n{USAGE}",
+                        cts_core::tr!(
+                            "Parameter sind kein gültiges JSON: {e}",
+                            "The parameters aren't valid JSON: {e}",
+                            e = e
+                        )
+                    );
                     return 2;
                 }
             }

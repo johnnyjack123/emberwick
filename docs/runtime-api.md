@@ -132,7 +132,9 @@ JSON-RPC 2.0 mit benannten Parametern (Objekt). Stapelanfragen (Arrays) werden n
 
 - `id`: Zahl oder Text. Ohne `id` ist es eine Notification; die Laufzeit führt sie aus, antwortet aber nicht (auch
   nicht mit einem Fehler).
-- Fehlermeldungen (`message`) sind deutsch und können Nutzern direkt gezeigt werden. Programme werten `code` aus.
+- Fehlermeldungen (`message`) und Namen (`name` in `runtime.status`) folgen der Sprache der App (Einstellung
+  `general.language`: Deutsch oder Englisch) und können Nutzern direkt gezeigt werden. Programme werten `code` aus,
+  der in jeder Sprache gleich bleibt. `runtime.modules` liefert Namen in beiden Sprachen.
 - Unbekannte Felder in `params` werden ignoriert. Neue Felder in Antworten können jederzeit dazukommen; Clients
   sollten sie ignorieren.
 

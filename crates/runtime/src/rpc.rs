@@ -1,5 +1,6 @@
 //! JSON-RPC 2.0 messages: parsing requests, building replies, reading parameters.
 
+use cts_core::tr;
 use serde_json::{Map, Value, json};
 
 use cts_runtime_client::protocol::code;
@@ -57,7 +58,10 @@ pub fn parse(line: &[u8]) -> Result<Request, (Value, RpcError)> {
     let value: Value = serde_json::from_slice(line).map_err(|e| {
         (
             Value::Null,
-            RpcError::new(code::PARSE_ERROR, format!("Ungültiges JSON: {e}")),
+            RpcError::new(
+                code::PARSE_ERROR,
+                tr!("Ungültiges JSON: {e}", "Invalid JSON: {e}", e = e),
+            ),
         )
     })?;
     let mut obj = match value {
@@ -67,7 +71,10 @@ pub fn parse(line: &[u8]) -> Result<Request, (Value, RpcError)> {
                 Value::Null,
                 RpcError::new(
                     code::INVALID_REQUEST,
-                    "Stapelanfragen (JSON-Arrays) werden nicht unterstützt.",
+                    tr!(
+                        "Stapelanfragen (JSON-Arrays) werden nicht unterstützt.",
+                        "Batch requests (JSON arrays) aren't supported."
+                    ),
                 ),
             ));
         }
@@ -76,7 +83,10 @@ pub fn parse(line: &[u8]) -> Result<Request, (Value, RpcError)> {
                 Value::Null,
                 RpcError::new(
                     code::INVALID_REQUEST,
-                    "Eine Anfrage muss ein JSON-Objekt sein.",
+                    tr!(
+                        "Eine Anfrage muss ein JSON-Objekt sein.",
+                        "A request must be a JSON object."
+                    ),
                 ),
             ));
         }
@@ -89,7 +99,10 @@ pub fn parse(line: &[u8]) -> Result<Request, (Value, RpcError)> {
             Value::Null,
             RpcError::new(
                 code::INVALID_REQUEST,
-                "„id“ muss eine Zahl oder ein Text sein.",
+                tr!(
+                    "„id“ muss eine Zahl oder ein Text sein.",
+                    "\"id\" must be a number or a string."
+                ),
             ),
         ));
     }
@@ -97,13 +110,25 @@ pub fn parse(line: &[u8]) -> Result<Request, (Value, RpcError)> {
     if obj.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
         return Err((
             reply_id,
-            RpcError::new(code::INVALID_REQUEST, "„jsonrpc“ muss \"2.0\" sein."),
+            RpcError::new(
+                code::INVALID_REQUEST,
+                tr!(
+                    "„jsonrpc“ muss \"2.0\" sein.",
+                    "\"jsonrpc\" must be \"2.0\"."
+                ),
+            ),
         ));
     }
     let Some(Value::String(method)) = obj.remove("method") else {
         return Err((
             reply_id,
-            RpcError::new(code::INVALID_REQUEST, "„method“ fehlt oder ist kein Text."),
+            RpcError::new(
+                code::INVALID_REQUEST,
+                tr!(
+                    "„method“ fehlt oder ist kein Text.",
+                    "\"method\" is missing or not a string."
+                ),
+            ),
         ));
     };
     let params = match obj.remove("params") {
@@ -112,13 +137,22 @@ pub fn parse(line: &[u8]) -> Result<Request, (Value, RpcError)> {
         Some(Value::Array(_)) => {
             return Err((
                 reply_id,
-                RpcError::invalid_params("Parameter bitte als Objekt mit Namen übergeben."),
+                RpcError::invalid_params(tr!(
+                    "Parameter bitte als Objekt mit Namen übergeben.",
+                    "Please pass the parameters as an object with names."
+                )),
             ));
         }
         Some(_) => {
             return Err((
                 reply_id,
-                RpcError::new(code::INVALID_REQUEST, "„params“ muss ein Objekt sein."),
+                RpcError::new(
+                    code::INVALID_REQUEST,
+                    tr!(
+                        "„params“ muss ein Objekt sein.",
+                        "\"params\" must be an object."
+                    ),
+                ),
             ));
         }
     };
@@ -170,13 +204,15 @@ impl<'a> Params<'a> {
                 map,
                 prefix: format!("{}.", self.name(key)),
             }),
-            None | Some(Value::Null) => Err(RpcError::invalid_params(format!(
-                "Parameter „{}“ fehlt.",
-                self.name(key)
+            None | Some(Value::Null) => Err(RpcError::invalid_params(tr!(
+                "Parameter „{name}“ fehlt.",
+                "Parameter \"{name}\" is missing.",
+                name = self.name(key)
             ))),
-            Some(_) => Err(RpcError::invalid_params(format!(
-                "Parameter „{}“ muss ein Objekt sein.",
-                self.name(key)
+            Some(_) => Err(RpcError::invalid_params(tr!(
+                "Parameter „{name}“ muss ein Objekt sein.",
+                "Parameter \"{name}\" must be an object.",
+                name = self.name(key)
             ))),
         }
     }
@@ -185,9 +221,10 @@ impl<'a> Params<'a> {
         match self.map.get(key) {
             None | Some(Value::Null) => Ok(None),
             Some(Value::String(s)) => Ok(Some(s)),
-            Some(_) => Err(RpcError::invalid_params(format!(
-                "Parameter „{}“ muss ein Text sein.",
-                self.name(key)
+            Some(_) => Err(RpcError::invalid_params(tr!(
+                "Parameter „{name}“ muss ein Text sein.",
+                "Parameter \"{name}\" must be a string.",
+                name = self.name(key)
             ))),
         }
     }
@@ -196,9 +233,10 @@ impl<'a> Params<'a> {
         match self.map.get(key) {
             None | Some(Value::Null) => Ok(None),
             Some(Value::Bool(b)) => Ok(Some(*b)),
-            Some(_) => Err(RpcError::invalid_params(format!(
-                "Parameter „{}“ muss true oder false sein.",
-                self.name(key)
+            Some(_) => Err(RpcError::invalid_params(tr!(
+                "Parameter „{name}“ muss true oder false sein.",
+                "Parameter \"{name}\" must be true or false.",
+                name = self.name(key)
             ))),
         }
     }
@@ -214,11 +252,12 @@ impl<'a> Params<'a> {
         };
         match v.as_u64() {
             Some(n) if n >= *range.start() as u64 && n <= *range.end() as u64 => Ok(Some(n as u32)),
-            _ => Err(RpcError::invalid_params(format!(
-                "Parameter „{}“ muss eine ganze Zahl von {} bis {} sein.",
-                self.name(key),
-                range.start(),
-                range.end()
+            _ => Err(RpcError::invalid_params(tr!(
+                "Parameter „{name}“ muss eine ganze Zahl von {min} bis {max} sein.",
+                "Parameter \"{name}\" must be a whole number from {min} to {max}.",
+                name = self.name(key),
+                min = range.start(),
+                max = range.end()
             ))),
         }
     }
@@ -234,11 +273,12 @@ impl<'a> Params<'a> {
         };
         match v.as_f64() {
             Some(n) if range.contains(&(n as f32)) => Ok(Some(n as f32)),
-            _ => Err(RpcError::invalid_params(format!(
-                "Parameter „{}“ muss eine Zahl von {} bis {} sein.",
-                self.name(key),
-                range.start(),
-                range.end()
+            _ => Err(RpcError::invalid_params(tr!(
+                "Parameter „{name}“ muss eine Zahl von {min} bis {max} sein.",
+                "Parameter \"{name}\" must be a number from {min} to {max}.",
+                name = self.name(key),
+                min = range.start(),
+                max = range.end()
             ))),
         }
     }
@@ -248,10 +288,11 @@ impl<'a> Params<'a> {
         let present: Vec<&'static str> = keys.iter().copied().filter(|k| self.has(k)).collect();
         match present.as_slice() {
             [one] => Ok(one),
-            _ => Err(RpcError::invalid_params(format!(
-                "„{}“ braucht genau eines von: {}.",
-                self.prefix.trim_end_matches('.'),
-                keys.join(", ")
+            _ => Err(RpcError::invalid_params(tr!(
+                "„{name}“ braucht genau eines von: {keys}.",
+                "\"{name}\" needs exactly one of: {keys}.",
+                name = self.prefix.trim_end_matches('.'),
+                keys = keys.join(", ")
             ))),
         }
     }

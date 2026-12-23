@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
+use cts_core::tr;
 use serde_json::{Map, Value, json};
 
 use cts_core::{app, info, warn};
@@ -125,9 +126,10 @@ pub fn serve(conn: Arc<Conn>, state: Arc<State>) {
                 &Value::Null,
                 &RpcError::new(
                     code::MESSAGE_TOO_LARGE,
-                    format!(
-                        "Die Nachricht ist größer als {} MB und wurde verworfen.",
-                        MAX_MESSAGE_BYTES >> 20
+                    tr!(
+                        "Die Nachricht ist größer als {max} MB und wurde verworfen.",
+                        "The message is larger than {max} MB and was discarded.",
+                        max = MAX_MESSAGE_BYTES >> 20
                     ),
                 ),
             )),
@@ -159,7 +161,11 @@ fn handle_line(conn: &Arc<Conn>, state: &Arc<State>, line: &[u8]) {
             &req.id,
             Err(RpcError::new(
                 code::METHOD_NOT_FOUND,
-                format!("Unbekannte Methode „{other}“."),
+                tr!(
+                    "Unbekannte Methode „{other}“.",
+                    "Unknown method \"{other}\".",
+                    other = other
+                ),
             )),
         ),
     }
@@ -175,7 +181,11 @@ fn spawn_model_request(conn: &Arc<Conn>, state: &Arc<State>, req: Request) {
             &req.id,
             Err(RpcError::new(
                 code::BUSY,
-                format!("Zu viele gleichzeitige Anfragen (höchstens {MAX_IN_FLIGHT})."),
+                tr!(
+                    "Zu viele gleichzeitige Anfragen (höchstens {max}).",
+                    "Too many concurrent requests (at most {max}).",
+                    max = MAX_IN_FLIGHT
+                ),
             )),
         );
         return;

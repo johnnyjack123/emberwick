@@ -5,6 +5,7 @@
 use serde_json::{Value, json};
 
 use cts_core::config::Config;
+use cts_core::tr;
 use cts_models::State as PackageState;
 use cts_models::modules::Module;
 use cts_runtime_client::protocol::code;
@@ -12,7 +13,10 @@ use cts_runtime_client::protocol::code;
 use super::rpc::RpcError;
 use super::service::{Service, State};
 
-const INSTALL_HINT: &str = "Die Modelle lassen sich in der App unter „Modelle“ herunterladen.";
+const INSTALL_HINT: cts_core::i18n::Text = cts_core::i18n::Text::new(
+    "Die Modelle lassen sich in der App unter „Modelle“ herunterladen.",
+    "You can download the models in the app under \"Models\".",
+);
 
 /// Settings as this build follows them (e.g. the speech engine it really has).
 pub fn effective(cfg: &Config) -> Config {
@@ -25,9 +29,10 @@ pub fn check(module: &Module, cfg: &Config) -> Result<(), RpcError> {
     if !module.enabled(&cfg) {
         return Err(RpcError::new(
             code::MODULE_DISABLED,
-            format!(
-                "Das Modul „{}“ ist in den Einstellungen abgeschaltet (Lokale KI-Laufzeit).",
-                module.name_de
+            tr!(
+                "Das Modul „{name}“ ist in den Einstellungen abgeschaltet (Lokale KI-Laufzeit).",
+                "The module \"{name}\" is turned off in the settings (Local AI runtime).",
+                name = module.name()
             ),
         )
         .with_data(json!({ "module": module.id })));
@@ -36,9 +41,11 @@ pub fn check(module: &Module, cfg: &Config) -> Result<(), RpcError> {
     if !missing.is_empty() {
         return Err(RpcError::new(
             code::MODEL_MISSING,
-            format!(
-                "Das Modul „{}“ ist nicht installiert. {INSTALL_HINT}",
-                module.name_de
+            tr!(
+                "Das Modul „{name}“ ist nicht installiert. {hint}",
+                "The module \"{name}\" isn't installed. {hint}",
+                name = module.name(),
+                hint = INSTALL_HINT
             ),
         )
         .with_data(json!({
@@ -52,9 +59,10 @@ pub fn check(module: &Module, cfg: &Config) -> Result<(), RpcError> {
     }
     let ort = cts_core::paths::ort_dll();
     if !ort.is_file() {
-        return Err(RpcError::unavailable(format!(
-            "ONNX Runtime fehlt ({}). Bitte die App neu installieren.",
-            ort.display()
+        return Err(RpcError::unavailable(tr!(
+            "ONNX Runtime fehlt ({path}). Bitte die App neu installieren.",
+            "ONNX Runtime is missing ({path}). Please reinstall the app.",
+            path = ort.display()
         ))
         .with_data(json!({ "module": module.id })));
     }
@@ -94,7 +102,7 @@ pub fn status<E>(service: &Service<E>, cfg: &Config, engine: &str) -> Value {
     let models_dir = cts_core::paths::models_dir();
     let snap = service.snapshot();
     let mut v = json!({
-        "name": m.name_de,
+        "name": m.name(),
         "state": state(service, &check),
         "installed": m.installed(&cfg, &models_dir),
         "enabled": m.enabled(&cfg),

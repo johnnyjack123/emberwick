@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use cts_core::tr;
 use serde_json::{Value, json};
 
 use cts_core::config::{Config, SpeechEngineKind};
@@ -112,7 +113,12 @@ pub fn parse(p: &Params) -> Result<Request, RpcError> {
     let audio = p.object("audio")?;
     let b64 = |key: &'static str| -> Result<Vec<u8>, RpcError> {
         base64::decode(audio.str(key)?.unwrap_or_default()).map_err(|e| {
-            RpcError::invalid_params(format!("„audio.{key}“ ist kein gültiges Base64: {e}"))
+            RpcError::invalid_params(tr!(
+                "„audio.{key}“ ist kein gültiges Base64: {e}",
+                "\"audio.{key}\" isn't valid Base64: {e}",
+                key = key,
+                e = e
+            ))
         })
     };
     let source = match audio.one_of(&["path", "wav_base64", "pcm16_base64"])? {
@@ -123,16 +129,18 @@ pub fn parse(p: &Params) -> Result<Request, RpcError> {
         "wav_base64" => Source::Wav(b64("wav_base64")?),
         _ => {
             let Some(sample_rate) = audio.u32("sample_rate", 8_000..=192_000)? else {
-                return Err(RpcError::invalid_params(
+                return Err(RpcError::invalid_params(tr!(
                     "Zu „audio.pcm16_base64“ gehört „sample_rate“.",
-                ));
+                    "\"audio.pcm16_base64\" needs \"sample_rate\"."
+                )));
             };
             let channels = audio.u32("channels", 1..=8)?.unwrap_or(1) as u16;
             let bytes = b64("pcm16_base64")?;
             if bytes.len() % (2 * channels as usize) != 0 {
-                return Err(RpcError::invalid_input(
+                return Err(RpcError::invalid_input(tr!(
                     "„audio.pcm16_base64“ endet mitten in einem Sample (16 Bit je Kanal).",
-                ));
+                    "\"audio.pcm16_base64\" ends in the middle of a sample (16 bits per channel)."
+                )));
             }
             Source::Pcm16 {
                 bytes,
@@ -146,10 +154,11 @@ pub fn parse(p: &Params) -> Result<Request, RpcError> {
 }
 
 fn too_long(ms: u64) -> RpcError {
-    RpcError::invalid_input(format!(
-        "Die Aufnahme ist mit {} min zu lang (höchstens {} min).",
-        ms / 60_000,
-        MAX_AUDIO_MS / 60_000
+    RpcError::invalid_input(tr!(
+        "Die Aufnahme ist mit {len} min zu lang (höchstens {max} min).",
+        "The recording is too long at {len} min (at most {max} min).",
+        len = ms / 60_000,
+        max = MAX_AUDIO_MS / 60_000
     ))
 }
 
@@ -158,8 +167,13 @@ fn too_long(ms: u64) -> RpcError {
 pub fn decode(source: Source) -> Result<Vec<f32>, RpcError> {
     let pcm = match source {
         Source::Path(path) => {
-            let info = cts_speech::wav::probe(&path)
-                .map_err(|e| RpcError::invalid_input(format!("Keine lesbare WAV-Datei: {e}")))?;
+            let info = cts_speech::wav::probe(&path).map_err(|e| {
+                RpcError::invalid_input(tr!(
+                    "Keine lesbare WAV-Datei: {e}",
+                    "Not a readable WAV file: {e}",
+                    e = e
+                ))
+            })?;
             if info.duration_ms > MAX_AUDIO_MS {
                 return Err(too_long(info.duration_ms));
             }

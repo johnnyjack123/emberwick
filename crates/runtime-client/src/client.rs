@@ -61,25 +61,46 @@ pub enum Error {
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Error::NotRunning { pipe } => write!(
-                f,
-                "Die lokale KI-Laufzeit ist nicht erreichbar ({pipe}); sie ließ sich nicht \
-                 rechtzeitig starten."
+        use cts_core::tr;
+        let text = match self {
+            Error::NotRunning { pipe } => tr!(
+                "Die lokale KI-Laufzeit ist nicht erreichbar ({pipe}); sie ließ sich nicht rechtzeitig starten.",
+                "The local AI runtime can't be reached ({pipe}); it didn't start in time.",
+                pipe = pipe
             ),
-            Error::NotInstalled => write!(
-                f,
-                "Die lokale KI-Laufzeit ist nicht installiert. Bitte {} installieren.",
-                cts_core::app::DISPLAY_NAME
+            Error::NotInstalled => tr!(
+                "Die lokale KI-Laufzeit ist nicht installiert. Bitte {name} installieren.",
+                "The local AI runtime isn't installed. Please install {name}.",
+                name = cts_core::app::DISPLAY_NAME
             ),
-            Error::Start(detail) => write!(f, "Die lokale KI-Laufzeit startet nicht: {detail}"),
-            Error::Busy { pipe } => write!(f, "Die lokale KI-Laufzeit ist ausgelastet ({pipe})."),
-            Error::Io(e) => write!(f, "Verbindung zur lokalen KI-Laufzeit gestört: {e}"),
-            Error::Rpc { code, message, .. } => write!(f, "{message} (Code {code})"),
-            Error::Protocol(detail) => {
-                write!(f, "Unerwartete Antwort der lokalen KI-Laufzeit: {detail}")
-            }
-        }
+            Error::Start(detail) => tr!(
+                "Die lokale KI-Laufzeit startet nicht: {detail}",
+                "The local AI runtime doesn't start: {detail}",
+                detail = detail
+            ),
+            Error::Busy { pipe } => tr!(
+                "Die lokale KI-Laufzeit ist ausgelastet ({pipe}).",
+                "The local AI runtime is busy ({pipe}).",
+                pipe = pipe
+            ),
+            Error::Io(e) => tr!(
+                "Verbindung zur lokalen KI-Laufzeit gestört: {e}",
+                "Connection to the local AI runtime failed: {e}",
+                e = e
+            ),
+            Error::Rpc { code, message, .. } => tr!(
+                "{message} (Code {code})",
+                "{message} (code {code})",
+                message = message,
+                code = code
+            ),
+            Error::Protocol(detail) => tr!(
+                "Unerwartete Antwort der lokalen KI-Laufzeit: {detail}",
+                "Unexpected response from the local AI runtime: {detail}",
+                detail = detail
+            ),
+        };
+        f.write_str(&text)
     }
 }
 

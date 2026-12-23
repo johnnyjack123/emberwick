@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use cts_core::tr;
 use serde_json::{Value, json};
 
 use cts_core::config::{Charset, Config};
@@ -69,15 +70,17 @@ pub fn parse(p: &Params) -> Result<Request, RpcError> {
             let width = image.u32("width", 1..=16_384)?;
             let height = image.u32("height", 1..=16_384)?;
             let (Some(width), Some(height)) = (width, height) else {
-                return Err(RpcError::invalid_params(
+                return Err(RpcError::invalid_params(tr!(
                     "Zu „image.bgra_base64“ gehören „width“ und „height“.",
-                ));
+                    "\"image.bgra_base64\" needs \"width\" and \"height\"."
+                )));
             };
             let stride = image.u32("stride", 1..=16_384 * 4)?.unwrap_or(width * 4) as usize;
             if stride < width as usize * 4 {
-                return Err(RpcError::invalid_params(
+                return Err(RpcError::invalid_params(tr!(
                     "„image.stride“ ist kleiner als width × 4.",
-                ));
+                    "\"image.stride\" is less than width × 4."
+                )));
             }
             let data = decode_b64(
                 image.str("bgra_base64")?.unwrap_or_default(),
@@ -85,9 +88,13 @@ pub fn parse(p: &Params) -> Result<Request, RpcError> {
             )?;
             let needed = stride * (height as usize - 1) + width as usize * 4;
             if data.len() < needed {
-                return Err(RpcError::invalid_input(format!(
-                    "„image.bgra_base64“ enthält {} Bytes, für {width}×{height} nötig sind {needed}.",
-                    data.len()
+                return Err(RpcError::invalid_input(tr!(
+                    "„image.bgra_base64“ enthält {len} Bytes, für {width}×{height} nötig sind {needed}.",
+                    "\"image.bgra_base64\" holds {len} bytes, {width}×{height} needs {needed}.",
+                    len = data.len(),
+                    width = width,
+                    height = height,
+                    needed = needed
                 )));
             }
             Source::Bgra {
@@ -103,8 +110,14 @@ pub fn parse(p: &Params) -> Result<Request, RpcError> {
 }
 
 fn decode_b64(text: &str, field: &str) -> Result<Vec<u8>, RpcError> {
-    base64::decode(text)
-        .map_err(|e| RpcError::invalid_params(format!("„{field}“ ist kein gültiges Base64: {e}")))
+    base64::decode(text).map_err(|e| {
+        RpcError::invalid_params(tr!(
+            "„{field}“ ist kein gültiges Base64: {e}",
+            "\"{field}\" isn't valid Base64: {e}",
+            field = field,
+            e = e
+        ))
+    })
 }
 
 /// Turns the source into pixels. Runs before the model is taken, so a large
@@ -128,21 +141,33 @@ pub fn decode(source: Source) -> Result<Image, RpcError> {
         Source::Path(path) => {
             let len = std::fs::metadata(&path)
                 .map_err(|e| {
-                    RpcError::invalid_input(format!("Bild nicht lesbar ({}): {e}", path.display()))
+                    RpcError::invalid_input(tr!(
+                        "Bild nicht lesbar ({path}): {e}",
+                        "Can't read the image ({path}): {e}",
+                        path = path.display(),
+                        e = e
+                    ))
                 })?
                 .len();
             if len > MAX_FILE_BYTES {
-                return Err(RpcError::invalid_input(format!(
-                    "Die Bilddatei ist mit {} MB zu groß (höchstens {} MB).",
-                    len >> 20,
-                    MAX_FILE_BYTES >> 20
+                return Err(RpcError::invalid_input(tr!(
+                    "Die Bilddatei ist mit {size} MB zu groß (höchstens {max} MB).",
+                    "The image file is too large at {size} MB (at most {max} MB).",
+                    size = len >> 20,
+                    max = MAX_FILE_BYTES >> 20
                 )));
             }
             crate::image::decode_file(&path)
         }
         Source::Encoded(bytes) => crate::image::decode_bytes(&bytes),
     }
-    .map_err(|e| RpcError::invalid_input(format!("Bild nicht lesbar: {e}")))?;
+    .map_err(|e| {
+        RpcError::invalid_input(tr!(
+            "Bild nicht lesbar: {e}",
+            "Can't read the image: {e}",
+            e = e
+        ))
+    })?;
     check_size(pixels.width, pixels.height)?;
     let mut data = pixels.data;
     // WIC hands out premultiplied pixels; on white, transparent areas read as
@@ -164,9 +189,12 @@ pub fn decode(source: Source) -> Result<Image, RpcError> {
 
 fn check_size(width: u32, height: u32) -> Result<(), RpcError> {
     if width as u64 * height as u64 > MAX_PIXELS {
-        return Err(RpcError::invalid_input(format!(
-            "Das Bild ist mit {width}×{height} Pixeln zu groß (höchstens {} Megapixel).",
-            MAX_PIXELS / 1_000_000
+        return Err(RpcError::invalid_input(tr!(
+            "Das Bild ist mit {width}×{height} Pixeln zu groß (höchstens {max} Megapixel).",
+            "The image is too large at {width}×{height} pixels (at most {max} megapixels).",
+            width = width,
+            height = height,
+            max = MAX_PIXELS / 1_000_000
         )));
     }
     Ok(())
