@@ -1,5 +1,5 @@
 //! Win32 pieces Slint does not cover: window handle, icon, title bar colours,
-//! the save dialog, opening folders, process memory and free disk space.
+//! the save dialog, opening folders and process memory.
 
 use std::path::{Path, PathBuf};
 
@@ -8,7 +8,6 @@ use windows::Win32::Foundation::{HWND, LPARAM, RPC_E_CHANGED_MODE, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute,
 };
-use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoCreateInstance,
     CoInitializeEx, CoTaskMemFree,
@@ -203,20 +202,6 @@ pub fn memory() -> (u64, u64) {
     (c.PrivateUsage as u64, c.WorkingSetSize as u64)
 }
 
-/// Free bytes for the current user on the volume holding `path` (or its nearest
-/// existing parent).
-pub fn free_disk_space(path: &Path) -> Option<u64> {
-    let mut dir = path;
-    while !dir.exists() {
-        dir = dir.parent()?;
-    }
-    let mut free = 0u64;
-    // SAFETY: the out-pointer is a local.
-    unsafe { GetDiskFreeSpaceExW(&HSTRING::from(dir.as_os_str()), Some(&mut free), None, None) }
-        .ok()
-        .map(|_| free)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,9 +215,8 @@ mod tests {
     }
 
     #[test]
-    fn memory_and_disk_queries_work() {
+    fn memory_query_works() {
         let (private, ws) = memory();
         assert!(private > 0 && ws > 0);
-        assert!(free_disk_space(&std::env::temp_dir().join("gibt-es-nicht")).is_some());
     }
 }

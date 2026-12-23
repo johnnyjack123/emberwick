@@ -22,6 +22,7 @@ renderer-femtovg-wgpu = ["slint/renderer-femtovg-wgpu"]
 cts-core = { path = "../../crates/core" }
 cts-store = { path = "../../crates/store" }
 cts-markdown = { path = "../../crates/markdown" }
+cts-models = { path = "../../crates/models" }
 cts-net = { path = "../../crates/net", features = ["gzip"] }
 cts-ui = { path = "../../crates/ui" }
 slint = { version = "1.19.1", default-features = false, features = [
@@ -36,10 +37,7 @@ slint = { version = "1.19.1", default-features = false, features = [
 raw-window-handle = "0.6"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.11"
 toml = { version = "1.1", default-features = false, features = ["std", "serde", "parse", "display"] }
-# Same TLS setup as cts-net (SChannel, no clang); used for the key check and model downloads.
-ureq = { version = "3.6", default-features = false, features = ["native-tls-no-default"] }
 
 [dependencies.windows]
 version = "0.101"
@@ -47,7 +45,6 @@ features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_Security",
-    "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_System_LibraryLoader",
     "Win32_System_ProcessStatus",

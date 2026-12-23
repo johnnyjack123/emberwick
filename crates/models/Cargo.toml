@@ -1,0 +1,14 @@
+[package]
+name = "cts-models"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Local OCR and speech models: catalog, verification and downloads"
+
+[dependencies]
+cts-core = { path = "../core" }
+sha2 = "0.11"
+# Same TLS setup as cts-net (SChannel, no clang).
+ureq = { version = "3.6", default-features = false, features = ["native-tls-no-default"] }
+windows = { version = "0.101", features = ["Win32_Storage_FileSystem"] }

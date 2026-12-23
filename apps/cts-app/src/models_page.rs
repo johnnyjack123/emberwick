@@ -122,7 +122,7 @@ pub fn rescan(ui: &AppWindow) {
         lines.join("\n").into()
     });
     state.set_disk(
-        crate::win::free_disk_space(&dir)
+        models::free_disk_space(&dir)
             .map(|free| format!("Freier Speicher auf diesem Laufwerk: {}", human_size(free)))
             .unwrap_or_default()
             .into(),

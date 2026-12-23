@@ -4,7 +4,9 @@ target/
 
 # Heruntergeladene Abhängigkeiten und Modelle (groß, reproduzierbar)
 third_party/
-models/
+# Only the folders with model files, not the crate crates/models.
+/models/
+spikes/**/models/
 
 # Testdaten und Messergebnisse der Prototypen
 spikes/**/testdata/

@@ -1,12 +1,19 @@
 //! The local models the OCR and speech engines need: where they come from, whether
-//! they are present, verification and download.
+//! they are present, verification and download. Shared by the client app and the
+//! installer, so both fetch the same pinned files.
 //!
 //! Sources are pinned to a commit, and every file has its size and SHA-256, checked
 //! against the upstream metadata (Hugging Face LFS ids, GitHub blob ids) on
 //! 2026-12-22. A moved or replaced upstream file therefore fails verification
 //! instead of silently loading something else.
 
+pub mod download;
+pub mod http;
+
 use std::path::{Path, PathBuf};
+
+use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+use windows::core::HSTRING;
 
 use cts_core::config::{Config, OcrEngineKind, SpeechEngineKind};
 
@@ -46,7 +53,8 @@ pub struct Package {
 const HF_DET: &str = "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/e6f4fa85f00e168c862bc462aebca69eef9b3d3d";
 const HF_REC: &str = "https://huggingface.co/PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx/resolve/89d3a50e2c27e2e7cceeab0e944c25c807d5db4f";
 const HF_PARAKEET: &str = "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/2b137ccbd5ba5421c1e1391a227af0ab94a9beb5";
-const HF_WHISPER: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1";
+const HF_WHISPER: &str =
+    "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1";
 const GH_SILERO: &str = "https://raw.githubusercontent.com/snakers4/silero-vad/63d4a2a7bfce8cd9bb39ed8fa0afcb5236d73e01";
 
 macro_rules! file {
@@ -61,6 +69,8 @@ macro_rules! file {
     };
 }
 
+// One line per file keeps the table scannable.
+#[rustfmt::skip]
 pub static PACKAGES: &[Package] = &[
     Package {
         id: "ocr",
@@ -281,8 +291,9 @@ pub fn verify(
     let mut done = 0u64;
     let mut bad = Vec::new();
     for f in present {
-        let hash = crate::download::hash_file(&f.path(dir), cancel, &mut |n| progress(done + n, total))
-            .map_err(|e| format!("{} kann nicht gelesen werden: {e}", file_name(f.rel)))?;
+        let hash =
+            crate::download::hash_file(&f.path(dir), cancel, &mut |n| progress(done + n, total))
+                .map_err(|e| format!("{} kann nicht gelesen werden: {e}", file_name(f.rel)))?;
         let Some(hash) = hash else {
             return Err("Abgebrochen.".into());
         };
@@ -310,7 +321,7 @@ pub fn download(
         }
     }
     let total: u64 = todo.iter().map(|f| f.size).sum();
-    if let Some(free) = crate::win::free_disk_space(dir) {
+    if let Some(free) = free_disk_space(dir) {
         // Room for the file plus some slack for the file system.
         let needed = total + 64 * 1024 * 1024;
         if free < needed {
@@ -328,14 +339,33 @@ pub fn download(
             size: f.size,
             sha256: f.sha256,
         };
-        crate::download::fetch(&agent, &f.url(), &f.path(dir), &expected, cancel, &mut |n| {
-            progress(done + n, total)
-        })
+        crate::download::fetch(
+            &agent,
+            &f.url(),
+            &f.path(dir),
+            &expected,
+            cancel,
+            &mut |n| progress(done + n, total),
+        )
         .map_err(|e| format!("{}: {e}", file_name(f.rel)))?;
         done += f.size;
         cts_core::info!("Modell geladen: {}", f.rel);
     }
     Ok(())
+}
+
+/// Free bytes for the current user on the volume holding `path` (or its nearest
+/// existing parent).
+pub fn free_disk_space(path: &Path) -> Option<u64> {
+    let mut dir = path;
+    while !dir.exists() {
+        dir = dir.parent()?;
+    }
+    let mut free = 0u64;
+    // SAFETY: the out-pointer is a local.
+    unsafe { GetDiskFreeSpaceExW(&HSTRING::from(dir.as_os_str()), Some(&mut free), None, None) }
+        .ok()
+        .map(|_| free)
 }
 
 #[cfg(test)]
@@ -347,14 +377,22 @@ mod tests {
         for p in PACKAGES {
             assert!(!p.files.is_empty(), "{}", p.id);
             for f in p.files {
-                assert!(f.rel.starts_with(p.folder), "{} outside {}", f.rel, p.folder);
+                assert!(
+                    f.rel.starts_with(p.folder),
+                    "{} outside {}",
+                    f.rel,
+                    p.folder
+                );
                 assert_eq!(f.sha256.len(), 64, "{}", f.rel);
                 assert!(f.url().starts_with("https://"), "{}", f.rel);
                 assert!(f.url().ends_with(file_name(f.rel)) || f.rel.ends_with("silero_vad.onnx"));
             }
         }
         // The paths the engines load from (cts-ocr, cts-speech) must be covered.
-        let rels: Vec<&str> = PACKAGES.iter().flat_map(|p| p.files.iter().map(|f| f.rel)).collect();
+        let rels: Vec<&str> = PACKAGES
+            .iter()
+            .flat_map(|p| p.files.iter().map(|f| f.rel))
+            .collect();
         for needed in [
             "ocr/PP-OCRv5_mobile_det_onnx/inference.onnx",
             "ocr/latin_PP-OCRv5_mobile_rec_onnx/inference.yml",
@@ -381,11 +419,22 @@ mod tests {
         assert_eq!(scan.problems.len(), 3);
         assert_eq!(ocr.incomplete_files(&dir).len(), 3);
         // Right size, wrong content: only hashing finds it.
-        let bad = verify(ocr, &dir, &std::sync::atomic::AtomicBool::new(false), &mut |_, _| {}).unwrap();
+        let bad = verify(
+            ocr,
+            &dir,
+            &std::sync::atomic::AtomicBool::new(false),
+            &mut |_, _| {},
+        )
+        .unwrap();
         assert_eq!(bad, ["inference.yml"]);
         std::fs::write(dir.join("ocr").join("extra.onnx"), b"1234").unwrap();
         assert_eq!(extra_files(&dir), [("ocr/extra.onnx".to_string(), 4)]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn free_space_is_known_for_missing_folders() {
+        assert!(free_disk_space(&std::env::temp_dir().join("gibt-es-nicht")).is_some());
     }
 
     #[test]
@@ -407,7 +456,13 @@ mod tests {
                 eprintln!("{}: not complete in {}", p.id, dir.display());
                 continue;
             }
-            let bad = verify(p, &dir, &std::sync::atomic::AtomicBool::new(false), &mut |_, _| {}).unwrap();
+            let bad = verify(
+                p,
+                &dir,
+                &std::sync::atomic::AtomicBool::new(false),
+                &mut |_, _| {},
+            )
+            .unwrap();
             assert!(bad.is_empty(), "{}: {bad:?}", p.id);
         }
     }

@@ -26,7 +26,9 @@ impl std::fmt::Display for Error {
         match self {
             Error::Cancelled => f.write_str("Abgebrochen."),
             Error::Http(e) => write!(f, "Download fehlgeschlagen: {e}"),
-            Error::Status(404) => f.write_str("Die Datei gibt es an der Quelle nicht mehr (HTTP 404)."),
+            Error::Status(404) => {
+                f.write_str("Die Datei gibt es an der Quelle nicht mehr (HTTP 404).")
+            }
             Error::Status(s) => write!(f, "Der Server antwortet mit HTTP {s}."),
             Error::Io(e) => write!(f, "Datei konnte nicht geschrieben werden: {e}"),
             Error::Mismatch(e) => write!(f, "Die Datei ist beschädigt oder verändert: {e}"),
@@ -107,7 +109,8 @@ fn fetch_to(
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(e) => return Err(Error::Http(e.to_string())),
         };
-        file.write_all(&buf[..n]).map_err(|e| Error::Io(e.to_string()))?;
+        file.write_all(&buf[..n])
+            .map_err(|e| Error::Io(e.to_string()))?;
         hasher.update(&buf[..n]);
         written += n as u64;
         progress(written);
@@ -127,7 +130,11 @@ fn fetch_to(
 }
 
 /// SHA-256 of a file, reporting bytes hashed so far.
-pub fn hash_file(path: &Path, cancel: &AtomicBool, progress: &mut dyn FnMut(u64)) -> std::io::Result<Option<String>> {
+pub fn hash_file(
+    path: &Path,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64),
+) -> std::io::Result<Option<String>> {
     let mut file = File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 1024 * 1024];
@@ -170,10 +177,16 @@ mod tests {
         let url = format!("http://{}/modell.bin", listener.local_addr().unwrap());
         std::thread::spawn(move || {
             for _ in 0..times {
-                let Ok((mut s, _)) = listener.accept() else { return };
+                let Ok((mut s, _)) = listener.accept() else {
+                    return;
+                };
                 let mut buf = [0u8; 2048];
                 let _ = s.read(&mut buf);
-                let _ = write!(s, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
                 // Two writes, so the client sees more than one read.
                 let (a, b) = body.split_at(body.len() / 2);
                 let _ = s.write_all(a);
@@ -198,12 +211,25 @@ mod tests {
         let dest = dir.join("sub").join("modell.bin");
         let mut seen = Vec::new();
         let hash = body_hash();
-        let expected = Expected { size: BODY.len() as u64, sha256: &hash };
-        fetch(&crate::http::agent(Some(STALL)), &url, &dest, &expected, &AtomicBool::new(false), &mut |n| seen.push(n)).unwrap();
+        let expected = Expected {
+            size: BODY.len() as u64,
+            sha256: &hash,
+        };
+        fetch(
+            &crate::http::agent(Some(STALL)),
+            &url,
+            &dest,
+            &expected,
+            &AtomicBool::new(false),
+            &mut |n| seen.push(n),
+        )
+        .unwrap();
         assert_eq!(std::fs::read(&dest).unwrap(), BODY);
         assert!(!part_path(&dest).exists());
         assert_eq!(*seen.last().unwrap(), BODY.len() as u64);
-        let again = hash_file(&dest, &AtomicBool::new(false), &mut |_| {}).unwrap().unwrap();
+        let again = hash_file(&dest, &AtomicBool::new(false), &mut |_| {})
+            .unwrap()
+            .unwrap();
         assert_eq!(again, hash);
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -213,8 +239,19 @@ mod tests {
         let url = serve(1, BODY, "200 OK");
         let dir = temp("bad");
         let dest = dir.join("modell.bin");
-        let expected = Expected { size: BODY.len() as u64, sha256: "00" };
-        let err = fetch(&crate::http::agent(Some(STALL)), &url, &dest, &expected, &AtomicBool::new(false), &mut |_| {}).unwrap_err();
+        let expected = Expected {
+            size: BODY.len() as u64,
+            sha256: "00",
+        };
+        let err = fetch(
+            &crate::http::agent(Some(STALL)),
+            &url,
+            &dest,
+            &expected,
+            &AtomicBool::new(false),
+            &mut |_| {},
+        )
+        .unwrap_err();
         assert!(matches!(err, Error::Mismatch(_)), "{err:?}");
         assert!(!dest.exists() && !part_path(&dest).exists());
         let _ = std::fs::remove_dir_all(dir);
@@ -226,15 +263,32 @@ mod tests {
         let dir = temp("err");
         let dest = dir.join("modell.bin");
         let hash = body_hash();
-        let expected = Expected { size: BODY.len() as u64, sha256: &hash };
+        let expected = Expected {
+            size: BODY.len() as u64,
+            sha256: &hash,
+        };
         let agent = crate::http::agent(Some(STALL));
         assert_eq!(
-            fetch(&agent, &url, &dest, &expected, &AtomicBool::new(false), &mut |_| {}),
+            fetch(
+                &agent,
+                &url,
+                &dest,
+                &expected,
+                &AtomicBool::new(false),
+                &mut |_| {}
+            ),
             Err(Error::Status(404))
         );
         let ok_url = serve(1, BODY, "200 OK");
         assert_eq!(
-            fetch(&agent, &ok_url, &dest, &expected, &AtomicBool::new(true), &mut |_| {}),
+            fetch(
+                &agent,
+                &ok_url,
+                &dest,
+                &expected,
+                &AtomicBool::new(true),
+                &mut |_| {}
+            ),
             Err(Error::Cancelled)
         );
         assert!(!dest.exists() && !part_path(&dest).exists());

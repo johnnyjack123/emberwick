@@ -978,6 +978,7 @@ version = "0.1.0"
 dependencies = [
  "cts-core",
  "cts-markdown",
+ "cts-models",
  "cts-net",
  "cts-store",
  "cts-ui",
@@ -986,11 +987,9 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
- "sha2",
  "slint",
  "slint-build",
  "toml",
- "ureq",
  "windows 0.101.0",
 ]
 
@@ -1008,6 +1007,16 @@ name = "cts-markdown"
 version = "0.1.0"
 dependencies = [
  "pulldown-cmark",
+]
+
+[[package]]
+name = "cts-models"
+version = "0.1.0"
+dependencies = [
+ "cts-core",
+ "sha2",
+ "ureq",
+ "windows 0.101.0",
 ]
 
 [[package]]

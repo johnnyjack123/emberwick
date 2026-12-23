@@ -7,13 +7,10 @@
 
 mod apikey;
 mod catalog;
-mod download;
 mod history;
-mod http;
 mod info;
 mod instance;
 mod markdown;
-mod models;
 mod models_page;
 mod script;
 mod settings;
@@ -21,6 +18,8 @@ mod ui;
 mod win;
 
 slint::include_modules!();
+
+use cts_models::{self as models, http};
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
