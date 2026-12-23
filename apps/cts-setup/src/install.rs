@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use windows::Win32::Foundation::HWND;
 
-use cts_core::app::{APP_ID, CLIENT_EXE_NAME, DISPLAY_NAME};
+use cts_core::app::{APP_ID, CLIENT_EXE_NAME, DISPLAY_NAME, RUNTIME_REG_KEY, RUNTIME_REG_PATH};
 use cts_core::config::{Config, DEFAULT_EXTRA_HOTKEYS, HotkeyAction};
 use cts_core::hotkey::Chord;
 use cts_core::ipc::{self, Command, IpcError};
@@ -164,6 +164,7 @@ fn steps(
     progress.step("Einstellungen werden gespeichert …");
     out.hotkey = write_config(env, req.autostart, out.copilot.in_use())?;
     set_autostart(env, req.autostart)?;
+    register_runtime(env)?;
     write_uninstall_entry(env, payload, out.copilot.in_use())?;
 
     progress.step("Circle to Search wird gestartet …");
@@ -469,6 +470,16 @@ fn set_autostart(env: &Env, on: bool) -> Result<(), String> {
             || system::delete_reg_value(RUN_KEY, APP_ID),
         )
     }
+}
+
+/// Tells clients of the local AI runtime how to start it (they read this value;
+/// `cts.exe --runtime` until the runtime ships as its own exe).
+fn register_runtime(env: &Env) -> Result<(), String> {
+    let exe = env.layout.daemon_exe().display().to_string();
+    env.change(
+        &format!("KI-Laufzeit: HKCU\\{RUNTIME_REG_KEY} {RUNTIME_REG_PATH} = {exe}"),
+        || system::set_reg_string(RUNTIME_REG_KEY, RUNTIME_REG_PATH, &exe),
+    )
 }
 
 enum Value {

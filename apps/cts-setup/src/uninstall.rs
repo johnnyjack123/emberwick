@@ -6,7 +6,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use cts_core::app::APP_ID;
+use cts_core::app::{APP_ID, RUNTIME_REG_KEY, RUNTIME_REG_PATH};
 use cts_core::ipc::{self, Command, IpcError};
 use cts_core::{info, warn};
 
@@ -70,6 +70,14 @@ pub fn run(env: &Env, delete_data: bool, progress: &Progress) -> Result<(), Stri
         env.change(
             &format!("Autostart entfernen: HKCU\\{RUN_KEY} {APP_ID}"),
             || system::delete_reg_value(RUN_KEY, APP_ID),
+        )?;
+    }
+    if system::reg_string(RUNTIME_REG_KEY, RUNTIME_REG_PATH)
+        .is_some_and(|v| system::is_inside(Path::new(v.trim_matches('"')), &l.install_dir))
+    {
+        env.change(
+            &format!("KI-Laufzeit abmelden: HKCU\\{RUNTIME_REG_KEY}"),
+            || system::delete_reg_key(RUNTIME_REG_KEY),
         )?;
     }
     if l.start_menu_link.exists() {
