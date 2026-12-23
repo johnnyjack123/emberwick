@@ -83,7 +83,7 @@ impl Wizard {
         let previous = install::previous();
         let config = Config::load_from(&env.config_source).config;
         let models = models.unwrap_or_else(|| default_models(&env));
-        let autostart = autostart.unwrap_or(if env.config_source.exists() {
+        let autostart = autostart.unwrap_or(if emberwick_core::files::is_file(&env.config_source) {
             config.general.autostart
         } else {
             true

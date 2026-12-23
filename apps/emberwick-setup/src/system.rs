@@ -319,8 +319,12 @@ pub fn single_instance(name: &str) -> Option<OwnedHandle> {
 pub fn create_shortcut(link: &Path, target: &Path, description: &str) -> Result<(), String> {
     com_init();
     if let Some(dir) = link.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        emberwick_core::files::create_owned_dir(dir)
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
     }
+    // The shell writes the file itself; it gets only a path this process may write.
+    emberwick_core::files::check_new_file(link)
+        .map_err(|e| format!("{}: {e}", link.display()))?;
     let fail = |e: windows::core::Error| {
         emberwick_core::tr!(
             "Verknüpfung {path}: {e}",
@@ -403,19 +407,39 @@ pub fn run_elevated(exe: &Path, args: &str, owner: Option<HWND>) -> Elevation {
     }
 }
 
-/// Deletes `dir` a few seconds after this process has exited: a running exe
-/// cannot delete itself or its folder.
-pub fn delete_after_exit(dir: &Path) -> Result<(), String> {
+/// Deletes `exe` (this program), the ownership marker and then `dir` a few seconds
+/// after this process has exited: a running exe cannot delete itself or its folder.
+///
+/// cmd runs outside the guard, so it gets only these two file names and a plain
+/// `rd`, which removes the folder only if it is empty: whatever else is in it then
+/// (a file still in use) stays, and so does the folder. The caller has emptied the
+/// folder through the guard and checked its marker.
+pub fn delete_after_exit(dir: &Path, exe: &Path) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    // cmd strips the outer quotes of /c and keeps the inner ones around the path.
+    let quote = |p: &Path| {
+        let s = p.display().to_string();
+        // A quote would end the argument early; the computed paths never contain one.
+        if s.contains('"') {
+            return Err(format!("{s}: Anführungszeichen im Pfad"));
+        }
+        Ok(format!("\"{s}\""))
+    };
+    if !is_inside(exe, dir) {
+        return Err(format!("{} liegt nicht in {}", exe.display(), dir.display()));
+    }
+    let marker = dir.join(emberwick_core::files::MARKER);
+    // cmd strips the outer quotes of /c and keeps the inner ones around the paths.
     let line = format!(
-        "/d /c \"ping -n 4 127.0.0.1 >nul & rd /s /q \"{}\"\"",
-        dir.display()
+        "/d /c \"ping -n 4 127.0.0.1 >nul & del /f /q {} & del /f /q /a {} & rd {}\"",
+        quote(exe)?,
+        quote(&marker)?,
+        quote(dir)?
     );
     std::process::Command::new("cmd.exe")
         .raw_arg(line)
-        .current_dir(std::env::temp_dir())
+        // Not inside the folder, or `rd` could not remove it.
+        .current_dir(dir.parent().unwrap_or(dir))
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
         .map(drop)
@@ -595,11 +619,10 @@ mod tests {
 
     #[test]
     fn shortcut_is_written() {
-        let dir = std::env::temp_dir().join(format!("emberwick-setup-lnk-{}", std::process::id()));
-        let link = dir.join("Test.lnk");
+        let dir = emberwick_core::files::TestDir::new("setup-lnk");
+        let link = dir.join("Startmenü").join("Test.lnk");
         create_shortcut(&link, &std::env::current_exe().unwrap(), "Test").unwrap();
-        assert!(std::fs::metadata(&link).unwrap().len() > 0);
-        let _ = std::fs::remove_dir_all(dir);
+        assert!(emberwick_core::files::metadata(&link).unwrap().size > 0);
     }
 
     #[test]
@@ -617,13 +640,22 @@ mod tests {
     #[test]
     #[ignore]
     fn folder_is_deleted_after_a_delay() {
-        let dir =
-            std::env::temp_dir().join(format!("emberwick-setup-test {}", std::process::id()));
-        std::fs::create_dir_all(dir.join("Public")).unwrap();
-        std::fs::write(dir.join("Public").join("a.txt"), "x").unwrap();
-        delete_after_exit(&dir).unwrap();
-        assert!(dir.exists());
+        use emberwick_core::files;
+        let tmp = files::TestDir::new("setup-after-exit");
+        let dir = tmp.join("Programm Ordner");
+        files::create_dirs(&dir).unwrap();
+        let exe = dir.join("uninstall.exe");
+        files::write(&exe, "x").unwrap();
+        delete_after_exit(&dir, &exe).unwrap();
+        assert!(files::exists(&dir).unwrap());
         std::thread::sleep(Duration::from_secs(6));
-        assert!(!dir.exists(), "{dir:?}");
+        assert!(!files::exists(&dir).unwrap(), "{dir:?}");
+        // Anything else in the folder keeps it.
+        files::create_dirs(&dir).unwrap();
+        files::write(&exe, "x").unwrap();
+        files::write(dir.join("other.txt"), "x").unwrap();
+        delete_after_exit(&dir, &exe).unwrap();
+        std::thread::sleep(Duration::from_secs(6));
+        assert!(files::exists(dir.join("other.txt")).unwrap());
     }
 }

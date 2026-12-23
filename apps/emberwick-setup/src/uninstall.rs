@@ -7,6 +7,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use emberwick_core::app::{APP_ID, RUNTIME_REG_KEY, RUNTIME_REG_PATH};
+use emberwick_core::files::{self, Kind, TreeOptions};
 use emberwick_core::ipc::{self, Command, IpcError};
 use emberwick_core::{info, tr, warn};
 
@@ -82,8 +83,9 @@ pub fn run(env: &Env, delete_data: bool, progress: &Progress) -> Result<(), Stri
             || system::delete_reg_key(RUNTIME_REG_KEY),
         )?;
     }
-    if l.start_menu_link.exists() {
-        std::fs::remove_file(&l.start_menu_link)
+    // A single-file root of the setup; registered only if it was there at the start.
+    if files::probe(&l.start_menu_link).is_some() {
+        files::delete_file(&l.start_menu_link)
             .map_err(|e| format!("{}: {e}", l.start_menu_link.display()))?;
         info!("Verknüpfung entfernt: {}", l.start_menu_link.display());
     }
@@ -98,23 +100,12 @@ pub fn run(env: &Env, delete_data: bool, progress: &Progress) -> Result<(), Stri
     if delete_data {
         progress.step(tr!("Daten werden gelöscht …", "Deleting data…"));
         // The log lives in the data folder; keep logging from somewhere else.
-        if system::is_inside(&l.logs_dir, &l.data_dir) {
-            emberwick_core::log::init_at(
-                &std::env::temp_dir(),
-                &format!("{APP_ID}-uninstall"),
-                emberwick_core::log::MAX_BYTES,
-            );
+        if system::is_inside(&l.logs_dir, &l.data_dir)
+            && let Err(e) = files::log_elsewhere(&emberwick_core::paths::temp_dir(), "uninstall")
+        {
+            warn!("Protokoll bleibt im Datenordner: {e}");
         }
-        info!(
-            "Daten löschen: {} und {}",
-            l.data_dir.display(),
-            l.config_dir.display()
-        );
-        for dir in [&l.data_dir, &l.config_dir] {
-            if dir.exists() {
-                std::fs::remove_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-            }
-        }
+        remove_data(env)?;
         env.change(
             "API-Schlüssel aus der Anmeldeinformationsverwaltung löschen",
             || {
@@ -129,36 +120,193 @@ pub fn run(env: &Env, delete_data: bool, progress: &Progress) -> Result<(), Stri
     Ok(())
 }
 
+/// The user's data and settings. Only folders that carry the ownership marker (an
+/// Emberwick program created them) are deleted, never through a link; otherwise
+/// nothing is deleted and the reason is returned.
+fn remove_data(env: &Env) -> Result<(), String> {
+    let l = &env.layout;
+    info!(
+        "Daten löschen: {} und {}",
+        l.data_dir.display(),
+        l.config_dir.display()
+    );
+    clear_data(&l.data_dir, &l.config_dir).map_err(|e| {
+        warn!("Nicht gelöscht: {} ({})", e.path().display(), e.code().as_str());
+        e.to_string()
+    })
+}
+
+fn clear_data(data_dir: &Path, config_dir: &Path) -> files::Result<()> {
+    // The models make the data folder larger than the guard's default limit of
+    // 1 GiB; these limits still stop a delete that went far beyond it.
+    let data_limits = TreeOptions {
+        max_files: Some(200_000),
+        max_bytes: Some(64 << 30),
+        ..TreeOptions::default()
+    };
+    files::remove_owned_dir(data_dir, data_limits)?;
+    files::remove_owned_dir(config_dir, TreeOptions::default())?;
+    Ok(())
+}
+
 /// The folder is always the computed one, never a path from the registry, so a
-/// tampered entry cannot point the recursive delete elsewhere.
+/// tampered entry cannot point the recursive delete elsewhere; and it is deleted
+/// only if the setup created it (ownership marker) and is not a link.
 fn remove_program_folder(env: &Env) -> Result<(), String> {
     let dir = &env.layout.install_dir;
-    if !dir.exists() {
-        return Ok(());
-    }
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
-    if !system::is_inside(&me, dir) {
-        std::fs::remove_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        info!("Programmordner entfernt: {}", dir.display());
-        return Ok(());
+    match clear_program_folder(dir, &me) {
+        Ok(false) => {
+            info!("Programmordner entfernt: {}", dir.display());
+            Ok(())
+        }
+        Ok(true) => env.change(
+            &format!("Programmordner nach dem Beenden löschen: {}", dir.display()),
+            || system::delete_after_exit(dir, &me),
+        ),
+        Err(e) => {
+            warn!("Programmordner nicht gelöscht: {} ({})", dir.display(), e.code().as_str());
+            Err(e.to_string())
+        }
     }
-    // Running from the folder (uninstall.exe): delete the rest now, the folder later.
-    for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
-        let path = entry.path();
-        if system::is_inside(&me, &path) && path.is_file() {
+}
+
+/// Removes the program folder; `Ok(true)` when `me` runs from it, so that only `me`
+/// and the marker are left and the folder has to wait until this process exits.
+fn clear_program_folder(dir: &Path, me: &Path) -> files::Result<bool> {
+    if files::probe(dir).is_none() {
+        return Ok(false);
+    }
+    if !system::is_inside(me, dir) {
+        files::remove_owned_dir(dir, TreeOptions::default())?;
+        return Ok(false);
+    }
+    // Running from the folder (uninstall.exe): the checks of `remove_owned_dir`
+    // first, then everything but this program.
+    if files::metadata(dir)?.kind != Kind::Dir {
+        return Err(files::FileError::from_code(files::Code::LinkInPath, dir));
+    }
+    if !files::exists(dir.join(files::MARKER))? {
+        return Err(files::FileError::from_code(files::Code::MarkerMissing, dir));
+    }
+    for entry in files::list_dir(dir)? {
+        if system::is_inside(me, &entry.path) && entry.kind == Kind::File {
             continue;
         }
-        let result = if path.is_dir() {
-            std::fs::remove_dir_all(&path)
+        let result = if entry.kind == Kind::Dir {
+            files::delete_tree(&entry.path, TreeOptions::default()).map(drop)
         } else {
-            std::fs::remove_file(&path)
+            files::delete_file(&entry.path)
         };
         if let Err(e) = result {
-            warn!("{}: {e}", path.display());
+            warn!("{}: {e}", entry.path.display());
         }
     }
-    env.change(
-        &format!("Programmordner nach dem Beenden löschen: {}", dir.display()),
-        || system::delete_after_exit(dir),
-    )
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use emberwick_core::files::{Code, Perms, TestDir};
+    use std::path::PathBuf;
+
+    /// A folder with a file, created without the ownership marker (not by Emberwick).
+    fn foreign(dir: &Path) {
+        files::create_dirs(dir.parent().unwrap()).unwrap();
+        let g = files::Guard::new();
+        g.add_root(dir.parent().unwrap(), Perms::CREATE | Perms::MODIFY).unwrap();
+        g.create_dir(dir).unwrap();
+        g.write(dir.join("keep.txt"), b"keep").unwrap();
+    }
+
+    /// A marked folder `elsewhere` with a file, and `link` as a junction to it.
+    fn linked(tmp: &TestDir, link: &Path) -> PathBuf {
+        let elsewhere = tmp.join("elsewhere");
+        files::create_dirs(&elsewhere).unwrap();
+        files::write(elsewhere.join("keep.txt"), b"keep").unwrap();
+        files::create_dirs(link.parent().unwrap()).unwrap();
+        files::junction_for_tests(&elsewhere, link).unwrap();
+        elsewhere
+    }
+
+    fn kept(dir: &Path) -> bool {
+        files::read(dir.join("keep.txt")).is_ok_and(|b| b == b"keep")
+    }
+
+    /// The program folder of a dry run, and an uninstaller outside and inside it.
+    fn program(tmp: &TestDir) -> (PathBuf, PathBuf, PathBuf) {
+        let dir = tmp.join("Programs").join("Emberwick");
+        (dir.clone(), tmp.join("setup.exe"), dir.join("uninstall.exe"))
+    }
+
+    #[test]
+    fn an_unmarked_program_folder_is_not_deleted() {
+        let tmp = TestDir::new("uninstall-unmarked");
+        let (dir, outside, inside) = program(&tmp);
+        foreign(&dir);
+        for me in [&outside, &inside] {
+            let e = clear_program_folder(&dir, me).unwrap_err();
+            assert_eq!(e.code(), Code::MarkerMissing, "{e}");
+            assert!(kept(&dir));
+        }
+    }
+
+    #[test]
+    fn a_program_folder_reached_through_a_junction_is_not_deleted() {
+        let tmp = TestDir::new("uninstall-junction");
+        let (dir, outside, inside) = program(&tmp);
+        let elsewhere = linked(&tmp, &dir);
+        let e = clear_program_folder(&dir, &outside).unwrap_err();
+        assert_eq!(e.code(), Code::LinkInPath, "{e}");
+        let e = clear_program_folder(&dir, &inside).unwrap_err();
+        assert!(e.is_denied(), "{e}");
+        assert!(kept(&elsewhere));
+        assert!(files::exists(elsewhere.join(files::MARKER)).unwrap());
+    }
+
+    #[test]
+    fn unmarked_or_linked_data_folders_are_not_deleted() {
+        let tmp = TestDir::new("uninstall-data");
+        let (data, config) = (tmp.join("data"), tmp.join("config"));
+        foreign(&data);
+        files::create_dirs(&config).unwrap();
+        let e = clear_data(&data, &config).unwrap_err();
+        assert_eq!(e.code(), Code::MarkerMissing, "{e}");
+        assert!(kept(&data));
+
+        let (data, config) = (tmp.join("data-link"), tmp.join("config-link"));
+        let elsewhere = linked(&tmp, &data);
+        files::create_dirs(&config).unwrap();
+        let e = clear_data(&data, &config).unwrap_err();
+        assert_eq!(e.code(), Code::LinkInPath, "{e}");
+        assert!(kept(&elsewhere));
+        // The settings come second: nothing was deleted at all.
+        assert!(files::exists(&config).unwrap());
+    }
+
+    #[test]
+    fn marked_folders_are_deleted() {
+        let tmp = TestDir::new("uninstall-marked");
+        let (dir, outside, inside) = program(&tmp);
+        let (data, config) = (tmp.join("data"), tmp.join("config"));
+        for d in [&dir, &data, &config] {
+            files::create_dirs(d.join("sub")).unwrap();
+            files::write(d.join("sub").join("f.txt"), b"x").unwrap();
+        }
+        assert!(!clear_program_folder(&dir, &outside).unwrap());
+        clear_data(&data, &config).unwrap();
+        for d in [&dir, &data, &config] {
+            assert!(!files::exists(d).unwrap(), "{}", d.display());
+        }
+
+        // From inside: all but the uninstaller (and the marker) go now.
+        files::create_dirs(dir.join("sub")).unwrap();
+        files::write(dir.join("sub").join("f.txt"), b"x").unwrap();
+        files::write(&inside, b"exe").unwrap();
+        assert!(clear_program_folder(&dir, &inside).unwrap());
+        let left: Vec<_> = files::list_dir(&dir).unwrap().into_iter().map(|e| e.path).collect();
+        assert_eq!(left, std::slice::from_ref(&inside));
+        assert!(files::exists(dir.join(files::MARKER)).unwrap());
+    }
 }

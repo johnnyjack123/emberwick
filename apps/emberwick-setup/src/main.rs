@@ -18,6 +18,7 @@ use std::path::Path;
 
 use emberwick_core::app::{APP_ID, DISPLAY_NAME};
 use emberwick_core::config::Config;
+use emberwick_core::files::{self, Role, SetupPaths};
 use emberwick_core::{error, info, tr};
 use emberwick_setup::names;
 use emberwick_setup::payload::Payload;
@@ -33,8 +34,13 @@ fn main() {
 
 fn run() -> i32 {
     // The settings of an earlier install, else the Windows language. Read before
-    // anything is shown, also in a dry run (it only reads).
-    emberwick_core::i18n::init(&Config::load().config);
+    // anything is shown, also in a dry run (it only reads); the roots come later,
+    // so the file gets a grant of its own for this.
+    {
+        let file = emberwick_core::paths::config_file();
+        let _read = files::grant_read(&file);
+        emberwick_core::i18n::init(&Config::load_from(&file).config);
+    }
     let args = match args::parse(std::env::args().skip(1)) {
         Ok(a) => a,
         Err(e) => {
@@ -47,7 +53,12 @@ fn run() -> i32 {
     }
 
     let me = std::env::current_exe().unwrap_or_default();
-    let payload = match Payload::open(&me) {
+    let opened = {
+        // Before the roots: the program's own file, for this one read.
+        let _read = files::grant_read(&me);
+        Payload::open(&me)
+    };
+    let payload = match opened {
         Ok(p) => p,
         Err(e) => {
             fail(
@@ -79,7 +90,7 @@ fn run() -> i32 {
 
     let env = match &args.target {
         Some(target) => {
-            if let Err(e) = std::fs::create_dir_all(target) {
+            if let Err(e) = files::create_owned_dir(target) {
                 fail(
                     &args,
                     tr!("Zielordner fehlt", "Target folder missing"),
@@ -91,11 +102,7 @@ fn run() -> i32 {
         }
         None => Env::real(),
     };
-    emberwick_core::log::init_at(
-        &env.layout.logs_dir,
-        "setup",
-        emberwick_core::log::MAX_BYTES,
-    );
+    files::init(Role::Setup(Box::new(setup_paths(&env, &me, mode == Mode::Install))));
     info!(
         "{} {} ({:?}, {}): {:?}",
         me.display(),
@@ -163,6 +170,24 @@ fn run() -> i32 {
     }
 }
 
+/// The folders this run may touch; see `files::policy`.
+fn setup_paths(env: &Env, me: &Path, installing: bool) -> SetupPaths {
+    let l = &env.layout;
+    SetupPaths {
+        install_dir: l.install_dir.clone(),
+        start_menu_link: l.start_menu_link.clone(),
+        config_dir: l.config_dir.clone(),
+        config_source: env.config_source.clone(),
+        data_dir: l.data_dir.clone(),
+        models_dir: l.models_dir.clone(),
+        models_read_only: env.models_read_only,
+        logs_dir: l.logs_dir.clone(),
+        scratch: l.scratch.clone(),
+        own_exe: me.to_path_buf(),
+        installing,
+    }
+}
+
 fn fail(args: &Args, title: &str, text: &str) {
     error!("{title}: {text}");
     if !args.silent {
@@ -174,7 +199,7 @@ fn silent_install(env: Env, payload: &Payload, args: &Args) -> i32 {
     system::com_init_mta();
     let previous = install::previous();
     let autostart = args.autostart.unwrap_or_else(|| {
-        !env.config_source.exists()
+        !files::is_file(&env.config_source)
             || Config::load_from(&env.config_source)
                 .config
                 .general
@@ -213,12 +238,8 @@ fn silent_install(env: Env, payload: &Payload, args: &Args) -> i32 {
 /// The elevated helper: trusts the certificate carried in this very file. It
 /// takes no path, so an elevated copy cannot be pointed at another certificate.
 fn trust_certificate() -> i32 {
-    emberwick_core::log::init_at(
-        &emberwick_core::paths::logs_dir(),
-        "setup",
-        emberwick_core::log::MAX_BYTES,
-    );
     let me = std::env::current_exe().unwrap_or_default();
+    files::init(Role::Elevated(me.clone()));
     let der = match read_certificate(&me) {
         Ok(der) => der,
         Err(e) => {

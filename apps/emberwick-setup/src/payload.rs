@@ -21,6 +21,8 @@ use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
+use emberwick_core::files::{self, OpenMode};
+
 use sha2::{Digest, Sha256};
 
 pub const MAGIC: &[u8; 8] = b"SETUPPAK";
@@ -243,7 +245,7 @@ fn invalid(msg: impl Into<String>) -> io::Error {
 impl Payload {
     /// Opens the payload appended to `exe`; `None` if it carries none (the stub).
     pub fn open(exe: &Path) -> io::Result<Option<Payload>> {
-        let mut file = File::open(exe)?;
+        let mut file = files::open(exe, OpenMode::Read)?;
         let mut head = vec![0u8; 64 * 1024];
         let n = read_up_to(&mut file, &mut head)?;
         let Some(start) = overlay_offset(&head[..n]) else {
@@ -305,7 +307,7 @@ impl Payload {
         progress: &mut dyn FnMut(u64),
     ) -> io::Result<()> {
         let (offset, entry) = self.locate(name)?;
-        let mut file = File::open(&self.file)?;
+        let mut file = files::open(&self.file, OpenMode::Read)?;
         file.seek(SeekFrom::Start(offset))?;
         let mut decoder =
             brotli_decompressor::Decompressor::new(file.take(entry.packed), 64 * 1024);
@@ -348,16 +350,16 @@ impl Payload {
         progress: &mut dyn FnMut(u64),
     ) -> io::Result<()> {
         if let Some(dir) = dest.parent() {
-            std::fs::create_dir_all(dir)?;
+            files::create_dirs(dir)?;
         }
         let tmp = with_suffix(dest, ".new");
         let result = (|| {
-            let mut file = File::create(&tmp)?;
+            let mut file = files::open(&tmp, OpenMode::Write)?;
             self.unpack_to(name, &mut file, progress)?;
             file.sync_all()
         })();
         if let Err(e) = result {
-            let _ = std::fs::remove_file(&tmp);
+            let _ = files::delete_file_if_present(&tmp);
             return Err(e);
         }
         replace_file(&tmp, dest)
@@ -385,13 +387,13 @@ pub fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
 /// it can be renamed; so the old file steps aside first and is deleted if possible
 /// (a leftover `.old` goes with the next update or the uninstall).
 pub fn replace_file(new: &Path, dest: &Path) -> io::Result<()> {
-    if dest.exists() {
+    if files::exists(dest)? {
         let old = with_suffix(dest, ".old");
-        let _ = std::fs::remove_file(&old);
-        std::fs::rename(dest, &old)?;
-        let _ = std::fs::remove_file(&old);
+        let _ = files::delete_file_if_present(&old);
+        files::rename(dest, &old, false)?;
+        let _ = files::delete_file(&old);
     }
-    std::fs::rename(new, dest)
+    Ok(files::rename(new, dest, false)?)
 }
 
 // ---------------------------------------------------------------------------
@@ -446,8 +448,10 @@ pub fn pack(sources: &[Source], meta: &[(String, String)], quality: i32) -> io::
 }
 
 fn pack_one(source: &Source, quality: i32) -> io::Result<(Entry, Vec<u8>)> {
-    let input = std::fs::read(&source.path)
-        .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", source.path.display())))?;
+    let input = files::read(&source.path).map_err(|e| {
+        let e = io::Error::from(e);
+        io::Error::new(e.kind(), format!("{}: {e}", source.path.display()))
+    })?;
     let params = brotli::enc::BrotliEncoderParams {
         quality,
         lgwin: LGWIN,
@@ -494,12 +498,8 @@ mod tests {
         b
     }
 
-    fn temp(tag: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("emberwick-setup-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn gone(p: &Path) -> bool {
+        !files::exists(p).unwrap()
     }
 
     #[test]
@@ -568,19 +568,21 @@ mod tests {
     #[test]
     fn this_test_binary_is_a_pe_without_payload() {
         let exe = std::env::current_exe().unwrap();
+        let _read = files::grant_read(&exe).unwrap();
         assert!(Payload::open(&exe).unwrap().is_none());
     }
 
     #[test]
     fn packs_and_extracts_with_checks() {
-        let dir = temp("pack");
+        let tmp = files::TestDir::new("setup-pack");
+        let dir = tmp.path();
         let a = dir.join("a.bin");
         let b = dir.join("b.txt");
         let big: Vec<u8> = (0..300_000u32)
             .flat_map(|i| (i % 251).to_le_bytes())
             .collect();
-        std::fs::write(&a, &big).unwrap();
-        std::fs::write(&b, "Hallo Welt äöü").unwrap();
+        files::write(&a, &big).unwrap();
+        files::write(&b, "Hallo Welt äöü").unwrap();
         let sources = [
             Source {
                 name: "app/a.bin".into(),
@@ -596,7 +598,7 @@ mod tests {
         assert!(payload.len() < big.len() / 2, "compressed");
 
         let exe = dir.join("setup.exe");
-        std::fs::write(&exe, [fake_pe(0x200), payload.clone()].concat()).unwrap();
+        files::write(&exe, [fake_pe(0x200), payload.clone()].concat()).unwrap();
         let p = Payload::open(&exe).unwrap().expect("payload");
         assert_eq!(p.index.meta("arch"), Some("arm64"));
         assert_eq!(p.read("setup/b.txt").unwrap(), "Hallo Welt äöü".as_bytes());
@@ -604,22 +606,21 @@ mod tests {
         let dest = dir.join("out").join("a.bin");
         let mut last = 0;
         p.extract("app/a.bin", &dest, &mut |n| last = n).unwrap();
-        assert_eq!(std::fs::read(&dest).unwrap(), big);
+        assert_eq!(files::read(&dest).unwrap(), big);
         assert_eq!(last, big.len() as u64);
         // Extracting again replaces the file in place.
         p.extract("app/a.bin", &dest, &mut |_| {}).unwrap();
-        assert!(!with_suffix(&dest, ".new").exists() && !with_suffix(&dest, ".old").exists());
+        assert!(gone(&with_suffix(&dest, ".new")) && gone(&with_suffix(&dest, ".old")));
         assert!(p.read("app/missing").is_err());
 
         // A flipped byte in the data fails the check and leaves no file behind.
         let mut broken = [fake_pe(0x200), payload].concat();
         let last_byte = broken.len() - 3;
         broken[last_byte] ^= 0x55;
-        std::fs::write(&exe, &broken).unwrap();
+        files::write(&exe, &broken).unwrap();
         let p = Payload::open(&exe).unwrap().unwrap();
         let dest = dir.join("out").join("b.txt");
         assert!(p.extract("setup/b.txt", &dest, &mut |_| {}).is_err());
-        assert!(!dest.exists() && !with_suffix(&dest, ".new").exists());
-        let _ = std::fs::remove_dir_all(dir);
+        assert!(gone(&dest) && gone(&with_suffix(&dest, ".new")));
     }
 }

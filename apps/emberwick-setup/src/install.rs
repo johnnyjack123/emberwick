@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use windows::Win32::Foundation::HWND;
 
+use emberwick_core::files;
 use emberwick_core::app::{
     APP_ID, CLIENT_EXE_NAME, DISPLAY_NAME, RUNTIME_REG_KEY, RUNTIME_REG_PATH, RUNTIME_REG_PIPE,
 };
@@ -134,7 +135,8 @@ pub fn run(
     if let Err(e) = &result {
         emberwick_core::error!("Abgebrochen: {e}");
         // Leave the user with a running app rather than none.
-        if let Some(exe) = stopped.filter(|exe: &PathBuf| exe.exists())
+        // A program to start again, not a file to open: only whether it is there.
+        if let Some(exe) = stopped.filter(|exe: &PathBuf| files::probe(exe).is_some())
             && system::daemon_process().is_none()
         {
             info!(
@@ -167,7 +169,7 @@ fn steps(
         req.models
     );
     let mut out = Outcome {
-        updated: l.daemon_exe().exists(),
+        updated: files::exists(l.daemon_exe()).unwrap_or(false),
         ..Default::default()
     };
 
@@ -286,7 +288,8 @@ fn copy_files(l: &Layout, payload: &Payload, progress: &Progress) -> Result<(), 
         .filter(|e| e.name.starts_with(names::APP_PREFIX))
     {
         let rel = &e.name[names::APP_PREFIX.len()..];
-        let dest = l.install_dir.join(rel.replace('/', "\\"));
+        // Names from the package: joined so that none can leave the program folder.
+        let dest = files::safe_join(&l.install_dir, rel).map_err(|err| format!("{rel}: {err}"))?;
         payload
             .extract(&e.name, &dest, &mut |n| progress.progress(done + n, total))
             .map_err(|err| format!("{rel}: {err}"))?;
@@ -303,10 +306,10 @@ fn copy_files(l: &Layout, payload: &Payload, progress: &Progress) -> Result<(), 
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let dest = l.install_dir.join(UNINSTALLER);
     if !appx::same_path(&me, &dest) {
-        let bytes = std::fs::read(&me).map_err(|e| format!("{}: {e}", me.display()))?;
+        let bytes = files::read(&me).map_err(|e| format!("{}: {e}", me.display()))?;
         let stub = payload::stub_of(&bytes).ok_or("Setup-Programm nicht lesbar")?;
         let tmp = payload::with_suffix(&dest, ".new");
-        std::fs::write(&tmp, stub).map_err(|e| format!("{UNINSTALLER}: {e}"))?;
+        files::write(&tmp, stub).map_err(|e| format!("{UNINSTALLER}: {e}"))?;
         payload::replace_file(&tmp, &dest).map_err(|e| format!("{UNINSTALLER}: {e}"))?;
     }
     remove_leftovers(&l.install_dir);
@@ -315,16 +318,17 @@ fn copy_files(l: &Layout, payload: &Payload, progress: &Progress) -> Result<(), 
 
 /// `.old` files of programs that were still running at the last update.
 fn remove_leftovers(dir: &Path) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    let Ok(entries) = files::list_dir(dir) else {
         return;
     };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("old"))
+    for entry in entries {
+        if entry.kind == files::Kind::File
+            && entry
+                .path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("old"))
         {
-            let _ = std::fs::remove_file(path);
+            let _ = files::delete_file(&entry.path);
         }
     }
 }
@@ -442,6 +446,8 @@ fn register(env: &Env, payload: &Payload) -> Result<Option<String>, String> {
         return Ok(installed.map(|i| i.family_name));
     }
 
+    let _scratch = files::grant_dir(&l.scratch, files::setup_scratch_perms())
+        .map_err(|e| format!("{}: {e}", l.scratch.display()))?;
     let msix = l.scratch.join("Emberwick.msix");
     payload
         .extract(names::MSIX, &msix, &mut |_| {})
@@ -451,6 +457,8 @@ fn register(env: &Env, payload: &Payload) -> Result<Option<String>, String> {
         emberwick_core::app::PACKAGE_NAME,
         l.install_dir.display()
     );
+    // Windows reads the package itself; it gets only a file this process may read.
+    files::check(files::Op::Read, &msix).map_err(|e| e.to_string())?;
     let result = env.change(&what, || {
         if plan == Plan::Reinstall
             && let Some(i) = &installed
@@ -471,7 +479,9 @@ fn register(env: &Env, payload: &Payload) -> Result<Option<String>, String> {
             (result, _) => result,
         }
     });
-    let _ = std::fs::remove_dir_all(&l.scratch);
+    if let Err(e) = files::remove_owned_dir(&l.scratch, files::TreeOptions::default()) {
+        warn!("{}: {e}", l.scratch.display());
+    }
     result?;
     if env.dry_run {
         return Ok(installed.map(|i| i.family_name));

@@ -16,6 +16,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use emberwick_core::files;
 use emberwick_setup::appx::{self, Version};
 use emberwick_setup::names;
 use emberwick_setup::payload::{self, Payload, Source};
@@ -23,6 +24,8 @@ use emberwick_setup::payload::{self, Payload, Source};
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn main() -> ExitCode {
+    // No folders of its own: every file named on the command line gets a grant.
+    files::init(files::Role::Tool);
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("manifest") => manifest(&args[1..]),
@@ -80,9 +83,11 @@ fn manifest(args: &[String]) -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .as_secs();
     let version = appx::build_version(APP_VERSION, now)?;
-    let xml = std::fs::read_to_string(input).map_err(|e| format!("{input}: {e}"))?;
+    let xml = files::grant_read(input)
+        .and_then(|_read| files::read_to_string(input))
+        .map_err(|e| format!("{input}: {e}"))?;
     let stamped = appx::stamp_manifest(&xml, arch, version)?;
-    std::fs::write(output, stamped).map_err(|e| format!("{output}: {e}"))?;
+    files::write_user_file(output, stamped).map_err(|e| format!("{output}: {e}"))?;
     println!("{version}");
     Ok(())
 }
@@ -129,7 +134,13 @@ fn setup(args: &[String]) -> Result<(), String> {
         Err(_) => None,
     };
 
-    let exe = std::fs::read(stub_path).map_err(|e| format!("{stub_path}: {e}"))?;
+    let _read = sources
+        .iter()
+        .map(|s| files::grant_read(&s.path).map_err(|e| e.to_string()))
+        .collect::<Result<Vec<_>, _>>()?;
+    let exe = files::grant_read(stub_path)
+        .and_then(|_read| files::read(stub_path))
+        .map_err(|e| format!("{stub_path}: {e}"))?;
     let stub = payload::stub_of(&exe).ok_or("Stub ist keine Programmdatei")?;
     if stub.len() != exe.len() {
         return Err("Stub trägt schon ein Paket".into());
@@ -143,8 +154,10 @@ fn setup(args: &[String]) -> Result<(), String> {
     }
     let started = std::time::Instant::now();
     let data = payload::pack(&sources, &meta, quality).map_err(|e| e.to_string())?;
-    std::fs::write(out, [stub.as_slice(), &data].concat()).map_err(|e| format!("{out}: {e}"))?;
+    files::write_user_file(out, [stub.as_slice(), &data].concat())
+        .map_err(|e| format!("{out}: {e}"))?;
 
+    let _written = files::grant_read(out).map_err(|e| e.to_string())?;
     let opened = Payload::open(std::path::Path::new(out))
         .map_err(|e| e.to_string())?
         .ok_or("geschriebenes Paket nicht lesbar")?;
@@ -166,6 +179,7 @@ fn setup(args: &[String]) -> Result<(), String> {
 
 fn list(args: &[String]) -> Result<(), String> {
     let path = args.first().ok_or("Pfad fehlt")?;
+    let _read = files::grant_read(path).map_err(|e| e.to_string())?;
     let p = Payload::open(std::path::Path::new(path))
         .map_err(|e| e.to_string())?
         .ok_or("kein Paket angehängt")?;

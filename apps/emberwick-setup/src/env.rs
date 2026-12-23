@@ -50,10 +50,10 @@ impl Layout {
             start_menu_link: start_menu.join(format!("{DISPLAY_NAME}.lnk")),
             config_dir: emberwick_core::paths::config_dir(),
             // Not paths::models_dir(): that falls back to a dev checkout.
-            models_dir: data_dir.join("models"),
+            models_dir: data_dir.join(emberwick_core::paths::MODELS),
             logs_dir: emberwick_core::paths::logs_dir(),
             data_dir,
-            scratch: std::env::temp_dir().join(format!("{APP_ID}-setup-{}", std::process::id())),
+            scratch: emberwick_core::paths::temp_dir().join(format!("setup-{}", std::process::id())),
         }
     }
 
