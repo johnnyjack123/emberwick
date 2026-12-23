@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use cts_net::{ClientConfig, Model, ModelCatalog, OpenRouter};
+use cts_net::{Client, Model, ModelCatalog};
 
 use crate::settings::form::ModelInfo;
 
@@ -13,7 +13,7 @@ pub fn cache_dir() -> PathBuf {
 
 /// Loads the list (cache if fresh, else network). Blocking: call off the UI thread.
 pub fn load(force_refresh: bool) -> Result<ModelCatalog, String> {
-    let client = OpenRouter::new(ClientConfig::default());
+    let client = Client::openrouter();
     let dir = cache_dir();
     let result = if force_refresh {
         ModelCatalog::refresh(&client, &dir)

@@ -13,7 +13,7 @@ use std::time::Instant;
 
 use cts_net::image::encode_file;
 use cts_net::{
-    ApiKey, ChatEvent, ChatRequest, ChatSession, ClientConfig, ImageLimits, Message, ModelCatalog, OpenRouter, ReasoningOpts,
+    ApiKey, ChatEvent, ChatRequest, ChatSession, Client, ClientConfig, ImageLimits, Message, ModelCatalog, ReasoningOpts,
 };
 
 const DEFAULT_MODEL: &str = "deepseek/deepseek-v4.1-flash";
@@ -26,11 +26,11 @@ fn main() {
         std::process::exit(2);
     };
     let Some(key) = std::env::var("OPENROUTER_API_KEY").ok().and_then(ApiKey::new) else {
-        eprintln!("{}", cts_net::Error::MissingApiKey);
+        eprintln!("Es ist kein API-Schlüssel hinterlegt.");
         eprintln!("Für dieses Beispiel OPENROUTER_API_KEY setzen.");
         std::process::exit(1);
     };
-    let client = OpenRouter::new(ClientConfig::with_key(key));
+    let client = Client::new(ClientConfig::with_key(key));
     let model = opt("--model").unwrap_or_else(|| DEFAULT_MODEL.into());
 
     let mut request = ChatRequest::new(&model);

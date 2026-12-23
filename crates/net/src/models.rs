@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::client::OpenRouter;
+use crate::client::Client;
 use crate::error::Result;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -71,7 +71,8 @@ pub struct ReasoningInfo {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Model {
     pub id: String,
-    #[serde(default)]
+    /// Anthropic's list calls it `display_name`.
+    #[serde(default, alias = "display_name")]
     pub name: String,
     #[serde(default)]
     pub context_length: Option<u64>,
@@ -179,7 +180,7 @@ impl ModelCatalog {
     /// The cache in `dir` if it is younger than `max_age`, otherwise a fresh
     /// list, which then replaces the cache. Offline, a stale cache is still
     /// better than nothing and is returned instead of the error.
-    pub fn load(client: &OpenRouter, dir: &Path, max_age: Duration) -> Result<Self> {
+    pub fn load(client: &Client, dir: &Path, max_age: Duration) -> Result<Self> {
         match Self::cached(dir) {
             Some(c) if c.age() < max_age => Ok(c),
             stale => Self::refresh(client, dir).or_else(|e| stale.ok_or(e)),
@@ -188,7 +189,7 @@ impl ModelCatalog {
 
     /// Fetches the list (public endpoint, no key needed) and stores it in
     /// `dir`.
-    pub fn refresh(client: &OpenRouter, dir: &Path) -> Result<Self> {
+    pub fn refresh(client: &Client, dir: &Path) -> Result<Self> {
         let catalog = ModelCatalog { models: client.list_models()?, fetched_at: SystemTime::now() };
         // The fetched list is valid even if it cannot be cached (read-only
         // or full disk); the next start simply fetches again.
@@ -282,10 +283,10 @@ mod tests {
         dir
     }
 
-    fn offline() -> OpenRouter {
+    fn offline() -> Client {
         // Port 9 (discard) is closed on any normal machine: connecting fails
         // immediately.
-        OpenRouter::new(crate::client::ClientConfig { base_url: "http://127.0.0.1:9/api/v1".into(), ..Default::default() })
+        Client::new(crate::client::ClientConfig { base_url: "http://127.0.0.1:9/api/v1".into(), ..Default::default() })
     }
 
     #[test]
@@ -326,7 +327,7 @@ mod tests {
             use std::io::Write;
             let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{SAMPLE}", SAMPLE.len());
         });
-        let client = OpenRouter::new(crate::client::ClientConfig { base_url: base, ..Default::default() });
+        let client = Client::new(crate::client::ClientConfig { base_url: base, ..Default::default() });
         let c = ModelCatalog::load(&client, &dir, ModelCatalog::MAX_AGE).unwrap();
         assert_eq!(c.models().len(), 3);
         let req = rx.recv().unwrap();

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use crate::chat::{ChatRequest, StreamEnd, StreamEvent, StreamSummary, Usage};
-use crate::client::{CancelToken, OpenRouter};
+use crate::client::{CancelToken, Client};
 use crate::error::Error;
 
 /// Called after every event, from the session's thread. Use it to wake the
@@ -14,13 +14,15 @@ pub type Waker = Box<dyn Fn() + Send + Sync>;
 #[derive(Debug)]
 pub enum ChatEvent {
     /// The first chunk arrived. Model and provider may differ from the
-    /// request when OpenRouter falls back.
+    /// request when OpenRouter falls back; only OpenRouter names the
+    /// upstream provider.
     Started { model: Option<String>, provider: Option<String> },
     /// Reasoning ("thinking") text delta.
     Reasoning(String),
     /// Answer text delta (Markdown).
     Content(String),
-    /// Token counts and the cost in USD, sent once near the end.
+    /// Token counts, and the cost in USD where the service reports it
+    /// (OpenRouter). Anthropic sends counts twice: at the start and at the end.
     Usage(Usage),
     /// Something went wrong; text received so far stays valid. More than one
     /// may arrive (a provider error, then the truncated stream).
@@ -35,8 +37,7 @@ pub enum ChatEvent {
 /// The UI thread polls [`try_recv`](Self::try_recv) (or waits on
 /// [`events`](Self::events)) and never blocks on the network. Dropping the
 /// session or calling [`cancel`](Self::cancel) closes the connection, which
-/// makes OpenRouter stop the model and billing where the provider supports
-/// it. The thread itself only notices with the next byte from the server
+/// makes the service stop the model and billing where it supports that. The thread itself only notices with the next byte from the server
 /// (Windows does not wake a blocked `recv` on shutdown), so nothing should
 /// wait for it; the worker process exiting closes the socket for good.
 pub struct ChatSession {
@@ -45,7 +46,7 @@ pub struct ChatSession {
 }
 
 impl ChatSession {
-    pub fn start(client: &OpenRouter, request: ChatRequest, waker: Option<Waker>) -> Self {
+    pub fn start(client: &Client, request: ChatRequest, waker: Option<Waker>) -> Self {
         let (tx, events) = mpsc::channel();
         let cancel = CancelToken::new();
         let worker = Worker { tx, waker: waker.map(Arc::new) };
@@ -99,7 +100,7 @@ impl Worker {
         }
     }
 
-    fn run(&self, client: &OpenRouter, request: &ChatRequest, cancel: &CancelToken) {
+    fn run(&self, client: &Client, request: &ChatRequest, cancel: &CancelToken) {
         let mut provider_error = false;
         let result = client.chat_stream(request, cancel, &mut |event| match event {
             StreamEvent::Started { model, provider, .. } => {
@@ -120,8 +121,8 @@ impl Worker {
                 // message about it is enough.
                 let ended_badly = match &summary.end {
                     StreamEnd::Eof => Some(Error::Interrupted),
-                    StreamEnd::IdleTimeout => Some(Error::Timeout),
-                    StreamEnd::Broken(e) => Some(Error::Broken(e.clone())),
+                    StreamEnd::IdleTimeout => Some(Error::Timeout(client.service().clone())),
+                    StreamEnd::Broken(e) => Some(Error::Broken(client.service().clone(), e.clone())),
                     _ => None,
                 };
                 if let Some(e) = ended_badly.filter(|_| !provider_error) {
@@ -149,8 +150,8 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
-    fn client(base: String) -> OpenRouter {
-        OpenRouter::new(ClientConfig {
+    fn client(base: String) -> Client {
+        Client::new(ClientConfig {
             base_url: base,
             api_key: ApiKey::new("test-key"),
             idle_timeout: Duration::from_secs(5),
@@ -241,7 +242,7 @@ mod tests {
         let events = drain(&ChatSession::start(&client(base), request(), None));
         let errors: Vec<&Error> = events.iter().filter_map(|e| if let ChatEvent::Error(e) = e { Some(e) } else { None }).collect();
         assert_eq!(errors.len(), 1, "{events:?}");
-        assert!(matches!(errors[0], Error::Interrupted | Error::Broken(_)), "{:?}", errors[0]);
+        assert!(matches!(errors[0], Error::Interrupted | Error::Broken(..)), "{:?}", errors[0]);
         assert!(events.iter().any(|e| matches!(e, ChatEvent::Content(c) if c == "Halb")));
     }
 
@@ -281,8 +282,8 @@ mod tests {
 
     #[test]
     fn missing_key_fails_without_network() {
-        let c = OpenRouter::new(ClientConfig { base_url: "http://127.0.0.1:9/api/v1".into(), ..Default::default() });
+        let c = Client::new(ClientConfig { base_url: "http://127.0.0.1:9/api/v1".into(), ..Default::default() });
         let events = drain(&ChatSession::start(&c, request(), None));
-        assert!(matches!(&events[0], ChatEvent::Error(Error::MissingApiKey)));
+        assert!(matches!(&events[0], ChatEvent::Error(Error::MissingApiKey(_))));
     }
 }

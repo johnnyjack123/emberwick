@@ -7,7 +7,7 @@ use cts_core::config::{Assistant, DataCollection as CfgDataCollection};
 use cts_core::{info, warn};
 use cts_net::chat::DataCollection;
 use cts_net::{
-    ApiKey, ChatRequest, ClientConfig, EncodedImage, Message, Model, ModelCatalog, OpenRouter,
+    ApiKey, ChatRequest, Client, ClientConfig, EncodedImage, Message, Model, ModelCatalog,
     ProviderPrefs, ReasoningOpts,
 };
 
@@ -17,7 +17,7 @@ use super::options::Options;
 
 /// The client, or why there is none.
 pub struct Backend {
-    pub client: Option<OpenRouter>,
+    pub client: Option<Client>,
     /// Shown instead of answers while there is no client.
     pub problem: Option<String>,
     /// Keeps the fake server of `--mock-llm` alive.
@@ -42,7 +42,7 @@ impl Backend {
     pub fn openrouter() -> Backend {
         let (client, problem) = match cts_store::secrets::openrouter_api_key() {
             Ok(Some(key)) => match ApiKey::new(key) {
-                Some(key) => (Some(OpenRouter::new(ClientConfig::with_key(key))), None),
+                Some(key) => (Some(Client::new(ClientConfig::with_key(key))), None),
                 None => (None, Some(NO_KEY.to_string())),
             },
             Ok(None) => (None, Some(NO_KEY.to_string())),
@@ -81,7 +81,7 @@ impl Backend {
                     ..ClientConfig::default()
                 };
                 Backend {
-                    client: Some(OpenRouter::new(cfg)),
+                    client: Some(Client::new(cfg)),
                     problem: None,
                     _mock: Some(server),
                 }
@@ -118,7 +118,7 @@ pub fn image_support(cfg: &Assistant, opts: &Options, wake: Wake) -> Receiver<Im
             let catalog = match mock {
                 Some(images) => Some(mock_catalog(&model, images)),
                 None => {
-                    let client = OpenRouter::new(ClientConfig::default());
+                    let client = Client::openrouter();
                     match ModelCatalog::load(
                         &client,
                         &cts_core::paths::data_dir(),
@@ -238,7 +238,7 @@ pub fn request(cfg: &Assistant, model: &str, messages: &[Message]) -> ChatReques
 pub fn is_key_problem(e: &cts_net::Error) -> bool {
     matches!(
         e,
-        cts_net::Error::MissingApiKey | cts_net::Error::Api { status: 401, .. }
+        cts_net::Error::MissingApiKey(_) | cts_net::Error::Api { status: 401, .. }
     )
 }
 

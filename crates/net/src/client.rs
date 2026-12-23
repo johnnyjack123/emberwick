@@ -1,4 +1,5 @@
-//! Blocking OpenRouter client on top of `ureq`.
+//! Blocking LLM client on top of `ureq`, for OpenRouter, any Chat
+//! Completions endpoint and Anthropic's Messages API.
 //!
 //! Blocking I/O on a worker thread is enough for one streaming request at a
 //! time and avoids an async runtime (tokio alone would cost more RAM and
@@ -12,15 +13,21 @@ use std::time::Duration;
 use ureq::Agent;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
-use crate::chat::{ChatRequest, ChatStreamDecoder, ErrorEnvelope, StreamEnd, StreamEvent, StreamSummary};
+use crate::anthropic::{self, AnthropicDecoder};
+use crate::chat::{
+    ChatRequest, ChatStreamDecoder, ErrorEnvelope, StreamDecoder, StreamEnd, StreamEvent, StreamSummary,
+    compatible_body,
+};
 use crate::error::{Error, Result};
 use crate::models::{Model, parse_models};
+use crate::provider::{ProviderKind, Service};
 
+/// OpenRouter's API; the default service.
 pub const BASE_URL: &str = "https://openrouter.ai/api/v1";
 
-/// OpenRouter API key, passed in by the caller (the app keeps it in the
-/// Windows credential store). Never printed: `Debug` is redacted and there
-/// is no `Display`.
+/// API key, passed in by the caller (the app keeps it in the Windows
+/// credential store). Never printed: `Debug` is redacted and there is no
+/// `Display`.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ApiKey(String);
 
@@ -82,6 +89,7 @@ impl Default for Attribution {
 
 #[derive(Debug, Clone)]
 pub struct ClientConfig {
+    pub kind: ProviderKind,
     pub base_url: String,
     pub api_key: Option<ApiKey>,
     pub attribution: Option<Attribution>,
@@ -98,6 +106,7 @@ pub struct ClientConfig {
 impl Default for ClientConfig {
     fn default() -> Self {
         ClientConfig {
+            kind: ProviderKind::OpenRouter,
             base_url: BASE_URL.into(),
             api_key: None,
             attribution: Some(Attribution::default()),
@@ -110,8 +119,20 @@ impl Default for ClientConfig {
 }
 
 impl ClientConfig {
+    /// OpenRouter with `api_key`.
     pub fn with_key(api_key: ApiKey) -> Self {
         ClientConfig { api_key: Some(api_key), ..Default::default() }
+    }
+
+    /// Any service; an empty `base_url` means the service's default.
+    /// Attribution headers only go to OpenRouter, which defines them.
+    pub fn for_service(kind: ProviderKind, base_url: &str, api_key: Option<ApiKey>) -> Self {
+        let base_url = match base_url.trim() {
+            "" => kind.default_base_url().to_string(),
+            url => url.trim_end_matches('/').to_string(),
+        };
+        let attribution = (kind == ProviderKind::OpenRouter).then(Attribution::default);
+        ClientConfig { kind, base_url, api_key, attribution, ..Default::default() }
     }
 }
 
@@ -170,13 +191,14 @@ impl CancelToken {
     }
 }
 
-/// Blocking OpenRouter client. Cheap to clone; clones share the connection
-/// pool for the models list, while every chat stream gets its own
+/// Blocking client for one service. Cheap to clone; clones share the
+/// connection pool for the models list, while every chat stream gets its own
 /// connection so it can be cancelled alone.
 #[derive(Clone)]
-pub struct OpenRouter {
+pub struct Client {
     cfg: ClientConfig,
     agent: Agent,
+    service: Service,
 }
 
 /// SChannel with the Windows certificate store: no embedded root list, and
@@ -186,8 +208,7 @@ fn tls_config() -> TlsConfig {
 }
 
 /// Agent with the settings every request here needs. Status codes are not
-/// turned into errors because OpenRouter's error bodies carry the useful
-/// message.
+/// turned into errors because the error bodies carry the useful message.
 fn build_agent(cfg: &ClientConfig, per_read: Option<Duration>, max_redirects: u32) -> Agent {
     Agent::config_builder()
         .tls_config(tls_config())
@@ -201,30 +222,63 @@ fn build_agent(cfg: &ClientConfig, per_read: Option<Duration>, max_redirects: u3
         .into()
 }
 
-impl OpenRouter {
+impl Client {
     pub fn new(cfg: ClientConfig) -> Self {
         let agent = build_agent(&cfg, Some(cfg.idle_timeout), 3);
-        OpenRouter { cfg, agent }
+        let service = Service::new(cfg.kind, &cfg.base_url);
+        Client { cfg, agent, service }
+    }
+
+    /// OpenRouter without a key: enough for its public model list.
+    pub fn openrouter() -> Self {
+        Client::new(ClientConfig::default())
     }
 
     pub fn config(&self) -> &ClientConfig {
         &self.cfg
     }
 
+    pub fn kind(&self) -> ProviderKind {
+        self.cfg.kind
+    }
+
+    /// The service as named in messages to the user.
+    pub fn service(&self) -> &Service {
+        &self.service
+    }
+
     fn url(&self, path: &str) -> String {
         format!("{}{}", self.cfg.base_url.trim_end_matches('/'), path)
     }
 
-    /// Public endpoint; no key needed.
+    /// The service's model list. OpenRouter's is public and carries prices
+    /// and modalities; the others need the key and list little more than ids.
     pub fn list_models(&self) -> Result<Vec<Model>> {
-        let resp = self.agent.get(&self.url("/models")).header("Accept", "application/json").call()?;
+        let (path, key) = match self.cfg.kind {
+            ProviderKind::OpenRouter => ("/models", None),
+            ProviderKind::OpenAiCompatible => ("/models", self.cfg.api_key.as_ref()),
+            ProviderKind::Anthropic => ("/models?limit=1000", Some(self.key()?)),
+        };
+        let rb = self.agent.get(&self.url(path)).header("Accept", "application/json");
+        let rb = match (self.cfg.kind, key) {
+            (ProviderKind::Anthropic, Some(k)) => {
+                rb.header("x-api-key", k.expose()).header("anthropic-version", anthropic::VERSION)
+            }
+            (_, Some(k)) => rb.header("Authorization", &format!("Bearer {}", k.expose())),
+            (_, None) => rb,
+        };
+        let resp = rb.call().map_err(|e| Error::Http(self.service.clone(), e))?;
         let status = resp.status().as_u16();
         let body = resp.into_body();
         if status != 200 {
-            return Err(api_error(status, body));
+            return Err(api_error(&self.service, status, body));
         }
         // 32 MiB cap: today's list is ~1 MB; the cap only stops runaway bodies.
         Ok(parse_models(body.into_with_config().limit(32 << 20).reader())?)
+    }
+
+    fn key(&self) -> Result<&ApiKey> {
+        self.cfg.api_key.as_ref().ok_or_else(|| Error::MissingApiKey(self.service.clone()))
     }
 
     /// Streams a chat completion and reports every event to `on_event`.
@@ -251,31 +305,75 @@ impl OpenRouter {
         tap: &mut dyn FnMut(&[u8]),
         on_event: &mut dyn FnMut(&StreamEvent),
     ) -> Result<StreamSummary> {
-        let key = self.cfg.api_key.as_ref().ok_or(Error::MissingApiKey)?.expose();
-        let body = req.to_json();
+        let key = match self.cfg.kind.needs_key() {
+            true => Some(self.key()?),
+            false => self.cfg.api_key.as_ref(),
+        };
+        match self.cfg.kind {
+            ProviderKind::OpenRouter => {
+                self.stream(key, &req.to_json(), "/chat/completions", ChatStreamDecoder::new(), cancel, tap, on_event)
+            }
+            ProviderKind::Anthropic => {
+                self.stream(key, &anthropic::body(req), "/messages", AnthropicDecoder::new(), cancel, tap, on_event)
+            }
+            ProviderKind::OpenAiCompatible => {
+                let first = compatible_body(req, true);
+                match self.stream(key, &first, "/chat/completions", ChatStreamDecoder::new(), cancel, tap, on_event) {
+                    // Older or strict servers reject the usage option; the
+                    // answer matters more than the token counts.
+                    Err(Error::Api { status: 400 | 422, body, .. }) if body.contains("stream_options") => {
+                        let plain = compatible_body(req, false);
+                        self.stream(key, &plain, "/chat/completions", ChatStreamDecoder::new(), cancel, tap, on_event)
+                    }
+                    other => other,
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn stream(
+        &self,
+        key: Option<&ApiKey>,
+        body: &[u8],
+        path: &str,
+        dec: impl StreamDecoder,
+        cancel: &CancelToken,
+        tap: &mut dyn FnMut(&[u8]),
+        on_event: &mut dyn FnMut(&StreamEvent),
+    ) -> Result<StreamSummary> {
         // A dedicated agent per stream: shutting it down for cancellation must
         // not break other requests, and a shut-down agent refuses new ones.
         let agent = build_agent(&self.cfg, Some(self.cfg.idle_timeout), 0);
         cancel.attach(&agent);
-        let res = self.run_stream(&agent, key, &body, cancel, tap, on_event);
+        let res = self.run_stream(&agent, key, body, path, dec, cancel, tap, on_event);
         cancel.detach();
         res
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn run_stream(
         &self,
         agent: &Agent,
-        key: &str,
+        key: Option<&ApiKey>,
         body: &[u8],
+        path: &str,
+        mut dec: impl StreamDecoder,
         cancel: &CancelToken,
         tap: &mut dyn FnMut(&[u8]),
         on_event: &mut dyn FnMut(&StreamEvent),
     ) -> Result<StreamSummary> {
         let mut rb = agent
-            .post(&self.url("/chat/completions"))
-            .header("Authorization", &format!("Bearer {key}"))
+            .post(&self.url(path))
             .header("Content-Type", "application/json")
             .header("Accept", "text/event-stream");
+        rb = match (self.cfg.kind, key) {
+            (ProviderKind::Anthropic, Some(k)) => {
+                rb.header("x-api-key", k.expose()).header("anthropic-version", anthropic::VERSION)
+            }
+            (_, Some(k)) => rb.header("Authorization", &format!("Bearer {}", k.expose())),
+            (_, None) => rb,
+        };
         if let Some(a) = &self.cfg.attribution {
             rb = rb.header("HTTP-Referer", &a.referer).header("X-OpenRouter-Title", &a.title).header("X-Title", &a.title);
             if a.hidden {
@@ -287,45 +385,44 @@ impl OpenRouter {
             Err(_) if cancel.is_cancelled() => {
                 return Ok(StreamSummary { end: StreamEnd::Cancelled, ..Default::default() });
             }
-            Err(e) => return Err(e.into()),
+            Err(e) => return Err(Error::Http(self.service.clone(), e)),
         };
         let status = resp.status().as_u16();
         if !(200..300).contains(&status) {
-            return Err(api_error(status, resp.into_body()));
+            return Err(api_error(&self.service, status, resp.into_body()));
         }
 
         let mut reader = resp.into_body().into_reader();
-        let mut dec = ChatStreamDecoder::new();
         // Deltas are tens of bytes; 8 KiB never limits throughput.
         let mut buf = [0u8; 8 * 1024];
         let mut emit = |e: StreamEvent| on_event(&e);
         loop {
             if cancel.is_cancelled() {
-                dec.summary.end = StreamEnd::Cancelled;
+                dec.summary().end = StreamEnd::Cancelled;
                 break;
             }
             match reader.read(&mut buf) {
                 Ok(0) => {
                     dec.finish(&mut emit);
-                    if cancel.is_cancelled() && dec.summary.end != StreamEnd::Done {
+                    if cancel.is_cancelled() && dec.summary().end != StreamEnd::Done {
                         // Socket shutdown can surface as a clean EOF.
-                        dec.summary.end = StreamEnd::Cancelled;
+                        dec.summary().end = StreamEnd::Cancelled;
                     }
                     break;
                 }
                 Ok(n) => {
                     tap(&buf[..n]);
                     if let Err(e) = dec.feed(&buf[..n], &mut emit) {
-                        dec.summary.end = StreamEnd::Broken(e.to_string());
+                        dec.summary().end = StreamEnd::Broken(e.to_string());
                         break;
                     }
-                    if dec.summary.end == StreamEnd::Done {
+                    if dec.summary().end == StreamEnd::Done {
                         break;
                     }
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(e) => {
-                    dec.summary.end = if cancel.is_cancelled() {
+                    dec.summary().end = if cancel.is_cancelled() {
                         StreamEnd::Cancelled
                     } else if is_timeout(&e) {
                         StreamEnd::IdleTimeout
@@ -336,7 +433,18 @@ impl OpenRouter {
                 }
             }
         }
-        Ok(dec.summary)
+                let kind = self.cfg.kind;
+        let sum = dec.summary();
+        // Some local servers close after the last chunk without `[DONE]`;
+        // a clean finish reason says the answer is complete anyway.
+        if kind == ProviderKind::OpenAiCompatible
+            && sum.end == StreamEnd::Eof
+            && sum.error.is_none()
+            && sum.finish_reason.as_deref().is_some_and(|r| r != "error")
+        {
+            sum.end = StreamEnd::Done;
+        }
+        Ok(std::mem::take(sum))
     }
 }
 
@@ -347,10 +455,10 @@ fn is_timeout(e: &std::io::Error) -> bool {
             .is_some_and(|u| matches!(u, ureq::Error::Timeout(_)))
 }
 
-fn api_error(status: u16, body: ureq::Body) -> Error {
+fn api_error(service: &Service, status: u16, body: ureq::Body) -> Error {
     let text = body.into_with_config().limit(64 * 1024).lossy_utf8(true).read_to_string().unwrap_or_default();
-    let error = serde_json::from_str::<ErrorEnvelope>(&text).ok().map(|e| e.error);
-    Error::Api { status, error, body: text }
+    let error = serde_json::from_str::<ErrorEnvelope>(&text).ok().map(|e| Box::new(e.error));
+    Error::Api { service: service.clone(), status, error, body: text }
 }
 
 #[cfg(test)]
@@ -366,8 +474,8 @@ mod tests {
     use std::sync::mpsc;
     use std::time::Instant;
 
-    fn client(base: String, idle: Duration) -> OpenRouter {
-        OpenRouter::new(ClientConfig { base_url: base, api_key: ApiKey::new("test-key"), idle_timeout: idle, ..Default::default() })
+    fn client(base: String, idle: Duration) -> Client {
+        Client::new(ClientConfig { base_url: base, api_key: ApiKey::new("test-key"), idle_timeout: idle, ..Default::default() })
     }
 
     fn request() -> ChatRequest {
@@ -414,6 +522,171 @@ mod tests {
         assert!(lower.contains("x-openrouter-app-visibility: hidden"));
         assert!(req.contains(r#""provider":{"data_collection":"deny"}"#));
         assert!(req.contains("Wie groß?"));
+    }
+
+    fn compatible(base: String, key: Option<&str>) -> Client {
+        let mut cfg = ClientConfig::for_service(ProviderKind::OpenAiCompatible, &base, key.and_then(ApiKey::new));
+        cfg.idle_timeout = Duration::from_secs(5);
+        Client::new(cfg)
+    }
+
+    fn json_response(s: &mut std::net::TcpStream, status: &str, body: &str) {
+        let _ = write!(
+            s,
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+    }
+
+    #[test]
+    fn compatible_endpoint_without_key_or_done() {
+        // Like a local server: no key, usage in the last chunk, and the
+        // connection closes after the finish reason without `[DONE]`.
+        let (base, req_rx) = mock(|s| {
+            sse_head(s);
+            chunk(s, br#"data: {"id":"c1","model":"qwen3-8b","choices":[{"index":0,"delta":{"role":"assistant","content":"Hallo"}}]}"#);
+            chunk(s, b"\n\n");
+            chunk(s, br#"data: {"id":"c1","model":"qwen3-8b","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":12,"completion_tokens":3,"total_tokens":15}}"#);
+            chunk(s, b"\n\n");
+            chunk(s, b"");
+        });
+        let c = compatible(base, None);
+        assert!(c.service().name.starts_with("127.0.0.1:"), "named after host and port");
+        let mut content = String::new();
+        let sum = c
+            .chat_stream(&request(), &CancelToken::new(), &mut |e| {
+                if let StreamEvent::Content(t) = e {
+                    content.push_str(t)
+                }
+            })
+            .unwrap();
+        assert_eq!(content, "Hallo");
+        assert!(sum.is_success(), "{sum:?}");
+        assert_eq!(sum.usage.unwrap().prompt_tokens, Some(12));
+        let req = req_rx.recv().unwrap();
+        let lower = req.to_ascii_lowercase();
+        assert!(req.starts_with("POST /api/v1/chat/completions "));
+        assert!(!lower.contains("authorization:"), "no key, no header");
+        assert!(!lower.contains("x-openrouter-title") && !lower.contains("http-referer"));
+        assert!(req.contains(r#""stream_options":{"include_usage":true}"#));
+        assert!(!req.contains(r#""provider""#));
+    }
+
+    #[test]
+    fn compatible_endpoint_retries_without_stream_options() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}/v1", l.local_addr().unwrap());
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            for attempt in 0..2 {
+                let (mut s, _) = l.accept().unwrap();
+                let req = crate::mock::read_request(&mut s);
+                let _ = tx.send(req);
+                if attempt == 0 {
+                    let body = r#"{"object":"error","message":"Extra inputs are not permitted: stream_options","type":"invalid_request_error"}"#;
+                    json_response(&mut s, "422 Unprocessable Entity", body);
+                } else {
+                    sse_head(&mut s);
+                    chunk(&mut s, b"data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n");
+                    chunk(&mut s, b"");
+                }
+            }
+        });
+        let sum = compatible(base, Some("sk-test")).chat_stream(&request(), &CancelToken::new(), &mut |_| {}).unwrap();
+        assert!(sum.is_success(), "{sum:?}");
+        let first = rx.recv().unwrap();
+        let second = rx.recv().unwrap();
+        assert!(first.contains("stream_options") && !second.contains("stream_options"));
+        assert!(second.to_ascii_lowercase().contains("authorization: bearer sk-test"));
+    }
+
+    #[test]
+    fn compatible_error_names_the_service() {
+        let (base, _rx) = mock(|s| {
+            json_response(s, "401 Unauthorized", r#"{"error":{"message":"Incorrect API key provided","type":"invalid_request_error","code":"invalid_api_key"}}"#);
+        });
+        match compatible(base, Some("sk-test")).chat_stream(&request(), &CancelToken::new(), &mut |_| {}) {
+            Err(e @ Error::Api { status: 401, .. }) => {
+                let text = e.to_string();
+                assert!(text.starts_with("127.0.0.1:"), "{text}");
+                assert!(text.ends_with(" hat den API-Schlüssel abgelehnt. Bitte in den Einstellungen prüfen."), "{text}");
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn anthropic_stream_over_http() {
+        let (base, req_rx) = mock(|s| {
+            sse_head(s);
+            for piece in crate::anthropic::tests::CLAUDE_STREAM.as_bytes().chunks(7) {
+                chunk(s, piece);
+            }
+            chunk(s, b"");
+        });
+        let mut cfg = ClientConfig::for_service(ProviderKind::Anthropic, &base, ApiKey::new("sk-ant-test"));
+        cfg.idle_timeout = Duration::from_secs(5);
+        let mut content = String::new();
+        let mut reasoning = String::new();
+        let sum = Client::new(cfg)
+            .chat_stream(&request(), &CancelToken::new(), &mut |e| match e {
+                StreamEvent::Content(c) => content.push_str(c),
+                StreamEvent::Reasoning(r) => reasoning.push_str(r),
+                _ => {}
+            })
+            .unwrap();
+        assert_eq!(content, "Die Größe beträgt 42 cm – schön übersichtlich. 🙂");
+        assert_eq!(reasoning, "Der Nutzer fragt nach Größen.");
+        assert!(sum.is_success(), "{sum:?}");
+        assert_eq!(sum.usage.unwrap().completion_tokens, Some(57));
+        let req = req_rx.recv().unwrap();
+        let lower = req.to_ascii_lowercase();
+        assert!(req.starts_with("POST /api/v1/messages "));
+        assert!(lower.contains("x-api-key: sk-ant-test"));
+        assert!(lower.contains(&format!("anthropic-version: {}", crate::anthropic::VERSION)));
+        assert!(!lower.contains("authorization:") && !lower.contains("http-referer"));
+        assert!(req.contains(r#""max_tokens":32000"#));
+    }
+
+    #[test]
+    fn anthropic_error_body_is_parsed() {
+        let (base, _rx) = mock(|s| {
+            json_response(
+                s,
+                "529 Overloaded",
+                r#"{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"},"request_id":"req_1"}"#,
+            );
+        });
+        let c = Client::new(ClientConfig::for_service(ProviderKind::Anthropic, &base, ApiKey::new("k")));
+        match c.chat_stream(&request(), &CancelToken::new(), &mut |_| {}) {
+            Err(e @ Error::Api { status: 529, .. }) => {
+                assert_eq!(e.to_string(), "Anthropic ist gerade überlastet oder nicht erreichbar: Overloaded")
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn model_lists_of_other_services() {
+        let (base, req_rx) = mock(|s| {
+            json_response(
+                s,
+                "200 OK",
+                r#"{"data":[{"type":"model","id":"claude-opus-5-6","display_name":"Claude Opus 5.6","created_at":"2026-11-01T00:00:00Z"}],"has_more":false}"#,
+            );
+        });
+        let c = Client::new(ClientConfig::for_service(ProviderKind::Anthropic, &base, ApiKey::new("k")));
+        let models = c.list_models().unwrap();
+        assert_eq!((models[0].id.as_str(), models[0].name.as_str()), ("claude-opus-5-6", "Claude Opus 5.6"));
+        let req = req_rx.recv().unwrap().to_ascii_lowercase();
+        assert!(req.starts_with("get /api/v1/models?limit=1000 ") && req.contains("x-api-key: k"));
+
+        let (base, req_rx) = mock(|s| {
+            json_response(s, "200 OK", r#"{"object":"list","data":[{"id":"mistral-small-latest","object":"model","owned_by":"mistralai"}]}"#);
+        });
+        let models = compatible(base, Some("sk-m")).list_models().unwrap();
+        assert_eq!(models[0].id, "mistral-small-latest");
+        assert!(req_rx.recv().unwrap().to_ascii_lowercase().contains("authorization: bearer sk-m"));
     }
 
     #[test]
@@ -518,8 +791,13 @@ mod tests {
 
     #[test]
     fn missing_key_fails_fast() {
-        let c = OpenRouter::new(ClientConfig { api_key: None, ..Default::default() });
-        assert!(matches!(c.chat_stream(&request(), &CancelToken::new(), &mut |_| {}), Err(Error::MissingApiKey)));
+        let c = Client::new(ClientConfig { api_key: None, ..Default::default() });
+        assert!(matches!(c.chat_stream(&request(), &CancelToken::new(), &mut |_| {}), Err(Error::MissingApiKey(_))));
+        let c = Client::new(ClientConfig::for_service(ProviderKind::Anthropic, "", None));
+        match c.chat_stream(&request(), &CancelToken::new(), &mut |_| {}) {
+            Err(e @ Error::MissingApiKey(_)) => assert_eq!(e.to_string(), "Es ist kein API-Schlüssel für Anthropic hinterlegt."),
+            other => panic!("unexpected {other:?}"),
+        }
     }
 
     #[test]

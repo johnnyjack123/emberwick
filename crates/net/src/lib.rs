@@ -1,4 +1,5 @@
-//! OpenRouter client, Google Lens handoff and image encoding for uploads.
+//! LLM client (OpenRouter, Chat Completions endpoints, Anthropic), Google
+//! Lens handoff and image encoding for uploads.
 //!
 //! Everything is blocking and runtime-free: the assistant and Circle workers
 //! are short-lived processes, and a background thread per request costs far
@@ -7,11 +8,11 @@
 //! Streaming a chat answer from a worker:
 //!
 //! ```no_run
-//! use cts_net::{ApiKey, ChatEvent, ChatRequest, ChatSession, ClientConfig, Message, OpenRouter};
+//! use cts_net::{ApiKey, ChatEvent, ChatRequest, ChatSession, Client, ClientConfig, Message};
 //!
 //! # fn demo(key_from_credential_store: String) {
 //! let key = ApiKey::new(key_from_credential_store).expect("Schlüssel fehlt");
-//! let client = OpenRouter::new(ClientConfig::with_key(key));
+//! let client = Client::new(ClientConfig::with_key(key));
 //! let mut request = ChatRequest::new("deepseek/deepseek-v4.1-flash");
 //! request.messages.push(Message::user("Was ist ein Circle to Search?"));
 //! let session = ChatSession::start(&client, request, None);
@@ -27,6 +28,7 @@
 //! # }
 //! ```
 
+pub mod anthropic;
 mod b64;
 pub mod chat;
 pub mod client;
@@ -36,14 +38,16 @@ pub mod lens;
 #[cfg(test)]
 mod mock;
 pub mod models;
+pub mod provider;
 mod session;
 pub mod sse;
 mod win;
 
 pub use chat::{ChatRequest, Message, ProviderPrefs, ReasoningOpts, Role, StreamEnd, StreamSummary, Usage};
-pub use client::{ApiKey, Attribution, CancelToken, ClientConfig, OpenRouter};
+pub use client::{ApiKey, Attribution, CancelToken, Client, ClientConfig};
 pub use error::{Error, Result};
 pub use image::{EncodedImage, ImageLimits};
 pub use lens::{Handoff, LensMode, LensOptions};
 pub use models::{Model, ModelCatalog};
+pub use provider::{ProviderKind, Service};
 pub use session::{ChatEvent, ChatSession, Waker};

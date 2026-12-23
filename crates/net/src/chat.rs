@@ -1,5 +1,7 @@
 //! Chat Completions request model and the streaming response decoder.
 //!
+//! [`ChatRequest`] is the provider-neutral request; its own serialization is
+//! OpenRouter's dialect, [`compatible_body`] the plain Chat Completions one.
 //! The decoder is pure (bytes in, events out) so that it can be tested with
 //! recorded or synthetic streams and reused with any transport.
 
@@ -217,9 +219,43 @@ impl ChatRequest {
         }
     }
 
+    /// The request in OpenRouter's dialect.
     pub fn to_json(&self) -> Vec<u8> {
         serde_json::to_vec(self).expect("request serialization cannot fail")
     }
+}
+
+/// Request body for a plain Chat Completions endpoint: no OpenRouter routing
+/// object and no `reasoning` object, which strict servers (Mistral, OpenAI)
+/// reject as unknown parameters. `include_usage` asks for the token counts in
+/// a last chunk; servers that do not know `stream_options` get a retry
+/// without it.
+pub fn compatible_body(req: &ChatRequest, include_usage: bool) -> Vec<u8> {
+    #[derive(Serialize)]
+    struct StreamOptions {
+        include_usage: bool,
+    }
+    #[derive(Serialize)]
+    struct Body<'a> {
+        model: &'a str,
+        messages: &'a [Message],
+        stream: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        stream_options: Option<StreamOptions>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        temperature: Option<f32>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        max_tokens: Option<u32>,
+    }
+    let body = Body {
+        model: &req.model,
+        messages: &req.messages,
+        stream: req.stream,
+        stream_options: (req.stream && include_usage).then_some(StreamOptions { include_usage: true }),
+        temperature: req.temperature,
+        max_tokens: req.max_tokens,
+    };
+    serde_json::to_vec(&body).expect("request serialization cannot fail")
 }
 
 // ---------------------------------------------------------------------------
@@ -244,11 +280,14 @@ impl std::fmt::Display for ErrorCode {
 
 /// Error object, both in error bodies and in mid-stream chunks. The code is a
 /// number in current docs but was a string (`"server_error"`) in older
-/// streams, so both are accepted.
-#[derive(Debug, Clone, Deserialize)]
+/// streams, so both are accepted. Anthropic and OpenAI name the kind of
+/// error in `type` instead.
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct ApiError {
     #[serde(default)]
     pub code: Option<ErrorCode>,
+    #[serde(rename = "type", default)]
+    pub kind: Option<String>,
     #[serde(default)]
     pub message: String,
     #[serde(default)]
@@ -257,9 +296,10 @@ pub struct ApiError {
 
 impl std::fmt::Display for ApiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match &self.code {
-            Some(c) => write!(f, "[{c}] {}", self.message)?,
-            None => f.write_str(&self.message)?,
+        match (&self.code, &self.kind) {
+            (Some(c), _) => write!(f, "[{c}] {}", self.message)?,
+            (None, Some(k)) => write!(f, "[{k}] {}", self.message)?,
+            (None, None) => f.write_str(&self.message)?,
         }
         if let Some(m) = &self.metadata {
             write!(f, " ({m})")?;
@@ -327,8 +367,13 @@ impl Usage {
     pub fn reasoning_tokens(&self) -> Option<u64> {
         self.completion_tokens_details.as_ref()?.reasoning_tokens
     }
+    /// Prompt tokens read from the provider's cache (part of `prompt_tokens`).
     pub fn cached_tokens(&self) -> Option<u64> {
         self.prompt_tokens_details.as_ref()?.cached_tokens
+    }
+    /// Prompt tokens written to the provider's cache (part of `prompt_tokens`).
+    pub fn cache_write_tokens(&self) -> Option<u64> {
+        self.prompt_tokens_details.as_ref()?.cache_write_tokens
     }
 }
 
@@ -456,6 +501,14 @@ impl StreamSummary {
     }
 }
 
+/// A stream decoder for one wire format; the transport loop is shared.
+pub(crate) trait StreamDecoder {
+    fn feed(&mut self, bytes: &[u8], out: &mut dyn FnMut(StreamEvent)) -> Result<(), SseError>;
+    fn finish(&mut self, out: &mut dyn FnMut(StreamEvent));
+    fn summary(&mut self) -> &mut StreamSummary;
+}
+
+/// Decodes Chat Completions streams (OpenRouter and compatible servers).
 #[derive(Default)]
 pub struct ChatStreamDecoder {
     sse: SseDecoder,
@@ -479,6 +532,18 @@ impl ChatStreamDecoder {
         if summary.end == StreamEnd::Running {
             summary.end = StreamEnd::Eof;
         }
+    }
+}
+
+impl StreamDecoder for ChatStreamDecoder {
+    fn feed(&mut self, bytes: &[u8], out: &mut dyn FnMut(StreamEvent)) -> Result<(), SseError> {
+        ChatStreamDecoder::feed(self, bytes, out)
+    }
+    fn finish(&mut self, out: &mut dyn FnMut(StreamEvent)) {
+        ChatStreamDecoder::finish(self, out)
+    }
+    fn summary(&mut self) -> &mut StreamSummary {
+        &mut self.summary
     }
 }
 
@@ -542,7 +607,7 @@ fn handle_item(item: SseItem, started: &mut bool, sum: &mut StreamSummary, out: 
     }
 }
 
-fn report_error(e: ApiError, sum: &mut StreamSummary, out: &mut dyn FnMut(StreamEvent)) {
+pub(crate) fn report_error(e: ApiError, sum: &mut StreamSummary, out: &mut dyn FnMut(StreamEvent)) {
     if sum.error.is_none() {
         sum.error = Some(e.clone());
     }
@@ -745,6 +810,46 @@ data: [DONE]
         // Incomplete JSON at EOF is malformed, and the end state says so.
         assert_eq!(c.malformed, 1);
         assert_eq!(sum.end, StreamEnd::Eof);
+    }
+
+    #[test]
+    fn compatible_body_leaves_out_openrouter_fields() {
+        let mut r = ChatRequest::new("gpt-5-mini");
+        r.messages.push(Message::user_with_image_url("Was ist das?", "data:image/jpeg;base64,AAAA".into()));
+        r.reasoning = Some(ReasoningOpts::effort("low"));
+        let v: serde_json::Value = serde_json::from_slice(&compatible_body(&r, true)).unwrap();
+        assert_eq!(v["model"], "gpt-5-mini");
+        assert_eq!(v["stream_options"]["include_usage"], true);
+        assert_eq!(v["messages"][0]["content"][1]["image_url"]["url"], "data:image/jpeg;base64,AAAA");
+        assert!(v.get("provider").is_none() && v.get("reasoning").is_none(), "{v}");
+        let v: serde_json::Value = serde_json::from_slice(&compatible_body(&r, false)).unwrap();
+        assert!(v.get("stream_options").is_none());
+    }
+
+    #[test]
+    fn usage_chunk_of_a_compatible_server() {
+        // OpenAI with include_usage: the last chunk has no choices.
+        let s = concat!(
+            r#"data: {"id":"chatcmpl-1","object":"chat.completion.chunk","model":"gpt-5-mini","choices":[{"index":0,"delta":{"content":"Hallo"},"finish_reason":null}]}"#,
+            "\n\n",
+            r#"data: {"id":"chatcmpl-1","object":"chat.completion.chunk","model":"gpt-5-mini","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"#,
+            "\n\n",
+            r#"data: {"id":"chatcmpl-1","object":"chat.completion.chunk","model":"gpt-5-mini","choices":[],"usage":{"prompt_tokens":20,"completion_tokens":5,"total_tokens":25,"prompt_tokens_details":{"cached_tokens":16},"completion_tokens_details":{"reasoning_tokens":2}}}"#,
+            "\n\n",
+            "data: [DONE]\n\n",
+        );
+        let (c, sum) = run(&[s.as_bytes()]);
+        assert_eq!(c.content, "Hallo");
+        assert!(sum.is_success());
+        let u = sum.usage.unwrap();
+        assert_eq!((u.prompt_tokens, u.completion_tokens, u.cost), (Some(20), Some(5), None));
+        assert_eq!((u.cached_tokens(), u.reasoning_tokens()), (Some(16), Some(2)));
+    }
+
+    #[test]
+    fn error_type_is_shown_when_there_is_no_code() {
+        let e: ApiError = serde_json::from_str(r#"{"type":"overloaded_error","message":"Overloaded"}"#).unwrap();
+        assert_eq!(e.to_string(), "[overloaded_error] Overloaded");
     }
 
     #[test]
