@@ -176,6 +176,11 @@ impl VadSegmenter {
         self.triggered
     }
 
+    /// `None` keeps a segment open until the caller closes it (push-to-talk).
+    pub fn set_min_silence(&mut self, ms: Option<u32>) {
+        self.cfg.min_silence_ms = ms;
+    }
+
     pub fn update(&mut self, frame_end: usize, prob: f32) -> Option<VadEvent> {
         let pad = self.cfg.speech_pad_ms as usize * SAMPLES_PER_MS;
         if prob >= self.cfg.threshold && self.temp_end != 0 {

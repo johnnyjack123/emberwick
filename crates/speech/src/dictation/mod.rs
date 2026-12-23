@@ -242,6 +242,7 @@ struct Control {
     cancel: AtomicBool,
     stop_at: Mutex<Option<Instant>>,
     finished: AtomicBool,
+    hands_free: AtomicBool,
 }
 
 /// A running dictation session. Dropping it cancels the session without
@@ -302,6 +303,13 @@ impl Dictation {
             .unwrap_or_else(|p| p.into_inner());
         at.get_or_insert_with(Instant::now);
         self.control.stop.store(true, Ordering::Release);
+    }
+
+    /// Turns a push-to-talk session into a continuous one: instead of waiting
+    /// for [`Dictation::stop`], a pause in speech ends it. For a key that was
+    /// let go before anything was said.
+    pub fn continue_hands_free(&self) {
+        self.control.hands_free.store(true, Ordering::Release);
     }
 
     /// Discards everything; only [`DictationEvent::Ended`] follows. A decode
@@ -612,6 +620,9 @@ impl Session<'_> {
         loop {
             if control.cancel.load(Ordering::Acquire) {
                 return Ok(Exit::Cancelled);
+            }
+            if control.hands_free.swap(false, Ordering::AcqRel) {
+                self.core.continue_hands_free();
             }
 
             // Drain everything that arrived, so a slow decode never makes the

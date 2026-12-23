@@ -129,6 +129,16 @@ impl Core {
         }
     }
 
+    /// Switches a push-to-talk session to continuous mode: from now on a
+    /// pause ends segments and the session, as if it had started that way.
+    pub fn continue_hands_free(&mut self) {
+        if self.s.mode == Mode::Continuous {
+            return;
+        }
+        self.s.mode = Mode::Continuous;
+        self.seg.set_min_silence(Some(self.s.segment_silence_ms));
+    }
+
     /// Samples received so far.
     pub fn position(&self) -> usize {
         self.audio.end()
@@ -643,6 +653,40 @@ mod tests {
         let run = drive(s, &quiet(2000), 0, true);
         assert_eq!(run.end, Some(End::NoSpeech));
         assert!(run.engine.finals.is_empty());
+    }
+
+    #[test]
+    fn push_to_talk_can_continue_hands_free() {
+        let s = DictationSettings {
+            mode: Mode::PushToTalk,
+            ..DictationSettings::default()
+        };
+        let mut core = Core::new(s, FRAME);
+        let mut vad = EnergyVad::new();
+        let mut engine = LengthEngine::default();
+        let mut outs = Vec::new();
+        let mut audio = quiet(300);
+        let switch_at = ms_to_samples(300);
+        audio.extend(tone(1000));
+        audio.extend(quiet(3000));
+        let mut end = None;
+        for chunk in audio.chunks(160) {
+            core.push_audio(chunk, &mut vad, &mut outs).unwrap();
+            if core.position() >= switch_at {
+                core.continue_hands_free();
+            }
+            core.decode(&mut engine, &|| 0.0, &mut outs).unwrap();
+            if let Some(e) = core.poll_end() {
+                end = Some((e, core.position()));
+                break;
+            }
+        }
+        let (end, at) = end.expect("the pause ends the session without a stop");
+        assert!(matches!(end, End::ReadyToSend(_)));
+        assert_eq!(finals(&outs).len(), 1);
+        // Speech ended at 1300 ms; the session ends after the send pause.
+        let ms = at * 1000 / SAMPLE_RATE;
+        assert!((2400..=2700).contains(&ms), "{ms}");
     }
 
     #[test]
