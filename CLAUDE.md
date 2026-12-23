@@ -20,13 +20,14 @@ Plan, Entscheidungen und Messergebnisse stehen in `PLAN.md`; die Prototypen und 
 
 ## Lokale Abhängigkeiten (nicht im Repo)
 
-Relativ zum Haupt-Checkout `C:\Users\jonat\Documents\Programmieren\circle_to_search\`.
-In einem Git-Worktree fehlen diese Ordner: dort die absoluten Pfade des Haupt-Checkouts verwenden.
-
-- `third_party\onnxruntime-win-arm64-1.32.0\` – ONNX Runtime (DLL, wird mit `ort` und `load-dynamic` geladen).
-- `models\ocr\` – PP-OCRv5 mobile det + latin mobile rec (ONNX).
-- `models\stt\` – Parakeet TDT 0.6B v3 int8, Silero VAD, Whisper-ggml-Modelle.
-- `spikes\stt-bench\.toolchain\` – portables LLVM/Clang, nur für whisper.cpp nötig.
+- `third_party\onnxruntime-win-arm64-1.32.0\` im Haupt-Checkout `C:\Users\jonat\Documents\Programmieren\circle_to_search\` –
+  ONNX Runtime (DLL, wird mit `ort` und `load-dynamic` geladen). In einem Git-Worktree fehlt der Ordner:
+  dort den absoluten Pfad des Haupt-Checkouts verwenden.
+- Modelle liegen außerhalb des Repos in `%LOCALAPPDATA%\CircleToSearch\models\`, dort sucht sie auch die App
+  (`cts_core::paths::models_dir()`, Tests und Beispiele ebenso):
+  `ocr\` (PP-OCRv5 mobile det + latin mobile rec) und `stt\` (Parakeet TDT 0.6B v3 int8, Silero VAD).
+  Whisper-ggml-Modelle und das LLVM für whisper.cpp sind gelöscht (Platz); bei Bedarf neu laden.
+- Der Rechner hat wenig freien Speicher: keine Modelle, Builds oder Worktrees liegen lassen, die keiner mehr braucht.
 
 ## Konventionen
 
