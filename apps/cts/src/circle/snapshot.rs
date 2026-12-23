@@ -2,7 +2,8 @@
 //! offscreen (no window) in dark and light, for visual review.
 //!
 //! OCR runs once for real; its results are then replayed at fixed times so
-//! every snapshot is deterministic.
+//! every snapshot is deterministic. A tooltip, which lives in a window of
+//! its own, is drawn where it would appear.
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -13,9 +14,10 @@ use cts_core::error;
 use cts_ocr::{
     LineBox, LineResult, OcrEngine, OcrEvent, OcrSession, PaddleConfig, PaddleOcr, SessionOptions,
 };
-use cts_ui::gfx::{Gfx, v2};
-use cts_ui::host::render_offscreen;
+use cts_ui::gfx::{Gfx, rect, snap, v2};
+use cts_ui::host::{Offscreen, render_offscreen};
 use cts_ui::theme::{AccentPalette, Mode, Theme};
+use cts_ui::tooltip::{self, Bubble};
 
 use super::scene::{At, Feed, OcrFeed, Overlay, Step};
 use super::shot::{self, Pixels, Shot};
@@ -127,6 +129,12 @@ fn render(opts: &Options, dir: &Path) -> Result<(), Error> {
             3.0,
             circle_steps(1.3, 1.2, c, bw * 0.35, bh * 0.7, 0.0),
         ),
+        // Resting on the close button in the corner: its tooltip.
+        (
+            "10-close-tooltip",
+            2.0,
+            vec![(1.0, Step::Move(At::Abs(v2(w - 40.0, 40.0))))],
+        ),
     ];
     for mode in [Mode::Dark, Mode::Light] {
         let theme = Theme::new(mode, AccentPalette::DEFAULT);
@@ -138,6 +146,7 @@ fn render(opts: &Options, dir: &Path) -> Result<(), Error> {
                 .with_script(script.clone())
                 .without_clipboard();
             let off = render_offscreen(&gfx, &mut scene, &theme, (w, h), dpi, *at, 60.0)?;
+            draw_tooltip(&gfx, &theme, &off, dpi)?;
             let path = dir.join(format!("{name}-{suffix}.png"));
             gfx.save_png(&off.bitmap, &path.to_string_lossy(), None)?;
             let _ = writeln!(
@@ -149,6 +158,28 @@ fn render(opts: &Options, dir: &Path) -> Result<(), Error> {
         }
     }
     std::fs::write(dir.join("snapshots.txt"), log)?;
+    Ok(())
+}
+
+/// Draws the tooltip of the last frame onto it, placed like the live popup
+/// on a screen the size of the overlay.
+fn draw_tooltip(gfx: &Gfx, theme: &Theme, off: &Offscreen, dpi: f32) -> Result<(), Error> {
+    let Some(tip) = &off.tooltip else {
+        return Ok(());
+    };
+    let scale = dpi / 96.0;
+    let bubble = Bubble::new(gfx, &tooltip::text_format(gfx)?, &tip.text)?;
+    let screen = rect(0.0, 0.0, off.client.0, off.client.1);
+    let r = tooltip::place(tip.anchor, bubble.size(), screen, screen, tooltip::GAP);
+    // SAFETY: drawing into our own offscreen target between BeginDraw/EndDraw.
+    unsafe {
+        gfx.dc.SetTarget(&off.bitmap);
+        gfx.dc.SetDpi(dpi, dpi);
+        gfx.dc.BeginDraw();
+        let at = v2(snap(r.left, scale), snap(r.top, scale));
+        bubble.draw(gfx, theme, at, scale);
+        gfx.dc.EndDraw(None, None)?;
+    }
     Ok(())
 }
 

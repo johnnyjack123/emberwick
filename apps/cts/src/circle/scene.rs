@@ -60,6 +60,8 @@ const TEXT_LOCK_SECONDS: f64 = 0.4;
 /// decides: along the line selects text, up or down circles (DIPs).
 const DECIDE_DIST: f32 = 10.0;
 const CLOSE_SECONDS: f64 = 0.16;
+/// The close buttons are icon-only; Esc closes the overlay anywhere.
+const TIP_CLOSE: &str = "Schließen (Esc)";
 
 /// What the user chose; carried out after the window is gone.
 #[derive(Clone, Debug, PartialEq)]
@@ -259,8 +261,12 @@ impl<'a> Overlay<'a> {
                 .with_icon(" ")
                 .with_style(ButtonStyle::Subtle)
                 .with_corner(BTN_RADIUS),
-            btn_close: Button::icon(icon::CANCEL).with_corner(BTN_RADIUS),
-            btn_close_top: Button::icon(icon::CANCEL).with_corner(20.0),
+            btn_close: Button::icon(icon::CANCEL)
+                .with_corner(BTN_RADIUS)
+                .with_tooltip(TIP_CLOSE),
+            btn_close_top: Button::icon(icon::CANCEL)
+                .with_corner(20.0)
+                .with_tooltip(TIP_CLOSE),
             toast: None,
             d: None,
             t_open: None,
@@ -599,33 +605,39 @@ impl<'a> Overlay<'a> {
         });
     }
 
+    /// The buttons that are on screen, in Tab order.
+    fn widgets(&mut self) -> (&mut Router, Vec<&mut dyn Widget>) {
+        let bar = self.bar_visible();
+        let copy = self.has_text();
+        let Overlay {
+            router,
+            btn_search,
+            btn_copy,
+            btn_ask,
+            btn_close,
+            btn_close_top,
+            ..
+        } = self;
+        let mut ws: Vec<&mut dyn Widget> = Vec::with_capacity(5);
+        if bar {
+            ws.push(btn_search);
+            if copy {
+                ws.push(btn_copy);
+            }
+            ws.push(btn_ask);
+            ws.push(btn_close);
+        }
+        ws.push(btn_close_top);
+        (router, ws)
+    }
+
     fn handle(&mut self, e: &Input, cx: &mut Cx) {
         if self.closing.is_some() {
             return;
         }
         let now = cx.now;
         if !(e.is_pointer() && !matches!(self.gesture, Gesture::None)) {
-            let bar = self.bar_visible();
-            let copy = self.has_text();
-            let Overlay {
-                router,
-                btn_search,
-                btn_copy,
-                btn_ask,
-                btn_close,
-                btn_close_top,
-                ..
-            } = self;
-            let mut ws: Vec<&mut dyn Widget> = Vec::with_capacity(5);
-            if bar {
-                ws.push(btn_search);
-                if copy {
-                    ws.push(btn_copy);
-                }
-                ws.push(btn_ask);
-                ws.push(btn_close);
-            }
-            ws.push(btn_close_top);
+            let (router, mut ws) = self.widgets();
             if router.dispatch(e, &mut ws, cx) {
                 return;
             }
@@ -1857,6 +1869,10 @@ impl Scene for Overlay<'_> {
             &mut self.btn_close_top,
         ] {
             b.update(cx);
+        }
+        if self.closing.is_none() {
+            let (router, mut ws) = self.widgets();
+            router.update_tooltip(&mut ws, cx);
         }
 
         // Keep frames coming only while something moves.
