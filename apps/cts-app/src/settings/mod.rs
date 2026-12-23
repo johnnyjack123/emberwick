@@ -306,7 +306,7 @@ fn preview_theme(ui: &AppWindow) {
 
 fn save(ui: &AppWindow) {
     let state = ui.global::<SettingsState>();
-    let result = with(|c| -> Result<(), String> {
+    let result = with(|c| -> Result<bool, String> {
         if c.form.has_errors(&c.catalog) {
             return Err("Bitte zuerst die markierten Eingaben korrigieren.".into());
         }
@@ -314,14 +314,15 @@ fn save(ui: &AppWindow) {
         save_config(&config)?;
         c.form.mark_saved();
         c.saved_theme = config.ui.theme;
-        Ok(())
+        Ok(config.assistant.extended_metadata)
     });
     match result {
-        Some(Ok(())) => {
+        Some(Ok(extended)) => {
             state.set_save_error(SharedString::new());
             state.set_problems(SharedString::new());
             update_flags(ui);
             notify_daemon(ui);
+            crate::history::set_extended(ui, extended);
         }
         Some(Err(e)) => state.set_save_error(e.into()),
         None => {}

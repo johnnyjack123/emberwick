@@ -21,6 +21,8 @@ export struct ChatMsg {
     user: bool,
     blocks: [MdBlock],
     meta: string,
+    // Provider, tariff and tokens, one per line ("Erweiterte Metadaten"); usually empty.
+    details: string,
     // Empty when the message is complete.
     status: string,
 }
@@ -180,6 +182,12 @@ component MessageView inherits VerticalLayout {
             width: 28px;
             clicked => { HistoryState.copy-message(msg.id); }
         }
+    }
+    if msg.details != "": Text {
+        text: msg.details;
+        font-size: 12px;
+        color: Theme.text-tertiary;
+        wrap: word-wrap;
     }
 }
 

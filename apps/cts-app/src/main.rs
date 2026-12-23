@@ -157,7 +157,11 @@ fn main() {
     apply_theme(&ui, options.theme.unwrap_or(config.ui.theme));
 
     settings::init(&ui, &loaded);
-    history::init(&ui, config.history.enabled);
+    history::init(
+        &ui,
+        config.history.enabled,
+        config.assistant.extended_metadata,
+    );
     models_page::init(&ui, &config);
     info::init(&ui, &renderer);
     wire_app_state(&ui);

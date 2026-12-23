@@ -33,6 +33,8 @@ struct Ctl {
     messages: Vec<Message>,
     attachments: Vec<Attachment>,
     search_timer: Timer,
+    /// "Erweiterte Metadaten": provider, tariff and tokens under answers.
+    extended: bool,
 }
 
 thread_local! {
@@ -43,7 +45,7 @@ fn with<R>(f: impl FnOnce(&mut Ctl) -> R) -> Option<R> {
     CTL.with(|c| c.borrow_mut().as_mut().map(f))
 }
 
-pub fn init(ui: &AppWindow, enabled: bool) {
+pub fn init(ui: &AppWindow, enabled: bool, extended: bool) {
     let state = ui.global::<HistoryState>();
     state.set_disabled(!enabled);
     let rows = Rc::new(VecModel::<ConvRow>::default());
@@ -67,6 +69,7 @@ pub fn init(ui: &AppWindow, enabled: bool) {
             messages: Vec::new(),
             attachments: Vec::new(),
             search_timer: Timer::default(),
+            extended,
         })
     });
     reload(ui);
@@ -154,6 +157,19 @@ fn copy(ui: &AppWindow, text: &str, done: &str) {
     match cts_ui::clipboard::set_text(text) {
         Ok(()) => ui::toast(ui, done, Severity::Success),
         Err(e) => ui::toast(ui, &format!("Kopieren fehlgeschlagen: {e}"), Severity::Error),
+    }
+}
+
+/// Follows the saved setting; the open conversation is shown again with it.
+pub fn set_extended(ui: &AppWindow, extended: bool) {
+    let reselect = with(|c| {
+        let changed = c.extended != extended;
+        c.extended = extended;
+        c.selected.filter(|_| changed)
+    })
+    .flatten();
+    if let Some(id) = reselect {
+        select(ui, id);
     }
 }
 
@@ -366,7 +382,7 @@ fn select(ui: &AppWindow, id: i64) {
         let chat: Vec<ChatMsg> = messages
             .iter()
             .filter(|m| m.role != Role::System)
-            .map(chat_message)
+            .map(|m| chat_message(m, c.extended))
             .collect();
         let files: Vec<AttachmentRow> = attachments
             .iter()
@@ -410,18 +426,30 @@ fn clear_selection(ui: &AppWindow) {
     state.set_attachments(ModelRc::default());
 }
 
-fn chat_message(m: &Message) -> ChatMsg {
+/// The line under a message (model, cost, time) and, for answers with
+/// `extended`, the lines below it (provider, tariff, tokens).
+fn meta_lines(m: &Message, extended: bool) -> (String, String) {
+    let time = LocalTime::from_unix_ms(m.created_at);
+    let time = format!("{:02}:{:02}", time.hour, time.minute);
+    if m.role == Role::User {
+        return (time, String::new());
+    }
+    let mut lines = cts_store::meta::describe(m.model.as_deref(), &m.usage, &m.meta, extended);
+    if lines.is_empty() {
+        return (time, String::new());
+    }
+    let first = lines.remove(0);
+    (format!("{first} · {time}"), lines.join("\n"))
+}
+
+fn chat_message(m: &Message, extended: bool) -> ChatMsg {
     let user = m.role == Role::User;
     let blocks = if user {
         markdown::plain_blocks(&m.content)
     } else {
         markdown::blocks(&m.content)
     };
-    let time = LocalTime::from_unix_ms(m.created_at);
-    let mut meta = format!("{:02}:{:02}", time.hour, time.minute);
-    if !user && let Some(model) = m.model.as_deref().filter(|s| !s.is_empty()) {
-        meta = format!("{model} · {meta}");
-    }
+    let (meta, details) = meta_lines(m, extended);
     let status = match m.status {
         MessageStatus::Done => "",
         MessageStatus::Streaming => "Antwort unvollständig",
@@ -433,6 +461,7 @@ fn chat_message(m: &Message) -> ChatMsg {
         user,
         blocks: ModelRc::new(VecModel::from(blocks)),
         meta: meta.into(),
+        details: details.into(),
         status: status.into(),
     }
 }
@@ -559,6 +588,48 @@ mod tests {
             second: 0,
             millis: 0,
         }
+    }
+
+    #[test]
+    fn answers_show_model_cost_and_on_request_the_details() {
+        use cts_store::{AnswerMeta, CostSource, Usage};
+        let mut m = Message {
+            id: 1,
+            conversation_id: 1,
+            role: Role::Assistant,
+            content: "Antwort".into(),
+            reasoning: None,
+            model: Some("deepseek/deepseek-v4.1-flash".into()),
+            usage: Usage {
+                prompt_tokens: Some(1312),
+                completion_tokens: Some(57),
+                cost: Some(0.00021),
+                cost_source: Some(CostSource::Reported),
+                ..Usage::default()
+            },
+            meta: AnswerMeta {
+                service: Some("OpenRouter".into()),
+                provider: Some("DeepInfra".into()),
+                tariff: None,
+            },
+            status: MessageStatus::Done,
+            created_at: 0,
+            updated_at: 0,
+        };
+        let (meta, details) = meta_lines(&m, false);
+        assert!(meta.starts_with("deepseek/deepseek-v4.1-flash · 0,00021 $ · "), "{meta}");
+        assert_eq!(details, "");
+        let (_, details) = meta_lines(&m, true);
+        assert_eq!(details, "Über OpenRouter bei DeepInfra\nTokens: 1.312 Eingabe · 57 Ausgabe");
+
+        // Answers from before the metadata: the model alone, as before.
+        m.usage = Usage::default();
+        m.meta = AnswerMeta::default();
+        let (meta, details) = meta_lines(&m, true);
+        assert!(meta.starts_with("deepseek/deepseek-v4.1-flash · "), "{meta}");
+        assert_eq!(details, "");
+        m.role = Role::User;
+        assert_eq!(meta_lines(&m, true).0.len(), 5, "time only");
     }
 
     #[test]
