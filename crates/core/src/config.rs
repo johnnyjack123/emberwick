@@ -70,8 +70,17 @@ pub struct Hotkeys {
     /// Zusätzliches Tastenkürzel, z. B. „Strg+Alt+Leertaste“. Leer = aus.
     pub extra_hotkey: String,
     /// Was das zusätzliche Tastenkürzel startet.
-    pub extra_hotkey_action: KeyAction,
+    pub extra_hotkey_action: HotkeyAction,
 }
+
+/// Suggested extra hotkeys for keyboards without a Copilot key, best first. The
+/// installer takes the first one no other program has registered.
+pub const DEFAULT_EXTRA_HOTKEYS: &[&str] = &[
+    // The example the settings page has always shown; Windows itself does not use it.
+    "Strg+Alt+Leertaste",
+    "Strg+Alt+Umschalt+Leertaste",
+    "Strg+Alt+C",
+];
 
 impl Default for Hotkeys {
     fn default() -> Self {
@@ -82,7 +91,7 @@ impl Default for Hotkeys {
             hold_action: KeyAction::Assistant,
             hook_fallback: false,
             extra_hotkey: String::new(),
-            extra_hotkey_action: KeyAction::Circle,
+            extra_hotkey_action: HotkeyAction::LikeCopilot,
         }
     }
 }
@@ -436,6 +445,17 @@ choice!(
 );
 
 choice!(
+    /// Aktion des zusätzlichen Tastenkürzels. Kurz drücken und Gedrückthalten werden
+    /// unterschieden, damit der Assistent auch ohne Copilot-Taste zuhört, solange man hält.
+    HotkeyAction {
+        LikeCopilot = "copilot" / "Wie die Copilot-Taste (tippen oder halten)",
+        Assistant = "assistant" / "Assistent",
+        Circle = "circle" / "Circle to Search",
+        None = "none" / "Nichts",
+    }
+);
+
+choice!(
     /// Denkaufwand des Modells.
     ReasoningEffort {
         None = "none" / "Aus",
@@ -712,6 +732,7 @@ mod tests {
         assert_eq!(c.hotkeys.tap_action, KeyAction::Circle);
         assert_eq!(c.hotkeys.hold_action, KeyAction::Assistant);
         assert!(!c.hotkeys.hook_fallback);
+        assert_eq!(c.hotkeys.extra_hotkey_action, HotkeyAction::LikeCopilot);
         assert_eq!(c.assistant.model, "deepseek/deepseek-v4.1-flash");
         assert_eq!(c.assistant.reasoning_effort, ReasoningEffort::Low);
         assert_eq!(c.assistant.provider.data_collection, DataCollection::Deny);
@@ -835,6 +856,23 @@ mod tests {
     }
 
     #[test]
+    fn older_hotkey_actions_still_load() {
+        let text =
+            "[hotkeys]\nextra_hotkey = \"Strg+Alt+K\"\nextra_hotkey_action = \"assistant\"\n";
+        let (c, problems) = Config::from_toml(text);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(c.hotkeys.extra_hotkey_action, HotkeyAction::Assistant);
+    }
+
+    #[test]
+    fn default_extra_hotkeys_parse() {
+        for text in DEFAULT_EXTRA_HOTKEYS {
+            let chord = crate::hotkey::Chord::parse(text).unwrap();
+            assert_eq!(chord.to_string(), *text, "canonical spelling");
+        }
+    }
+
+    #[test]
     fn vision_model_falls_back_to_model() {
         let mut a = Assistant::default();
         assert_eq!(a.effective_vision_model(), DEFAULT_MODEL);
@@ -884,6 +922,7 @@ mod tests {
     #[test]
     fn choices_expose_toml_names_and_labels() {
         assert_eq!(KeyAction::ALL.len(), 3);
+        assert_eq!(HotkeyAction::LikeCopilot.as_str(), "copilot");
         assert_eq!(KeyAction::Circle.as_str(), "circle");
         assert_eq!(Theme::Dark.label(), "Dunkel");
         assert_eq!(ReasoningEffort::XHigh.as_str(), "xhigh");

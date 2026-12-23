@@ -89,7 +89,10 @@ const PRICE_HELP: &str = "US-Dollar je 1 Mio. Tokens, aus der Preisliste des Die
 /// Title and help of a section (or sub-section, by dotted path).
 pub fn section(path: &str) -> Option<(&'static str, &'static str)> {
     Some(match path {
-        "hotkeys" => ("Tastenkürzel", "Womit Assistent und Circle to Search starten."),
+        "hotkeys" => (
+            "Tastenkürzel",
+            "Womit Assistent und Circle to Search starten.",
+        ),
         "assistant" => (
             "Assistent",
             "Antworten kommen von einem Sprachmodell, über OpenRouter, einen Dienst mit \
@@ -123,13 +126,20 @@ pub fn field(path: &str) -> FieldOverride {
         },
         "hotkeys.tap_action" => FieldOverride {
             label: Some("Kurz tippen"),
-            help: Some("Was beim kurzen Tippen auf die Copilot-Taste passiert."),
+            help: Some(
+                "Was beim kurzen Tippen auf die Copilot-Taste passiert. Gilt auch für das \
+                 zusätzliche Kürzel, wenn es wie die Copilot-Taste arbeitet.",
+            ),
             glyph: KEYBOARD,
             ..o()
         },
         "hotkeys.hold_action" => FieldOverride {
             label: Some("Gedrückt halten"),
-            help: Some("Was beim Gedrückthalten der Copilot-Taste passiert."),
+            help: Some(
+                "Was beim Gedrückthalten der Copilot-Taste passiert. Der Assistent hört zu, \
+                 solange die Taste gedrückt ist. Gilt auch für das zusätzliche Kürzel, wenn es \
+                 wie die Copilot-Taste arbeitet.",
+            ),
             glyph: KEYBOARD,
             ..o()
         },
@@ -151,7 +161,10 @@ pub fn field(path: &str) -> FieldOverride {
         },
         "hotkeys.extra_hotkey_action" => FieldOverride {
             label: Some("Aktion des zusätzlichen Kürzels"),
-            help: Some(""),
+            help: Some(
+                "„Wie die Copilot-Taste“: kurz drücken und gedrückt halten wie oben eingestellt. \
+                 Beim Assistenten gilt: Solange das Kürzel gedrückt ist, hört er zu.",
+            ),
             glyph: KEYBOARD,
             ..o()
         },
@@ -347,7 +360,9 @@ pub fn field(path: &str) -> FieldOverride {
         },
         "ocr.engine" => FieldOverride {
             label: Some("Verfahren"),
-            help: Some("PaddleOCR braucht die Modelle unter „Modelle“; die Windows-Texterkennung ist in Windows enthalten."),
+            help: Some(
+                "PaddleOCR braucht die Modelle unter „Modelle“; die Windows-Texterkennung ist in Windows enthalten.",
+            ),
             glyph: TEXT,
             ..o()
         },
@@ -370,7 +385,9 @@ pub fn field(path: &str) -> FieldOverride {
         },
         "history.store_screenshots" => FieldOverride {
             label: Some("Bildschirmfotos mitspeichern"),
-            help: Some("Bildschirmfotos und Ausschnitte im Verlauf behalten (braucht Speicherplatz)."),
+            help: Some(
+                "Bildschirmfotos und Ausschnitte im Verlauf behalten (braucht Speicherplatz).",
+            ),
             glyph: PHOTO,
             ..o()
         },

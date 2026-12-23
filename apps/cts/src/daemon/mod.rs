@@ -2,7 +2,8 @@
 //! one thread, one hidden window, a tray icon, and nothing loaded that it does not need.
 //!
 //! Everything arrives as a window message: the Copilot key (shell fast path or the
-//! hook fallback), IPC (`WM_COPYDATA`), the tray, hotkeys and timers. The window
+//! hook fallback), IPC (`WM_COPYDATA`), the tray, hotkeys and timers. The extra
+//! hotkey can stand in for the Copilot key: tap and hold map to the same actions. The window
 //! procedure only queues [`Event`]s; the loop handles them after dispatch, so the
 //! handlers may freely call APIs that pump messages (menus, cross-process sends)
 //! without re-entering themselves.
@@ -11,6 +12,7 @@ mod autostart;
 mod copilot;
 mod held;
 mod hook;
+mod press;
 mod tray;
 mod workers;
 
@@ -39,7 +41,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::w;
 
 use cts_core::app::{self, WM_COPILOT_KEY};
-use cts_core::config::{Config, KeyAction};
+use cts_core::config::{Config, HotkeyAction, KeyAction};
 use cts_core::hotkey::Chord;
 use cts_core::ipc::{self, Command, WorkerMode};
 use cts_core::{error, info, warn};
@@ -59,6 +61,7 @@ const WM_TRAY: u32 = WM_APP + 2;
 const TIMER_EXIT: usize = 1;
 const TIMER_MEMORY: usize = 2;
 const TIMER_HOLD_POLL: usize = 3;
+const TIMER_HOTKEY_POLL: usize = 4;
 const MEMORY_REPORT_MS: u32 = 10_000;
 /// Key release shows up within a frame; the timer is idle outside a hold.
 const HOLD_POLL_MS: u32 = 15;
@@ -164,6 +167,7 @@ pub fn run(opts: Options) -> i32 {
         hold_target: None,
         hold_watch: None,
         hotkey: None,
+        hotkey_press: None,
     };
     if !daemon.tray.add() {
         warn!("Tray-Symbol konnte nicht angelegt werden (Explorer läuft nicht?)");
@@ -229,7 +233,18 @@ struct Daemon {
     /// Physical key state during the current hold (see `held`).
     hold_watch: Option<held::Watch>,
     /// The registered extra hotkey and its action.
-    hotkey: Option<(Chord, KeyAction)>,
+    hotkey: Option<(Chord, HotkeyAction)>,
+    /// A press of the extra hotkey that is still being told apart (tap or hold),
+    /// or a hold of it that has not ended yet.
+    hotkey_press: Option<HotkeyPress>,
+}
+
+/// Keeps chord and action of the press, so a config reload in the middle of a
+/// hold still ends it properly.
+struct HotkeyPress {
+    press: press::Press,
+    chord: Chord,
+    action: HotkeyAction,
 }
 
 impl Daemon {
@@ -299,17 +314,9 @@ impl Daemon {
                 }
             }
             Event::Timer(TIMER_HOLD_POLL) => self.poll_hold(),
+            Event::Timer(TIMER_HOTKEY_POLL) => self.poll_hotkey(),
             Event::Timer(_) => {}
-            Event::Hotkey => {
-                if let Some((_, action)) = self.hotkey {
-                    let cmd = match action {
-                        KeyAction::Assistant => Command::OpenAssist,
-                        KeyAction::Circle => Command::OpenCircle,
-                        KeyAction::None => return,
-                    };
-                    self.on_command(cmd, None, Via::Hotkey);
-                }
-            }
+            Event::Hotkey => self.on_hotkey(),
             Event::EndSession => self.shutdown(),
         }
     }
@@ -325,21 +332,14 @@ impl Daemon {
             return;
         }
         match cmd {
-            Command::CopilotTap => {
-                if let Some(mode) = mode_for(self.config.hotkeys.tap_action) {
-                    self.trigger(mode, cmd, Via::Tap);
-                }
-            }
+            Command::CopilotTap => self.key_tap(),
             Command::CopilotHoldStart => {
                 let keys = held::Keys::now();
                 info!("Halten beginnt, gedrückt: {keys}");
                 self.hold_watch = Some(held::Watch::start(keys));
                 // SAFETY: own window; replaces a running timer with the same id.
                 unsafe { SetTimer(Some(self.hwnd), TIMER_HOLD_POLL, HOLD_POLL_MS, None) };
-                self.hold_target = mode_for(self.config.hotkeys.hold_action);
-                if let Some(mode) = self.hold_target {
-                    self.trigger(mode, cmd, Via::Hold);
-                }
+                self.start_hold(self.config.hotkeys.hold_action);
             }
             Command::CopilotHoldStop => {
                 let keys = held::Keys::now();
@@ -396,12 +396,101 @@ impl Daemon {
             };
             info!("Halten endet nach {} ms ({why}{late})", w.elapsed_ms());
         }
+        self.release_hold();
+    }
+
+    /// A tap of the Copilot key, or of the extra hotkey acting like it.
+    fn key_tap(&mut self) {
+        if let Some(mode) = mode_for(self.config.hotkeys.tap_action) {
+            self.trigger(mode, Command::CopilotTap, Via::Tap);
+        }
+    }
+
+    /// Starts the hold action; the worker gets the stop on release.
+    fn start_hold(&mut self, action: KeyAction) {
+        self.hold_target = mode_for(action);
+        if let Some(mode) = self.hold_target {
+            self.trigger(mode, Command::CopilotHoldStart, Via::Hold);
+        }
+    }
+
+    fn release_hold(&mut self) {
         match self.hold_target.take() {
             Some(mode) => self
                 .workers
                 .forward(mode, Command::CopilotHoldStop, self.hwnd),
             None => info!("Halten beendet, aber kein Worker wartet darauf"),
         }
+    }
+
+    fn on_hotkey(&mut self) {
+        let Some((chord, action)) = self.hotkey else {
+            return;
+        };
+        match action {
+            HotkeyAction::None => {}
+            // Circle to Search does the same for tap and hold, so it need not wait.
+            HotkeyAction::Circle => {
+                self.trigger(WorkerMode::Circle, Command::OpenCircle, Via::Hotkey)
+            }
+            HotkeyAction::Assistant | HotkeyAction::LikeCopilot => {
+                if self.hotkey_press.is_some() {
+                    return;
+                }
+                self.hotkey_press = Some(HotkeyPress {
+                    press: press::Press::start(),
+                    chord,
+                    action,
+                });
+                // SAFETY: own window; replaces a running timer with the same id.
+                unsafe { SetTimer(Some(self.hwnd), TIMER_HOTKEY_POLL, HOLD_POLL_MS, None) };
+            }
+        }
+    }
+
+    fn poll_hotkey(&mut self) {
+        let Some(p) = self.hotkey_press.as_mut() else {
+            // SAFETY: own timer.
+            let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_HOTKEY_POLL) };
+            return;
+        };
+        let (chord, action) = (p.chord, p.action);
+        let step = p.press.on_poll(press::key_down(chord.vk));
+        let elapsed = p.press.elapsed_ms();
+        match step {
+            press::Step::Wait => {}
+            press::Step::Tap => {
+                self.stop_hotkey_poll();
+                info!("Tastenkürzel {chord} getippt ({elapsed} ms)");
+                match action {
+                    HotkeyAction::LikeCopilot => self.key_tap(),
+                    HotkeyAction::Assistant => {
+                        self.trigger(WorkerMode::Assist, Command::OpenAssist, Via::Hotkey)
+                    }
+                    HotkeyAction::Circle | HotkeyAction::None => {}
+                }
+            }
+            press::Step::HoldStart => {
+                info!("Tastenkürzel {chord} gehalten: Halten beginnt");
+                let hold = match action {
+                    HotkeyAction::LikeCopilot => self.config.hotkeys.hold_action,
+                    HotkeyAction::Assistant => KeyAction::Assistant,
+                    HotkeyAction::Circle | HotkeyAction::None => KeyAction::None,
+                };
+                self.start_hold(hold);
+            }
+            press::Step::HoldEnd(why) => {
+                self.stop_hotkey_poll();
+                info!("Halten des Tastenkürzels endet nach {elapsed} ms ({why})");
+                self.release_hold();
+            }
+        }
+    }
+
+    fn stop_hotkey_poll(&mut self) {
+        self.hotkey_press = None;
+        // SAFETY: own timer.
+        let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_HOTKEY_POLL) };
     }
 
     fn trigger(&mut self, mode: WorkerMode, cmd: Command, via: Via) {
@@ -439,7 +528,7 @@ impl Daemon {
 
         self.unregister_hotkey();
         let text = keys.extra_hotkey.trim();
-        if !text.is_empty() && keys.extra_hotkey_action != KeyAction::None {
+        if !text.is_empty() && keys.extra_hotkey_action != HotkeyAction::None {
             match Chord::parse(text) {
                 Ok(chord) => {
                     // SAFETY: own window; MOD_NOREPEAT stops auto-repeat from re-triggering.

@@ -294,6 +294,7 @@ mod tests {
         }
         check("KeyAction", config::KeyAction::ALL, config::KeyAction::as_str, config::KeyAction::label);
         check("AiService", config::AiService::ALL, config::AiService::as_str, config::AiService::label);
+        check("HotkeyAction", config::HotkeyAction::ALL, config::HotkeyAction::as_str, config::HotkeyAction::label);
         check("ReasoningEffort", config::ReasoningEffort::ALL, config::ReasoningEffort::as_str, config::ReasoningEffort::label);
         check("ScreenContext", config::ScreenContext::ALL, config::ScreenContext::as_str, config::ScreenContext::label);
         check("DataCollection", config::DataCollection::ALL, config::DataCollection::as_str, config::DataCollection::label);
