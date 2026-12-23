@@ -57,6 +57,7 @@ pub fn run(args: &Args) -> Result<()> {
         "packet_ms": packet_ms,
         "load_ms": load_ms,
         "cpu": cpu,
+        "gate": det.gate().map(|(open, n)| json!({"open_pct": 100.0 * open as f64 / pos.max(1) as f64, "openings": n})),
         "busy_ms_per_packet": {"p50": q(0.5), "p90": q(0.9), "p99": q(0.99), "max": q(1.0), "mean": busy.iter().sum::<f64>() / busy.len() as f64},
         "mem_start": mem0,
         "mem_loaded": mem_loaded,
@@ -80,5 +81,8 @@ pub fn run(args: &Args) -> Result<()> {
         mem_loaded.working_set_mb,
         load_ms
     );
+    if !report["gate"].is_null() {
+        println!("  gate {}", report["gate"]);
+    }
     Ok(())
 }

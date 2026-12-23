@@ -62,6 +62,26 @@ def all_features(m, x):
 ext = sherpa_onnx.SpeakerEmbeddingExtractor(sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=spk_model, num_threads=1))
 
 
+def trim(x16):
+    x = x16.astype(np.float32)
+    n = len(x) // 160
+    e = 10 * np.log10(np.mean(x[: n * 160].reshape(n, 160) ** 2, axis=1) + 1e-3)
+    on = np.where(e > e.max() - 35)[0]
+    return x16[max(0, on[0] * 160 - 320): (on[-1] + 1) * 160 + 320]
+
+
+def eer(pairs):
+    s = np.array([p[0] for p in pairs])
+    y = np.array([p[1] for p in pairs])
+    best = (2.0, 0.5, 0.0)
+    for th in np.unique(s):
+        far = np.mean(s[y == 0] >= th)
+        frr = np.mean(s[y == 1] < th)
+        if abs(far - frr) < best[0]:
+            best = (abs(far - frr), (far + frr) / 2, th)
+    return best[1], best[2]
+
+
 def emb(x16):
     s = ext.create_stream()
     s.accept_waveform(16000, x16.astype(np.float32) / 32768)
@@ -82,9 +102,11 @@ for f in sorted((win / "cmd").glob("*.wav")):
 
 m = new_oww()
 base = {k: best_features(m, pad(x)) for k, x in clips.items()}
-embs = {k: emb(x) for k, x in clips.items()}
+# Only the phrase itself, as the app would cut it out around the detection.
+embs = {k: emb(trim(x)) for k, x in clips.items()}
 voices = sorted({k[0] for k in clips})
 res = {"verifier": [], "speaker": []}
+trials = {"verifier": [], "speaker": []}
 for v in voices:
     enrol = [k for k in clips if k[0] == v and k[1] == "1.0"]
     pos_feats = [base[k][1] for k in enrol if base[k][0] >= 0.5]
@@ -97,13 +119,16 @@ for v in voices:
         clf = train_verifier_model(X, y)
         own = [k for k in clips if k[0] == v and k not in enrol and base[k][0] >= 0.5]
         other = [k for k in clips if k[0] != v and base[k][0] >= 0.5]
-        acc = lambda ks: float(np.mean([clf.predict_proba(base[k][1][None])[0][-1] >= 0.5 for k in ks])) if ks else float("nan")
+        score = lambda k: float(clf.predict_proba(base[k][1][None])[0][-1])
+        acc = lambda ks: float(np.mean([score(k) >= 0.5 for k in ks])) if ks else float("nan")
         res["verifier"].append((v, acc(own), acc(other)))
+        trials["verifier"] += [(score(k), 1) for k in own] + [(score(k), 0) for k in other]
     c = np.mean([embs[k] for k in enrol], axis=0)
     c /= np.linalg.norm(c)
     own = [k for k in clips if k[0] == v and k not in enrol]
     other = [k for k in clips if k[0] != v]
     res["speaker"].append((v, float(np.mean([embs[k] @ c >= spk_th for k in own])), float(np.mean([embs[k] @ c >= spk_th for k in other]))))
+    trials["speaker"] += [(float(embs[k] @ c), 1) for k in own] + [(float(embs[k] @ c), 0) for k in other]
 
 for name, rows in res.items():
     print(f"== {name}: target voice accepted / other voices accepted")
@@ -112,3 +137,7 @@ for name, rows in res.items():
     a = np.nanmean([r[1] for r in rows])
     b = np.nanmean([r[2] for r in rows])
     print(f"  mean     own {a:.3f}  others {b:.3f}  ({len(rows)} target voices)")
+
+for name, pairs in trials.items():
+    e, th = eer(pairs)
+    print(f"{name}: EER {e:.1%} at threshold {th:.3f} ({sum(p[1] for p in pairs)} target / {sum(1 - p[1] for p in pairs)} impostor trials)")

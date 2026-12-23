@@ -32,7 +32,9 @@ struct Event {
     labels: BTreeMap<String, String>,
 }
 
-fn run_stream(args: &Args, files: &[PathBuf]) -> Result<(Vec<Hit>, usize, f64, Vec<(usize, String)>)> {
+type Gate = Option<(usize, usize)>;
+
+fn run_stream(args: &Args, files: &[PathBuf]) -> Result<(Vec<Hit>, usize, f64, Vec<(usize, String)>, Gate)> {
     let mut det = detector::build(args)?;
     let stamp = sys::cpu_stamp();
     let mut pos = 0usize;
@@ -49,7 +51,14 @@ fn run_stream(args: &Args, files: &[PathBuf]) -> Result<(Vec<Hit>, usize, f64, V
         hits.retain(|h| h.score >= 0.05);
     }
     let cpu = sys::cpu_since(stamp);
-    Ok((hits, pos, cpu.own_cpu_s, starts))
+    Ok((hits, pos, cpu.own_cpu_s, starts, det.gate()))
+}
+
+fn gate_json(gate: Gate, total: usize) -> serde_json::Value {
+    match gate {
+        Some((open, openings)) => json!({"open_pct": 100.0 * open as f64 / total.max(1) as f64, "openings": openings}),
+        None => serde_json::Value::Null,
+    }
 }
 
 fn file_at(starts: &[(usize, String)], at: usize) -> (String, f64) {
@@ -93,7 +102,7 @@ pub fn run(args: &Args) -> Result<()> {
     if let Some(pos_path) = args.get("pos") {
         let pos_path = PathBuf::from(pos_path);
         let ev: PosEvents = serde_json::from_str(&std::fs::read_to_string(pos_path.with_extension("json"))?)?;
-        let (hits, total, cpu_s, _) = run_stream(args, std::slice::from_ref(&pos_path))?;
+        let (hits, total, cpu_s, _, gate) = run_stream(args, std::slice::from_ref(&pos_path))?;
         let mut per_th = Vec::new();
         for &th in &thresholds {
             let mut groups: BTreeMap<String, (usize, usize)> = BTreeMap::new();
@@ -142,6 +151,7 @@ pub fn run(args: &Args) -> Result<()> {
             "file": pos_path.display().to_string(),
             "audio_h": total as f64 / SR / 3600.0,
             "cpu_s": cpu_s,
+            "gate": gate_json(gate, total),
             "per_threshold": per_th,
             // Max score and first hit per event, for cross-tabulation offline.
             "per_event": ev.events.iter().map(|e| {
@@ -158,7 +168,7 @@ pub fn run(args: &Args) -> Result<()> {
         for item in list.split(',') {
             let (name, path) = item.split_once('=').with_context(|| format!("--neg expects name=playlist, got {item}"))?;
             let files = read_playlist(Path::new(path))?;
-            let (hits, total, cpu_s, starts) = run_stream(args, &files)?;
+            let (hits, total, cpu_s, starts, gate) = run_stream(args, &files)?;
             let hours = total as f64 / SR / 3600.0;
             let mut per_th = Vec::new();
             for &th in &thresholds {
@@ -174,7 +184,7 @@ pub fn run(args: &Args) -> Result<()> {
                 s.sort_by(|a, b| b.total_cmp(a));
                 s.into_iter().take(10).collect()
             };
-            negs.push(json!({"name": name, "hours": hours, "cpu_s": cpu_s, "rtf": cpu_s / (hours * 3600.0), "top_scores": top, "per_threshold": per_th}));
+            negs.push(json!({"name": name, "hours": hours, "cpu_s": cpu_s, "gate": gate_json(gate, total), "rtf": cpu_s / (hours * 3600.0), "top_scores": top, "per_threshold": per_th}));
         }
     }
     report["negatives"] = json!(negs);
@@ -230,7 +240,7 @@ fn print_summary(r: &Value) {
                 t["per_hour"].as_f64().unwrap()
             );
         }
-        println!("neg {} rtf {:.4} top {:?}", n["name"].as_str().unwrap(), n["rtf"].as_f64().unwrap(), n["top_scores"]);
+        println!("neg {} rtf {:.4} gate {} top {:?}", n["name"].as_str().unwrap(), n["rtf"].as_f64().unwrap(), n["gate"], n["top_scores"]);
     }
     println!("mem {}", r["mem"]);
 }

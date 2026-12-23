@@ -24,6 +24,10 @@ pub trait Detector {
     /// `pos` is the absolute sample index of `samples[0]`.
     fn push(&mut self, samples: &[f32], pos: usize, out: &mut Vec<Hit>) -> Result<()>;
     fn name(&self) -> String;
+    /// VAD gate: (samples passed to the detector, number of openings).
+    fn gate(&self) -> Option<(usize, usize)> {
+        None
+    }
 }
 
 pub struct OwwDet {
@@ -198,6 +202,9 @@ impl<D: Detector> Detector for Gated<D> {
     }
     fn name(&self) -> String {
         format!("vad+{}", self.inner.name())
+    }
+    fn gate(&self) -> Option<(usize, usize)> {
+        Some((self.open_samples, self.openings))
     }
 }
 
