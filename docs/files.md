@@ -1,0 +1,76 @@
+# Dateizugriff
+
+Jeder Dateizugriff jedes Emberwick-Programms geht durch `emberwick_core::files`, eine dünne Schicht über
+[fsguard](https://github.com/johnnyjack123/fsguard) (Tag `v0.1.0` in `crates/core/Cargo.toml`). fsguard verweigert
+alles, was nicht ausdrücklich erlaubt ist: Jedes Programm meldet beim Start seine Rolle an
+(`files::init(Role::…)`) und bekommt nur die Ordner („Wurzeln“) und Rechte dieser Rolle. Auch ein Fehler im eigenen
+Code (falscher Pfad beim rekursiven Löschen, `..` aus einem Dateinamen, eine Junction) kann so nichts außerhalb
+anfassen.
+
+Direktes `std::fs`, `File::open`, `Path::exists` usw. ist verboten. Das prüfen Clippy (`clippy.toml` aus fsguard,
+in der CI mit `-D clippy::disallowed_methods -D clippy::disallowed_types`) und fsguards `bypass_scan.py`
+(Ausnahmen: `spikes/` über `.fsguard-scan-ignore`).
+
+## Rollen
+
+Rechte: L = lesen, A = anlegen, Ä = ändern, U = umbenennen, X = löschen. „Protokolle“ heißt anlegen und anhängen,
+umbenennen und löschen nur zum Rotieren (`*.log` → `*.old.log`).
+
+| Rolle | Wurzeln |
+|---|---|
+| Hintergrundprozess (`emberwick.exe`) | Protokolle; Einstellungen L |
+| Bildschirmsuche (`--circle`) | Protokolle; Einstellungen L; Modelle L; `onnxruntime.dll` L; Übergabe an den Assistenten `handoff\` A Ä X; Lens-Seiten `%TEMP%\Emberwick\lens` L A X. Kein Verlauf |
+| Assistent (`--assist`) | Protokolle; Einstellungen L; Modelle L; `onnxruntime.dll` L; Verlauf `history\` L A Ä X; Übergabe L X; Cache `cache\` L A Ä |
+| Client-App (`emberwick-app.exe`) | Datenordner L (Info-Seite); Protokolle (auch L); Einstellungen L A Ä; Verlauf L A Ä X; Modelle L A Ä U X; Cache L A Ä |
+| Runtime (`emberwick-runtime.exe`, `--runtime`) | Protokolle; Einstellungen L; Modelle L; `onnxruntime.dll` L; `index\` L A Ä X; `modules\` L A Ä X |
+| `--rpc` | Einstellungen L |
+| Setup und Deinstallation | Protokoll; beim Installieren werden fehlende Ordner angelegt, beim Deinstallieren keine; Programmordner L A Ä U X; Einstellungen L A Ä; das eigene Programm L; Arbeitsordner `%TEMP%\Emberwick\setup-<pid>` L A Ä U X (nur fürs Registrieren des Pakets angelegt); Startmenü-Verknüpfung als einzelne Datei L Ä X; Modelle L A Ä U X (im Probelauf ohne `--models-dir` nur L); eine Einstellungsquelle außerhalb L |
+| Zertifikatshelfer (Setup mit Adminrechten) | Protokoll; das eigene Programm L |
+| Werkzeuge (`emberwick-pack`, Beispiele) | keine; jede Datei von der Kommandozeile einzeln freigegeben |
+
+Ordner: Einstellungen `%APPDATA%\Emberwick`, Daten `%LOCALAPPDATA%\Emberwick` mit `history\` (`history.db`,
+`attachments\`), `handoff\`, `cache\`, `logs\`, `index\`, `modules\`, `models\`. Wo welche Rolle löschen oder
+umbenennen darf, begründet ein Kommentar in `files::policy`.
+
+Für alle Wurzeln gelten die Sperrmuster `.git`, `.env`, `.env.*`, `*.key`, `*.pem`, `*.pfx`, `*.p12`.
+
+## Dateien des Nutzers
+
+Was der Nutzer angibt (`--image`, `--wav`, `--screen-image`, `@datei` bei `--rpc`, Bild- und Tonpfade an die
+Runtime, Exporte, Snapshots, Kommandozeile der Werkzeuge), bekommt eine Freigabe nur für diese eine Datei
+(`files::grant_read`, `write_user_file`, `grant_output_dir`), die nach der Nutzung wieder verfällt. Für spätere
+Indexordner gibt es `files::grant_index_folder` (nur lesen).
+
+## Indirekte Zugriffe
+
+Was eine Bibliothek oder Windows selbst öffnet, prüft vorher `files::check` (bzw. `check_sqlite`, `check_new_file`):
+ONNX Runtime (DLL und Modelle), SQLite (Datenbank mit `-wal`, `-shm`, `-journal`), WIC (Bilder dekodieren; PNGs
+werden im Speicher kodiert und über `files::write` geschrieben), der Standardbrowser (Lens-Seite), die
+Standard-App für Anhänge (`ShellExecute`) und die Startmenü-Verknüpfung (`IPersistFile::Save`).
+
+## Sicherheitsnetze
+
+- Schreiben ist atomar (temporäre Datei, dann umbenennen).
+- Jeder Ordner, den Emberwick anlegt, bekommt die Markierung `.fsguard-owned`; rekursives Löschen verlangt sie
+  (`set_require_marker(true)`) und verweigert Links. Die Deinstallation löscht Programm-, Daten- und
+  Einstellungsordner nur über `files::remove_owned_dir` (läuft `uninstall.exe` aus dem Programmordner, mit
+  denselben Prüfungen und dem Rest nach dem Beenden, siehe Ausnahmen); fehlt die Markierung (Installation von vor fsguard) oder
+  ist der Ordner eine Junction, bleibt alles stehen und das Protokoll nennt den Grund.
+- Rekursives Löschen bricht bei fsguards Standardgrenzen ab; nur der Datenordner bei der Deinstallation hat
+  wegen der Modelle höhere Grenzen (200 000 Dateien, 64 GiB).
+- Namen von außen (Anhänge, Modellkatalog, Einträge im Setup-Paket) werden mit `files::safe_join` angehängt.
+
+## Ausnahmen
+
+- Die Named Pipe der Runtime (`runtime-client`, Test der Runtime): keine Datei.
+- Build-Skripte (`build.rs`) und das Icon-Werkzeug `packaging/icon/render`: laufen nur beim Bauen.
+- `paths::temp_dir()` liest `std::env::temp_dir()`, nur um den Pfad zu bilden.
+- `system::delete_after_exit`: Nach dem Beenden löscht `cmd` das Deinstallationsprogramm und die Markierung und
+  entfernt den dann leeren Programmordner mit `rd` ohne `/s`.
+
+## Aktualisierungen
+
+Renovate (`renovate.json`) schlägt neue fsguard-Tags als PR vor, den `build.yml` prüft; Patch-Versionen werden
+nach grünem Lauf automatisch zusammengeführt, Minor- und Major-Versionen warten auf Prüfung. `fsguard-update.yml`
+prüft wöchentlich und von Hand (`gh workflow run fsguard-update.yml --ref main`), ob eine neuere Version eine
+Sicherheitskorrektur ist. Details in `packaging/README.md` („CI“).

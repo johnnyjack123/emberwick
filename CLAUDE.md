@@ -23,9 +23,12 @@ Plan, Entscheidungen und Messergebnisse stehen in `PLAN.md`; die Prototypen und 
 - `apps/emberwick-app`: Client-App (Slint).
 - `apps/emberwick-setup`: Installer für Nutzer (`emberwick-setup.exe`) und sein Packwerkzeug `emberwick-pack`; gebaut mit
   `packaging\build-setup.ps1`, beschrieben in `packaging/README.md`.
-- `.github/workflows/build.yml`: CI, nativ auf x64 (`windows-latest`) und ARM64 (`windows-11-arm`): Clippy und
-  Tests (Profil `ci`, Release ohne LTO) parallel zum Setup-Bau, Setups als Artefakte. Läuft nur bei Pushes auf `main` und von Hand
-  (`gh workflow run build.yml --ref main`, dann `gh run watch`); Details in `packaging/README.md` („CI“).
+- `.github/workflows/build.yml`: CI, nativ auf x64 (`windows-latest`) und ARM64 (`windows-11-arm`): Clippy (mit den
+  fsguard-Regeln), Bypass-Scan und Tests (Profil `ci`, Release ohne LTO) parallel zum Setup-Bau, Setups als Artefakte.
+  Läuft nur bei Pushes auf `main`, von Hand (`gh workflow run build.yml --ref main`, dann `gh run watch`) und bei
+  Pull Requests von Renovate (`renovate/…`, unsigniert): fsguard-Patches führt Renovate nach grünem Lauf selbst
+  zusammen, Minor/Major warten auf Prüfung. `fsguard-update.yml` prüft wöchentlich auf neue fsguard-Versionen.
+  Details in `packaging/README.md` („CI“).
 - `spikes/*`: Prototypen aus Phase 0, jeweils eigener Cargo-Workspace. Nur als Referenz; neue Arbeit gehört in `crates/` und `apps/`.
 - Der Produktname steht nur in den Konstanten von `crates/core/src/app.rs`, in Crate- und Programmnamen, Manifesten,
   `.rc`-Dateien, Packaging-Skripten, CI und Doku. Code nimmt ihn aus den Konstanten; ein Umbenennen ist Suchen und
@@ -58,6 +61,11 @@ Plan, Entscheidungen und Messergebnisse stehen in `PLAN.md`; die Prototypen und 
 - Ziel: `aarch64-pc-windows-msvc`, Rust 1.100, `windows`-Crate 0.101. Clang ist nicht global installiert;
   Crates, die Clang/bindgen brauchen (z. B. `ring`, `aws-lc-rs`), meiden. TLS über SChannel (`native-tls`).
 - RAM messen mit `GetProcessMemoryInfo` (`PROCESS_MEMORY_COUNTERS_EX`, private bytes und Working Set).
+- Jeder Dateizugriff geht durch `emberwick_core::files` (fsguard): Jedes Programm meldet seine Rolle an und darf nur
+  deren Ordner; Dateien des Nutzers bekommen einzelne Freigaben, Bibliotheken, die selbst öffnen (ONNX Runtime,
+  SQLite, WIC, `ShellExecute`), vorher `files::check`. Direktes `std::fs`/`File`/`Path::exists` ist verboten und
+  wird von Clippy (`clippy.toml`) und fsguards Bypass-Scan geprüft; Tests nutzen `files::TestDir`. Rollen und
+  Ausnahmen in `docs/files.md`.
 
 ## Stolperfallen auf diesem Rechner
 

@@ -201,8 +201,8 @@ weil es die Auswahl in den Einstellungen beeinflussen könnte.
 
 ## CI (GitHub Actions)
 
-`.github/workflows/build.yml` läuft bei jedem Push auf `main` und auf Knopfdruck, nicht bei Pull
-Requests:
+`.github/workflows/build.yml` läuft bei jedem Push auf `main`, auf Knopfdruck und bei Pull Requests von
+Renovate (Branches `renovate/…`, siehe unten „Updates von fsguard“); andere Pull Requests starten ihn nicht:
 
 ```powershell
 gh workflow run build.yml --ref main   # starten
@@ -218,7 +218,10 @@ je Architektur `tests` und `setup`.
 | `x64` | `windows-latest` | `x86_64-pc-windows-msvc` |
 | `arm64` | `windows-11-arm` | `aarch64-pc-windows-msvc` |
 
-- `tests`: Rust 1.100.0 über rustup, Clippy (`--workspace --all-targets`, `-D warnings`), Tests
+- `tests`: Rust 1.100.0 über rustup, Clippy (`--workspace --all-targets`, `-D warnings`, dazu
+  `-D clippy::disallowed_methods -D clippy::disallowed_types` für die Regeln aus `clippy.toml`: kein direkter
+  Dateizugriff, siehe `docs/files.md`), auf x64 fsguards Bypass-Scan (`tools/bypass_scan.py` am Tag aus
+  `FSGUARD_TAG`), Tests
   (`cargo test --workspace --profile ci -- --test-threads=1`). Das Profil `ci` optimiert wie
   `release`, aber ohne `lto = "fat"`, das nur die ausgelieferten Programme kleiner macht und beim
   Linken jedes einzelnen Test-Binarys den Großteil der Zeit kostete. Die Zusammenfassung eines Laufs
@@ -235,6 +238,18 @@ davon `tests` 4–5 und `setup` 8–9 Minuten. Das Setup bestimmt die Dauer: `lt
 ausgelieferten Programme ist gewollt (Größe, RAM). Bei einem privaten Repo zählen diese Minuten gegen das
 Freikontingent des Kontos (Windows-Runner nach GitHubs Preisliste mit Faktor), bei einem öffentlichen
 nicht.
+
+**Updates von fsguard:** Renovate (`renovate.json`) beobachtet nur fsguard und öffnet für jede neue
+Version einen Pull Request auf `renovate/fsguard`, der `Cargo.toml`, `Cargo.lock` und `FSGUARD_TAG` in den
+Workflows gemeinsam anhebt (frühestens zwei Tage nach dem Release). Der PR startet `build.yml`;
+Patch-Versionen führt Renovate zusammen, sobald der Lauf grün ist, Minor- und Major-Versionen warten auf
+eine Prüfung von Hand. Renovate braucht dafür entweder die Mend-Renovate-App am Repo oder einen
+selbst betriebenen Lauf mit einem eigenen Token (PRs mit dem `GITHUB_TOKEN` starten keine Workflows).
+GitHubs eigenes Auto-Merge (`platformAutomerge`) setzt „Allow auto-merge“ und eine Branch-Regel mit
+`build.yml` als Pflichtprüfung voraus; ohne sie führt Renovate den PR bei seinem nächsten Lauf selbst
+zusammen. Unabhängig davon prüft `fsguard-update.yml` jeden Montag und auf Knopfdruck
+(`gh workflow run fsguard-update.yml --ref main`), ob es eine neuere Version gibt, und schlägt fehl,
+wenn eine davon eine Sicherheitskorrektur ist.
 
 **Was der Runner lädt:**
 
@@ -266,7 +281,9 @@ Pfad in der Zusammenfassung (`EMBERWICK_TEST_SKIP_LOG`).
   (Copilot-Taste nicht einrichtbar, siehe oben).
 - Mit den Repository-Geheimnissen `SIGNING_PFX_BASE64` (PFX-Datei als Base64) und
   `SIGNING_PFX_PASSWORD` signiert er Läufe von `main` mit `-Pfx`. Die PFX-Datei liegt nur für diesen
-  Schritt auf dem Runner; Pull Requests (auch aus Forks) starten den Workflow gar nicht.
+  Schritt auf dem Runner. Pull Requests bauen immer unsigniert (`SIGNING` verlangt ein Ereignis außer
+  `pull_request` und `refs/heads/main`); andere als die von Renovate, auch aus Forks, starten den Workflow
+  gar nicht.
 
 Ein eigenes Zertifikat für die CI anlegen (einmalig, auf einem eigenen Rechner). Der Betreff muss
 exakt dem `Publisher` im Manifest entsprechen; dann bleibt die Paketfamilie gleich, und ein Setup aus

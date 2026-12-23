@@ -45,7 +45,8 @@ nicht übernommen: vorher deinstallieren, dann neu installieren (Modelle lassen 
 | Markdown in der Client-App | Slint-Elemente bzw. `StyledText`; gemeinsamer Parser mit der Pille |
 | LLM | Standard OpenRouter, hauptsächlich DeepSeek. Wählbar daneben jeder OpenAI-kompatible Dienst mit eigener Adresse (OpenAI, Mistral, Groq, Gemini, lokal LM Studio oder Ollama, dort ohne Schlüssel) und Anthropic direkt; je Dienst eigener Schlüssel im Anmeldeinformationsspeicher und eigenes Modell. Bildschirm wird als Text (lokale OCR) oder als Bild (nur Bildmodelle) gesendet, jedes Mal bestätigt. Unter jeder Antwort Modell und Kosten (OpenRouter: echte Kosten; andere Dienste nur mit eigenen Preisangaben, als „≈“ markiert), auf Wunsch „Erweiterte Metadaten“: Anbieter, Tarif, alle Token-Zahlen |
 | Google Lens | lokale HTML-Seite sendet das Bild aus dem eigenen Browser in einem neuen Tab (`lens.google.com/v3/upload`, Feld `encoded_image`) |
-| Speicher | Einstellungen als TOML, Verlauf in SQLite (`%LOCALAPPDATA%`), API-Key im Windows-Anmeldeinformationsspeicher |
+| Speicher | Einstellungen als TOML, Verlauf in SQLite (`%LOCALAPPDATA%\Emberwick\history`), API-Key im Windows-Anmeldeinformationsspeicher |
+| Dateizugriff | nur über `emberwick_core::files` (fsguard, verweigert alles nicht Erlaubte): Wurzeln je Rolle mit den kleinsten nötigen Rechten, Markierung für jeden eigenen Ordner, rekursives Löschen nur markierter Ordner ohne Links; Durchsetzung über Clippy und Bypass-Scan in der CI. Rollen in `docs/files.md` |
 | Laufzeit für Modelle | ONNX Runtime 1.32 (win-arm64), unter `third_party/` (nicht im Repo) |
 
 ## Architektur
