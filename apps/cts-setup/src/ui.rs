@@ -7,7 +7,7 @@ use windows::Win32::Foundation::HWND;
 
 use cts_core::app::DISPLAY_NAME;
 use cts_core::config::{Config, HotkeyAction, KeyAction};
-use cts_core::{info, warn};
+use cts_core::{info, tr, warn};
 use cts_models::{Package, State};
 use cts_setup::names;
 use cts_setup::payload::Payload;
@@ -130,8 +130,12 @@ impl Wizard {
 
     pub fn title(&self) -> String {
         match self.kind {
-            Kind::Install => format!("{DISPLAY_NAME} – Installation"),
-            Kind::Uninstall => format!("{DISPLAY_NAME} – Deinstallation"),
+            Kind::Install => tr!("{name} – Installation", "{name} Setup", name = DISPLAY_NAME),
+            Kind::Uninstall => tr!(
+                "{name} – Deinstallation",
+                "Uninstall {name}",
+                name = DISPLAY_NAME
+            ),
         }
     }
 
@@ -148,9 +152,10 @@ impl Wizard {
 
     fn dry_run_note(&self) -> Option<String> {
         self.env.dry_run.then(|| {
-            format!(
-                "Probelauf: Dateien landen nur in {}, Änderungen am System werden nur protokolliert.",
-                self.env.layout.logs_dir.display()
+            tr!(
+                "Probelauf: Dateien landen nur in {dir}, Änderungen am System werden nur protokolliert.",
+                "Dry run: files only go to {dir}; changes to the system are only logged.",
+                dir = self.env.layout.logs_dir.display()
             )
         })
     }
@@ -172,21 +177,25 @@ impl Wizard {
             .unwrap_or_default();
         let (main, intro, button) = match &self.previous {
             Some(old) => (
-                format!("{DISPLAY_NAME} aktualisieren"),
-                format!(
-                    "Version {old} wird durch {new_version} ersetzt. Einstellungen, Verlauf und \
-                     Modelle bleiben erhalten. {DISPLAY_NAME} wird dafür kurz beendet."
+                tr!("{name} aktualisieren", "Update {name}", name = DISPLAY_NAME),
+                tr!(
+                    "Version {old} wird durch {new} ersetzt. Einstellungen, Verlauf und Modelle bleiben erhalten. {name} wird dafür kurz beendet.",
+                    "Version {old} will be replaced by {new}. Settings, history and models are kept. {name} closes briefly for this.",
+                    old = old,
+                    new = new_version,
+                    name = DISPLAY_NAME
                 ),
-                "Aktualisieren",
+                tr!("Aktualisieren", "Update"),
             ),
             None => (
-                format!("{DISPLAY_NAME} installieren"),
-                format!(
-                    "{DISPLAY_NAME} {new_version} wird nur für dich installiert, ohne \
-                     Administratorrechte.\n\nText- und Spracherkennung laufen auf deinem Gerät. \
-                     Die Modelle dafür werden einmalig geladen:"
+                tr!("{name} installieren", "Install {name}", name = DISPLAY_NAME),
+                tr!(
+                    "{name} {new} wird nur für dich installiert, ohne Administratorrechte.\n\nText- und Spracherkennung laufen auf deinem Gerät. Die Modelle dafür werden einmalig geladen:",
+                    "{name} {new} is installed just for you, without administrator rights.\n\nText and speech recognition run on your device. Their models are downloaded once:",
+                    new = new_version,
+                    name = DISPLAY_NAME
                 ),
-                "Installieren",
+                tr!("Installieren", "Install"),
             ),
         };
         let dir = &self.env.layout.models_dir;
@@ -199,25 +208,42 @@ impl Wizard {
                         (t + p.total_size(), m + missing)
                     });
             if missing == 0 {
-                "bereits vorhanden".to_string()
+                tr!("bereits vorhanden", "already there").to_string()
             } else if missing < total {
-                format!("noch {} zu laden", cts_models::human_size(missing))
+                tr!(
+                    "noch {size} zu laden",
+                    "{size} left to download",
+                    size = cts_models::human_size(missing)
+                )
             } else {
                 cts_models::human_size(total)
             }
         };
-        let mut footer = format!("Programmordner: {}", self.env.layout.install_dir.display());
+        let mut footer = tr!(
+            "Programmordner: {dir}",
+            "Program folder: {dir}",
+            dir = self.env.layout.install_dir.display()
+        );
         if self
             .payload
             .as_ref()
             .is_some_and(|p| !cts_setup::carries_package(&p.index))
         {
             let note = if self.copilot == Some(true) {
-                "Die Copilot-Taste bleibt, wie sie eingerichtet ist."
+                tr!(
+                    "Die Copilot-Taste bleibt, wie sie eingerichtet ist.",
+                    "The Copilot key stays as it is set up."
+                )
             } else {
-                "Statt der Copilot-Taste richtet sie ein Tastenkürzel ein."
+                tr!(
+                    "Statt der Copilot-Taste richtet sie ein Tastenkürzel ein.",
+                    "It sets up a keyboard shortcut instead of the Copilot key."
+                )
             };
-            footer = format!("Unsignierte Testversion: {note}\n{footer}");
+            footer = format!(
+                "{}{note}\n{footer}",
+                tr!("Unsignierte Testversion: ", "Unsigned test version: ")
+            );
         }
         if let Some(note) = self.dry_run_note() {
             footer = format!("{note}\n{footer}");
@@ -228,21 +254,27 @@ impl Wizard {
             radios: vec![
                 (
                     R_OCR,
-                    format!(
-                        "Texterkennung für Circle to Search ({})",
-                        size(Models::Ocr.packages())
+                    tr!(
+                        "Texterkennung für die Bildschirmsuche ({size})",
+                        "Text recognition for screen search ({size})",
+                        size = size(Models::Ocr.packages())
                     ),
                 ),
                 (
                     R_ALL,
-                    format!(
-                        "Texterkennung und Spracheingabe für den Assistenten ({})",
-                        size(Models::All.packages())
+                    tr!(
+                        "Texterkennung und Spracheingabe für den Assistenten ({size})",
+                        "Text recognition and voice input for the assistant ({size})",
+                        size = size(Models::All.packages())
                     ),
                 ),
                 (
                     R_NONE,
-                    "Jetzt keine Modelle laden (geht später in der App)".into(),
+                    tr!(
+                        "Jetzt keine Modelle laden (geht später in der App)",
+                        "Don't download models now (you can do it later in the app)"
+                    )
+                    .into(),
                 ),
             ],
             default_radio: match self.models {
@@ -250,7 +282,14 @@ impl Wizard {
                 Models::All => R_ALL,
                 Models::None => R_NONE,
             },
-            verification: Some(("Beim Anmelden automatisch starten".into(), self.autostart)),
+            verification: Some((
+                tr!(
+                    "Beim Anmelden automatisch starten",
+                    "Start automatically when I sign in"
+                )
+                .into(),
+                self.autostart,
+            )),
             buttons: vec![(B_INSTALL, button.into())],
             default_button: B_INSTALL,
             cancel: true,
@@ -261,13 +300,21 @@ impl Wizard {
 
     fn detect_page(&self) -> Page {
         Page {
-            main: "Hat deine Tastatur eine Copilot-Taste?".into(),
-            content: format!(
-                "Dann drück sie jetzt einmal. {DISPLAY_NAME} kann sie übernehmen: {}.\n\n\
-                 Sie sitzt meist rechts neben der Leertaste.",
-                like_copilot(&self.config())
+            main: tr!(
+                "Hat deine Tastatur eine Copilot-Taste?",
+                "Does your keyboard have a Copilot key?"
+            )
+            .into(),
+            content: tr!(
+                "Dann drück sie jetzt einmal. {name} kann sie übernehmen: {effect}.\n\nSie sitzt meist rechts neben der Leertaste.",
+                "Then press it once now. {name} can take it over: {effect}.\n\nIt's usually to the right of the space bar.",
+                name = DISPLAY_NAME,
+                effect = like_copilot(&self.config())
             ),
-            buttons: vec![(B_NO_KEY, "Keine Copilot-Taste".into())],
+            buttons: vec![(
+                B_NO_KEY,
+                tr!("Keine Copilot-Taste", "No Copilot key").into(),
+            )],
             cancel: true,
             bar: Bar::Marquee,
             ..Default::default()
@@ -281,26 +328,37 @@ impl Wizard {
             .and_then(|p| p.read(names::CERTIFICATE).ok())
             .and_then(|der| system::certificate_trusted(&der).ok())
             .unwrap_or(false);
-        let mut content = format!("Soll die Copilot-Taste {DISPLAY_NAME} öffnen?");
+        let mut content = tr!(
+            "Soll die Copilot-Taste {name} öffnen?",
+            "Should the Copilot key open {name}?",
+            name = DISPLAY_NAME
+        );
         if !trusted {
-            content.push_str(
-                "\n\nDafür muss Windows dem Zertifikat der App einmalig vertrauen. Das braucht \
-                 Administratorrechte, Windows fragt gleich danach.",
-            );
+            content.push_str(tr!(
+                "\n\nDafür muss Windows dem Zertifikat der App einmalig vertrauen. Das braucht Administratorrechte, Windows fragt gleich danach.",
+                "\n\nFor this, Windows has to trust the app's certificate once. That needs administrator rights; Windows will ask right after."
+            ));
         }
         Page {
-            main: "Copilot-Taste erkannt".into(),
+            main: tr!("Copilot-Taste erkannt", "Copilot key detected").into(),
             content,
             command_links: true,
             buttons: vec![
                 (
                     B_USE_KEY,
-                    format!("Copilot-Taste verwenden\n{}", capitalize(&like_copilot(&self.config()))),
+                    tr!(
+                        "Copilot-Taste verwenden\n{effect}",
+                        "Use the Copilot key\n{effect}",
+                        effect = capitalize(&like_copilot(&self.config()))
+                    ),
                 ),
                 (
                     B_HOTKEY,
-                    "Lieber ein Tastenkürzel\nZum Beispiel Strg+Alt+Leertaste, in der App änderbar."
-                        .into(),
+                    tr!(
+                        "Lieber ein Tastenkürzel\nZum Beispiel {chord}, in der App änderbar.",
+                        "Use a keyboard shortcut instead\nFor example {chord}, changeable in the app.",
+                        chord = cts_core::hotkey::display("Strg+Alt+Leertaste")
+                    ),
                 ),
             ],
             shield: if trusted { vec![] } else { vec![B_USE_KEY] },
@@ -311,10 +369,12 @@ impl Wizard {
 
     fn close_app_page(&self) -> Page {
         Page {
-            main: format!("Bitte schließe {DISPLAY_NAME}"),
-            content: "Die App ist geöffnet und hält Dateien fest, die ersetzt werden. Sobald sie \
-                      geschlossen ist, geht es von selbst weiter."
-                .into(),
+            main: tr!("Bitte schließe {name}", "Please close {name}", name = DISPLAY_NAME),
+            content: tr!(
+                "Die App ist geöffnet und hält Dateien fest, die ersetzt werden. Sobald sie geschlossen ist, geht es von selbst weiter.",
+                "The app is open and holds files that need to be replaced. Setup continues on its own once it's closed."
+            )
+            .into(),
             icon: Icon::Warning,
             cancel: true,
             bar: Bar::Marquee,
@@ -324,9 +384,21 @@ impl Wizard {
 
     fn working_page(&self) -> Page {
         let main = match (self.kind, &self.previous) {
-            (Kind::Uninstall, _) => format!("{DISPLAY_NAME} wird deinstalliert …"),
-            (Kind::Install, Some(_)) => format!("{DISPLAY_NAME} wird aktualisiert …"),
-            (Kind::Install, None) => format!("{DISPLAY_NAME} wird installiert …"),
+            (Kind::Uninstall, _) => tr!(
+                "{name} wird deinstalliert …",
+                "Uninstalling {name}…",
+                name = DISPLAY_NAME
+            ),
+            (Kind::Install, Some(_)) => tr!(
+                "{name} wird aktualisiert …",
+                "Updating {name}…",
+                name = DISPLAY_NAME
+            ),
+            (Kind::Install, None) => tr!(
+                "{name} wird installiert …",
+                "Installing {name}…",
+                name = DISPLAY_NAME
+            ),
         };
         Page {
             main,
@@ -340,15 +412,21 @@ impl Wizard {
 
     fn confirm_uninstall_page(&self) -> Page {
         Page {
-            main: format!("{DISPLAY_NAME} deinstallieren?"),
-            content: "Entfernt werden das Programm, der Startmenü-Eintrag, der Autostart und die \
-                      Registrierung für die Copilot-Taste."
-                .into(),
+            main: tr!("{name} deinstallieren?", "Uninstall {name}?", name = DISPLAY_NAME),
+            content: tr!(
+                "Entfernt werden das Programm, der Startmenü-Eintrag, der Autostart und die Registrierung für die Copilot-Taste.",
+                "This removes the program, the Start menu entry, autostart and the registration for the Copilot key."
+            )
+            .into(),
             verification: Some((
-                "Auch Verlauf, Einstellungen, Modelle und den API-Schlüssel löschen".into(),
+                tr!(
+                    "Auch Verlauf, Einstellungen, Modelle und den API-Schlüssel löschen",
+                    "Also delete history, settings, models and the API key"
+                )
+                .into(),
                 self.delete_data,
             )),
-            buttons: vec![(B_REMOVE, "Deinstallieren".into())],
+            buttons: vec![(B_REMOVE, tr!("Deinstallieren", "Uninstall").into())],
             default_button: ID_CANCEL,
             cancel: true,
             footer: self.dry_run_note(),
@@ -357,19 +435,24 @@ impl Wizard {
     }
 
     fn finished_page(&self, done: Done) -> Page {
-        let log = cts_core::log::current_path().map(|p| format!("Protokoll: {}", p.display()));
+        let log = log_line();
         match done {
             Done::Removed => {
-                let mut content = format!("{DISPLAY_NAME} wurde entfernt.");
+                let mut content = tr!(
+                    "{name} wurde entfernt.",
+                    "{name} was removed.",
+                    name = DISPLAY_NAME
+                );
                 if !self.delete_data {
-                    content.push_str(&format!(
-                        "\n\nVerlauf, Einstellungen und Modelle liegen weiter in {} und {}.",
-                        self.env.layout.data_dir.display(),
-                        self.env.layout.config_dir.display()
+                    content.push_str(&tr!(
+                        "\n\nVerlauf, Einstellungen und Modelle liegen weiter in {data} und {config}.",
+                        "\n\nHistory, settings and models remain in {data} and {config}.",
+                        data = self.env.layout.data_dir.display(),
+                        config = self.env.layout.config_dir.display()
                     ));
                 }
                 Page {
-                    main: "Deinstallation abgeschlossen".into(),
+                    main: tr!("Deinstallation abgeschlossen", "Uninstall complete").into(),
                     content,
                     expanded: log,
                     close: true,
@@ -381,49 +464,78 @@ impl Wizard {
                 let mut lines = Vec::new();
                 let config = self.config_after();
                 match &out.copilot {
-                    Copilot::Ready => lines.push(format!(
-                        "Die Copilot-Taste gehört jetzt {DISPLAY_NAME}: {}.",
-                        like_copilot(&config)
+                    Copilot::Ready => lines.push(tr!(
+                        "Die Copilot-Taste gehört jetzt {name}: {effect}.",
+                        "{name} now uses the Copilot key: {effect}.",
+                        name = DISPLAY_NAME,
+                        effect = like_copilot(&config)
                     )),
-                    Copilot::ChooseInSettings => lines.push(format!(
-                        "Ein Schritt fehlt noch: Wähle in den Einstellungen unter „Copilot-Taste \
-                         auf der Tastatur anpassen“ die App {DISPLAY_NAME} aus."
+                    // The quoted names are Windows' own labels in the Settings app.
+                    Copilot::ChooseInSettings => lines.push(tr!(
+                        "Ein Schritt fehlt noch: Wähle in den Einstellungen unter „Copilot-Taste auf der Tastatur anpassen“ die App {name} aus.",
+                        "One step is left: in Settings, under \"Customize Copilot key on keyboard\", choose {name}.",
+                        name = DISPLAY_NAME
                     )),
                     Copilot::TrustDeclined => lines.push(
-                        "Ohne Administratorrechte kann die App die Copilot-Taste nicht übernehmen."
-                            .into(),
+                        tr!(
+                            "Ohne Administratorrechte kann die App die Copilot-Taste nicht übernehmen.",
+                            "Without administrator rights, the app can't take over the Copilot key."
+                        )
+                        .into(),
                     ),
-                    Copilot::Failed(e) => {
-                        lines.push(format!("Die Copilot-Taste ließ sich nicht einrichten: {e}"))
-                    }
+                    Copilot::Failed(e) => lines.push(tr!(
+                        "Die Copilot-Taste ließ sich nicht einrichten: {e}",
+                        "Couldn't set up the Copilot key: {e}",
+                        e = e
+                    )),
                     Copilot::NotUsed => {}
                 }
                 if let Some(chord) = &out.hotkey {
-                    lines.push(format!(
-                        "Dein Tastenkürzel ist {chord}: {}. Ändern kannst du es in der App unter \
-                         Tastenkürzel.",
-                        hotkey_effect(&config)
+                    lines.push(tr!(
+                        "Dein Tastenkürzel ist {chord}: {effect}. Ändern kannst du es in der App unter Tastenkürzel.",
+                        "Your shortcut is {chord}: {effect}. You can change it in the app under Keyboard shortcuts.",
+                        chord = cts_core::hotkey::display(chord),
+                        effect = hotkey_effect(&config)
                     ));
                 }
                 if self.models == Models::None {
                     lines.push(
-                        "Die Modelle kannst du später in der App laden (Seite „Modelle“).".into(),
+                        tr!(
+                            "Die Modelle kannst du später in der App laden (Seite „Modelle“).",
+                            "You can download the models later in the app (\"Models\" page)."
+                        )
+                        .into(),
                     );
                 }
                 for note in &out.model_notes {
-                    lines.push(format!("Modell fehlt noch – {note}"));
+                    lines.push(tr!(
+                        "Modell fehlt noch – {note}",
+                        "Model still missing – {note}",
+                        note = note
+                    ));
                 }
                 let choose = out.copilot == Copilot::ChooseInSettings;
                 let mut buttons = Vec::new();
                 if choose {
-                    buttons.push((B_SETTINGS, "Einstellungen öffnen".to_string()));
+                    buttons.push((
+                        B_SETTINGS,
+                        tr!("Einstellungen öffnen", "Open Settings").to_string(),
+                    ));
                 }
-                buttons.push((B_OPEN_APP, "App öffnen".to_string()));
+                buttons.push((B_OPEN_APP, tr!("App öffnen", "Open app").to_string()));
                 Page {
                     main: if out.updated {
-                        format!("{DISPLAY_NAME} ist aktualisiert")
+                        tr!(
+                            "{name} ist aktualisiert",
+                            "{name} is updated",
+                            name = DISPLAY_NAME
+                        )
                     } else {
-                        format!("{DISPLAY_NAME} ist installiert")
+                        tr!(
+                            "{name} ist installiert",
+                            "{name} is installed",
+                            name = DISPLAY_NAME
+                        )
                     },
                     content: lines.join("\n\n"),
                     buttons,
@@ -446,16 +558,16 @@ impl Wizard {
 
     fn failed_page(&self, error: &str) -> Page {
         let main = match (self.kind, &self.previous) {
-            (Kind::Uninstall, _) => "Deinstallation fehlgeschlagen",
-            (Kind::Install, Some(_)) => "Aktualisierung fehlgeschlagen",
-            (Kind::Install, None) => "Installation fehlgeschlagen",
+            (Kind::Uninstall, _) => tr!("Deinstallation fehlgeschlagen", "Uninstall failed"),
+            (Kind::Install, Some(_)) => tr!("Aktualisierung fehlgeschlagen", "Update failed"),
+            (Kind::Install, None) => tr!("Installation fehlgeschlagen", "Setup failed"),
         };
         Page {
             main: main.into(),
             content: error.into(),
             icon: Icon::Error,
             close: true,
-            footer: cts_core::log::current_path().map(|p| format!("Protokoll: {}", p.display())),
+            footer: log_line(),
             ..Default::default()
         }
     }
@@ -542,7 +654,7 @@ impl Wizard {
         }
         let result = match self.worker.take().map(JoinHandle::join) {
             Some(Ok(r)) => r,
-            _ => Err("Interner Fehler im Setup.".into()),
+            _ => Err(tr!("Interner Fehler im Setup.", "Internal setup error.").into()),
         };
         match result {
             Ok(done) => {
@@ -571,7 +683,7 @@ impl Flow for Wizard {
                     self.progress
                         .cancel
                         .store(true, std::sync::atomic::Ordering::Relaxed);
-                    d.set_main("Wird abgebrochen …");
+                    d.set_main(tr!("Wird abgebrochen …", "Cancelling…"));
                 }
                 Reply::Stay
             }
@@ -662,29 +774,38 @@ fn default_models(env: &Env) -> Models {
     }
 }
 
-/// What a key does, as the end of a German sentence.
+/// The log file, as a footer line.
+fn log_line() -> Option<String> {
+    cts_core::log::current_path()
+        .map(|p| tr!("Protokoll: {path}", "Log: {path}", path = p.display()))
+}
+
+/// What a key does, as the end of a sentence.
 fn effect(action: KeyAction, hold: bool) -> Option<&'static str> {
     match action {
         KeyAction::None => None,
-        KeyAction::Circle => Some("startet Circle to Search"),
+        KeyAction::Circle => Some(tr!("startet die Bildschirmsuche", "starts screen search")),
         // Holding starts push-to-talk (see assist/mod.rs).
-        KeyAction::Assistant if hold => {
-            Some("öffnet den Assistenten, der zuhört, solange du hältst")
-        }
-        KeyAction::Assistant => Some("öffnet den Assistenten"),
+        KeyAction::Assistant if hold => Some(tr!(
+            "öffnet den Assistenten, der zuhört, solange du hältst",
+            "opens the assistant, which listens until you let go"
+        )),
+        KeyAction::Assistant => Some(tr!("öffnet den Assistenten", "opens the assistant")),
     }
 }
 
 fn like_copilot(c: &Config) -> String {
     let parts: Vec<String> = [
-        effect(c.hotkeys.tap_action, false).map(|e| format!("kurz drücken {e}")),
-        effect(c.hotkeys.hold_action, true).map(|e| format!("gedrückt halten {e}")),
+        effect(c.hotkeys.tap_action, false)
+            .map(|e| tr!("kurz drücken {e}", "a short press {e}", e = e)),
+        effect(c.hotkeys.hold_action, true)
+            .map(|e| tr!("gedrückt halten {e}", "pressing and holding {e}", e = e)),
     ]
     .into_iter()
     .flatten()
     .collect();
     if parts.is_empty() {
-        "derzeit ohne Aktion".into()
+        tr!("derzeit ohne Aktion", "currently does nothing").into()
     } else {
         parts.join(", ")
     }
@@ -697,7 +818,7 @@ fn hotkey_effect(c: &Config) -> String {
             .unwrap_or_default()
             .into(),
         HotkeyAction::Circle => effect(KeyAction::Circle, false).unwrap_or_default().into(),
-        HotkeyAction::None => "derzeit ohne Aktion".into(),
+        HotkeyAction::None => tr!("derzeit ohne Aktion", "currently does nothing").into(),
     }
 }
 
@@ -737,7 +858,7 @@ pub fn error(title: &str, text: &str, close_after: Option<u32>) {
     };
     dialog::run(
         &mut Once(page),
-        &format!("{DISPLAY_NAME} – Setup"),
+        &tr!("{name} – Setup", "{name} Setup", name = DISPLAY_NAME),
         close_after,
     );
 }
@@ -749,15 +870,24 @@ mod tests {
     #[test]
     fn key_texts_follow_the_config() {
         let mut c = Config::default();
+        let _de = cts_core::i18n::scoped(cts_core::i18n::Lang::De);
         assert_eq!(
             like_copilot(&c),
-            "kurz drücken startet Circle to Search, gedrückt halten öffnet den Assistenten, \
+            "kurz drücken startet die Bildschirmsuche, gedrückt halten öffnet den Assistenten, \
              der zuhört, solange du hältst"
         );
+        {
+            let _en = cts_core::i18n::scoped(cts_core::i18n::Lang::En);
+            assert_eq!(
+                capitalize(&like_copilot(&c)),
+                "A short press starts screen search, pressing and holding opens the assistant, \
+                 which listens until you let go."
+            );
+        }
         c.hotkeys.hold_action = KeyAction::None;
         assert_eq!(
             capitalize(&like_copilot(&c)),
-            "Kurz drücken startet Circle to Search."
+            "Kurz drücken startet die Bildschirmsuche."
         );
         c.hotkeys.extra_hotkey_action = HotkeyAction::Assistant;
         assert_eq!(hotkey_effect(&c), "öffnet den Assistenten");

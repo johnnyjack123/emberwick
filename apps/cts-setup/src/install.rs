@@ -12,7 +12,7 @@ use cts_core::config::{Config, DEFAULT_EXTRA_HOTKEYS, HotkeyAction};
 use cts_core::hotkey::Chord;
 use cts_core::ipc::{self, Command, IpcError};
 use cts_core::time::LocalTime;
-use cts_core::{info, warn};
+use cts_core::{info, tr, warn};
 use cts_models::{Package, State};
 use cts_setup::appx::{self, Installed, Plan, Version};
 use cts_setup::names;
@@ -24,8 +24,33 @@ use crate::package;
 use crate::progress::Progress;
 use crate::system::{self, Elevation};
 
-pub const CLIENT_OPEN: &str =
-    "Die App Circle to Search ist geöffnet. Bitte schließe sie und versuche es dann erneut.";
+/// The error when the client app is open; `main` maps it to its own exit code.
+pub fn client_open_error() -> String {
+    tr!(
+        "Die App {name} ist geöffnet. Bitte schließe sie und versuche es dann erneut.",
+        "The {name} app is open. Please close it and try again.",
+        name = DISPLAY_NAME
+    )
+}
+
+/// The stopping step, shared with the uninstaller.
+pub fn stopping_step() -> String {
+    tr!(
+        "{name} wird beendet …",
+        "Closing {name}…",
+        name = DISPLAY_NAME
+    )
+}
+
+/// The daemon refused to quit.
+pub fn cannot_stop(e: &IpcError) -> String {
+    tr!(
+        "{name} lässt sich nicht beenden: {e}",
+        "{name} can't be closed: {e}",
+        name = DISPLAY_NAME,
+        e = e
+    )
+}
 
 /// Why an unsigned setup cannot set up the Copilot key.
 pub const UNSIGNED: &str =
@@ -142,36 +167,52 @@ fn steps(
         ..Default::default()
     };
 
-    progress.step("Circle to Search wird beendet …");
+    progress.step(&stopping_step());
     *stopped = stop_daemon(env)?;
     ensure_nothing_runs(l)?;
 
-    progress.step("Dateien werden kopiert …");
+    progress.step(tr!("Dateien werden kopiert …", "Copying files…"));
     copy_files(l, payload, progress)?;
 
-    progress.step("Startmenü-Eintrag wird angelegt …");
+    progress.step(tr!(
+        "Startmenü-Eintrag wird angelegt …",
+        "Creating the Start menu entry…"
+    ));
     system::create_shortcut(
         &l.start_menu_link,
         &l.client_exe(),
-        "Verlauf, Einstellungen und Modelle",
+        tr!(
+            "Verlauf, Einstellungen und Modelle",
+            "History, settings and models"
+        ),
     )?;
     info!("Verknüpfung: {}", l.start_menu_link.display());
 
     if req.copilot_key {
-        progress.step("Copilot-Taste wird eingerichtet …");
+        progress.step(tr!(
+            "Copilot-Taste wird eingerichtet …",
+            "Setting up the Copilot key…"
+        ));
         out.copilot = setup_copilot_key(env, payload, owner);
         info!("Copilot-Taste: {:?}", out.copilot);
     } else {
         remove_own_package(env)?;
     }
 
-    progress.step("Einstellungen werden gespeichert …");
+    progress.step(tr!(
+        "Einstellungen werden gespeichert …",
+        "Saving settings…"
+    ));
     out.hotkey = write_config(env, req.autostart, out.copilot.in_use())?;
     set_autostart(env, req.autostart)?;
     register_runtime(env)?;
     write_uninstall_entry(env, payload, out.copilot.in_use())?;
 
-    progress.step("Circle to Search wird gestartet …");
+    progress.step(&tr!(
+        "{name} wird gestartet …",
+        "Starting {name}…",
+        name = DISPLAY_NAME
+    ));
     let daemon = l.daemon_exe();
     env.change(
         &format!("Hintergrundprozess starten: {}", daemon.display()),
@@ -199,14 +240,16 @@ fn stop_daemon(env: &Env) -> Result<Option<PathBuf>, String> {
         || {
             match ipc::send_to_daemon(Command::Quit) {
                 Ok(()) | Err(IpcError::NotRunning) => {}
-                Err(e) => return Err(format!("Circle to Search lässt sich nicht beenden: {e}")),
+                Err(e) => return Err(cannot_stop(&e)),
             }
             if system::wait_for_exit(d.pid, Duration::from_secs(10)) {
                 Ok(Some(d.path.clone()))
             } else {
-                Err("Circle to Search reagiert nicht (ist noch ein Overlay oder die Pille offen?). \
-                     Bitte schließen und erneut versuchen."
-                    .into())
+                Err(tr!(
+                    "{name} reagiert nicht (ist noch die Bildschirmsuche oder der Assistent offen?). Bitte schließen und erneut versuchen.",
+                    "{name} isn't responding (is screen search or the assistant still open?). Please close it and try again.",
+                    name = DISPLAY_NAME
+                ))
             }
         },
     )
@@ -215,15 +258,16 @@ fn stop_daemon(env: &Env) -> Result<Option<PathBuf>, String> {
 /// Workers end with the daemon; the client app must be closed by the user.
 pub fn ensure_nothing_runs(l: &Layout) -> Result<(), String> {
     if client_open(l) {
-        return Err(CLIENT_OPEN.into());
+        return Err(client_open_error());
     }
     let left = system::wait_until_none_in(&l.install_dir, Duration::from_secs(5));
     match left.first() {
         None => Ok(()),
-        Some(p) => Err(format!(
-            "{} läuft noch (PID {}). Bitte beenden und erneut versuchen.",
-            p.path.display(),
-            p.pid
+        Some(p) => Err(tr!(
+            "{path} läuft noch (PID {pid}). Bitte beenden und erneut versuchen.",
+            "{path} is still running (PID {pid}). Please close it and try again.",
+            path = p.path.display(),
+            pid = p.pid
         )),
     }
 }
@@ -361,8 +405,10 @@ fn trust(env: &Env, payload: &Payload, owner: Option<HWND>) -> Result<bool, Stri
             info!("Administratorrechte abgelehnt");
             Ok(false)
         }
-        Some(Elevation::Done(code)) => Err(format!(
-            "Das Zertifikat konnte nicht eingetragen werden (Code {code})."
+        Some(Elevation::Done(code)) => Err(tr!(
+            "Das Zertifikat konnte nicht eingetragen werden (Code {code}).",
+            "Couldn't add the certificate (code {code}).",
+            code = code
         )),
         Some(Elevation::Failed(e)) => Err(e),
     }
@@ -573,7 +619,7 @@ fn write_uninstall_entry(env: &Env, payload: &Payload, copilot: bool) -> Result<
 }
 
 /// Checks the chosen models and downloads what is missing or broken. Returns
-/// German notes for what is still missing afterwards.
+/// notes for what is still missing afterwards.
 fn fetch_models(env: &Env, choice: Models, progress: &Progress) -> Vec<String> {
     let dir = &env.layout.models_dir;
     let mut notes = Vec::new();
@@ -582,12 +628,20 @@ fn fetch_models(env: &Env, choice: Models, progress: &Progress) -> Vec<String> {
             continue;
         };
         if progress.cancelled() {
-            notes.push(format!("{}: abgebrochen", pkg.name));
+            notes.push(tr!(
+                "{name}: abgebrochen",
+                "{name}: cancelled",
+                name = pkg.name
+            ));
             continue;
         }
         let mut force = Vec::new();
         if pkg.scan(dir).state == State::Complete {
-            progress.download(&format!("{} wird geprüft …", pkg.name));
+            progress.download(&tr!(
+                "{name} wird geprüft …",
+                "Checking {name}…",
+                name = pkg.name
+            ));
             match cts_models::verify(pkg, dir, &progress.cancel, &mut |d, t| {
                 progress.progress(d, t)
             }) {
@@ -626,10 +680,11 @@ fn fetch_models(env: &Env, choice: Models, progress: &Progress) -> Vec<String> {
             );
             continue;
         }
-        progress.download(&format!(
-            "{} wird geladen ({}) …",
-            pkg.name,
-            cts_models::human_size(missing)
+        progress.download(&tr!(
+            "{name} wird geladen ({size}) …",
+            "Downloading {name} ({size})…",
+            name = pkg.name,
+            size = cts_models::human_size(missing)
         ));
         match cts_models::download(pkg, dir, &force, &progress.cancel, &mut |d, t| {
             progress.progress(d, t)

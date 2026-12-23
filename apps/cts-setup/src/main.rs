@@ -18,7 +18,7 @@ use std::path::Path;
 
 use cts_core::app::{APP_ID, DISPLAY_NAME};
 use cts_core::config::Config;
-use cts_core::{error, info};
+use cts_core::{error, info, tr};
 use cts_setup::names;
 use cts_setup::payload::Payload;
 
@@ -32,10 +32,13 @@ fn main() {
 }
 
 fn run() -> i32 {
+    // The settings of an earlier install, else the Windows language. Read before
+    // anything is shown, also in a dry run (it only reads).
+    cts_core::i18n::init(&Config::load().config);
     let args = match args::parse(std::env::args().skip(1)) {
         Ok(a) => a,
         Err(e) => {
-            ui::error("Ungültiger Aufruf", &e, None);
+            ui::error(tr!("Ungültiger Aufruf", "Invalid command line"), &e, None);
             return 2;
         }
     };
@@ -47,7 +50,11 @@ fn run() -> i32 {
     let payload = match Payload::open(&me) {
         Ok(p) => p,
         Err(e) => {
-            fail(&args, "Setup beschädigt", &format!("{}: {e}", me.display()));
+            fail(
+                &args,
+                tr!("Setup beschädigt", "Setup is damaged"),
+                &format!("{}: {e}", me.display()),
+            );
             return 1;
         }
     };
@@ -59,8 +66,11 @@ fn run() -> i32 {
         if !is_uninstaller {
             fail(
                 &args,
-                "Keine Installationsdaten",
-                "Diese Datei enthält kein Programm zum Installieren.",
+                tr!("Keine Installationsdaten", "No installation data"),
+                tr!(
+                    "Diese Datei enthält kein Programm zum Installieren.",
+                    "This file doesn't contain a program to install."
+                ),
             );
             return 1;
         }
@@ -72,7 +82,7 @@ fn run() -> i32 {
             if let Err(e) = std::fs::create_dir_all(target) {
                 fail(
                     &args,
-                    "Zielordner fehlt",
+                    tr!("Zielordner fehlt", "Target folder missing"),
                     &format!("{}: {e}", target.display()),
                 );
                 return 1;
@@ -97,8 +107,12 @@ fn run() -> i32 {
         None => {
             fail(
                 &args,
-                "Setup läuft bereits",
-                "Ein anderes Setup von Circle to Search ist noch offen.",
+                tr!("Setup läuft bereits", "Setup is already running"),
+                &tr!(
+                    "Ein anderes Setup von {name} ist noch offen.",
+                    "Another {name} setup is still open.",
+                    name = DISPLAY_NAME
+                ),
             );
             return 1;
         }
@@ -183,7 +197,11 @@ fn silent_install(env: Env, payload: &Payload, args: &Args) -> i32 {
         }
         Err(e) => {
             error!("{e}");
-            if e == install::CLIENT_OPEN { 3 } else { 1 }
+            if e == install::client_open_error() {
+                3
+            } else {
+                1
+            }
         }
     }
 }

@@ -321,7 +321,14 @@ pub fn create_shortcut(link: &Path, target: &Path, description: &str) -> Result<
     if let Some(dir) = link.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
-    let fail = |e: windows::core::Error| format!("Verknüpfung {}: {}", link.display(), e.message());
+    let fail = |e: windows::core::Error| {
+        cts_core::tr!(
+            "Verknüpfung {path}: {e}",
+            "Shortcut {path}: {e}",
+            path = link.display(),
+            e = e.message()
+        )
+    };
     // SAFETY: COM calls on an object we own; strings outlive the calls.
     unsafe {
         let sl: IShellLinkW =
@@ -453,7 +460,9 @@ pub fn certificate_trusted(der: &[u8]) -> Result<bool, String> {
     unsafe {
         let cert = CertCreateCertificateContext(X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, der);
         if cert.is_null() {
-            return Err("Zertifikat ist ungültig".into());
+            return Err(
+                cts_core::tr!("Zertifikat ist ungültig", "The certificate is invalid").into(),
+            );
         }
         let found = CertFindCertificateInStore(
             store.0,
@@ -485,7 +494,13 @@ pub fn trust_certificate(der: &[u8]) -> Result<(), String> {
             None,
         )
     }
-    .map_err(|e| format!("Zertifikat nicht eingetragen: {}", e.message()))
+    .map_err(|e| {
+        cts_core::tr!(
+            "Zertifikat nicht eingetragen: {e}",
+            "Certificate not added: {e}",
+            e = e.message()
+        )
+    })
 }
 
 // ---------------------------------------------------------------------------

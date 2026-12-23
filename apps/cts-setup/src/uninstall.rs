@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use cts_core::app::{APP_ID, RUNTIME_REG_KEY, RUNTIME_REG_PATH};
 use cts_core::ipc::{self, Command, IpcError};
-use cts_core::{info, warn};
+use cts_core::{info, tr, warn};
 
 use crate::env::{Env, RUN_KEY, UNINSTALL_KEY};
 use crate::install;
@@ -24,7 +24,7 @@ pub fn run(env: &Env, delete_data: bool, progress: &Progress) -> Result<(), Stri
         if env.dry_run { "Probelauf" } else { "echt" }
     );
 
-    progress.step("Circle to Search wird beendet …");
+    progress.step(&install::stopping_step());
     if let Some(d) = system::daemon_process()
         && system::is_inside(&d.path, &l.install_dir)
     {
@@ -33,15 +33,14 @@ pub fn run(env: &Env, delete_data: bool, progress: &Progress) -> Result<(), Stri
             || {
                 match ipc::send_to_daemon(Command::Quit) {
                     Ok(()) | Err(IpcError::NotRunning) => {}
-                    Err(e) => {
-                        return Err(format!("Circle to Search lässt sich nicht beenden: {e}"));
-                    }
+                    Err(e) => return Err(install::cannot_stop(&e)),
                 }
                 if !system::wait_for_exit(d.pid, Duration::from_secs(10)) {
-                    return Err(
-                        "Circle to Search reagiert nicht. Bitte schließen und erneut versuchen."
-                            .into(),
-                    );
+                    return Err(tr!(
+                        "{name} reagiert nicht. Bitte schließen und erneut versuchen.",
+                        "{name} isn't responding. Please close it and try again.",
+                        name = cts_core::app::DISPLAY_NAME
+                    ));
                 }
                 Ok(())
             },
@@ -49,7 +48,10 @@ pub fn run(env: &Env, delete_data: bool, progress: &Progress) -> Result<(), Stri
     }
     install::ensure_nothing_runs(l)?;
 
-    progress.step("Registrierung wird entfernt …");
+    progress.step(tr!(
+        "Registrierung wird entfernt …",
+        "Removing the registration…"
+    ));
     match package::find() {
         Ok(Some(i))
             if i.external
@@ -90,11 +92,11 @@ pub fn run(env: &Env, delete_data: bool, progress: &Progress) -> Result<(), Stri
         || system::delete_reg_key(UNINSTALL_KEY),
     )?;
 
-    progress.step("Dateien werden entfernt …");
+    progress.step(tr!("Dateien werden entfernt …", "Removing files…"));
     remove_program_folder(env)?;
 
     if delete_data {
-        progress.step("Daten werden gelöscht …");
+        progress.step(tr!("Daten werden gelöscht …", "Deleting data…"));
         // The log lives in the data folder; keep logging from somewhere else.
         if system::is_inside(&l.logs_dir, &l.data_dir) {
             cts_core::log::init_at(

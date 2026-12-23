@@ -13,6 +13,8 @@
 
 use std::path::PathBuf;
 
+use cts_core::tr;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Install,
@@ -80,8 +82,13 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     let mut a = Args::default();
     let mut it = args.into_iter();
     let value = |it: &mut dyn Iterator<Item = String>, name: &str| {
-        it.next()
-            .ok_or_else(|| format!("{name} braucht einen Wert"))
+        it.next().ok_or_else(|| {
+            tr!(
+                "{name} braucht einen Wert",
+                "{name} needs a value",
+                name = name
+            )
+        })
     };
     while let Some(arg) = it.next() {
         match arg.as_str() {
@@ -99,7 +106,13 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                     "yes" | "ja" => Some(true),
                     "no" | "nein" => Some(false),
                     "auto" => None,
-                    other => return Err(format!("--copilot-key: „{other}“ (yes, no oder auto)")),
+                    other => {
+                        return Err(tr!(
+                            "--copilot-key: „{other}“ (yes, no oder auto)",
+                            "--copilot-key: \"{other}\" (yes, no or auto)",
+                            other = other
+                        ));
+                    }
                 }
             }
             "--models" => {
@@ -107,27 +120,62 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                     "none" | "keine" => Models::None,
                     "ocr" | "text" => Models::Ocr,
                     "all" | "alle" => Models::All,
-                    other => return Err(format!("--models: „{other}“ (keine, ocr oder alle)")),
+                    other => {
+                        return Err(tr!(
+                            "--models: „{other}“ (keine, ocr oder alle)",
+                            "--models: \"{other}\" (none, ocr or all)",
+                            other = other
+                        ));
+                    }
                 })
             }
             "--for" => {
                 a.close_after = Some(
                     value(&mut it, "--for")?
                         .parse()
-                        .map_err(|_| "--for braucht Sekunden")?,
+                        .map_err(|_| tr!("--for braucht Sekunden", "--for needs seconds"))?,
                 )
             }
-            other => return Err(format!("Unbekannter Parameter „{other}“")),
+            // Read by `cts_core::i18n::from_args`.
+            cts_core::i18n::ARG_LANG => {
+                let code = value(&mut it, cts_core::i18n::ARG_LANG)?;
+                if cts_core::i18n::Lang::from_code(&code).is_none() {
+                    return Err(tr!(
+                        "--lang: „{code}“ (de oder en)",
+                        "--lang: \"{code}\" (de or en)",
+                        code = code
+                    ));
+                }
+            }
+            other => {
+                return Err(tr!(
+                    "Unbekannter Parameter „{other}“",
+                    "Unknown parameter \"{other}\"",
+                    other = other
+                ));
+            }
         }
     }
     if a.dry_run && a.target.is_none() {
-        return Err("--dry-run braucht --target <Ordner>, damit nichts außerhalb landet".into());
+        return Err(tr!(
+            "--dry-run braucht --target <Ordner>, damit nichts außerhalb landet",
+            "--dry-run needs --target <folder>, so nothing ends up outside it"
+        )
+        .into());
     }
     if a.target.is_some() && !a.dry_run {
-        return Err("--target gibt es nur zusammen mit --dry-run".into());
+        return Err(tr!(
+            "--target gibt es nur zusammen mit --dry-run",
+            "--target only works with --dry-run"
+        )
+        .into());
     }
     if a.models_dir.is_some() && !a.dry_run {
-        return Err("--models-dir gibt es nur zusammen mit --dry-run".into());
+        return Err(tr!(
+            "--models-dir gibt es nur zusammen mit --dry-run",
+            "--models-dir only works with --dry-run"
+        )
+        .into());
     }
     if a.mode == Mode::TrustCertificate && (a.dry_run || a.silent) {
         return Err(format!("{TRUST_CERTIFICATE} steht allein"));
