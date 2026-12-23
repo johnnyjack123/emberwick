@@ -122,7 +122,7 @@ impl Detector for NoDet {
 /// context window are not lost.
 pub struct Gated<D: Detector> {
     vad: SileroVad,
-    inner: D,
+    pub inner: D,
     preroll: VecDeque<f32>,
     preroll_len: usize,
     open: bool,
@@ -216,6 +216,8 @@ pub fn build(args: &Args) -> Result<Box<dyn Detector>> {
         ("oww", true) => Box::new(Gated::new(OwwDet::new(args)?, args)?),
         ("kws", false) => Box::new(KwsDet::new(args)?),
         ("kws", true) => Box::new(Gated::new(KwsDet::new(args)?, args)?),
+        ("ctc", false) => Box::new(crate::asr::AsrDet::new(args)?),
+        ("ctc", true) => Box::new(Gated::new(crate::asr::AsrDet::new(args)?, args)?),
         ("vad", _) => Box::new(Gated::new(NoDet, args)?),
         ("none", _) => Box::new(NoDet),
         (e, _) => anyhow::bail!("unknown engine {e}"),

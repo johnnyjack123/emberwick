@@ -5,12 +5,21 @@
 //!   wakeword kws-trace --wav <f> --keywords <file> [--threshold 0.25] [--boost 1.0] [--fp32]
 //!   wakeword spk-embed --model <f> --wav <f>
 //!   wakeword eval --engine oww|kws --pos <stream.wav> --neg <playlist.txt> [engine options] [--vad] [--out <json>]
-//!   wakeword cpu --engine oww|kws|vad|none --wav <f> [--vad] [--seconds 120] [--packet-ms 20]
+//!   wakeword cpu --engine oww|kws|ctc|vad|none --wav <f> [--vad] [--seconds 120] [--packet-ms 20] [--model <dir> --phrase "a;b"]
 //!   wakeword spk-eval --model <f> --manifest <jsonl> [--out <json>]
+//!   wakeword ctc-trace --model <dir> (--wav <f> [--from s --secs n] | --list <playlist> [--n 10]) [--hop s --left s --right s]
+//!   wakeword asr-dump (--model <dir> | --parakeet <dir>) (--pos <stream.wav> | --list <playlist>) --out <base> [--hop --left --right]
+//!   wakeword asr-eval --dumps <dir> --phrases "jarvis=Hey Jarvis;..." [--neg mls,noise,fleurs] [--tail 0.12] [--alpha 1] [--ins 0] [--del 0] [--word-min] [--class-w 0.6] [--neigh-w 0.25] [--phonetic] [--out <json>]
+//!   wakeword asr-eval-enroll --dumps <dir> --phrases "lumo=Okay Lumo" [--enroll-only] [scoring options as asr-eval]
+//!   wakeword asr-debug --dump <base> --phrase <text> [--events 0,5,9]
+//!   wakeword qbe-dump (--pos <stream.wav> | --list <playlist>) --out <base>
+//!   wakeword qbe-eval --emb <dir> --phrases "lumo=Okay Lumo" [--takes 3] [--center] [--t-from 0.2 --t-to 0.3] [--zipa <dir> --text-th 0.15]
 
+mod asr;
 mod cpu;
 mod detector;
 mod eval;
+mod qbe;
 mod spkeval;
 
 use std::collections::HashMap;
@@ -26,12 +35,18 @@ use wakeword::spk::SpeakerModel;
 pub fn crate_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
+/// `WAKEWORD_MODELS` points a git worktree at the main checkout's models.
 pub fn models_dir() -> PathBuf {
-    crate_dir().join("models")
+    std::env::var("WAKEWORD_MODELS").map(PathBuf::from).unwrap_or_else(|_| crate_dir().join("models"))
 }
+/// The spike keeps its own copy (`models/vad/`); the app's folder is only a fallback.
 pub fn vad_model() -> PathBuf {
     if let Ok(p) = std::env::var("SILERO_VAD") {
         return PathBuf::from(p);
+    }
+    let own = models_dir().join("vad/silero_vad.onnx");
+    if own.is_file() {
+        return own;
     }
     let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
     PathBuf::from(local).join("Emberwick/models/stt/silero-vad/silero_vad.onnx")
@@ -102,6 +117,13 @@ fn main() -> Result<()> {
                 println!("cosine {:.4}", wakeword::spk::cosine(&e, &e2));
             }
         }
+        "ctc-trace" => ctc_trace(&args)?,
+        "asr-dump" => asr::dump(&args)?,
+        "asr-eval" => asr::eval(&args)?,
+        "asr-debug" => asr::debug(&args)?,
+        "asr-eval-enroll" => asr::eval_enroll(&args)?,
+        "qbe-dump" => qbe::dump(&args)?,
+        "qbe-eval" => qbe::eval(&args)?,
         "eval" => eval::run(&args)?,
         "cpu" => cpu::run(&args)?,
         "spk-eval" => spkeval::run(&args)?,
@@ -148,6 +170,51 @@ fn kws_trace(args: &Args) -> Result<()> {
         for d in stream.accept(piece)? {
             println!("{:7.2} s (fed {:.2} s)  {}", d.frame as f32 * 0.01, (i + 1) as f32 * 0.1, d.phrase);
         }
+    }
+    Ok(())
+}
+
+fn ctc_trace(args: &Args) -> Result<()> {
+    use wakeword::ctc::{ChunkConfig, ChunkedCtc, CtcModel};
+    let t0 = std::time::Instant::now();
+    let mut model = CtcModel::load(&PathBuf::from(args.req("model")?), SessionOpts::default())?;
+    println!("loaded in {:.0} ms, frame shift {:.3} s, vocab {}", t0.elapsed().as_secs_f64() * 1000.0, model.frame_shift, model.vocab());
+    let wavs: Vec<PathBuf> = match args.get("list") {
+        Some(l) => eval::read_playlist(std::path::Path::new(l))?.into_iter().take(args.num("n", 10usize)).collect(),
+        None => vec![PathBuf::from(args.req("wav")?)],
+    };
+    let chunked = args.get("hop").is_some();
+    let mut cm = None;
+    for w in &wavs {
+        let mut wav = load_wav(w)?;
+        if let Some(from) = args.get("from") {
+            let a = ((from.parse::<f64>()? * 16_000.0) as usize).min(wav.len());
+            let b = (a + (args.num("secs", 4.0f64) * 16_000.0) as usize).min(wav.len());
+            wav = wav[a..b].to_vec();
+        }
+        let t = std::time::Instant::now();
+        let text = if chunked {
+            let ch = cm.get_or_insert_with(|| None::<ChunkedCtc>);
+            if ch.is_none() {
+                let m = CtcModel::load(&PathBuf::from(args.req("model")?), SessionOpts::default())?;
+                *ch = Some(ChunkedCtc::new(m, ChunkConfig::from_secs(args.num("hop", 0.4), args.num("left", 0.8), args.num("right", 0.3))));
+            }
+            let ch = ch.as_mut().unwrap();
+            let mut frames = Vec::new();
+            // A gap in positions starts a new region, like a reopened VAD gate.
+            let base = 10_000_000 * (wavs.iter().position(|x| x == w).unwrap() + 1);
+            for (i, piece) in wav.chunks(320).enumerate() {
+                ch.push(piece, base + i * 320, &mut frames)?;
+            }
+            let v = ch.model.vocab();
+            let flat: Vec<f32> = frames.iter().flat_map(|f| f.logp.iter().copied()).collect();
+            ch.model.greedy(&flat, flat.len() / v)
+        } else {
+            let (lp, frames, _) = model.logprobs(&wav)?;
+            model.greedy(&lp, frames)
+        };
+        let dt = t.elapsed().as_secs_f64();
+        println!("{} ({:.1} s audio, {:.0} ms, rtf {:.3})\n  {}", w.file_name().unwrap().to_string_lossy(), wav.len() as f64 / 16000.0, dt * 1000.0, dt / (wav.len() as f64 / 16000.0), text);
     }
     Ok(())
 }

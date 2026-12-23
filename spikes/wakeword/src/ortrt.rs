@@ -61,14 +61,27 @@ pub fn load_session(model: &Path, opts: SessionOpts) -> Result<Session> {
 
 fn build(env: &Environment, model: &Path, opts: SessionOpts) -> ort::Result<Session> {
     let cpu = ort::ep::CPU::default().with_arena_allocator(opts.arena).build();
+    // Constant folding can turn int8 weights back into fp32 copies; the
+    // level is overridable to measure that.
+    let level = match std::env::var("WAKEWORD_OPT").as_deref() {
+        Ok("disable") => GraphOptimizationLevel::Disable,
+        Ok("basic") => GraphOptimizationLevel::Level1,
+        Ok("extended") => GraphOptimizationLevel::Level2,
+        _ => GraphOptimizationLevel::All,
+    };
     let mut b = Session::builder(env)?
         .with_execution_providers([cpu])?
-        .with_optimization_level(GraphOptimizationLevel::All)?
+        .with_optimization_level(level)?
         .with_intra_threads(opts.intra_threads)?
         .with_inter_threads(1)?
         // Spinning workers would burn CPU between the 80 ms chunks.
         .with_intra_op_spinning(false)?
         .with_memory_pattern(opts.arena)?;
+    // Prepacking keeps a second, kernel-friendly copy of the int8 weights;
+    // switchable to weigh RAM against speed for the bigger ASR models.
+    if std::env::var("WAKEWORD_PREPACK").as_deref() == Ok("0") {
+        b = b.with_prepacking(false)?;
+    }
     b.commit_from_file(model)
 }
 

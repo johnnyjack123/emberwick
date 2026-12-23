@@ -20,7 +20,9 @@ import soundfile as sf
 from scipy.signal import fftconvolve, resample_poly
 
 SR = 16000
-PHRASES = {"jarvis": "Hey Jarvis", "pilo": "Hey Pilo"}
+PHRASES = {"jarvis": "Hey Jarvis", "pilo": "Hey Pilo",
+           # Freely typed phrases for the ASR-based detector (Windows voices only).
+           "lumo": "Okay Lumo", "rechner": "Hallo Rechner"}
 # Follow-up commands: a wake word is usually followed by speech without a long pause.
 COMMANDS = {"de": "wie wird das Wetter morgen?", "en": "what's the weather like tomorrow?"}
 WIN_VOICES = {
@@ -40,6 +42,11 @@ CONFUSABLE = {
                "Jahresbericht", "Hey, war das alles?", "Hey Jens"],
     "pilo": ["Hey Milo", "Hey Pablo", "Pilot", "Hey Philipp", "Hey Kilo", "Hey Paula", "Pillow", "Hey Pirlo",
              "Hey Lilo", "Heilpraktiker", "Hey, wie viel kostet das Kilo?", "Peter Pan"],
+    "lumo": ["Okay Luna", "Okay Lumi", "Okay Nemo", "Okay Bruno", "Okay Polo", "Okay Google", "Lumo", "Hey Lumo",
+             "Okay, du Mops", "Okay, wo bleibt sie?", "Okay Lukas", "Ottomotor"],
+    "rechner": ["Hallo Rainer", "Hallo Rechnung", "Hallo Rentner", "Rechner", "Hallo Rechte", "Halle Rechner",
+                "Hallo Recher", "Taschenrechner", "Hallo, rechnen wir?", "Hallo Recknagel", "Hallo Leckner",
+                "Also, rechne"],
 }
 CONF_VOICES = ["Hedda", "Katja", "Stefan", "David", "Zira", "George"]
 
@@ -101,10 +108,12 @@ class NoiseBed:
 
 # ------------------------------------------------------------------ win-jobs
 
-def cmd_win_jobs(root):
+def cmd_win_jobs(root, words):
     out = root / "tts" / "win"
     jobs = []
     for word, phrase in PHRASES.items():
+        if word not in words:
+            continue
         for voice, lang in WIN_VOICES.items():
             d = out / word
             d.mkdir(parents=True, exist_ok=True)
@@ -114,13 +123,18 @@ def cmd_win_jobs(root):
                                  "out": str((d / f"{voice}_{r}_{p}.wav").resolve())})
     # Follow-up commands once per voice and rate.
     d = out / "cmd"
-    d.mkdir(parents=True, exist_ok=True)
-    for voice, lang in WIN_VOICES.items():
+    if "cmd" in words:
+        d.mkdir(parents=True, exist_ok=True)
+    else:
+        d = None
+    for voice, lang in WIN_VOICES.items() if d else []:
         text = COMMANDS["de" if lang == "de" else "en"]
         for r in RATES:
             jobs.append({"voice": voice, "text": text, "rate": r, "pitch": "+0%",
                          "out": str((d / f"{voice}_{r}.wav").resolve())})
     for word, phrases in CONFUSABLE.items():
+        if word not in words:
+            continue
         d = out / f"conf_{word}"
         d.mkdir(parents=True, exist_ok=True)
         for i, text in enumerate(phrases):
@@ -228,13 +242,16 @@ def build_stream(clips, bed, rng, out_wav, follow=None):
     print(out_wav, len(events), f"{len(audio) / SR / 60:.1f} min")
 
 
-def cmd_streams(root):
+def cmd_streams(root, words, src):
     rng = random.Random(7)
-    bed = NoiseBed(sorted((root / "noise" / "test").glob("*.wav")), rng)
+    bed = NoiseBed(sorted((src / "noise" / "test").glob("*.wav")), rng)
     sdir = root / "streams"
     sdir.mkdir(parents=True, exist_ok=True)
     win = root / "tts" / "win"
+    cmd_dir = src / "tts" / "win" / "cmd"
     for word in PHRASES:
+        if word not in words:
+            continue
         clips = []
         for f in sorted((win / word).glob("*.wav")):
             voice, rate, pitch = f.stem.split("_")
@@ -248,7 +265,7 @@ def cmd_streams(root):
         def follow(labels):
             if labels["src"] != "win":
                 return None
-            cands = sorted((win / "cmd").glob(f"{labels['voice']}_*.wav"))
+            cands = sorted(cmd_dir.glob(f"{labels['voice']}_*.wav"))
             return rng.choice(cands) if cands else None
 
         build_stream(clips, bed, rng, sdir / f"pos_{word}.wav", follow)
@@ -256,27 +273,39 @@ def cmd_streams(root):
 
 # ------------------------------------------------------------------ lists
 
-def cmd_lists(root, fleurs_dir):
+def cmd_lists(root, fleurs_dir, words, src):
     ldir = root / "lists"
     ldir.mkdir(parents=True, exist_ok=True)
-    mls = [json.loads(l) for l in (root / "mls" / "test" / "manifest.jsonl").read_text(encoding="utf-8").splitlines()]
-    (ldir / "mls_test.txt").write_text("\n".join(str((root / "mls" / "test" / r["audio"]).resolve()) for r in mls), encoding="utf-8")
-    (ldir / "noise_test.txt").write_text("\n".join(str(p.resolve()) for p in sorted((root / "noise" / "test").glob("*.wav"))), encoding="utf-8")
+    if (root / "mls").exists():
+        mls = [json.loads(l) for l in (root / "mls" / "test" / "manifest.jsonl").read_text(encoding="utf-8").splitlines()]
+        (ldir / "mls_test.txt").write_text("\n".join(str((root / "mls" / "test" / r["audio"]).resolve()) for r in mls), encoding="utf-8")
+        (ldir / "noise_test.txt").write_text("\n".join(str(p.resolve()) for p in sorted((root / "noise" / "test").glob("*.wav"))), encoding="utf-8")
     if fleurs_dir and pathlib.Path(fleurs_dir).exists():
         (ldir / "fleurs.txt").write_text("\n".join(str(p.resolve()) for p in sorted(pathlib.Path(fleurs_dir).glob("*.wav"))), encoding="utf-8")
     # Confusable phrases as one stream per word, with gaps of low noise.
     rng = np.random.default_rng(3)
     for word in CONFUSABLE:
-        parts = []
-        files = sorted((root / "tts" / "win" / f"conf_{word}").glob("*.wav"))
+        if word not in words:
+            continue
+        parts, events, pos = [], [], 0
+        cdir = root / "tts" / "win" / f"conf_{word}"
+        if not cdir.exists():
+            cdir = src / "tts" / "win" / f"conf_{word}"
+        files = sorted(cdir.glob("*.wav"))
         for f in files:
             x = trim(load(f))
             x = x / (active_rms(x) + 1e-9) * 10 ** (-26 / 20)
             gap = rng.standard_normal(int(2.0 * SR)).astype(np.float32) * 10 ** (-65 / 20)
             parts += [gap, x]
+            idx, voice, rate = f.stem.split("_")
+            events.append({"start": pos + len(gap), "end": pos + len(gap) + len(x),
+                           "labels": {"phrase": CONFUSABLE[word][int(idx)], "voice": voice, "rate": rate}})
+            pos += len(gap) + len(x)
         parts.append(np.zeros(2 * SR, np.float32))
+        (root / "streams").mkdir(parents=True, exist_ok=True)
         out = root / "streams" / f"conf_{word}.wav"
         sf.write(str(out), np.concatenate(parts), SR, subtype="PCM_16")
+        out.with_suffix(".json").write_text(json.dumps({"events": events}), encoding="utf-8")
         (ldir / f"conf_{word}.txt").write_text(str(out.resolve()), encoding="utf-8")
         print(out, len(files), "phrases")
     for p in sorted(ldir.glob("*.txt")):
@@ -308,16 +337,21 @@ def main():
     ap.add_argument("--root", default="testdata")
     ap.add_argument("--models", default="models/piper")
     ap.add_argument("--fleurs", default="")
+    ap.add_argument("--words", default="jarvis,pilo,cmd")
+    # Shared inputs (noise, command clips) when writing new data elsewhere.
+    ap.add_argument("--src", default="")
     a = ap.parse_args()
     root = pathlib.Path(a.root)
+    words = set(a.words.split(","))
+    src = pathlib.Path(a.src) if a.src else root
     if a.cmd == "win-jobs":
-        cmd_win_jobs(root)
+        cmd_win_jobs(root, words)
     elif a.cmd == "piper":
         cmd_piper(root, pathlib.Path(a.models))
     elif a.cmd == "streams":
-        cmd_streams(root)
+        cmd_streams(root, words, src)
     elif a.cmd == "lists":
-        cmd_lists(root, a.fleurs)
+        cmd_lists(root, a.fleurs, words, src)
     elif a.cmd == "cpu":
         cmd_cpu(root)
     else:
