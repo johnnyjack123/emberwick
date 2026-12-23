@@ -88,9 +88,14 @@ impl Wizard {
         } else {
             true
         });
+        // Without the package there is nothing to ask: the hotkey it is. An earlier
+        // choice still counts, its registered package stays (see install.rs).
+        let unsigned = (!cts_setup::carries_package(&payload.index)).then_some(false);
         Wizard {
             kind: Kind::Install,
-            copilot: copilot.or(previous.as_ref().and_then(|p| p.copilot_key)),
+            copilot: copilot
+                .or(previous.as_ref().and_then(|p| p.copilot_key))
+                .or(unsigned),
             previous: previous.and_then(|p| p.version),
             env: Arc::new(env),
             payload: Some(Arc::new(payload)),
@@ -202,6 +207,18 @@ impl Wizard {
             }
         };
         let mut footer = format!("Programmordner: {}", self.env.layout.install_dir.display());
+        if self
+            .payload
+            .as_ref()
+            .is_some_and(|p| !cts_setup::carries_package(&p.index))
+        {
+            let note = if self.copilot == Some(true) {
+                "Die Copilot-Taste bleibt, wie sie eingerichtet ist."
+            } else {
+                "Statt der Copilot-Taste richtet sie ein Tastenkürzel ein."
+            };
+            footer = format!("Unsignierte Testversion: {note}\n{footer}");
+        }
         if let Some(note) = self.dry_run_note() {
             footer = format!("{note}\n{footer}");
         }

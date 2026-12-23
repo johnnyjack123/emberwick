@@ -4,8 +4,10 @@
 //! cts-pack manifest --arch arm64|x64 --in AppxManifest.xml --out <file>
 //!     stamps architecture and build version, prints the version
 //! cts-pack setup --stub cts-setup.exe --out <file> --arch arm64|x64
-//!     --package-version <v> [--quality 0-11] <name>=<path> ...
-//!     appends the payload to the stub
+//!     [--package-version <v>] [--quality 0-11] <name>=<path> ...
+//!     appends the payload to the stub; the signed package and its certificate
+//!     come together (then with --package-version) or not at all (unsigned
+//!     setup without the Copilot key)
 //! cts-pack list <setup.exe>
 //!     prints metadata and files of a setup
 //! ```
@@ -90,7 +92,6 @@ fn setup(args: &[String]) -> Result<(), String> {
     let arch = arch(&options)?;
     let stub_path = option(&options, "stub")?;
     let out = option(&options, "out")?;
-    let package_version = Version::parse(option(&options, "package-version")?)?;
     let quality = match option(&options, "quality") {
         Ok(q) => q.parse::<i32>().map_err(|_| "--quality: Zahl 0-11")?,
         Err(_) => 11,
@@ -107,30 +108,39 @@ fn setup(args: &[String]) -> Result<(), String> {
             })
         })
         .collect::<Result<_, String>>()?;
-    for needed in [
-        names::MSIX,
-        names::CERTIFICATE,
-        "app/cts.exe",
-        "app/cts-app.exe",
-    ] {
-        if !sources.iter().any(|s| s.name == needed) {
-            return Err(format!("{needed} fehlt"));
-        }
+    let has = |name: &str| sources.iter().any(|s| s.name == name);
+    if let Some(needed) = ["app/cts.exe", "app/cts-app.exe"]
+        .into_iter()
+        .find(|n| !has(n))
+    {
+        return Err(format!("{needed} fehlt"));
     }
+    let signed = has(names::MSIX);
+    if signed != has(names::CERTIFICATE) {
+        return Err(format!(
+            "{} und {} gehören zusammen: beide oder keins",
+            names::MSIX,
+            names::CERTIFICATE
+        ));
+    }
+    let package_version = match option(&options, "package-version") {
+        Ok(v) => Some(Version::parse(v)?),
+        Err(e) if signed => return Err(e),
+        Err(_) => None,
+    };
 
     let exe = std::fs::read(stub_path).map_err(|e| format!("{stub_path}: {e}"))?;
     let stub = payload::stub_of(&exe).ok_or("Stub ist keine Programmdatei")?;
     if stub.len() != exe.len() {
         return Err("Stub trägt schon ein Paket".into());
     }
-    let meta = vec![
+    let mut meta = vec![
         (names::META_ARCH.to_string(), arch.to_string()),
         (names::META_APP_VERSION.to_string(), APP_VERSION.to_string()),
-        (
-            names::META_PACKAGE_VERSION.to_string(),
-            package_version.to_string(),
-        ),
     ];
+    if let Some(v) = package_version {
+        meta.push((names::META_PACKAGE_VERSION.to_string(), v.to_string()));
+    }
     let started = std::time::Instant::now();
     let data = payload::pack(&sources, &meta, quality).map_err(|e| e.to_string())?;
     std::fs::write(out, [stub.as_slice(), &data].concat()).map_err(|e| format!("{out}: {e}"))?;
@@ -140,11 +150,16 @@ fn setup(args: &[String]) -> Result<(), String> {
         .ok_or("geschriebenes Paket nicht lesbar")?;
     let raw: u64 = opened.index.entries.iter().map(|e| e.size).sum();
     println!(
-        "{out}: Stub {} KB + Paket {} KB (entpackt {} KB, Qualität {quality}, {:.1} s)",
+        "{out}: Stub {} KB + Paket {} KB (entpackt {} KB, Qualität {quality}, {:.1} s){}",
         stub.len() / 1024,
         data.len() / 1024,
         raw / 1024,
-        started.elapsed().as_secs_f64()
+        started.elapsed().as_secs_f64(),
+        if signed {
+            ""
+        } else {
+            ", unsigniert: ohne Copilot-Taste"
+        }
     );
     Ok(())
 }

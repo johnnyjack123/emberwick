@@ -14,7 +14,7 @@ use cts_core::ipc::{self, Command, IpcError};
 use cts_core::time::LocalTime;
 use cts_core::{info, warn};
 use cts_models::{Package, State};
-use cts_setup::appx::{self, Plan, Version};
+use cts_setup::appx::{self, Installed, Plan, Version};
 use cts_setup::names;
 use cts_setup::payload::{self, Payload};
 
@@ -26,6 +26,10 @@ use crate::system::{self, Elevation};
 
 pub const CLIENT_OPEN: &str =
     "Die App Circle to Search ist geöffnet. Bitte schließe sie und versuche es dann erneut.";
+
+/// Why an unsigned setup cannot set up the Copilot key.
+pub const UNSIGNED: &str =
+    "Dieses Setup ist eine unsignierte Testversion und enthält das Paket dafür nicht.";
 
 #[derive(Clone, Copy, Debug)]
 pub struct Request {
@@ -278,27 +282,55 @@ fn remove_leftovers(dir: &Path) {
 }
 
 fn setup_copilot_key(env: &Env, payload: &Payload, owner: Option<HWND>) -> Copilot {
+    if !cts_setup::carries_package(&payload.index) {
+        return keep_registered_package(env);
+    }
     match trust(env, payload, owner) {
         Ok(true) => {}
         Ok(false) => return Copilot::TrustDeclined,
         Err(e) => return Copilot::Failed(e),
     }
     match register(env, payload) {
-        Ok(Some(family)) => {
-            let aumid = appx::app_user_model_id(&family);
-            if system::copilot_key_opens(&aumid) {
-                Copilot::Ready
-            } else {
-                info!(
-                    "Copilot-Taste öffnet noch nicht {aumid}: Auswahl in den Einstellungen nötig"
-                );
-                Copilot::ChooseInSettings
-            }
-        }
+        Ok(Some(family)) => key_state(&family),
         // Dry run without a registered package: nothing to look up.
         Ok(None) => Copilot::ChooseInSettings,
         Err(e) => Copilot::Failed(e),
     }
+}
+
+fn key_state(family: &str) -> Copilot {
+    let aumid = appx::app_user_model_id(family);
+    if system::copilot_key_opens(&aumid) {
+        Copilot::Ready
+    } else {
+        info!("Copilot-Taste öffnet noch nicht {aumid}: Auswahl in den Einstellungen nötig");
+        Copilot::ChooseInSettings
+    }
+}
+
+/// An unsigned setup brings no package. One that an earlier signed install
+/// registered for this folder keeps serving the new programs (the identity in
+/// `cts.exe` names package and publisher, not a version), so it stays.
+fn keep_registered_package(env: &Env) -> Copilot {
+    match package::find() {
+        Ok(Some(i)) if is_ours(&i, &env.layout) => {
+            info!(
+                "Unsigniertes Setup: Paket {} bleibt registriert",
+                i.full_name
+            );
+            key_state(&i.family_name)
+        }
+        Ok(_) => Copilot::Failed(UNSIGNED.into()),
+        Err(e) => Copilot::Failed(e),
+    }
+}
+
+/// Registered for the install folder, not for a development build elsewhere.
+fn is_ours(package: &Installed, l: &Layout) -> bool {
+    package
+        .external
+        .as_deref()
+        .is_some_and(|e| system::is_inside(Path::new(e), &l.install_dir))
 }
 
 /// Makes the machine trust the package certificate. Ok(false): the user
@@ -400,11 +432,7 @@ fn remove_own_package(env: &Env) -> Result<(), String> {
     let Some(i) = package::find()? else {
         return Ok(());
     };
-    let ours = i
-        .external
-        .as_deref()
-        .is_some_and(|e| system::is_inside(Path::new(e), &env.layout.install_dir));
-    if !ours {
+    if !is_ours(&i, &env.layout) {
         info!(
             "Paket {} zeigt auf {:?}, nicht auf den Programmordner: bleibt",
             i.full_name, i.external
