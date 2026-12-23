@@ -1,8 +1,10 @@
 use std::fmt;
 use std::path::PathBuf;
 
-/// Everything that can go wrong in OCR. `Display` is German because the
-/// overlay shows these messages to the user; technical details from ONNX
+use cts_core::tr;
+
+/// Everything that can go wrong in OCR. `Display` is in the UI language because
+/// the overlay shows these messages to the user; technical details from ONNX
 /// Runtime are appended as they are.
 #[derive(Debug)]
 pub enum OcrError {
@@ -22,20 +24,42 @@ pub enum OcrError {
 
 impl fmt::Display for OcrError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            OcrError::Runtime { path, detail } => {
-                write!(f, "ONNX Runtime konnte nicht geladen werden ({}): {detail}", path.display())
-            }
-            OcrError::Model { path, detail } => {
-                write!(f, "Das OCR-Modell konnte nicht geladen werden ({}): {detail}", path.display())
-            }
-            OcrError::Dictionary { path, detail } => {
-                write!(f, "Die Zeichenliste des OCR-Modells ist ungültig ({}): {detail}", path.display())
-            }
-            OcrError::InvalidImage(detail) => write!(f, "Ungültiges Bild für die Texterkennung: {detail}"),
-            OcrError::Inference(detail) => write!(f, "Die Texterkennung ist fehlgeschlagen: {detail}"),
-            OcrError::Cancelled => f.write_str("Die Texterkennung wurde abgebrochen."),
-        }
+        let text = match self {
+            OcrError::Runtime { path, detail } => tr!(
+                "ONNX Runtime konnte nicht geladen werden ({path}): {detail}",
+                "Couldn't load ONNX Runtime ({path}): {detail}",
+                path = path.display(),
+                detail = detail
+            ),
+            OcrError::Model { path, detail } => tr!(
+                "Das OCR-Modell konnte nicht geladen werden ({path}): {detail}",
+                "Couldn't load the OCR model ({path}): {detail}",
+                path = path.display(),
+                detail = detail
+            ),
+            OcrError::Dictionary { path, detail } => tr!(
+                "Die Zeichenliste des OCR-Modells ist ungültig ({path}): {detail}",
+                "The character list of the OCR model is invalid ({path}): {detail}",
+                path = path.display(),
+                detail = detail
+            ),
+            OcrError::InvalidImage(detail) => tr!(
+                "Ungültiges Bild für die Texterkennung: {detail}",
+                "Invalid image for text recognition: {detail}",
+                detail = detail
+            ),
+            OcrError::Inference(detail) => tr!(
+                "Die Texterkennung ist fehlgeschlagen: {detail}",
+                "Text recognition failed: {detail}",
+                detail = detail
+            ),
+            OcrError::Cancelled => tr!(
+                "Die Texterkennung wurde abgebrochen.",
+                "Text recognition was cancelled."
+            )
+            .into(),
+        };
+        f.write_str(&text)
     }
 }
 

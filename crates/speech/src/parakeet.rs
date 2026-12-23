@@ -196,7 +196,14 @@ impl ParakeetEngine {
 fn parse_vocab(text: &str) -> Result<Vec<String>, SpeechError> {
     let mut vocab: Vec<String> = Vec::new();
     for line in text.lines() {
-        let bad = || SpeechError::Engine(format!("{VOCAB}: ungültige Zeile {line:?}"));
+        let bad = || {
+            SpeechError::Engine(cts_core::tr!(
+                "{file}: ungültige Zeile {line:?}",
+                "{file}: invalid line {line:?}",
+                file = VOCAB,
+                line = line
+            ))
+        };
         let (tok, id) = line.rsplit_once(' ').ok_or_else(bad)?;
         let id: usize = id.parse().map_err(|_| bad())?;
         if id >= vocab.len() {

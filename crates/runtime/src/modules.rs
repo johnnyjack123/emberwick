@@ -45,7 +45,7 @@ pub fn check(module: &Module, cfg: &Config) -> Result<(), RpcError> {
             "module": module.id,
             "missing": missing.iter().map(|(p, problems)| json!({
                 "package": p.id,
-                "name": p.name,
+                "name": p.name.get(),
                 "problems": problems,
             })).collect::<Vec<_>>(),
         })));
@@ -121,7 +121,7 @@ fn packages(m: &Module, cfg: &Config) -> Vec<Value> {
             let scan = p.scan(&models_dir);
             json!({
                 "id": p.id,
-                "name": p.name,
+                "name": p.name.get(),
                 "required": required.contains(&p.id),
                 "state": match scan.state {
                     PackageState::Complete => "complete",

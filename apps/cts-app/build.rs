@@ -12,7 +12,12 @@ fn main() {
 
     generate_schema(&dir, &out);
 
-    let config = slint_build::CompilerConfiguration::new().with_style("fluent".into());
+    // German is the source language of the .slint files; English comes from the
+    // bundled .po file. Without a per-component context one msgid serves every file.
+    let config = slint_build::CompilerConfiguration::new()
+        .with_style("fluent".into())
+        .with_bundled_translations(dir.join("translations"))
+        .with_default_translation_context(slint_build::DefaultTranslationContext::None);
     slint_build::compile_with_config(dir.join("ui").join("app.slint"), config)
         .expect("compiling the Slint UI");
 

@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use cts_core::config::Config;
+use cts_core::tr;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::models::{self, PACKAGES, Package, State, human_size};
@@ -73,7 +74,14 @@ pub fn init(ui: &AppWindow, config: &Config) {
             .filter(|p| p.is_dir())
             .unwrap_or(dir);
         if !target.is_dir() || !crate::win::open_in_explorer(&target) {
-            ui::toast(&w.unwrap(), "Der Ordner existiert noch nicht.", Severity::Info);
+            ui::toast(
+                &w.unwrap(),
+                tr!(
+                    "Der Ordner existiert noch nicht.",
+                    "The folder doesn't exist yet."
+                ),
+                Severity::Info,
+            );
         }
     });
     let w = ui.as_weak();
@@ -81,7 +89,14 @@ pub fn init(ui: &AppWindow, config: &Config) {
         if let Some(p) = Package::by_id(&id)
             && !cts_ui::clipboard::open_url(p.source_url)
         {
-            ui::toast(&w.unwrap(), "Der Link kann nicht geöffnet werden.", Severity::Warning);
+            ui::toast(
+                &w.unwrap(),
+                tr!(
+                    "Der Link kann nicht geöffnet werden.",
+                    "Can't open the link."
+                ),
+                Severity::Warning,
+            );
         }
     });
 }
@@ -117,43 +132,77 @@ pub fn rescan(ui: &AppWindow) {
             .map(|(rel, size)| format!("{rel}  ({})", human_size(*size)))
             .collect();
         if extra.len() > 12 {
-            lines.push(format!("… und {} weitere", extra.len() - 12));
+            lines.push(tr!(
+                "… und {n} weitere",
+                "… and {n} more",
+                n = extra.len() - 12
+            ));
         }
         lines.join("\n").into()
     });
     state.set_disk(
         models::free_disk_space(&dir)
-            .map(|free| format!("Freier Speicher auf diesem Laufwerk: {}", human_size(free)))
+            .map(|free| {
+                tr!(
+                    "Freier Speicher auf diesem Laufwerk: {free}",
+                    "Free space on this drive: {free}",
+                    free = human_size(free)
+                )
+            })
             .unwrap_or_default()
             .into(),
     );
 }
 
-fn status_row(p: &Package, dir: &std::path::Path, config: &Config, bad: Option<&Vec<String>>) -> ModelPackage {
+fn status_row(
+    p: &Package,
+    dir: &std::path::Path,
+    config: &Config,
+    bad: Option<&Vec<String>>,
+) -> ModelPackage {
     let scan = p.scan(dir);
     let (state, status) = match (scan.state, bad) {
         (_, Some(bad)) if !bad.is_empty() => (
             FAILED,
-            format!(
-                "Beschädigt: {}. „Ergänzen“ lädt die Dateien neu.",
-                bad.join(", ")
+            tr!(
+                "Beschädigt: {files}. „Ergänzen“ lädt die Dateien neu.",
+                "Damaged: {files}. \"Repair\" downloads them again.",
+                files = bad.join(", ")
             ),
         ),
-        (State::Complete, _) => (COMPLETE, format!("Vorhanden · {}", human_size(scan.present))),
-        (State::Missing, _) => (MISSING, "Nicht vorhanden".to_string()),
-        (State::Incomplete, _) => (INCOMPLETE, format!("Unvollständig: {}", scan.problems.join(", "))),
+        (State::Complete, _) => (
+            COMPLETE,
+            tr!(
+                "Vorhanden · {size}",
+                "Installed · {size}",
+                size = human_size(scan.present)
+            ),
+        ),
+        (State::Missing, _) => (MISSING, tr!("Nicht vorhanden", "Not installed").to_string()),
+        (State::Incomplete, _) => (
+            INCOMPLETE,
+            tr!(
+                "Unvollständig: {problems}",
+                "Incomplete: {problems}",
+                problems = scan.problems.join(", ")
+            ),
+        ),
     };
     ModelPackage {
         id: p.id.into(),
-        name: p.name.into(),
-        purpose: p.purpose.into(),
+        name: p.name.get().into(),
+        purpose: p.purpose.get().into(),
         glyph: p.glyph.into(),
         size: human_size(p.total_size()).into(),
         state,
         status: status.into(),
-        location: dir.join(p.folder.replace('/', "\\")).display().to_string().into(),
+        location: dir
+            .join(p.folder.replace('/', "\\"))
+            .display()
+            .to_string()
+            .into(),
         files: p.file_list(dir).into(),
-        source: p.source.into(),
+        source: p.source.get().into(),
         license: p.license.into(),
         progress: 0.0,
         in_use: (p.in_use)(config),
@@ -199,7 +248,10 @@ struct Throttle {
 impl Throttle {
     fn due(&mut self) -> bool {
         let now = Instant::now();
-        if self.last.is_some_and(|t| now.duration_since(t) < Duration::from_millis(100)) {
+        if self
+            .last
+            .is_some_and(|t| now.duration_since(t) < Duration::from_millis(100))
+        {
             return false;
         }
         self.last = Some(now);
@@ -208,13 +260,17 @@ impl Throttle {
 }
 
 fn download(ui: &AppWindow, id: &str) {
-    let Some(pkg) = Package::by_id(id) else { return };
-    let Some(cancel) = start_job(pkg.id) else { return };
+    let Some(pkg) = Package::by_id(id) else {
+        return;
+    };
+    let Some(cancel) = start_job(pkg.id) else {
+        return;
+    };
     let force = with(|c| c.bad.get(pkg.id).cloned().unwrap_or_default()).unwrap_or_default();
     set_row(pkg.id, |r| {
         r.state = DOWNLOADING;
         r.progress = 0.0;
-        r.status = "Verbindung wird aufgebaut …".into();
+        r.status = tr!("Verbindung wird aufgebaut …", "Connecting…").into();
     });
     cts_core::info!("Download gestartet: {}", pkg.id);
     let weak = ui.as_weak();
@@ -226,8 +282,17 @@ fn download(ui: &AppWindow, id: &str) {
             if !throttle.due() {
                 return;
             }
-            let text = format!("{} von {}", human_size(done), human_size(total));
-            let fraction = if total > 0 { done as f32 / total as f32 } else { 0.0 };
+            let text = tr!(
+                "{done} von {total}",
+                "{done} of {total}",
+                done = human_size(done),
+                total = human_size(total)
+            );
+            let fraction = if total > 0 {
+                done as f32 / total as f32
+            } else {
+                0.0
+            };
             let _ = progress_weak.upgrade_in_event_loop(move |_| {
                 set_row(pkg.id, |r| {
                     r.progress = fraction;
@@ -241,11 +306,19 @@ fn download(ui: &AppWindow, id: &str) {
                 Ok(()) => {
                     with(|c| c.bad.remove(pkg.id));
                     rescan(&ui);
-                    ui::toast(&ui, &format!("{} ist bereit.", pkg.name), Severity::Success);
+                    ui::toast(
+                        &ui,
+                        &tr!("{name} ist bereit.", "{name} is ready.", name = pkg.name),
+                        Severity::Success,
+                    );
                 }
-                Err(e) if e == "Abgebrochen." || e.ends_with(": Abgebrochen.") => {
+                Err(e) if models::download::is_cancelled(&e) => {
                     rescan(&ui);
-                    ui::toast(&ui, "Download abgebrochen.", Severity::Info);
+                    ui::toast(
+                        &ui,
+                        tr!("Download abgebrochen.", "Download cancelled."),
+                        Severity::Info,
+                    );
                 }
                 Err(e) => {
                     cts_core::warn!("Download {} fehlgeschlagen: {e}", pkg.id);
@@ -261,12 +334,16 @@ fn download(ui: &AppWindow, id: &str) {
 }
 
 fn verify(ui: &AppWindow, id: &str) {
-    let Some(pkg) = Package::by_id(id) else { return };
-    let Some(cancel) = start_job(pkg.id) else { return };
+    let Some(pkg) = Package::by_id(id) else {
+        return;
+    };
+    let Some(cancel) = start_job(pkg.id) else {
+        return;
+    };
     set_row(pkg.id, |r| {
         r.state = VERIFYING;
         r.progress = 0.0;
-        r.status = "Prüfsummen werden berechnet …".into();
+        r.status = tr!("Prüfsummen werden berechnet …", "Calculating checksums…").into();
     });
     let weak = ui.as_weak();
     std::thread::spawn(move || {
@@ -277,7 +354,11 @@ fn verify(ui: &AppWindow, id: &str) {
             if !throttle.due() {
                 return;
             }
-            let fraction = if total > 0 { done as f32 / total as f32 } else { 0.0 };
+            let fraction = if total > 0 {
+                done as f32 / total as f32
+            } else {
+                0.0
+            };
             let _ = progress_weak.upgrade_in_event_loop(move |_| {
                 set_row(pkg.id, |r| r.progress = fraction);
             });
@@ -290,7 +371,12 @@ fn verify(ui: &AppWindow, id: &str) {
                     rescan(&ui);
                     set_row(pkg.id, |r| {
                         if r.state == COMPLETE {
-                            r.status = format!("{} · Prüfsummen stimmen", r.status).into();
+                            r.status = tr!(
+                                "{s} · Prüfsummen stimmen",
+                                "{s} · Checksums match",
+                                s = r.status
+                            )
+                            .into();
                         }
                     });
                 }
@@ -301,8 +387,12 @@ fn verify(ui: &AppWindow, id: &str) {
                 }
                 Err(e) => {
                     rescan(&ui);
-                    if e != "Abgebrochen." {
-                        ui::toast(&ui, &format!("Prüfen fehlgeschlagen: {e}"), Severity::Warning);
+                    if !models::download::is_cancelled(&e) {
+                        ui::toast(
+                            &ui,
+                            &tr!("Prüfen fehlgeschlagen: {e}", "Check failed: {e}", e = e),
+                            Severity::Warning,
+                        );
                     }
                 }
             }

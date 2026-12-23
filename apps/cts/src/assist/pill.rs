@@ -31,7 +31,9 @@ use windows::core::Result;
 use windows_numerics::Matrix3x2;
 
 use cts_core::config::{Config, ScreenContext};
+use cts_core::i18n::Text;
 use cts_core::ipc::{Command, WorkerMode};
+use cts_core::tr;
 use cts_core::{info, warn};
 use cts_net::{ChatEvent, ChatSession, EncodedImage, Message, StreamEnd};
 use cts_speech::Mode;
@@ -73,26 +75,32 @@ const ICON_ERROR: &str = "\u{E783}";
 const ICON_INFO: &str = "\u{E946}";
 const ICON_TEXT: &str = "\u{E8D2}";
 
-const PLACEHOLDER: &str = "Frag mich etwas …";
+const PLACEHOLDER: Text = Text::new("Frag mich etwas …", "Ask me anything…");
 /// An answer finishing without its window gets at most this long.
 const HEADLESS_LIMIT: std::time::Duration = std::time::Duration::from_secs(180);
-const PLACEHOLDER_FOLLOW_UP: &str = "Rückfrage stellen …";
-const PLACEHOLDER_LISTENING: &str = "Ich höre zu …";
+const PLACEHOLDER_FOLLOW_UP: Text = Text::new("Rückfrage stellen …", "Ask a follow-up…");
+const PLACEHOLDER_LISTENING: Text = Text::new("Ich höre zu …", "Listening…");
 
 // Tooltips. Shortcuts in parentheses are the pill's own keys (Enter in the
 // text field, Esc); the Copilot key is left out because its actions are
 // configurable.
-const TIP_SCREEN: &str = "Bildschirm mitschicken";
-const TIP_MIC: &str = "Diktieren";
-const TIP_MIC_STOP: &str = "Diktat beenden";
-const TIP_SEND: &str = "Senden (Eingabe)";
-const TIP_STOP: &str = "Antwort stoppen";
-const TIP_COPY: &str = "Antwort kopieren";
-const TIP_CLOSE: &str = "Schließen (Esc)";
-const TIP_AS_TEXT: &str = "Liest den Text auf dem Bildschirm jetzt einmalig lokal aus und schickt ihn mit deiner nächsten Frage.";
-const TIP_AS_IMAGE: &str = "Schickt jetzt einmalig ein Bildschirmfoto mit deiner nächsten Frage.";
-const TIP_CANCEL_CHOICE: &str = "Abbrechen (Esc)";
-const TIP_REMOVE: &str = "Anhang entfernen";
+const TIP_SCREEN: Text = Text::new("Bildschirm mitschicken", "Share screen");
+const TIP_MIC: Text = Text::new("Diktieren", "Dictate");
+const TIP_MIC_STOP: Text = Text::new("Diktat beenden", "Stop dictation");
+const TIP_SEND: Text = Text::new("Senden (Eingabe)", "Send (Enter)");
+const TIP_STOP: Text = Text::new("Antwort stoppen", "Stop answer");
+const TIP_COPY: Text = Text::new("Antwort kopieren", "Copy answer");
+const TIP_CLOSE: Text = Text::new("Schließen (Esc)", "Close (Esc)");
+const TIP_AS_TEXT: Text = Text::new(
+    "Liest den Text auf dem Bildschirm jetzt einmalig lokal aus und schickt ihn mit deiner nächsten Frage.",
+    "Reads the text on your screen once, right now and on this device, and sends it with your next question.",
+);
+const TIP_AS_IMAGE: Text = Text::new(
+    "Schickt jetzt einmalig ein Bildschirmfoto mit deiner nächsten Frage.",
+    "Sends a screenshot, taken once right now, with your next question.",
+);
+const TIP_CANCEL_CHOICE: Text = Text::new("Abbrechen (Esc)", "Cancel (Esc)");
+const TIP_REMOVE: Text = Text::new("Anhang entfernen", "Remove attachment");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AttachKind {
@@ -104,20 +112,24 @@ pub enum AttachKind {
 impl AttachKind {
     fn title(self) -> &'static str {
         match self {
-            AttachKind::ScreenText => "Bildschirm als Text",
-            AttachKind::ScreenImage => "Bildschirm als Bild",
-            AttachKind::Selection => "Auswahl aus Circle to Search",
+            AttachKind::ScreenText => tr!("Bildschirm als Text", "Screen as text"),
+            AttachKind::ScreenImage => tr!("Bildschirm als Bild", "Screen as image"),
+            AttachKind::Selection => tr!(
+                "Auswahl aus der Bildschirmsuche",
+                "Selection from screen search"
+            ),
         }
     }
 
     /// How the context is introduced to the model.
     fn context_label(self) -> &'static str {
         match self {
-            AttachKind::ScreenText => {
-                "Text auf meinem Bildschirm (lokal per Texterkennung gelesen, kann Fehler enthalten)"
-            }
-            AttachKind::ScreenImage => "Text auf meinem Bildschirm",
-            AttachKind::Selection => "Markierter Text",
+            AttachKind::ScreenText => tr!(
+                "Text auf meinem Bildschirm (lokal per Texterkennung gelesen, kann Fehler enthalten)",
+                "Text on my screen (read locally with text recognition, may contain errors)"
+            ),
+            AttachKind::ScreenImage => tr!("Text auf meinem Bildschirm", "Text on my screen"),
+            AttachKind::Selection => tr!("Markierter Text", "Selected text"),
         }
     }
 }
@@ -150,8 +162,8 @@ impl Attachment {
     fn subtitle(&self) -> String {
         if self.pending {
             return match self.kind {
-                AttachKind::ScreenText => "Text wird erkannt …".into(),
-                _ => "Wird vorbereitet …".into(),
+                AttachKind::ScreenText => tr!("Text wird erkannt …", "Recognizing text…").into(),
+                _ => tr!("Wird vorbereitet …", "Preparing…").into(),
             };
         }
         if let Some(e) = &self.error {
@@ -159,17 +171,31 @@ impl Attachment {
         }
         let chars = self.text.as_deref().map_or(0, |t| t.chars().count());
         match (self.kind, &self.image) {
-            (AttachKind::ScreenText, _) => format!("{} Zeichen erkannt", group(chars)),
-            (_, Some(img)) if chars > 0 => {
-                format!(
-                    "Bild {}×{} und {} Zeichen Text",
-                    img.width,
-                    img.height,
-                    group(chars)
+            (AttachKind::ScreenText, _) => {
+                tr!(
+                    "{n} Zeichen erkannt",
+                    "{n} characters recognized",
+                    n = group(chars)
                 )
             }
-            (_, Some(img)) => format!("Bild {}×{}", img.width, img.height),
-            (_, None) => format!("{} Zeichen Text", group(chars)),
+            (_, Some(img)) if chars > 0 => tr!(
+                "Bild {w}×{h} und {n} Zeichen Text",
+                "Image {w}×{h} and {n} characters of text",
+                w = img.width,
+                h = img.height,
+                n = group(chars)
+            ),
+            (_, Some(img)) => tr!(
+                "Bild {w}×{h}",
+                "Image {w}×{h}",
+                w = img.width,
+                h = img.height
+            ),
+            (_, None) => tr!(
+                "{n} Zeichen Text",
+                "{n} characters of text",
+                n = group(chars)
+            ),
         }
     }
 
@@ -178,17 +204,9 @@ impl Attachment {
     }
 }
 
-/// 1234 → "1.234".
+/// 1234 → "1.234" (German) or "1,234" (English).
 fn group(n: usize) -> String {
-    let s = n.to_string();
-    let mut out = String::new();
-    for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i).is_multiple_of(3) {
-            out.push('.');
-        }
-        out.push(c);
-    }
-    out
+    cts_core::i18n::int(n as u64)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -407,7 +425,7 @@ pub struct Pill<'a> {
 impl<'a> Pill<'a> {
     pub fn new(s: Setup<'a>) -> Self {
         let mut messages = Vec::new();
-        let prompt = s.config.assistant.system_prompt.trim();
+        let prompt = s.config.assistant.effective_system_prompt();
         if !prompt.is_empty() {
             messages.push(Message::system(prompt));
         }
@@ -460,23 +478,23 @@ impl<'a> Pill<'a> {
             closing: false,
             finish_after_close: false,
             router: Router::default(),
-            field: TextField::new(PLACEHOLDER).with_style(TextFieldStyle::Embedded),
-            screen_btn: Button::icon(icon::SCREEN).with_tooltip(TIP_SCREEN),
+            field: TextField::new(PLACEHOLDER.get()).with_style(TextFieldStyle::Embedded),
+            screen_btn: Button::icon(icon::SCREEN).with_tooltip(TIP_SCREEN.get()),
             mic_btn: Button::icon(icon::MICROPHONE)
                 .with_corner(16.0)
-                .with_tooltip(TIP_MIC),
+                .with_tooltip(TIP_MIC.get()),
             send_btn: Button::icon(icon::SEND)
                 .with_style(ButtonStyle::Accent)
                 .with_corner(16.0)
-                .with_tooltip(TIP_SEND),
-            copy_btn: Button::icon(icon::COPY).with_tooltip(TIP_COPY),
-            close_btn: Button::icon(icon::CANCEL).with_tooltip(TIP_CLOSE),
+                .with_tooltip(TIP_SEND.get()),
+            copy_btn: Button::icon(icon::COPY).with_tooltip(TIP_COPY.get()),
+            close_btn: Button::icon(icon::CANCEL).with_tooltip(TIP_CLOSE.get()),
             // Labelled, but what gets sent where is not obvious from the label.
-            as_text: Button::new("Als Text").with_tooltip(TIP_AS_TEXT),
-            as_image: Button::new("Als Bild").with_tooltip(TIP_AS_IMAGE),
-            choice_cancel: Button::icon(icon::CANCEL).with_tooltip(TIP_CANCEL_CHOICE),
-            chip_remove: Button::icon(icon::CANCEL).with_tooltip(TIP_REMOVE),
-            banner_btn: Button::new("Einstellungen öffnen"),
+            as_text: Button::new(tr!("Als Text", "As text")).with_tooltip(TIP_AS_TEXT.get()),
+            as_image: Button::new(tr!("Als Bild", "As image")).with_tooltip(TIP_AS_IMAGE.get()),
+            choice_cancel: Button::icon(icon::CANCEL).with_tooltip(TIP_CANCEL_CHOICE.get()),
+            chip_remove: Button::icon(icon::CANCEL).with_tooltip(TIP_REMOVE.get()),
+            banner_btn: Button::new(tr!("Einstellungen öffnen", "Open settings")),
             scroll: ScrollView::new(MarkdownView::new().with_padding(16.0, 4.0, 22.0, 14.0))
                 .with_follow_tail(true),
             w: s.width,
@@ -707,9 +725,13 @@ impl<'a> Pill<'a> {
             right: cap.width as i32,
             bottom: cap.height as i32,
         };
-        let (w, h, stride, data) = gfx
-            .texture_region_bgra(&cap.texture, full)
-            .map_err(|e| format!("Bildschirmaufnahme fehlgeschlagen: {}", e.message()))?;
+        let (w, h, stride, data) = gfx.texture_region_bgra(&cap.texture, full).map_err(|e| {
+            tr!(
+                "Bildschirmaufnahme fehlgeschlagen: {e}",
+                "Screen capture failed: {e}",
+                e = e.message()
+            )
+        })?;
         info!(
             "Bildschirm aufgenommen: {w}x{h} in {:.0} ms",
             cap.timings.total_ms
@@ -736,7 +758,10 @@ impl<'a> Pill<'a> {
             warn!("Übergabe von Circle to Search ist leer");
             self.set_banner(
                 BannerKind::Info,
-                "Die Auswahl aus Circle to Search ist nicht mehr verfügbar.",
+                tr!(
+                    "Die Auswahl aus der Bildschirmsuche ist nicht mehr verfügbar.",
+                    "The selection from screen search is no longer available."
+                ),
                 None,
             );
             return;
@@ -786,7 +811,9 @@ impl<'a> Pill<'a> {
                     .attachment
                     .take()
                     .and_then(|a| a.error)
-                    .unwrap_or_else(|| "Der Anhang ist leer.".into());
+                    .unwrap_or_else(|| {
+                        tr!("Der Anhang ist leer.", "The attachment is empty.").into()
+                    });
                 self.field.set_text(&q);
                 self.set_banner(BannerKind::Error, why, None);
             } else {
@@ -836,7 +863,11 @@ impl<'a> Pill<'a> {
             use_image = false;
             self.set_banner(
                 BannerKind::Info,
-                format!("{why} Es wird nur der Text gesendet."),
+                tr!(
+                    "{why} Es wird nur der Text gesendet.",
+                    "{why} Only the text is sent.",
+                    why = why
+                ),
                 None,
             );
         } else {
@@ -872,7 +903,7 @@ impl<'a> Pill<'a> {
         self.rebuild_answer_view();
         self.question_layout = None;
         self.field.clear();
-        self.field.set_placeholder(PLACEHOLDER_FOLLOW_UP);
+        self.field.set_placeholder(PLACEHOLDER_FOLLOW_UP.get());
         self.focus_field(cx);
 
         let request = chat::request(&self.config.assistant, &model, &self.messages);
@@ -1066,7 +1097,10 @@ impl<'a> Pill<'a> {
             ),
             None if s.answer.trim().is_empty() && status == MessageStatus::Done => self.set_banner(
                 BannerKind::Error,
-                "Das Modell hat keine Antwort geschickt.",
+                tr!(
+                    "Das Modell hat keine Antwort geschickt.",
+                    "The model didn't send an answer."
+                ),
                 None,
             ),
             None => {}
@@ -1120,7 +1154,10 @@ impl<'a> Pill<'a> {
                 if std::process::Command::new(&exe).spawn().is_err() {
                     self.set_banner(
                         BannerKind::Error,
-                        "Die App mit den Einstellungen konnte nicht geöffnet werden.",
+                        tr!(
+                            "Die App mit den Einstellungen konnte nicht geöffnet werden.",
+                            "Couldn't open the settings app."
+                        ),
                         None,
                     );
                 }
@@ -1642,9 +1679,9 @@ impl<'a> Pill<'a> {
             return Ok(());
         }
         let label = if self.stream.as_ref().is_some_and(|s| s.thinking) || self.demo_streaming {
-            "Denkt nach …"
+            tr!("Denkt nach …", "Thinking…")
         } else {
-            "Einen Moment …"
+            tr!("Einen Moment …", "One moment…")
         };
         let (l, _, _) = self.labels.get(dc.gfx, 1, &dc.fonts.body, label)?;
         let content = self.scroll.content_height();
@@ -1697,9 +1734,12 @@ impl<'a> Pill<'a> {
         let cy = r.top + CHOICE_H / 2.0;
         let (il, _, ih) = self.labels.get(dc.gfx, 3, &dc.fonts.icon, icon::SCREEN)?;
         self.text(dc, &il, 20.0, cy - ih / 2.0, th.c.text_secondary);
-        let (l, _, h) = self
-            .labels
-            .get(dc.gfx, 1, &dc.fonts.body, "Bildschirm mitschicken?")?;
+        let (l, _, h) = self.labels.get(
+            dc.gfx,
+            1,
+            &dc.fonts.body,
+            tr!("Bildschirm mitschicken?", "Share your screen?"),
+        )?;
         self.text(dc, &l, 46.0, cy - h / 2.0, th.c.text_primary);
         // The configured default is the accent button; "ask" has none.
         let default = self.config.assistant.screen_context;
@@ -1906,7 +1946,8 @@ impl Scene for Pill<'_> {
             PLACEHOLDER
         } else {
             PLACEHOLDER_FOLLOW_UP
-        };
+        }
+        .get();
         self.field.set_placeholder(placeholder);
         self.mic_btn.set_style(if listening {
             ButtonStyle::Accent
@@ -1914,12 +1955,12 @@ impl Scene for Pill<'_> {
             ButtonStyle::Subtle
         });
         self.mic_btn
-            .set_tooltip(if listening { TIP_MIC_STOP } else { TIP_MIC });
+            .set_tooltip(if listening { TIP_MIC_STOP } else { TIP_MIC }.get());
         let streaming = self.stream.is_some();
         self.send_btn
             .set_glyph(Some(if streaming { icon::STOP } else { icon::SEND }));
         self.send_btn
-            .set_tooltip(if streaming { TIP_STOP } else { TIP_SEND });
+            .set_tooltip(if streaming { TIP_STOP } else { TIP_SEND }.get());
         self.measure_rows(cx);
 
         // Size first, so the scroll view updates against its final rect.
@@ -2142,9 +2183,13 @@ pub fn start_voice(
     let source = if opts.wav.is_empty() {
         Source::Microphone
     } else {
-        let path = wavs
-            .pop_front()
-            .ok_or_else(|| "Keine weitere Testaudiodatei (--wav).".to_string())?;
+        let path = wavs.pop_front().ok_or_else(|| {
+            tr!(
+                "Keine weitere Testaudiodatei (--wav).",
+                "No more test audio files (--wav)."
+            )
+            .to_string()
+        })?;
         Source::wav(&path, !opts.wav_fast)?
     };
     Voice::start(&config.speech, mode, source, Some(wake.shared()))

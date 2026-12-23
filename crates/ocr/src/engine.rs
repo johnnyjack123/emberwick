@@ -24,7 +24,10 @@ impl Point {
     }
 
     pub fn lerp(self, other: Point, t: f32) -> Point {
-        Point::new(self.x + (other.x - self.x) * t, self.y + (other.y - self.y) * t)
+        Point::new(
+            self.x + (other.x - self.x) * t,
+            self.y + (other.y - self.y) * t,
+        )
     }
 
     pub fn dist(self, other: Point) -> f32 {
@@ -39,7 +42,10 @@ impl Point {
 pub type Quad = [Point; 4];
 
 pub fn quad_center(q: &Quad) -> Point {
-    Point::new((q[0].x + q[1].x + q[2].x + q[3].x) / 4.0, (q[0].y + q[1].y + q[2].y + q[3].y) / 4.0)
+    Point::new(
+        (q[0].x + q[1].x + q[2].x + q[3].x) / 4.0,
+        (q[0].y + q[1].y + q[2].y + q[3].y) / 4.0,
+    )
 }
 
 /// Axis-aligned rectangle in image pixels, e.g. the bounds of a selection.
@@ -53,12 +59,22 @@ pub struct Rect {
 
 impl Rect {
     pub const fn new(x: f32, y: f32, width: f32, height: f32) -> Self {
-        Self { x, y, width, height }
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
     }
 
     fn corners(&self) -> Quad {
         let (x1, y1) = (self.x + self.width, self.y + self.height);
-        [Point::new(self.x, self.y), Point::new(x1, self.y), Point::new(x1, y1), Point::new(self.x, y1)]
+        [
+            Point::new(self.x, self.y),
+            Point::new(x1, self.y),
+            Point::new(x1, y1),
+            Point::new(self.x, y1),
+        ]
     }
 
     /// Whether the rectangle and the quad share any area or edge. Exact for
@@ -74,9 +90,9 @@ impl Rect {
                     return false;
                 }
                 let project = |p: &Quad| {
-                    p.iter().map(|c| c.x * axis.x + c.y * axis.y).fold((f32::MAX, f32::MIN), |(lo, hi), v| {
-                        (lo.min(v), hi.max(v))
-                    })
+                    p.iter()
+                        .map(|c| c.x * axis.x + c.y * axis.y)
+                        .fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)))
                 };
                 let ((r0, r1), (q0, q1)) = (project(&r), project(q));
                 r1 < q0 || q1 < r0
@@ -148,17 +164,38 @@ impl PixelFormat {
     }
 }
 
-fn check_layout(len: usize, width: u32, height: u32, stride: usize, format: PixelFormat) -> Result<(), OcrError> {
+fn check_layout(
+    len: usize,
+    width: u32,
+    height: u32,
+    stride: usize,
+    format: PixelFormat,
+) -> Result<(), OcrError> {
     let row = width as usize * format.bytes_per_pixel();
     if width == 0 || height == 0 {
-        return Err(OcrError::InvalidImage(format!("Bildgröße {width}×{height}")));
+        return Err(OcrError::InvalidImage(cts_core::tr!(
+            "Bildgröße {width}×{height}",
+            "image size {width}×{height}",
+            width = width,
+            height = height
+        )));
     }
     if stride < row {
-        return Err(OcrError::InvalidImage(format!("Zeilenabstand {stride} kleiner als Zeilenbreite {row}")));
+        return Err(OcrError::InvalidImage(cts_core::tr!(
+            "Zeilenabstand {stride} kleiner als Zeilenbreite {row}",
+            "stride {stride} smaller than row width {row}",
+            stride = stride,
+            row = row
+        )));
     }
     let needed = stride * (height as usize - 1) + row;
     if len < needed {
-        return Err(OcrError::InvalidImage(format!("Puffer hat {len} statt mindestens {needed} Bytes")));
+        return Err(OcrError::InvalidImage(cts_core::tr!(
+            "Puffer hat {len} statt mindestens {needed} Bytes",
+            "buffer has {len} instead of at least {needed} bytes",
+            len = len,
+            needed = needed
+        )));
     }
     Ok(())
 }
@@ -177,9 +214,22 @@ pub struct ImageView<'a> {
 
 impl<'a> ImageView<'a> {
     /// `stride` is the byte distance between rows; captures are often padded.
-    pub fn new(data: &'a [u8], width: u32, height: u32, stride: usize, format: PixelFormat) -> Result<Self, OcrError> {
+    pub fn new(
+        data: &'a [u8],
+        width: u32,
+        height: u32,
+        stride: usize,
+        format: PixelFormat,
+    ) -> Result<Self, OcrError> {
         check_layout(data.len(), width, height, stride, format)?;
-        Ok(Self { data, width, height, stride, format, dpi_scale: 1.0 })
+        Ok(Self {
+            data,
+            width,
+            height,
+            stride,
+            format,
+            dpi_scale: 1.0,
+        })
     }
 
     pub fn bgra(data: &'a [u8], width: u32, height: u32, stride: usize) -> Result<Self, OcrError> {
@@ -194,7 +244,11 @@ impl<'a> ImageView<'a> {
     /// 150 %). Larger UI text survives stronger downscaling, so engines may
     /// run detection at a lower resolution; see [`crate::DetParams`].
     pub fn with_dpi_scale(mut self, dpi_scale: f32) -> Self {
-        self.dpi_scale = if dpi_scale.is_finite() && dpi_scale > 0.0 { dpi_scale } else { 1.0 };
+        self.dpi_scale = if dpi_scale.is_finite() && dpi_scale > 0.0 {
+            dpi_scale
+        } else {
+            1.0
+        };
         self
     }
 
@@ -257,12 +311,23 @@ impl Frame {
         format: PixelFormat,
     ) -> Result<Self, OcrError> {
         check_layout((*pixels).as_ref().len(), width, height, stride, format)?;
-        Ok(Self { pixels, width, height, stride, format, dpi_scale: 1.0 })
+        Ok(Self {
+            pixels,
+            width,
+            height,
+            stride,
+            format,
+            dpi_scale: 1.0,
+        })
     }
 
     /// See [`ImageView::with_dpi_scale`].
     pub fn with_dpi_scale(mut self, dpi_scale: f32) -> Self {
-        self.dpi_scale = if dpi_scale.is_finite() && dpi_scale > 0.0 { dpi_scale } else { 1.0 };
+        self.dpi_scale = if dpi_scale.is_finite() && dpi_scale > 0.0 {
+            dpi_scale
+        } else {
+            1.0
+        };
         self
     }
 
@@ -303,7 +368,11 @@ pub trait OcrEngine: Send {
     /// Finds text lines without reading them, in reading order (rows top to
     /// bottom, left to right within a row). Detection is several times
     /// faster than recognition, so the overlay can show text regions early.
-    fn detect(&mut self, image: &ImageView<'_>, cancel: &CancelToken) -> Result<Vec<LineBox>, OcrError>;
+    fn detect(
+        &mut self,
+        image: &ImageView<'_>,
+        cancel: &CancelToken,
+    ) -> Result<Vec<LineBox>, OcrError>;
 
     /// Reads the lines of `boxes` in the order `queue` hands them out, until
     /// it runs dry or is cancelled (then `Err(Cancelled)`). Every finished
@@ -324,7 +393,10 @@ pub trait OcrEngine: Send {
         let queue = WorkQueue::new(&boxes, true, cancel);
         let results = Mutex::new(Vec::with_capacity(boxes.len()));
         self.recognize(image, &boxes, &queue, &|batch| {
-            results.lock().unwrap_or_else(PoisonError::into_inner).extend(batch);
+            results
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .extend(batch);
         })?;
         let mut results = results.into_inner().unwrap_or_else(PoisonError::into_inner);
         results.sort_by_key(|r| r.index);
@@ -337,7 +409,12 @@ mod tests {
     use super::*;
 
     fn quad(x0: f32, y0: f32, x1: f32, y1: f32) -> Quad {
-        [Point::new(x0, y0), Point::new(x1, y0), Point::new(x1, y1), Point::new(x0, y1)]
+        [
+            Point::new(x0, y0),
+            Point::new(x1, y0),
+            Point::new(x1, y1),
+            Point::new(x0, y1),
+        ]
     }
 
     #[test]
@@ -352,7 +429,12 @@ mod tests {
     fn rect_vs_rotated_quad_uses_exact_geometry() {
         // A 45-degree diamond whose bounding box overlaps the rect corner,
         // while the diamond itself does not.
-        let diamond = [Point::new(20.0, 0.0), Point::new(40.0, 20.0), Point::new(20.0, 40.0), Point::new(0.0, 20.0)];
+        let diamond = [
+            Point::new(20.0, 0.0),
+            Point::new(40.0, 20.0),
+            Point::new(20.0, 40.0),
+            Point::new(0.0, 20.0),
+        ];
         assert!(!Rect::new(35.0, 35.0, 10.0, 10.0).intersects_quad(&diamond));
         assert!(Rect::new(25.0, 25.0, 10.0, 10.0).intersects_quad(&diamond));
     }
@@ -362,9 +444,15 @@ mod tests {
         let px = vec![0u8; 10 * 4 * 3];
         assert!(ImageView::bgra(&px, 10, 3, 40).is_ok());
         assert!(ImageView::bgra(&px, 10, 4, 40).is_err(), "too short");
-        assert!(ImageView::bgra(&px, 10, 3, 39).is_err(), "stride below row size");
+        assert!(
+            ImageView::bgra(&px, 10, 3, 39).is_err(),
+            "stride below row size"
+        );
         assert!(ImageView::bgra(&px, 0, 3, 40).is_err(), "empty");
         let padded = vec![0u8; 48 * 2 + 40];
-        assert!(ImageView::bgra(&padded, 10, 3, 48).is_ok(), "last row needs no padding");
+        assert!(
+            ImageView::bgra(&padded, 10, 3, 48).is_ok(),
+            "last row needs no padding"
+        );
     }
 }

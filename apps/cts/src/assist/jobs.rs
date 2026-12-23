@@ -89,7 +89,11 @@ impl Jobs {
                             id,
                             text: None,
                             image: None,
-                            error: Some(format!("Bild nicht lesbar: {e}")),
+                            error: Some(cts_core::tr!(
+                                "Bild nicht lesbar: {e}",
+                                "Can't read the image: {e}",
+                                e = e
+                            )),
                         });
                     }
                 },
@@ -106,10 +110,13 @@ impl Jobs {
                             text.chars().count(),
                             t.elapsed().as_millis()
                         );
-                        let error = text
-                            .trim()
-                            .is_empty()
-                            .then(|| "Auf dem Bildschirm wurde kein Text gefunden.".to_string());
+                        let error = text.trim().is_empty().then(|| {
+                            cts_core::tr!(
+                                "Auf dem Bildschirm wurde kein Text gefunden.",
+                                "No text was found on the screen."
+                            )
+                            .to_string()
+                        });
                         JobEvent::Done {
                             id,
                             text: Some(text),
@@ -160,9 +167,13 @@ impl Jobs {
                 }
                 Err(e) => send(JobEvent::Done {
                     id,
-                    error: text
-                        .is_none()
-                        .then(|| format!("Die Auswahl ist nicht lesbar: {e}")),
+                    error: text.is_none().then(|| {
+                        cts_core::tr!(
+                            "Die Auswahl ist nicht lesbar: {e}",
+                            "Can't read the selection: {e}",
+                            e = e
+                        )
+                    }),
                     text,
                     image: None,
                 }),

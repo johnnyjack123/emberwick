@@ -25,6 +25,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use cts_core::config::{Config, Theme};
+use cts_core::tr;
 use slint::{CloseRequestResponse, ComponentHandle, Timer};
 
 #[cfg(feature = "renderer-software")]
@@ -97,6 +98,10 @@ fn parse_options() -> Options {
             "--bench" => o.bench = args.next().map(PathBuf::from),
             "--renderer" => o.renderer = args.next(),
             "--offscreen" => o.offscreen = true,
+            // Read by `cts_core::i18n::init`.
+            cts_core::i18n::ARG_LANG => {
+                args.next();
+            }
             _ => {}
         }
     }
@@ -117,7 +122,11 @@ fn main() {
         if instance::activate_existing(to_front) {
             cts_core::info!(
                 "Zweite Instanz: laufendes Fenster gefunden{}",
-                if to_front { " und nach vorn geholt" } else { " (Entwicklungslauf, ohne Fokuswechsel)" }
+                if to_front {
+                    " und nach vorn geholt"
+                } else {
+                    " (Entwicklungslauf, ohne Fokuswechsel)"
+                }
             );
         } else {
             cts_core::warn!("Zweite Instanz, aber kein Fenster der ersten gefunden");
@@ -125,7 +134,10 @@ fn main() {
         return;
     };
 
-    let renderer = options.renderer.clone().unwrap_or_else(|| DEFAULT_RENDERER.to_string());
+    let renderer = options
+        .renderer
+        .clone()
+        .unwrap_or_else(|| DEFAULT_RENDERER.to_string());
     let mut selector = slint::BackendSelector::new()
         .backend_name("winit".into())
         .renderer_name(renderer.clone());
@@ -146,6 +158,7 @@ fn main() {
 
     let loaded = Config::load();
     let config = loaded.config.clone();
+    cts_core::i18n::init(&config);
     let ui = match AppWindow::new() {
         Ok(ui) => ui,
         Err(e) => {
@@ -154,6 +167,7 @@ fn main() {
         }
     };
     apply_theme(&ui, options.theme.unwrap_or(config.ui.theme));
+    ui::apply_language(&ui);
 
     settings::init(&ui, &loaded);
     history::init(
@@ -233,7 +247,9 @@ fn wire_app_state(ui: &AppWindow) {
             "delete-conversation" => history::delete_confirmed(&ui),
             "clear-history" => history::clear_confirmed(&ui),
             "reset-settings" => settings::reset_to_defaults(&ui),
-            a if a.starts_with("remove-key:") => apikey::remove_confirmed(&ui, &a["remove-key:".len()..]),
+            a if a.starts_with("remove-key:") => {
+                apikey::remove_confirmed(&ui, &a["remove-key:".len()..])
+            }
             "close" => {
                 let _ = slint::quit_event_loop();
             }
@@ -251,11 +267,20 @@ fn wire_app_state(ui: &AppWindow) {
             return CloseRequestResponse::HideWindow;
         }
         let text = match (dirty, busy) {
-            (true, true) => "Es gibt ungespeicherte Einstellungen, und ein Download läuft noch. Beim Beenden gehen die Änderungen verloren und der Download wird abgebrochen.",
-            (true, false) => "Es gibt ungespeicherte Einstellungen. Beim Beenden gehen sie verloren.",
-            _ => "Ein Download läuft noch. Beim Beenden wird er abgebrochen und muss später neu beginnen.",
+            (true, true) => tr!(
+                "Es gibt ungespeicherte Einstellungen, und ein Download läuft noch. Beim Beenden gehen die Änderungen verloren und der Download wird abgebrochen.",
+                "You have unsaved settings, and a download is still running. If you quit, the changes are lost and the download is cancelled."
+            ),
+            (true, false) => tr!(
+                "Es gibt ungespeicherte Einstellungen. Beim Beenden gehen sie verloren.",
+                "You have unsaved settings. If you quit, they're lost."
+            ),
+            _ => tr!(
+                "Ein Download läuft noch. Beim Beenden wird er abgebrochen und muss später neu beginnen.",
+                "A download is still running. If you quit, it's cancelled and has to start over later."
+            ),
         };
-        ui::confirm(&ui, "Trotzdem beenden?", text, "Beenden", "close");
+        ui::confirm(&ui, tr!("Trotzdem beenden?", "Quit anyway?"), text, tr!("Beenden", "Quit"), "close");
         CloseRequestResponse::KeepWindowShown
     });
 }
@@ -332,15 +357,21 @@ fn watch_frames(ui: &AppWindow, started: Instant) -> std::rc::Rc<FrameWatch> {
     // response to a redraw event, so visibility marks the first frame.
     let probe = Timer::default();
     let (w, weak) = (std::rc::Rc::downgrade(&watch), ui.as_weak());
-    probe.start(slint::TimerMode::Repeated, Duration::from_millis(1), move || {
-        let (Some(w), Some(ui)) = (w.upgrade(), weak.upgrade()) else { return };
-        if w.first.get().is_none() && win::hwnd(ui.window()).is_some_and(win::is_visible) {
-            w.first.set(Some(started.elapsed()));
-            if let Some(t) = w.probe.borrow().as_ref() {
-                t.stop();
+    probe.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(1),
+        move || {
+            let (Some(w), Some(ui)) = (w.upgrade(), weak.upgrade()) else {
+                return;
+            };
+            if w.first.get().is_none() && win::hwnd(ui.window()).is_some_and(win::is_visible) {
+                w.first.set(Some(started.elapsed()));
+                if let Some(t) = w.probe.borrow().as_ref() {
+                    t.stop();
+                }
             }
-        }
-    });
+        },
+    );
     *watch.probe.borrow_mut() = Some(probe);
 
     let w = watch.clone();
@@ -364,7 +395,12 @@ const BENCH_SCROLL_EVERY: Duration = Duration::from_millis(16);
 
 /// Measures memory after startup, then scrolls the open conversation (or the list)
 /// at about 60 steps per second and records how long the frames took, then quits.
-fn bench_later(ui: &AppWindow, path: PathBuf, watch: std::rc::Rc<FrameWatch>, renderer: &str) -> Timer {
+fn bench_later(
+    ui: &AppWindow,
+    path: PathBuf,
+    watch: std::rc::Rc<FrameWatch>,
+    renderer: &str,
+) -> Timer {
     let weak = ui.as_weak();
     let renderer = renderer.to_string();
     let timer = Timer::default();
@@ -393,12 +429,17 @@ fn bench_later(ui: &AppWindow, path: PathBuf, watch: std::rc::Rc<FrameWatch>, re
                 if i < BENCH_SCROLL_STEPS {
                     // 200 px down, 200 px up, and again: stays inside even a short
                     // conversation, so every step moves the content.
-                    let delta_y = if (i / 10).is_multiple_of(2) { -20.0 } else { 20.0 };
-                    ui.window().dispatch_event(slint::platform::WindowEvent::PointerScrolled {
-                        position: at,
-                        delta_x: 0.0,
-                        delta_y,
-                    });
+                    let delta_y = if (i / 10).is_multiple_of(2) {
+                        -20.0
+                    } else {
+                        20.0
+                    };
+                    ui.window()
+                        .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+                            position: at,
+                            delta_x: 0.0,
+                            delta_y,
+                        });
                 } else if i == BENCH_SCROLL_STEPS + 20 {
                     write_bench(&ui, &path, &renderer, &watch, idle);
                     let _ = slint::quit_event_loop();
@@ -411,12 +452,22 @@ fn bench_later(ui: &AppWindow, path: PathBuf, watch: std::rc::Rc<FrameWatch>, re
     timer
 }
 
-fn write_bench(ui: &AppWindow, path: &std::path::Path, renderer: &str, watch: &FrameWatch, idle: (u64, u64)) {
+fn write_bench(
+    ui: &AppWindow,
+    path: &std::path::Path,
+    renderer: &str,
+    watch: &FrameWatch,
+    idle: (u64, u64),
+) {
     let mb = |b: u64| b as f64 / 1048576.0;
     let ms = |d: Duration| d.as_secs_f64() * 1000.0;
     let mut frames = watch.frames.borrow().clone();
     frames.sort();
-    let pick = |q: f64| frames.get(((frames.len() as f64 - 1.0) * q).round() as usize).map_or(-1.0, |d| ms(*d));
+    let pick = |q: f64| {
+        frames
+            .get(((frames.len() as f64 - 1.0) * q).round() as usize)
+            .map_or(-1.0, |d| ms(*d))
+    };
     let (private, ws) = win::memory();
     let line = format!(
         "renderer={renderer} page={} first_frame_ms={:.0} idle_private_mb={:.1} idle_ws_mb={:.1} \
@@ -434,7 +485,11 @@ fn write_bench(ui: &AppWindow, path: &std::path::Path, renderer: &str, watch: &F
         mb(ws),
     );
     use std::io::Write;
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
         let _ = f.write_all(line.as_bytes());
     }
 }

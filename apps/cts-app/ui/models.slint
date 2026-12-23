@@ -61,7 +61,7 @@ component PackageCard inherits Card {
                         vertical-alignment: center;
                     }
                     if pkg.in-use: Badge {
-                        text: "verwendet";
+                        text: @tr("verwendet");
                     }
                 }
                 Text {
@@ -95,7 +95,7 @@ component PackageCard inherits Card {
                 if !busy && pkg.state != 0: VerticalLayout {
                     alignment: center;
                     Button {
-                        text: pkg.state == 1 ? "Herunterladen (" + pkg.size + ")" : "Ergänzen";
+                        text: pkg.state == 1 ? @tr("Herunterladen ({})", pkg.size) : @tr("Ergänzen");
                         primary: true;
                         clicked => { ModelsState.download(pkg.id); }
                     }
@@ -103,26 +103,26 @@ component PackageCard inherits Card {
                 if busy: VerticalLayout {
                     alignment: center;
                     Button {
-                        text: "Abbrechen";
+                        text: @tr("Abbrechen");
                         clicked => { ModelsState.cancel(pkg.id); }
                     }
                 }
                 if !busy && pkg.state != 1: VerticalLayout {
                     alignment: center;
                     Button {
-                        text: "Prüfen";
+                        text: @tr("Prüfen");
                         clicked => { ModelsState.verify(pkg.id); }
                     }
                 }
                 IconButton {
                     glyph: Glyph.folder;
-                    tooltip: "Ordner öffnen";
+                    tooltip: @tr("Ordner öffnen");
                     width: 32px;
                     clicked => { ModelsState.open-folder(pkg.id); }
                 }
                 IconButton {
                     glyph: expanded ? Glyph.chevron-down : Glyph.chevron-right;
-                    tooltip: expanded ? "Details ausblenden" : "Details anzeigen";
+                    tooltip: expanded ? @tr("Details ausblenden") : @tr("Details anzeigen");
                     width: 32px;
                     clicked => { expanded = !expanded; }
                 }
@@ -140,7 +140,7 @@ component PackageCard inherits Card {
             padding-left: 36px;
             spacing: 4px;
             Text {
-                text: "Ort: " + pkg.location;
+                text: @tr("Ort: {}", pkg.location);
                 font-size: 12px;
                 color: Theme.text-secondary;
                 wrap: word-wrap;
@@ -156,7 +156,7 @@ component PackageCard inherits Card {
                 spacing: 4px;
                 alignment: start;
                 Text {
-                    text: "Quelle: " + pkg.source + " · Lizenz: " + pkg.license;
+                    text: @tr("Quelle: {} · Lizenz: {}", pkg.source, pkg.license);
                     font-size: 12px;
                     color: Theme.text-secondary;
                     vertical-alignment: center;
@@ -164,7 +164,7 @@ component PackageCard inherits Card {
                 }
                 IconButton {
                     glyph: Glyph.open;
-                    tooltip: "Quelle im Browser öffnen";
+                    tooltip: @tr("Quelle im Browser öffnen");
                     width: 28px;
                     height: 28px;
                     clicked => { ModelsState.open-source(pkg.id); }
@@ -181,10 +181,10 @@ export component ModelsPage inherits ScrollView {
         spacing: 4px;
         alignment: start;
         PageTitle {
-            text: "Modelle";
+            text: @tr("Modelle");
         }
         Text {
-            text: "Texterkennung und Spracherkennung laufen auf diesem Gerät. Die Modelle dafür liegen in einem Ordner auf der Festplatte.";
+            text: @tr("Texterkennung und Spracherkennung laufen auf diesem Gerät. Die Modelle dafür liegen in einem Ordner auf der Festplatte.");
             color: Theme.text-secondary;
             wrap: word-wrap;
         }
@@ -198,7 +198,7 @@ export component ModelsPage inherits ScrollView {
                 alignment: center;
                 spacing: 2px;
                 Text {
-                    text: "Modellordner";
+                    text: @tr("Modellordner");
                     color: Theme.text;
                 }
                 // Paths have few spaces; wrapping only at words made a long one widen the
@@ -212,14 +212,14 @@ export component ModelsPage inherits ScrollView {
             }
             IconButton {
                 glyph: Glyph.folder;
-                text: "Öffnen";
+                text: @tr("Öffnen");
                 height: 32px;
                 horizontal-stretch: 0;
                 clicked => { ModelsState.open-folder(""); }
             }
             IconButton {
                 glyph: Glyph.refresh;
-                text: "Neu einlesen";
+                text: @tr("Neu einlesen");
                 height: 32px;
                 horizontal-stretch: 0;
                 clicked => { ModelsState.rescan(); }
@@ -235,7 +235,7 @@ export component ModelsPage inherits ScrollView {
             padding-top: 16px;
             spacing: 4px;
             Text {
-                text: "Weitere Dateien im Modellordner";
+                text: @tr("Weitere Dateien im Modellordner");
                 font-weight: 600;
                 color: Theme.text;
             }

@@ -15,6 +15,7 @@ use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use crate::meta::{AnswerMeta, CostSource, Tariff, TariffSource};
 use crate::{Result, StoreError};
 use cts_core::time::{LocalTime, now_ms};
+use cts_core::tr;
 
 /// Wraps highlighted terms in [`SearchHit::snippet`]. Control characters cannot
 /// collide with message text; the UI replaces them with its own styling.
@@ -93,11 +94,11 @@ sql_enum!(MessageStatus { Streaming = "streaming", Done = "done", Error = "error
 sql_enum!(AttachmentKind { Screenshot = "screenshot", Crop = "crop", OcrText = "ocr_text" });
 
 impl Source {
-    /// German label for the UI and exports.
+    /// Label in the UI language, for the UI and exports.
     pub fn label(self) -> &'static str {
         match self {
-            Source::Assist => "Assistent",
-            Source::Circle => "Circle to Search",
+            Source::Assist => cts_core::app::ASSISTANT.get(),
+            Source::Circle => cts_core::app::SCREEN_SEARCH.get(),
         }
     }
 }
@@ -105,9 +106,9 @@ impl Source {
 impl AttachmentKind {
     pub fn label(self) -> &'static str {
         match self {
-            AttachmentKind::Screenshot => "Bildschirmfoto",
-            AttachmentKind::Crop => "Ausschnitt",
-            AttachmentKind::OcrText => "Erkannter Text",
+            AttachmentKind::Screenshot => tr!("Bildschirmfoto", "Screenshot"),
+            AttachmentKind::Crop => tr!("Ausschnitt", "Selection"),
+            AttachmentKind::OcrText => tr!("Erkannter Text", "Recognized text"),
         }
     }
 }
@@ -616,7 +617,11 @@ impl History {
             ],
         )?;
         if changed == 0 {
-            return Err(StoreError::Invalid(format!("Nachricht {id} gibt es nicht")));
+            return Err(StoreError::Invalid(tr!(
+                "Nachricht {id} gibt es nicht",
+                "Message {id} doesn't exist",
+                id = id
+            )));
         }
         tx.execute(
             "UPDATE conversations SET updated_at = ?2
@@ -835,24 +840,28 @@ impl History {
 
     // -- export -------------------------------------------------------------
 
-    /// The conversation as a Markdown document (German headings).
+    /// The conversation as a Markdown document, headings in the UI language.
     pub fn export_markdown(&self, conversation_id: i64) -> Result<String> {
         let conv = self.conversation(conversation_id)?.ok_or_else(|| {
-            StoreError::Invalid(format!("Unterhaltung {conversation_id} gibt es nicht"))
+            StoreError::Invalid(tr!(
+                "Unterhaltung {id} gibt es nicht",
+                "Conversation {id} doesn't exist",
+                id = conversation_id
+            ))
         })?;
         let messages = self.messages(conversation_id)?;
         let attachments = self.attachments(conversation_id)?;
 
         let mut out = String::new();
         let title = if conv.title.trim().is_empty() {
-            "Unterhaltung"
+            tr!("Unterhaltung", "Conversation")
         } else {
             conv.title.trim()
         };
         let _ = writeln!(out, "# {title}\n");
         let mut meta = vec![
             conv.source.label().to_string(),
-            LocalTime::from_unix_ms(conv.created_at).german(),
+            LocalTime::from_unix_ms(conv.created_at).display(),
         ];
         if let Some(model) = conv.model.as_deref().filter(|m| !m.is_empty()) {
             meta.push(format!("`{model}`"));
@@ -861,16 +870,30 @@ impl History {
 
         for msg in messages.iter().filter(|m| m.role != Role::System) {
             let who = match msg.role {
-                Role::User => "Du",
-                _ => "Assistent",
+                Role::User => tr!("Du", "You"),
+                _ => cts_core::app::ASSISTANT.get(),
             };
             let _ = writeln!(out, "## {who}\n");
             let body = msg.content.trim();
-            let _ = writeln!(out, "{}\n", if body.is_empty() { "*(leer)*" } else { body });
+            let _ = writeln!(
+                out,
+                "{}\n",
+                if body.is_empty() {
+                    tr!("*(leer)*", "*(empty)*")
+                } else {
+                    body
+                }
+            );
             match msg.status {
-                MessageStatus::Cancelled => out.push_str("*(abgebrochen)*\n\n"),
-                MessageStatus::Error => out.push_str("*(fehlgeschlagen)*\n\n"),
-                MessageStatus::Streaming => out.push_str("*(unvollständig)*\n\n"),
+                MessageStatus::Cancelled => {
+                    out.push_str(tr!("*(abgebrochen)*\n\n", "*(cancelled)*\n\n"))
+                }
+                MessageStatus::Error => {
+                    out.push_str(tr!("*(fehlgeschlagen)*\n\n", "*(failed)*\n\n"))
+                }
+                MessageStatus::Streaming => {
+                    out.push_str(tr!("*(unvollständig)*\n\n", "*(incomplete)*\n\n"))
+                }
                 MessageStatus::Done => {}
             }
         }
@@ -880,7 +903,15 @@ impl History {
                 .iter()
                 .map(|a| format!("{} ({})", a.kind.label(), human_size(a.size)))
                 .collect();
-            let _ = writeln!(out, "---\n\n*Anhänge: {}*", list.join(", "));
+            let _ = writeln!(
+                out,
+                "{}",
+                tr!(
+                    "---\n\n*Anhänge: {list}*",
+                    "---\n\n*Attachments: {list}*",
+                    list = list.join(", ")
+                )
+            );
         }
         Ok(out.trim_end().to_string() + "\n")
     }
@@ -1077,7 +1108,10 @@ fn mark(text: &str, query: &str) -> String {
 fn human_size(bytes: u64) -> String {
     match bytes {
         b if b >= 1024 * 1024 => {
-            format!("{:.1} MB", b as f64 / (1024.0 * 1024.0)).replace('.', ",")
+            format!(
+                "{} MB",
+                cts_core::i18n::fixed(b as f64 / (1024.0 * 1024.0), 1)
+            )
         }
         b if b >= 1024 => format!("{} KB", b.div_ceil(1024)),
         b => format!("{b} B"),
@@ -1523,7 +1557,7 @@ mod tests {
 
         let md = h.export_markdown(conv).unwrap();
         assert!(
-            md.starts_with("# Pflanze bestimmen\n\n*Circle to Search · "),
+            md.starts_with("# Pflanze bestimmen\n\n*Bildschirmsuche · "),
             "{md}"
         );
         assert!(md.contains("`deepseek/deepseek-v4.1-flash`"));
@@ -1532,6 +1566,16 @@ mod tests {
         assert!(md.contains("*Anhänge: Ausschnitt (2 KB)*"));
         assert!(!md.contains("geheim"), "system prompts are not exported");
         assert!(h.export_markdown(9999).is_err());
+
+        let _en = cts_core::i18n::scoped(cts_core::i18n::Lang::En);
+        let md = h.export_markdown(conv).unwrap();
+        assert!(
+            md.starts_with("# Pflanze bestimmen\n\n*Screen search · "),
+            "{md}"
+        );
+        assert!(md.contains("## You\n\nWelche Pflanze ist das?\n"));
+        assert!(md.contains("## Assistant\n\nEine **Monstera**.\n"));
+        assert!(md.contains("*Attachments: Selection (2 KB)*"));
     }
 
     #[test]

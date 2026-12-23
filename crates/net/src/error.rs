@@ -1,10 +1,12 @@
+use cts_core::tr;
+
 use crate::chat::ApiError;
 use crate::provider::{ProviderKind, Service};
 
 /// Everything that can go wrong talking to an LLM service, encoding images
-/// or handing an image to Google Lens. `Display` is German because the pill
-/// and the overlay show these messages to the user. They never contain the
-/// API key: it only ever travels in a request header.
+/// or handing an image to Google Lens. `Display` is in the UI language because
+/// the pill and the overlay show these messages to the user. They never contain
+/// the API key: it only ever travels in a request header.
 #[derive(Debug)]
 pub enum Error {
     MissingApiKey(Service),
@@ -15,7 +17,12 @@ pub enum Error {
     Json(serde_json::Error),
     /// Non-2xx answer before any streaming started. Boxed: errors travel in
     /// every `Result` here and should stay small.
-    Api { service: Service, status: u16, error: Option<Box<ApiError>>, body: String },
+    Api {
+        service: Service,
+        status: u16,
+        error: Option<Box<ApiError>>,
+        body: String,
+    },
     /// The provider reported an error after streaming had begun.
     Provider(ApiError),
     /// The connection closed before the answer was complete.
@@ -41,45 +48,149 @@ impl Error {
         }
     }
 
-    fn api(f: &mut std::fmt::Formatter<'_>, service: &Service, status: u16, detail: &str) -> std::fmt::Result {
+    fn api(
+        f: &mut std::fmt::Formatter<'_>,
+        service: &Service,
+        status: u16,
+        detail: &str,
+    ) -> std::fmt::Result {
         let openrouter = service.kind == ProviderKind::OpenRouter;
-        match status {
-            401 => write!(f, "{service} hat den API-Schlüssel abgelehnt. Bitte in den Einstellungen prüfen."),
-            402 => write!(f, "Das Guthaben bei {service} reicht für diese Anfrage nicht aus."),
-            403 if openrouter => write!(f, "Die Anfrage wurde von der Moderation blockiert: {detail}"),
-            403 => write!(f, "{service} hat die Anfrage abgelehnt: {detail}"),
-            404 if openrouter => write!(
-                f,
-                "Für dieses Modell gibt es keinen Anbieter, der die Datenschutz-Einstellungen erfüllt: {detail}"
+        let text = match status {
+            401 => tr!(
+                "{service} hat den API-Schlüssel abgelehnt. Bitte in den Einstellungen prüfen.",
+                "{service} rejected the API key. Please check it in the settings.",
+                service = service
             ),
-            404 => write!(f, "{service} kennt dieses Modell oder diese Adresse nicht: {detail}"),
-            408 => write!(f, "{service} antwortet nicht (Zeitüberschreitung)."),
-            429 => write!(f, "Zu viele Anfragen an {service}. Bitte kurz warten und erneut versuchen."),
-            502 | 503 if openrouter => write!(f, "Der Modellanbieter ist gerade nicht erreichbar: {detail}"),
-            502 | 503 | 529 => write!(f, "{service} ist gerade überlastet oder nicht erreichbar: {detail}"),
-            _ => write!(f, "Fehler von {service} (HTTP {status}): {detail}"),
-        }
+            402 => tr!(
+                "Das Guthaben bei {service} reicht für diese Anfrage nicht aus.",
+                "Your {service} credit isn't enough for this request.",
+                service = service
+            ),
+            403 if openrouter => tr!(
+                "Die Anfrage wurde von der Moderation blockiert: {detail}",
+                "The request was blocked by moderation: {detail}",
+                detail = detail
+            ),
+            403 => tr!(
+                "{service} hat die Anfrage abgelehnt: {detail}",
+                "{service} refused the request: {detail}",
+                service = service,
+                detail = detail
+            ),
+            404 if openrouter => tr!(
+                "Für dieses Modell gibt es keinen Anbieter, der die Datenschutz-Einstellungen erfüllt: {detail}",
+                "No provider for this model meets your privacy settings: {detail}",
+                detail = detail
+            ),
+            404 => tr!(
+                "{service} kennt dieses Modell oder diese Adresse nicht: {detail}",
+                "{service} doesn't know this model or address: {detail}",
+                service = service,
+                detail = detail
+            ),
+            408 => tr!(
+                "{service} antwortet nicht (Zeitüberschreitung).",
+                "{service} isn't responding (timed out).",
+                service = service
+            ),
+            429 => tr!(
+                "Zu viele Anfragen an {service}. Bitte kurz warten und erneut versuchen.",
+                "Too many requests to {service}. Wait a moment and try again.",
+                service = service
+            ),
+            502 | 503 if openrouter => tr!(
+                "Der Modellanbieter ist gerade nicht erreichbar: {detail}",
+                "The model provider can't be reached right now: {detail}",
+                detail = detail
+            ),
+            502 | 503 | 529 => tr!(
+                "{service} ist gerade überlastet oder nicht erreichbar: {detail}",
+                "{service} is overloaded or can't be reached right now: {detail}",
+                service = service,
+                detail = detail
+            ),
+            _ => tr!(
+                "Fehler von {service} (HTTP {status}): {detail}",
+                "Error from {service} (HTTP {status}): {detail}",
+                service = service,
+                status = status,
+                detail = detail
+            ),
+        };
+        f.write_str(&text)
     }
 }
 
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Error::MissingApiKey(s) => write!(f, "Es ist kein API-Schlüssel für {s} hinterlegt."),
-            Error::Http(s, ureq::Error::Timeout(_)) => write!(f, "{s} antwortet nicht (Zeitüberschreitung)."),
-            Error::Http(s, e) => write!(f, "Keine Verbindung zu {s}: {e}"),
-            Error::Io(e) => write!(f, "Ein-/Ausgabefehler: {e}"),
-            Error::Json(e) => write!(f, "Der KI-Dienst hat eine unerwartete Antwort geschickt: {e}"),
-            Error::Api { service, status, error, body } => Error::api(f, service, *status, &Error::detail(error, body)),
-            Error::Provider(e) if e.kind.as_deref() == Some("refusal") => f.write_str(&e.message),
-            Error::Provider(e) => write!(f, "Der Modellanbieter hat die Antwort mit einem Fehler beendet: {}", e.message),
-            Error::Interrupted => f.write_str("Die Verbindung wurde unterbrochen, die Antwort ist unvollständig."),
-            Error::Timeout(s) => write!(f, "{s} antwortet nicht mehr (Zeitüberschreitung)."),
-            Error::Broken(s, e) => write!(f, "Die Verbindung zu {s} ist abgebrochen: {e}"),
-            Error::Win(e) => write!(f, "Windows-Fehler: {e}"),
-            Error::InvalidImage(e) => write!(f, "Das Bild kann nicht verarbeitet werden: {e}"),
-            Error::NoBrowser(e) => write!(f, "Der Browser konnte nicht geöffnet werden: {e}"),
-        }
+        let text = match self {
+            Error::MissingApiKey(s) => tr!(
+                "Es ist kein API-Schlüssel für {s} hinterlegt.",
+                "No API key is stored for {s}.",
+                s = s
+            ),
+            Error::Http(s, ureq::Error::Timeout(_)) => tr!(
+                "{s} antwortet nicht (Zeitüberschreitung).",
+                "{s} isn't responding (timed out).",
+                s = s
+            ),
+            Error::Http(s, e) => tr!(
+                "Keine Verbindung zu {s}: {e}",
+                "Can't connect to {s}: {e}",
+                s = s,
+                e = e
+            ),
+            Error::Io(e) => tr!("Ein-/Ausgabefehler: {e}", "Input/output error: {e}", e = e),
+            Error::Json(e) => tr!(
+                "Der KI-Dienst hat eine unerwartete Antwort geschickt: {e}",
+                "The AI service sent an unexpected response: {e}",
+                e = e
+            ),
+            Error::Api {
+                service,
+                status,
+                error,
+                body,
+            } => {
+                return Error::api(f, service, *status, &Error::detail(error, body));
+            }
+            Error::Provider(e) if e.kind.as_deref() == Some("refusal") => {
+                return f.write_str(&e.message);
+            }
+            Error::Provider(e) => tr!(
+                "Der Modellanbieter hat die Antwort mit einem Fehler beendet: {m}",
+                "The model provider ended the answer with an error: {m}",
+                m = e.message
+            ),
+            Error::Interrupted => tr!(
+                "Die Verbindung wurde unterbrochen, die Antwort ist unvollständig.",
+                "The connection was interrupted, so the answer is incomplete."
+            )
+            .to_string(),
+            Error::Timeout(s) => tr!(
+                "{s} antwortet nicht mehr (Zeitüberschreitung).",
+                "{s} stopped responding (timed out).",
+                s = s
+            ),
+            Error::Broken(s, e) => tr!(
+                "Die Verbindung zu {s} ist abgebrochen: {e}",
+                "The connection to {s} dropped: {e}",
+                s = s,
+                e = e
+            ),
+            Error::Win(e) => tr!("Windows-Fehler: {e}", "Windows error: {e}", e = e),
+            Error::InvalidImage(e) => tr!(
+                "Das Bild kann nicht verarbeitet werden: {e}",
+                "Can't process the image: {e}",
+                e = e
+            ),
+            Error::NoBrowser(e) => tr!(
+                "Der Browser konnte nicht geöffnet werden: {e}",
+                "Couldn't open the browser: {e}",
+                e = e
+            ),
+        };
+        f.write_str(&text)
     }
 }
 

@@ -94,6 +94,10 @@ impl Launch {
                 a if a == app::ARG_VIA => via = it.next().cloned().unwrap_or(via),
                 "--for" => run_for = it.next().and_then(|v| v.parse().ok()),
                 "--quit" => send = Some(Some(Command::Quit)),
+                // Read by `cts_core::i18n::from_args`.
+                a if a == cts_core::i18n::ARG_LANG => {
+                    it.next();
+                }
                 "--send" => send = Some(it.next().and_then(|n| command_by_name(n))),
                 a => match ipc::command_from_uri(a) {
                     Some(cmd) => initial = Some(cmd),

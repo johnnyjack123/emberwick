@@ -177,7 +177,7 @@ component MessageView inherits VerticalLayout {
         }
         IconButton {
             glyph: Glyph.copy;
-            tooltip: "Nachricht kopieren";
+            tooltip: @tr("Nachricht kopieren");
             height: 28px;
             width: 28px;
             clicked => { HistoryState.copy-message(msg.id); }
@@ -202,11 +202,11 @@ export component HistoryPage inherits HorizontalLayout {
             HorizontalLayout {
                 padding-left: 8px;
                 PageTitle {
-                    text: "Verlauf";
+                    text: @tr("Verlauf");
                 }
                 IconButton {
                     glyph: Glyph.delete;
-                    tooltip: "Verlauf leeren";
+                    tooltip: @tr("Verlauf leeren");
                     enabled: HistoryState.total > 0;
                     width: 36px;
                     height: 36px;
@@ -215,14 +215,14 @@ export component HistoryPage inherits HorizontalLayout {
             }
             // The Fluent LineEdit brings its own clear button, which reports edited("").
             search := LineEdit {
-                placeholder-text: "Verlauf durchsuchen";
+                placeholder-text: @tr("Verlauf durchsuchen");
                 text <=> HistoryState.query;
                 edited(text) => { HistoryState.search(text); }
-                accessible-label: "Verlauf durchsuchen";
+                accessible-label: @tr("Verlauf durchsuchen");
             }
             if HistoryState.disabled: InfoBar {
                 severity: 2;
-                message: "Der Verlauf ist ausgeschaltet. Neue Unterhaltungen werden nicht gespeichert.";
+                message: @tr("Der Verlauf ist ausgeschaltet. Neue Unterhaltungen werden nicht gespeichert.");
             }
             if HistoryState.error != "": InfoBar {
                 severity: 3;
@@ -257,7 +257,7 @@ export component HistoryPage inherits HorizontalLayout {
                         padding: 8px;
                         alignment: center;
                         Button {
-                            text: "Weitere laden";
+                            text: @tr("Weitere laden");
                             enabled: !HistoryState.busy;
                             clicked => { HistoryState.load-more(); }
                         }
@@ -284,7 +284,7 @@ export component HistoryPage inherits HorizontalLayout {
                 color: Theme.text-tertiary;
             }
             Text {
-                text: "Wähle links eine Unterhaltung aus.";
+                text: @tr("Wähle links eine Unterhaltung aus.");
                 horizontal-alignment: center;
                 color: Theme.text-secondary;
             }
@@ -316,14 +316,14 @@ export component HistoryPage inherits HorizontalLayout {
                 // at the default window width.
                 IconButton {
                     glyph: Glyph.save;
-                    tooltip: "Als Markdown exportieren";
+                    tooltip: @tr("Als Markdown exportieren");
                     width: 32px;
                     height: 32px;
                     clicked => { HistoryState.export-current(); }
                 }
                 IconButton {
                     glyph: Glyph.delete;
-                    tooltip: "Unterhaltung löschen";
+                    tooltip: @tr("Unterhaltung löschen");
                     danger: true;
                     width: 32px;
                     height: 32px;
@@ -359,7 +359,7 @@ export component HistoryPage inherits HorizontalLayout {
                     spacing: 4px;
                     alignment: start;
                     Text {
-                        text: "Anhänge:";
+                        text: @tr("Anhänge:");
                         color: Theme.text-secondary;
                         vertical-alignment: center;
                     }

@@ -1,31 +1,37 @@
 //! Extracts the settings schema from `crates/core/src/config.rs`: structs with their
-//! fields, types and German doc comments, and the `choice!` enums with their TOML
-//! names and labels.
+//! fields, types and doc comments (German, then English after `en:`), and the
+//! `choice!` enums with their TOML names. The choices' labels come from the real
+//! enums at run time (`cts_core::config::choice_options`).
 //!
 //! The settings page is generated from this, so a field added to the config shows up
 //! in the app without touching the app; the doc comment becomes its label and help.
 //! Shared by `build.rs` and the crate's tests (which check it against the real types).
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Doc {
+    pub de: String,
+    pub en: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Field {
     pub name: String,
     pub ty: String,
-    pub doc: String,
+    pub doc: Doc,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Struct {
     pub name: String,
-    pub doc: String,
+    pub doc: Doc,
     pub fields: Vec<Field>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Choice {
     pub name: String,
-    pub doc: String,
-    /// `(toml, label)` in declaration order.
-    pub options: Vec<(String, String)>,
+    /// TOML names in declaration order.
+    pub values: Vec<String>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -58,7 +64,7 @@ pub fn parse(src: &str) -> Schema {
         if line.starts_with("#[") {
             continue;
         }
-        let doc = join_docs(&docs);
+        let doc = split_languages(&docs);
         let had_docs = !docs.is_empty();
         docs.clear();
 
@@ -85,7 +91,7 @@ pub fn parse(src: &str) -> Schema {
                         s.fields.push(Field {
                             name,
                             ty,
-                            doc: if had_docs { doc } else { String::new() },
+                            doc: if had_docs { doc } else { Doc::default() },
                         });
                     }
                     State::InStruct(s)
@@ -94,8 +100,7 @@ pub fn parse(src: &str) -> Schema {
             State::ChoiceHead => match line.strip_suffix('{').map(str::trim) {
                 Some(name) if is_ident(name) => State::ChoiceBody(Choice {
                     name: name.to_string(),
-                    doc,
-                    options: Vec::new(),
+                    values: Vec::new(),
                 }),
                 _ if line.starts_with(')') => State::Top,
                 _ => State::ChoiceHead,
@@ -105,8 +110,8 @@ pub fn parse(src: &str) -> Schema {
                     schema.choices.push(c);
                     State::Top
                 } else {
-                    if let Some(option) = variant(line) {
-                        c.options.push(option);
+                    if let Some(value) = variant(line) {
+                        c.values.push(value);
                     }
                     State::ChoiceBody(c)
                 }
@@ -114,6 +119,23 @@ pub fn parse(src: &str) -> Schema {
         };
     }
     schema
+}
+
+/// German lines up to the first one starting with `en:`, English from there.
+fn split_languages(docs: &[String]) -> Doc {
+    let at = docs.iter().position(|d| d.starts_with("en:"));
+    let (de, en) = match at {
+        Some(i) => (&docs[..i], &docs[i..]),
+        None => (docs, &[][..]),
+    };
+    let mut en: Vec<String> = en.to_vec();
+    if let Some(first) = en.first_mut() {
+        *first = first["en:".len()..].trim().to_string();
+    }
+    Doc {
+        de: join_docs(de),
+        en: join_docs(&en),
+    }
 }
 
 fn join_docs(docs: &[String]) -> String {
@@ -145,13 +167,15 @@ fn field(line: &str) -> Option<(String, String)> {
     (is_ident(name) && !ty.is_empty()).then(|| (name.to_string(), ty.to_string()))
 }
 
-/// `Variant = "toml" / "Label",` -> `(toml, Label)`.
-fn variant(line: &str) -> Option<(String, String)> {
-    let (_, rest) = line.split_once('=')?;
-    let mut quoted = rest.split('"').skip(1).step_by(2);
-    let toml = quoted.next()?;
-    let label = quoted.next()?;
-    Some((toml.to_string(), label.to_string()))
+/// `Variant = "toml" / label,` -> `toml`. The label may span lines; only the
+/// line with the variant name counts.
+fn variant(line: &str) -> Option<String> {
+    let (name, rest) = line.split_once('=')?;
+    if !is_ident(name.trim()) {
+        return None;
+    }
+    let toml = rest.trim().strip_prefix('"')?.split('"').next()?;
+    Some(toml.to_string())
 }
 
 /// Rust source defining `STRUCTS` and `CHOICES` with the types of `settings::schema`.
@@ -160,25 +184,22 @@ pub fn to_rust(schema: &Schema) -> String {
     out.push_str("pub static STRUCTS: &[StructDef] = &[\n");
     for s in &schema.structs {
         out.push_str(&format!(
-            "    StructDef {{ name: {:?}, doc: {:?}, fields: &[\n",
-            s.name, s.doc
+            "    StructDef {{ name: {:?}, doc: Text::new({:?}, {:?}), fields: &[\n",
+            s.name, s.doc.de, s.doc.en
         ));
         for f in &s.fields {
             out.push_str(&format!(
-                "        FieldDef {{ name: {:?}, ty: {:?}, doc: {:?} }},\n",
-                f.name, f.ty, f.doc
+                "        FieldDef {{ name: {:?}, ty: {:?}, doc: Text::new({:?}, {:?}) }},\n",
+                f.name, f.ty, f.doc.de, f.doc.en
             ));
         }
         out.push_str("    ] },\n");
     }
     out.push_str("];\n\npub static CHOICES: &[ChoiceDef] = &[\n");
     for c in &schema.choices {
-        out.push_str(&format!(
-            "    ChoiceDef {{ name: {:?}, doc: {:?}, options: &[",
-            c.name, c.doc
-        ));
-        for (toml, label) in &c.options {
-            out.push_str(&format!("({toml:?}, {label:?}), "));
+        out.push_str(&format!("    ChoiceDef {{ name: {:?}, values: &[", c.name));
+        for value in &c.values {
+            out.push_str(&format!("{value:?}, "));
         }
         out.push_str("] },\n");
     }

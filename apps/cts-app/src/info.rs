@@ -1,5 +1,6 @@
 //! Info page: version and the app's folders.
 
+use cts_core::tr;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::ui::{self, Severity};
@@ -8,23 +9,32 @@ use crate::{AppWindow, InfoPath, InfoState};
 fn folders() -> Vec<(&'static str, &'static str, std::path::PathBuf)> {
     use cts_core::paths;
     vec![
-        ("logs", "Protokolle", paths::logs_dir()),
-        ("data", "Daten (Verlauf, Bilder, Zwischenspeicher)", paths::data_dir()),
-        ("config", "Einstellungsdatei", paths::config_dir()),
-        ("models", "Modelle", paths::models_dir()),
+        ("logs", tr!("Protokolle", "Logs"), paths::logs_dir()),
+        (
+            "data",
+            tr!(
+                "Daten (Verlauf, Bilder, Zwischenspeicher)",
+                "Data (history, images, cache)"
+            ),
+            paths::data_dir(),
+        ),
+        (
+            "config",
+            tr!("Einstellungsdatei", "Settings file"),
+            paths::config_dir(),
+        ),
+        ("models", tr!("Modelle", "Models"), paths::models_dir()),
     ]
+}
+
+thread_local! {
+    static RENDERER: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
 }
 
 pub fn init(ui: &AppWindow, renderer: &str) {
     let state = ui.global::<InfoState>();
     state.set_version(env!("CARGO_PKG_VERSION").into());
-    state.set_details(
-        format!(
-            "{} für Windows on ARM · Oberfläche mit Slint ({renderer})",
-            cts_core::app::DISPLAY_NAME
-        )
-        .into(),
-    );
+    RENDERER.with(|r| *r.borrow_mut() = renderer.to_string());
     refresh(ui);
     let w = ui.as_weak();
     state.on_open_path(move |id| {
@@ -38,12 +48,29 @@ pub fn init(ui: &AppWindow, renderer: &str) {
             path
         };
         if !target.exists() || !crate::win::open_in_explorer(&target) {
-            ui::toast(&w.unwrap(), "Der Ordner existiert noch nicht.", Severity::Info);
+            ui::toast(
+                &w.unwrap(),
+                tr!(
+                    "Der Ordner existiert noch nicht.",
+                    "The folder doesn't exist yet."
+                ),
+                Severity::Info,
+            );
         }
     });
 }
 
 pub fn refresh(ui: &AppWindow) {
+    let renderer = RENDERER.with(|r| r.borrow().clone());
+    ui.global::<InfoState>().set_details(
+        tr!(
+            "{name} für Windows on ARM · Oberfläche mit Slint ({renderer})",
+            "{name} for Windows on Arm · UI built with Slint ({renderer})",
+            name = cts_core::app::DISPLAY_NAME,
+            renderer = renderer
+        )
+        .into(),
+    );
     let rows: Vec<InfoPath> = folders()
         .into_iter()
         .map(|(id, label, path)| InfoPath {

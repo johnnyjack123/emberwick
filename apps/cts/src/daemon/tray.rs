@@ -17,9 +17,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SM_MENUDROPALIGNMENT, SetForegroundWindow, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY,
     TPM_RETURNCMD, TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TrackPopupMenu, WM_NULL,
 };
-use windows::core::{PCSTR, PCWSTR, w};
+use windows::core::{HSTRING, PCSTR, PCWSTR, w};
 
-use cts_core::app::DISPLAY_NAME;
+use cts_core::app::{self, DISPLAY_NAME};
+use cts_core::tr;
 
 use crate::win;
 
@@ -146,14 +147,22 @@ pub fn show_menu(hwnd: HWND, x: i32, y: i32) -> Option<MenuChoice> {
     static DARK_MENUS: Once = Once::new();
     DARK_MENUS.call_once(allow_dark_menus);
 
-    // SAFETY: the menu is created, shown modally and destroyed within this function.
+    // Built on every open, so it follows a language change without a restart.
+    let items = [
+        HSTRING::from(format!("&{}", app::SCREEN_SEARCH.get())),
+        HSTRING::from(format!("&{}", app::ASSISTANT.get())),
+        HSTRING::from(tr!("&Verlauf und Einstellungen", "&History and settings")),
+        HSTRING::from(tr!("&Beenden", "&Quit")),
+    ];
+    // SAFETY: the menu is created, shown modally and destroyed within this function;
+    // the item texts outlive it.
     unsafe {
         let menu = CreatePopupMenu().ok()?;
-        let _ = AppendMenuW(menu, MF_STRING, ID_CIRCLE, w!("&Circle to Search"));
-        let _ = AppendMenuW(menu, MF_STRING, ID_ASSIST, w!("&Assistent"));
-        let _ = AppendMenuW(menu, MF_STRING, ID_APP, w!("&Verlauf und Einstellungen"));
+        let _ = AppendMenuW(menu, MF_STRING, ID_CIRCLE, &items[0]);
+        let _ = AppendMenuW(menu, MF_STRING, ID_ASSIST, &items[1]);
+        let _ = AppendMenuW(menu, MF_STRING, ID_APP, &items[2]);
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        let _ = AppendMenuW(menu, MF_STRING, ID_QUIT, w!("&Beenden"));
+        let _ = AppendMenuW(menu, MF_STRING, ID_QUIT, &items[3]);
 
         // Without this the menu does not close when the user clicks elsewhere.
         let _ = SetForegroundWindow(hwnd);

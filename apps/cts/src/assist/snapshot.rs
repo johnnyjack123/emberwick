@@ -12,6 +12,8 @@ use windows::Win32::Graphics::Direct2D::{
 use windows::core::Result;
 
 use cts_core::config::{AiService, Config, ScreenContext};
+use cts_core::i18n::Text;
+use cts_core::tr;
 use cts_store::{AnswerMeta, CostSource, Tariff, TariffSource, Usage};
 use cts_ui::gfx::{Gfx, RectExt, inflate, rect, snap, v2, xywh};
 use cts_ui::host::render_offscreen;
@@ -33,16 +35,38 @@ const DPI: f32 = 144.0;
 /// Desktop size in DIPs (a 1920x1200 monitor at 150 %).
 const DESK: (f32, f32) = (1280.0, 800.0);
 
-const ANSWER: &str = "## Wetter in München\n\n\
+// Sample conversation in the snapshot's language (`--lang`), so both are reviewed.
+const ANSWER: Text = Text::new(
+    "## Wetter in München\n\n\
 Für **morgen** sieht es in München so aus:\n\n\
 - Vormittags *bewölkt*, um die 4 °C\n\
 - Nachmittags Sonne, bis 9 °C\n\
 - Wind aus Südwest, schwach\n\n\
 | Zeit | Temperatur | Regen |\n|---|---|---|\n\
 | 9 Uhr | 4 °C | 10 % |\n| 15 Uhr | 9 °C | 5 % |\n\n\
-Ein Schirm ist kaum nötig. Für Details: [Deutscher Wetterdienst](https://www.dwd.de).\n";
+Ein Schirm ist kaum nötig. Für Details: [Deutscher Wetterdienst](https://www.dwd.de).\n",
+    "## Weather in Munich\n\n\
+Here is what **tomorrow** looks like in Munich:\n\n\
+- Morning *cloudy*, around 4 °C\n\
+- Afternoon sunny, up to 9 °C\n\
+- Light southwest wind\n\n\
+| Time | Temperature | Rain |\n|---|---|---|\n\
+| 9 am | 4 °C | 10 % |\n| 3 pm | 9 °C | 5 % |\n\n\
+You hardly need an umbrella. For details: [Deutscher Wetterdienst](https://www.dwd.de).\n",
+);
 
-const FOLLOW_UP: &str = "Gern, hier als Befehl:\n\n```powershell\nGet-Weather -Ort München -Tag morgen | Format-Table\n```\n";
+const FOLLOW_UP: Text = Text::new(
+    "Gern, hier als Befehl:\n\n```powershell\nGet-Weather -Ort München -Tag morgen | Format-Table\n```\n",
+    "Sure, here it is as a command:\n\n```powershell\nGet-Weather -Location Munich -Day tomorrow | Format-Table\n```\n",
+);
+
+const QUESTION: Text = Text::new(
+    "Wie wird das Wetter morgen in München?",
+    "What will the weather be like in Munich tomorrow?",
+);
+const SUMMARIZE: Text = Text::new("Fasse mir den Text zusammen", "Summarize the text for me");
+const FOLLOW_UP_QUESTION: Text =
+    Text::new("Und als PowerShell-Befehl?", "And as a PowerShell command?");
 
 type Prepare = fn(&mut Pill, &Option<Pixels>);
 
@@ -121,12 +145,14 @@ pub fn render_all(dir: &Path, opts: &Options) -> Result<()> {
 
 fn listening(p: &mut Pill, _: &Option<Pixels>) {
     p.demo_listening = Some(0.55);
-    p.field.set_text("Wie wird das Wetter");
-    p.field.set_preview(" morgen in München");
+    p.field
+        .set_text(tr!("Wie wird das Wetter", "What will the weather"));
+    p.field
+        .set_preview(tr!(" morgen in München", " be like in Munich tomorrow"));
 }
 
 fn choice(p: &mut Pill, _: &Option<Pixels>) {
-    p.field.set_text("Fasse mir den Text zusammen");
+    p.field.set_text(SUMMARIZE.get());
     p.choosing = true;
 }
 
@@ -144,13 +170,15 @@ fn chip(p: &mut Pill, thumb: &Option<Pixels>) {
     a.text = Some("x".repeat(1843));
     a.pending = false;
     p.attachment = Some(a);
-    p.field
-        .set_text("Fasse mir den Text auf meinem Bildschirm in drei Sätzen zusammen");
+    p.field.set_text(tr!(
+        "Fasse mir den Text auf meinem Bildschirm in drei Sätzen zusammen",
+        "Summarize the text on my screen in three sentences"
+    ));
 }
 
 fn thinking(p: &mut Pill, _: &Option<Pixels>) {
     p.turns.push(Turn {
-        question: "Wie wird das Wetter morgen in München?".into(),
+        question: QUESTION.get().into(),
         answer: String::new(),
         caption: Vec::new(),
     });
@@ -159,11 +187,12 @@ fn thinking(p: &mut Pill, _: &Option<Pixels>) {
 
 fn streaming(p: &mut Pill, _: &Option<Pixels>) {
     thinking(p, &None);
-    let cut = ANSWER
+    let answer = ANSWER.get();
+    let cut = answer
         .char_indices()
         .nth(150)
-        .map_or(ANSWER.len(), |(i, _)| i);
-    p.scroll.content.push(&ANSWER[..cut]);
+        .map_or(answer.len(), |(i, _)| i);
+    p.scroll.content.push(&answer[..cut]);
 }
 
 /// What OpenRouter reports for a short answer of DeepSeek V4.1 Flash.
@@ -214,28 +243,28 @@ fn finish_with(p: &mut Pill, answer: &str, caption: Vec<String>) {
 
 fn follow_up(p: &mut Pill, _: &Option<Pixels>) {
     p.turns.push(Turn {
-        question: "Wie wird das Wetter morgen in München?".into(),
-        answer: ANSWER.into(),
+        question: QUESTION.get().into(),
+        answer: ANSWER.get().into(),
         caption: openrouter_answer(false, 1312, 0, 214),
     });
     p.turns.push(Turn {
-        question: "Und als PowerShell-Befehl?".into(),
+        question: FOLLOW_UP_QUESTION.get().into(),
         answer: String::new(),
         caption: Vec::new(),
     });
     p.rebuild_answer_view();
-    finish_with(p, FOLLOW_UP, openrouter_answer(false, 1540, 1024, 57));
+    finish_with(p, FOLLOW_UP.get(), openrouter_answer(false, 1540, 1024, 57));
 }
 
 /// The extended metadata of an answer, the way a user sees it with the
 /// setting on.
 fn metadata(p: &mut Pill, _: &Option<Pixels>) {
     p.turns.push(Turn {
-        question: "Und als PowerShell-Befehl?".into(),
+        question: FOLLOW_UP_QUESTION.get().into(),
         answer: String::new(),
         caption: Vec::new(),
     });
-    finish_with(p, FOLLOW_UP, openrouter_answer(true, 1540, 1024, 57));
+    finish_with(p, FOLLOW_UP.get(), openrouter_answer(true, 1540, 1024, 57));
 }
 
 fn no_key(p: &mut Pill, _: &Option<Pixels>) {
@@ -244,22 +273,26 @@ fn no_key(p: &mut Pill, _: &Option<Pixels>) {
         no_key_text(AiService::OpenRouter),
         Some(BannerAction::OpenSettings),
     ));
-    p.field.set_text("Wie wird das Wetter morgen in München?");
+    p.field.set_text(QUESTION.get());
 }
 
 fn error(p: &mut Pill, _: &Option<Pixels>) {
     p.turns.push(Turn {
-        question: "Wie wird das Wetter morgen in München?".into(),
+        question: QUESTION.get().into(),
         answer: String::new(),
         caption: Vec::new(),
     });
-    p.scroll
-        .content
-        .push("## Wetter in München\n\nFür **morgen** sieht es");
+    p.scroll.content.push(tr!(
+        "## Wetter in München\n\nFür **morgen** sieht es",
+        "## Weather in Munich\n\nHere is what **tomorrow** looks"
+    ));
     p.scroll.content.finish();
     p.banner = Some(Banner::new(
         BannerKind::Error,
-        "Die Antwort brach ab: Der Anbieter hat die Verbindung getrennt. Bitte noch einmal fragen.",
+        tr!(
+            "Die Antwort brach ab: Der Anbieter hat die Verbindung getrennt. Bitte noch einmal fragen.",
+            "The answer stopped: the provider closed the connection. Please ask again."
+        ),
         None,
     ));
 }
@@ -272,7 +305,7 @@ fn tooltip_hover(p: &mut Pill, _: &Option<Pixels>) {
 
 /// Tab from the text field to the first button: focus ring and tooltip.
 fn tooltip_focus(p: &mut Pill, _: &Option<Pixels>) {
-    p.field.set_text("Fasse mir den Text zusammen");
+    p.field.set_text(SUMMARIZE.get());
     p.demo_input.push((0.5, DemoInput::Key(VK_TAB.0)));
 }
 

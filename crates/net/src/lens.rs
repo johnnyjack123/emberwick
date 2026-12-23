@@ -42,7 +42,8 @@ use std::time::{Duration, SystemTime};
 use windows::Win32::Foundation::ERROR_SUCCESS;
 use windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
 use windows::Win32::UI::Shell::{
-    ASSOCF, ASSOCF_IS_PROTOCOL, ASSOCF_NONE, ASSOCF_NOTRUNCATE, ASSOCSTR_COMMAND, AssocQueryStringW, ShellExecuteW,
+    ASSOCF, ASSOCF_IS_PROTOCOL, ASSOCF_NONE, ASSOCF_NOTRUNCATE, ASSOCSTR_COMMAND,
+    AssocQueryStringW, ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HSTRING, PCWSTR, PWSTR, w};
@@ -62,7 +63,10 @@ pub fn upload_url(hl: Option<&str>, viewport: Option<(u32, u32)>) -> String {
         q.push(format!("hl={hl}"));
     }
     q.push("re=df".into());
-    let ms = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    let ms = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
     q.push(format!("st={ms}"));
     if let Some((w, h)) = viewport {
         q.push(format!("vpw={w}"));
@@ -120,7 +124,13 @@ pub const STALE_AFTER: Duration = Duration::from_secs(120);
 /// Opens `image` in Google Lens in the default browser, with default
 /// options. Encode crops with [`ImageLimits::LENS`](crate::image::ImageLimits::LENS).
 pub fn open(image: &EncodedImage, mode: LensMode) -> Result<Handoff> {
-    open_with(image, &LensOptions { mode, ..Default::default() })
+    open_with(
+        image,
+        &LensOptions {
+            mode,
+            ..Default::default()
+        },
+    )
 }
 
 pub fn open_with(image: &EncodedImage, options: &LensOptions) -> Result<Handoff> {
@@ -151,7 +161,11 @@ pub fn prepare(image: &EncodedImage, options: &LensOptions) -> Result<Prepared> 
         // request waits in the backlog even if it beats the serving thread.
         LensMode::Server => Page::Server(OneShotServer::bind()?, html),
     };
-    Ok(Prepared { page, browser, timeout: options.server_timeout })
+    Ok(Prepared {
+        page,
+        browser,
+        timeout: options.server_timeout,
+    })
 }
 
 pub struct Prepared {
@@ -226,7 +240,11 @@ pub struct Handoff {
 
 impl Handoff {
     pub fn mode(&self) -> LensMode {
-        if self.server.is_some() { LensMode::Server } else { LensMode::File }
+        if self.server.is_some() {
+            LensMode::Server
+        } else {
+            LensMode::File
+        }
     }
 
     /// Call before the process exits. For the server, blocks until the
@@ -242,7 +260,7 @@ impl Handoff {
 // ---------------------------------------------------------------------------
 
 const PAGE: &str = r#"<!DOCTYPE html>
-<html lang="de">
+<html lang="{{LANG}}">
 <head>
 <meta charset="utf-8">
 <meta name="referrer" content="no-referrer">
@@ -265,11 +283,11 @@ button:hover{background:rgba(128,128,128,.12)}
 <input type="file" name="encoded_image" id="img" hidden>
 <div class="card">
 <div class="spin" id="spin"></div>
-<div id="msg">Bild wird an Google Lens gesendet &hellip;</div>
-<button type="submit" id="again" hidden>Erneut senden</button>
+<div id="msg">{{SENDING}}</div>
+<button type="submit" id="again" hidden>{{AGAIN}}</button>
 </div>
 </form>
-<noscript>F&uuml;r die &Uuml;bergabe an Google Lens wird JavaScript ben&ouml;tigt.</noscript>
+<noscript>{{NOSCRIPT}}</noscript>
 <script>
 (function () {
   "use strict";
@@ -281,7 +299,7 @@ button:hover{background:rgba(128,128,128,.12)}
   function idle(text) { spin.hidden = true; msg.textContent = text; again.hidden = false; }
   // Restored from the back/forward cache: the script does not run again.
   window.addEventListener("pageshow", function (e) {
-    if (e.persisted) idle("Bild wurde gesendet. Dieser Tab kann geschlossen werden.");
+    if (e.persisted) idle("{{SENT}}");
   });
   try {
     var bin = atob("{{B64}}");
@@ -291,7 +309,7 @@ button:hover{background:rgba(128,128,128,.12)}
     dt.items.add(new File([bytes], "{{FILENAME}}", { type: "{{MIME}}" }));
     document.getElementById("img").files = dt.files;
   } catch (err) {
-    idle("Das Bild konnte nicht vorbereitet werden: " + err);
+    idle("{{PREPARE_FAILED}}" + err);
     again.hidden = true;
     return;
   }
@@ -299,7 +317,7 @@ button:hover{background:rgba(128,128,128,.12)}
   // would upload again and trap the user in a loop.
   var sent = false;
   try { sent = sessionStorage.getItem(KEY) === "1"; sessionStorage.setItem(KEY, "1"); } catch (err) {}
-  if (sent) { idle("Bild wurde bereits gesendet. Dieser Tab kann geschlossen werden."); return; }
+  if (sent) { idle("{{ALREADY_SENT}}"); return; }
   form.submit();
 })();
 </script>
@@ -313,7 +331,47 @@ fn handoff_html(image: &[u8], mime: &str, action: &str) -> String {
     let ext = if mime == "image/png" { "png" } else { "jpg" };
     let mut b64 = String::new();
     crate::b64::encode_into(image, &mut b64);
-    PAGE.replace("{{ACTION}}", &html_attr_escape(action))
+    use cts_core::tr;
+    // The texts contain no double quotes or markup, so they need no escaping in
+    // the HTML and the JavaScript strings.
+    PAGE.replace("{{LANG}}", cts_core::i18n::lang().code())
+        .replace(
+            "{{SENDING}}",
+            tr!(
+                "Bild wird an Google Lens gesendet …",
+                "Sending the image to Google Lens…"
+            ),
+        )
+        .replace("{{AGAIN}}", tr!("Erneut senden", "Send again"))
+        .replace(
+            "{{NOSCRIPT}}",
+            tr!(
+                "Für die Übergabe an Google Lens wird JavaScript benötigt.",
+                "Sending to Google Lens needs JavaScript."
+            ),
+        )
+        .replace(
+            "{{SENT}}",
+            tr!(
+                "Bild wurde gesendet. Dieser Tab kann geschlossen werden.",
+                "Image sent. You can close this tab."
+            ),
+        )
+        .replace(
+            "{{PREPARE_FAILED}}",
+            tr!(
+                "Das Bild konnte nicht vorbereitet werden: ",
+                "Couldn't prepare the image: "
+            ),
+        )
+        .replace(
+            "{{ALREADY_SENT}}",
+            tr!(
+                "Bild wurde bereits gesendet. Dieser Tab kann geschlossen werden.",
+                "Image already sent. You can close this tab."
+            ),
+        )
+        .replace("{{ACTION}}", &html_attr_escape(action))
         .replace("{{TOKEN}}", &crate::win::random_hex::<8>())
         .replace("{{FILENAME}}", &format!("image.{ext}"))
         .replace("{{MIME}}", mime)
@@ -321,7 +379,10 @@ fn handoff_html(image: &[u8], mime: &str, action: &str) -> String {
 }
 
 fn html_attr_escape(s: &str) -> String {
-    s.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;").replace('>', "&gt;")
+    s.replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 // ---------------------------------------------------------------------------
@@ -331,7 +392,10 @@ fn html_attr_escape(s: &str) -> String {
 fn write_handoff_file(dir: &Path, html: &str) -> Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
     let path = dir.join(format!("lens-{}.html", crate::win::random_hex::<8>()));
-    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)?;
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)?;
     f.write_all(html.as_bytes())?;
     Ok(path)
 }
@@ -341,7 +405,9 @@ fn write_handoff_file(dir: &Path, html: &str) -> Result<PathBuf> {
 /// handoff (or the resident process, e.g. [`STALE_AFTER`] after a handoff)
 /// cleans up instead of waiting for the browser.
 pub fn cleanup_stale(dir: &Path, max_age: Duration) -> usize {
-    let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return 0;
+    };
     let now = SystemTime::now();
     let mut n = 0;
     for e in rd.flatten() {
@@ -370,7 +436,9 @@ fn file_url(path: &Path) -> String {
     let mut out = String::from("file:///");
     for b in p.bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' | b':' => out.push(b as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' | b':' => {
+                out.push(b as char)
+            }
             _ => out.push_str(&format!("%{b:02X}")),
         }
     }
@@ -395,7 +463,11 @@ impl OneShotServer {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let port = listener.local_addr()?.port();
         let path = format!("/{}", crate::win::random_hex::<16>());
-        Ok(OneShotServer { url: format!("http://127.0.0.1:{port}{path}"), listener, path })
+        Ok(OneShotServer {
+            url: format!("http://127.0.0.1:{port}{path}"),
+            listener,
+            path,
+        })
     }
 
     /// Serves `html` once, then stops. Returns whether the browser fetched it
@@ -419,7 +491,8 @@ impl OneShotServer {
                     // Browsers open speculative connections that never send
                     // a request; one thread per connection keeps such a
                     // socket from blocking the real request.
-                    let (html, served, tx, path) = (html.clone(), served.clone(), tx.clone(), path.clone());
+                    let (html, served, tx, path) =
+                        (html.clone(), served.clone(), tx.clone(), path.clone());
                     std::thread::spawn(move || {
                         if handle_conn(conn, &path, &html, &served).unwrap_or(false) {
                             let _ = tx.send(());
@@ -441,7 +514,12 @@ fn wake(addr: SocketAddr) {
     let _ = TcpStream::connect_timeout(&addr, Duration::from_millis(200));
 }
 
-fn handle_conn(mut s: TcpStream, path: &str, html: &str, served: &AtomicBool) -> std::io::Result<bool> {
+fn handle_conn(
+    mut s: TcpStream,
+    path: &str,
+    html: &str,
+    served: &AtomicBool,
+) -> std::io::Result<bool> {
     s.set_read_timeout(Some(Duration::from_secs(10)))?;
     let mut head = Vec::with_capacity(1024);
     let mut buf = [0u8; 1024];
@@ -502,7 +580,9 @@ pub struct BrowserInfo {
 
 impl BrowserInfo {
     pub fn exe(&self) -> Option<String> {
-        self.https_command.as_deref().and_then(|c| split_command(c).map(|(e, _)| e))
+        self.https_command
+            .as_deref()
+            .and_then(|c| split_command(c).map(|(e, _)| e))
     }
 
     pub fn family(&self) -> &'static str {
@@ -511,8 +591,11 @@ impl BrowserInfo {
         match file {
             "chrome.exe" => "Chrome",
             "msedge.exe" => "Edge",
-            "firefox.exe" | "librewolf.exe" | "floorp.exe" | "zen.exe" | "waterfox.exe" => "Firefox-based",
-            "brave.exe" | "vivaldi.exe" | "opera.exe" | "launcher.exe" | "thorium.exe" | "chromium.exe" => "Chromium-based",
+            "firefox.exe" | "librewolf.exe" | "floorp.exe" | "zen.exe" | "waterfox.exe" => {
+                "Firefox-based"
+            }
+            "brave.exe" | "vivaldi.exe" | "opera.exe" | "launcher.exe" | "thorium.exe"
+            | "chromium.exe" => "Chromium-based",
             "" => "unknown",
             _ => "other",
         }
@@ -527,9 +610,19 @@ pub fn default_browser() -> BrowserInfo {
     let https = r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https";
     let html = r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.html";
     let progid = |base: &str| {
-        reg_string(HKEY_CURRENT_USER, &format!(r"{base}\UserChoiceLatest\ProgId"), "ProgId")
-            .or_else(|| reg_string(HKEY_CURRENT_USER, &format!(r"{base}\UserChoiceLatest"), "ProgId"))
-            .or_else(|| reg_string(HKEY_CURRENT_USER, &format!(r"{base}\UserChoice"), "ProgId"))
+        reg_string(
+            HKEY_CURRENT_USER,
+            &format!(r"{base}\UserChoiceLatest\ProgId"),
+            "ProgId",
+        )
+        .or_else(|| {
+            reg_string(
+                HKEY_CURRENT_USER,
+                &format!(r"{base}\UserChoiceLatest"),
+                "ProgId",
+            )
+        })
+        .or_else(|| reg_string(HKEY_CURRENT_USER, &format!(r"{base}\UserChoice"), "ProgId"))
     };
     BrowserInfo {
         https_progid: progid(https),
@@ -542,14 +635,28 @@ pub fn default_browser() -> BrowserInfo {
 fn reg_string(root: HKEY, subkey: &str, value: &str) -> Option<String> {
     let sk = HSTRING::from(subkey);
     let val = HSTRING::from(value);
-    let valp: PCWSTR = if value.is_empty() { PCWSTR::null() } else { PCWSTR(val.as_ptr()) };
+    let valp: PCWSTR = if value.is_empty() {
+        PCWSTR::null()
+    } else {
+        PCWSTR(val.as_ptr())
+    };
     let mut size = 0u32;
     let r = unsafe { RegGetValueW(root, &sk, valp, RRF_RT_REG_SZ, None, None, Some(&mut size)) };
     if r != ERROR_SUCCESS || size < 2 {
         return None;
     }
     let mut buf = vec![0u16; size as usize / 2];
-    let r = unsafe { RegGetValueW(root, &sk, valp, RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut size)) };
+    let r = unsafe {
+        RegGetValueW(
+            root,
+            &sk,
+            valp,
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr().cast()),
+            Some(&mut size),
+        )
+    };
     if r != ERROR_SUCCESS {
         return None;
     }
@@ -560,7 +667,14 @@ fn reg_string(root: HKEY, subkey: &str, value: &str) -> Option<String> {
 /// Uses the shell's own resolution (honours UserChoice, per-user and
 /// machine-wide registrations) instead of re-implementing it.
 fn assoc_command(assoc: &str, protocol: bool) -> Option<String> {
-    let flags = ASSOCF((if protocol { ASSOCF_IS_PROTOCOL } else { ASSOCF_NONE }).0 | ASSOCF_NOTRUNCATE.0);
+    let flags = ASSOCF(
+        (if protocol {
+            ASSOCF_IS_PROTOCOL
+        } else {
+            ASSOCF_NONE
+        })
+        .0 | ASSOCF_NOTRUNCATE.0,
+    );
     let a = HSTRING::from(assoc);
     let mut len = 0u32;
     let _ = unsafe { AssocQueryStringW(flags, ASSOCSTR_COMMAND, &a, w!("open"), None, &mut len) };
@@ -568,9 +682,22 @@ fn assoc_command(assoc: &str, protocol: bool) -> Option<String> {
         return None;
     }
     let mut buf = vec![0u16; len as usize];
-    let hr = unsafe { AssocQueryStringW(flags, ASSOCSTR_COMMAND, &a, w!("open"), Some(PWSTR(buf.as_mut_ptr())), &mut len) };
+    let hr = unsafe {
+        AssocQueryStringW(
+            flags,
+            ASSOCSTR_COMMAND,
+            &a,
+            w!("open"),
+            Some(PWSTR(buf.as_mut_ptr())),
+            &mut len,
+        )
+    };
     hr.ok().ok()?;
-    Some(String::from_utf16_lossy(&buf).trim_end_matches('\0').to_owned())
+    Some(
+        String::from_utf16_lossy(&buf)
+            .trim_end_matches('\0')
+            .to_owned(),
+    )
 }
 
 /// Splits `"C:\path\app.exe" --flag %1` into exe and argument template.
@@ -582,7 +709,10 @@ fn split_command(cmd: &str) -> Option<(String, String)> {
     } else {
         // Unquoted: assume the exe path ends at ".exe".
         let lower = cmd.to_ascii_lowercase();
-        let end = lower.find(".exe").map(|i| i + 4).unwrap_or_else(|| cmd.find(' ').unwrap_or(cmd.len()));
+        let end = lower
+            .find(".exe")
+            .map(|i| i + 4)
+            .unwrap_or_else(|| cmd.find(' ').unwrap_or(cmd.len()));
         Some((cmd[..end].to_owned(), cmd[end..].trim().to_owned()))
     }
 }
@@ -625,7 +755,10 @@ fn fill_args(template: &str, url: &str) -> String {
 
 /// Exe and argument template of the https handler, if it is a plain exe.
 fn handler_exe(info: &BrowserInfo) -> Option<(String, String)> {
-    info.https_command.as_deref().and_then(split_command).filter(|(exe, _)| Path::new(exe).is_file())
+    info.https_command
+        .as_deref()
+        .and_then(split_command)
+        .filter(|(exe, _)| Path::new(exe).is_file())
 }
 
 /// Opens `url` with the https handler. A `file://` URL must not go through
@@ -645,13 +778,32 @@ fn open_with_https_handler(url: &str, info: &BrowserInfo) -> Result<()> {
     if url.starts_with("http://") || url.starts_with("https://") {
         return shell_open(url);
     }
-    Err(Error::NoBrowser("Für https ist kein startbarer Standardbrowser eingetragen.".into()))
+    Err(Error::NoBrowser(
+        cts_core::tr!(
+            "Für https ist kein startbarer Standardbrowser eingetragen.",
+            "No default browser that can be started is set for https."
+        )
+        .into(),
+    ))
 }
 
 fn shell_open(url: &str) -> Result<()> {
-    let r = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(url), None, None, SW_SHOWNORMAL) };
+    let r = unsafe {
+        ShellExecuteW(
+            None,
+            w!("open"),
+            &HSTRING::from(url),
+            None,
+            None,
+            SW_SHOWNORMAL,
+        )
+    };
     if r.0 as isize <= 32 {
-        return Err(Error::NoBrowser(format!("ShellExecute meldet Fehler {}", r.0 as isize)));
+        return Err(Error::NoBrowser(cts_core::tr!(
+            "ShellExecute meldet Fehler {code}",
+            "ShellExecute reports error {code}",
+            code = r.0 as isize
+        )));
     }
     Ok(())
 }
@@ -662,14 +814,24 @@ mod tests {
 
     #[test]
     fn command_templates() {
-        let chrome = r#""C:\Program Files\Google\Chrome\Application\chrome.exe" --single-argument %1"#;
+        let chrome =
+            r#""C:\Program Files\Google\Chrome\Application\chrome.exe" --single-argument %1"#;
         let (exe, t) = split_command(chrome).unwrap();
-        assert_eq!(exe, r"C:\Program Files\Google\Chrome\Application\chrome.exe");
-        assert_eq!(fill_args(&t, "file:///C:/x.html"), "--single-argument file:///C:/x.html");
+        assert_eq!(
+            exe,
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe"
+        );
+        assert_eq!(
+            fill_args(&t, "file:///C:/x.html"),
+            "--single-argument file:///C:/x.html"
+        );
 
         let ff = r#""C:\Program Files\Mozilla Firefox\firefox.exe" -osint -url "%1""#;
         let (_, t) = split_command(ff).unwrap();
-        assert_eq!(fill_args(&t, "http://127.0.0.1:5/a"), r#"-osint -url "http://127.0.0.1:5/a""#);
+        assert_eq!(
+            fill_args(&t, "http://127.0.0.1:5/a"),
+            r#"-osint -url "http://127.0.0.1:5/a""#
+        );
 
         assert_eq!(fill_args("", "u"), "\"u\"");
         assert_eq!(fill_args("%1 %*", "u"), "u");
@@ -677,13 +839,21 @@ mod tests {
 
     #[test]
     fn file_urls_are_encoded() {
-        let p = Path::new(r"C:\Users\Jörg Müller\AppData\Local\Temp\circle-to-search\lens\lens-1.html");
-        assert_eq!(file_url(p), "file:///C:/Users/J%C3%B6rg%20M%C3%BCller/AppData/Local/Temp/circle-to-search/lens/lens-1.html");
+        let p =
+            Path::new(r"C:\Users\Jörg Müller\AppData\Local\Temp\circle-to-search\lens\lens-1.html");
+        assert_eq!(
+            file_url(p),
+            "file:///C:/Users/J%C3%B6rg%20M%C3%BCller/AppData/Local/Temp/circle-to-search/lens/lens-1.html"
+        );
     }
 
     #[test]
     fn page_contains_form_and_image() {
-        let html = handoff_html(&[0xFF, 0xD8, 0xFF], "image/jpeg", "https://lens.google.com/v3/upload?hl=de&re=df");
+        let html = handoff_html(
+            &[0xFF, 0xD8, 0xFF],
+            "image/jpeg",
+            "https://lens.google.com/v3/upload?hl=de&re=df",
+        );
         assert!(html.contains(r#"action="https://lens.google.com/v3/upload?hl=de&amp;re=df""#));
         assert!(html.contains(r#"name="encoded_image""#));
         assert!(html.contains(r#"atob("/9j/")"#));
@@ -694,7 +864,10 @@ mod tests {
     fn one_shot_server_serves_once() {
         let srv = OneShotServer::bind().unwrap();
         let url = srv.url.clone();
-        let t = std::thread::spawn(move || srv.serve("<p>hi</p>".into(), Duration::from_secs(5)).unwrap());
+        let t = std::thread::spawn(move || {
+            srv.serve("<p>hi</p>".into(), Duration::from_secs(5))
+                .unwrap()
+        });
         let addr = url.trim_start_matches("http://");
         let (hostport, path) = addr.split_at(addr.find('/').unwrap());
         // A speculative connection that never sends must not block the real one.
@@ -728,7 +901,10 @@ mod tests {
     fn prepare_builds_the_page_without_a_browser() {
         let dir = temp_dir("lens");
         let img = tiny_jpeg();
-        let opts = LensOptions { handoff_dir: dir.clone(), ..Default::default() };
+        let opts = LensOptions {
+            handoff_dir: dir.clone(),
+            ..Default::default()
+        };
         let p = prepare(&img, &opts).unwrap();
         if p.mode() == LensMode::File {
             let path = p.file().unwrap().to_owned();
@@ -738,7 +914,14 @@ mod tests {
             assert!(html.contains("lens.google.com/v3/upload?hl=de&amp;re=df"));
             assert!(p.command().contains(&p.url()));
         }
-        let s = prepare(&img, &LensOptions { mode: LensMode::Server, ..opts }).unwrap();
+        let s = prepare(
+            &img,
+            &LensOptions {
+                mode: LensMode::Server,
+                ..opts
+            },
+        )
+        .unwrap();
         assert_eq!(s.mode(), LensMode::Server);
         assert!(s.url().starts_with("http://127.0.0.1:"));
         assert!(s.file().is_none());
@@ -751,9 +934,16 @@ mod tests {
         let page = write_handoff_file(&dir, "<p></p>").unwrap();
         let other = dir.join("keep.txt");
         std::fs::write(&other, "x").unwrap();
-        assert_eq!(cleanup_stale(&dir, Duration::from_secs(3600)), 0, "young file stays");
+        assert_eq!(
+            cleanup_stale(&dir, Duration::from_secs(3600)),
+            0,
+            "young file stays"
+        );
         assert_eq!(cleanup_stale(&dir, Duration::ZERO), 1);
-        assert!(!page.exists() && other.exists(), "only handoff pages are touched");
+        assert!(
+            !page.exists() && other.exists(),
+            "only handoff pages are touched"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

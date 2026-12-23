@@ -8,7 +8,9 @@
 use std::collections::BTreeMap;
 
 use cts_core::config::{AiService, Config};
-use cts_core::hotkey::Chord;
+use cts_core::hotkey::{self, Chord};
+use cts_core::i18n::{self, Lang};
+use cts_core::tr;
 
 use super::overrides::Control;
 use super::schema::{self, Field, Item};
@@ -90,12 +92,22 @@ fn set(table: &mut toml::Table, path: &str, value: toml::Value) {
 
 impl Form {
     pub fn new(config: &Config) -> Form {
-        let table = to_table(config);
+        let mut table = to_table(config);
+        localize_prompt(&mut table, i18n::lang());
         Form {
             items: schema::items(),
             saved: table.clone(),
             work: table,
             raw: BTreeMap::new(),
+        }
+    }
+
+    /// Labels, help and the built-in system prompt in the current language, after
+    /// it changed. Unsaved edits stay.
+    pub fn relabel(&mut self) {
+        self.items = schema::items();
+        for table in [&mut self.saved, &mut self.work] {
+            localize_prompt(table, i18n::lang());
         }
     }
 
@@ -131,7 +143,7 @@ impl Form {
         let Some(Control::Choice(name)) = self.field(path).map(|f| f.control.clone()) else {
             return;
         };
-        if let Some((toml, _)) = schema::find_choice(name).and_then(|c| c.options.get(index)) {
+        if let Some(toml) = schema::find_choice(name).and_then(|c| c.values.get(index)) {
             set(&mut self.work, path, toml::Value::String(toml.to_string()));
         }
     }
@@ -160,7 +172,7 @@ impl Form {
                     }
                     Ok(chord) => {
                         self.raw.remove(path);
-                        set(&mut self.work, path, toml::Value::String(chord.to_string()));
+                        set(&mut self.work, path, toml::Value::String(chord.canonical()));
                     }
                     Err(_) => {
                         self.raw.insert(path.to_string(), text.to_string());
@@ -172,7 +184,11 @@ impl Form {
                     self.raw.insert(path.to_string(), text.to_string());
                 } else {
                     self.raw.remove(path);
-                    set(&mut self.work, path, toml::Value::String(text.trim().to_string()));
+                    set(
+                        &mut self.work,
+                        path,
+                        toml::Value::String(text.trim().to_string()),
+                    );
                 }
             }
         }
@@ -221,7 +237,7 @@ impl Form {
             Control::Choice(name) => {
                 let current = value.and_then(|v| v.as_str()).unwrap_or("");
                 row.choice = schema::find_choice(name)
-                    .and_then(|c| c.options.iter().position(|(t, _)| *t == current))
+                    .and_then(|c| c.values.iter().position(|t| *t == current))
                     .map_or(0, |i| i as i32);
             }
             Control::Number { .. } => {
@@ -231,6 +247,9 @@ impl Form {
                     .unwrap_or_default();
             }
             Control::Switch => {}
+            Control::Hotkey => {
+                row.text = hotkey::display(value.and_then(|v| v.as_str()).unwrap_or(""))
+            }
             _ => row.text = value.and_then(|v| v.as_str()).unwrap_or("").to_string(),
         }
         if let Some(raw) = self.raw.get(path) {
@@ -252,12 +271,17 @@ impl Form {
                 .str_value(path)
                 .trim()
                 .is_empty()
-                .then(|| "Bitte ein Modell angeben.".to_string()),
+                .then(|| tr!("Bitte ein Modell angeben.", "Please enter a model.").to_string()),
             "speech.send_after_ms" => {
                 let silence = self.value("speech.silence_ms")?.as_integer()?;
                 let send = self.value(path)?.as_integer()?;
                 (send < silence).then(|| {
-                    format!("Muss mindestens so lang sein wie „Satzende nach Stille“ ({silence} ms).")
+                    tr!(
+                        "Muss mindestens so lang sein wie „{label}“ ({silence} ms).",
+                        "Must be at least as long as \"{label}\" ({silence} ms).",
+                        label = super::overrides::SENTENCE_END.get(),
+                        silence = silence
+                    )
                 })
             }
             _ => None,
@@ -275,27 +299,61 @@ impl Form {
         if vision && id.is_empty() {
             let main = self.str_value("assistant.model").trim().to_string();
             return match models.accepts_images(&main) {
-                Some(true) => (format!("Leer: „{main}“ wird verwendet, es versteht Bilder."), 1),
+                Some(true) => (
+                    tr!(
+                        "Leer: „{main}“ wird verwendet, es versteht Bilder.",
+                        "Empty: \"{main}\" is used, it understands images.",
+                        main = main
+                    ),
+                    1,
+                ),
                 Some(false) => (
-                    format!("„{main}“ versteht keine Bilder. Für Bildschirmfotos bitte ein Bildmodell wählen."),
+                    tr!(
+                        "„{main}“ versteht keine Bilder. Für Bildschirmfotos bitte ein Bildmodell wählen.",
+                        "\"{main}\" doesn't understand images. Please choose an image model for screenshots.",
+                        main = main
+                    ),
                     2,
                 ),
                 None => (String::new(), 0),
             };
         }
         match models.accepts_images(&id) {
-            Some(true) => ("Versteht Bilder.".into(), 1),
-            Some(false) if vision => ("Dieses Modell versteht keine Bilder.".into(), 2),
-            Some(false) => ("Versteht nur Text.".into(), 0),
-            None => ("Nicht in der Modellliste von OpenRouter.".into(), 2),
+            Some(true) => (tr!("Versteht Bilder.", "Understands images.").into(), 1),
+            Some(false) if vision => (
+                tr!(
+                    "Dieses Modell versteht keine Bilder.",
+                    "This model doesn't understand images."
+                )
+                .into(),
+                2,
+            ),
+            Some(false) => (
+                tr!("Versteht nur Text.", "Understands text only.").into(),
+                0,
+            ),
+            None => (
+                tr!(
+                    "Nicht in der Modellliste von OpenRouter.",
+                    "Not in OpenRouter's model list."
+                )
+                .into(),
+                2,
+            ),
         }
     }
 
-    /// The config to save, or a German message if the table does not form one.
+    /// The config to save, or a message for the user if the table does not form one.
     pub fn config(&self) -> Result<Config, String> {
         toml::Value::Table(self.work.clone())
             .try_into::<Config>()
-            .map_err(|e| format!("Die Einstellungen passen nicht zusammen: {e}"))
+            .map_err(|e| {
+                tr!(
+                    "Die Einstellungen passen nicht zusammen: {e}",
+                    "The settings don't fit together: {e}",
+                    e = e
+                )
+            })
     }
 
     pub fn mark_saved(&mut self) {
@@ -314,11 +372,41 @@ impl Form {
     }
 }
 
+/// Shows the built-in prompt in `lang`; it is the one that is sent (see
+/// `Assistant::effective_system_prompt`). A prompt of the user's own stays.
+fn localize_prompt(table: &mut toml::Table, lang: Lang) {
+    let Some(assistant) = table
+        .get_mut("assistant")
+        .and_then(toml::Value::as_table_mut)
+    else {
+        return;
+    };
+    let Some(prompt) = assistant.get("system_prompt").and_then(toml::Value::as_str) else {
+        return;
+    };
+    let mut a = cts_core::config::Assistant {
+        system_prompt: prompt.to_string(),
+        ..Default::default()
+    };
+    a.localize_system_prompt(lang);
+    assistant.insert("system_prompt".into(), toml::Value::String(a.system_prompt));
+}
+
 fn raw_error(control: &Control, path: &str, raw: &str) -> String {
     match control {
         Control::Number { min, max, unit } => {
-            let unit = if unit.is_empty() { String::new() } else { format!(" {unit}") };
-            format!("Bitte eine ganze Zahl von {min} bis {max}{unit} eingeben.")
+            let unit = if unit.get().is_empty() {
+                String::new()
+            } else {
+                format!(" {}", unit.get())
+            };
+            tr!(
+                "Bitte eine ganze Zahl von {min} bis {max}{unit} eingeben.",
+                "Please enter a whole number from {min} to {max}{unit}.",
+                min = min,
+                max = max,
+                unit = unit
+            )
         }
         Control::Hotkey => match Chord::parse(raw.trim()) {
             Err(e) => format!("{e}."),
@@ -333,20 +421,42 @@ fn text_error(path: &str, control: &Control, text: &str) -> Option<String> {
     match control {
         Control::Model { vision } => {
             if t.is_empty() {
-                return (!vision).then(|| "Bitte ein Modell angeben.".to_string());
+                return (!vision).then(|| {
+                    tr!("Bitte ein Modell angeben.", "Please enter a model.").to_string()
+                });
             }
             let well_formed = t.contains('/')
                 && !t.starts_with('/')
                 && !t.ends_with('/')
                 && !t.chars().any(char::is_whitespace);
-            (!well_formed).then(|| "Modell-IDs haben die Form „anbieter/modell“.".to_string())
+            (!well_formed).then(|| {
+                tr!(
+                    "Modell-IDs haben die Form „anbieter/modell“.",
+                    "Model IDs look like \"provider/model\"."
+                )
+                .to_string()
+            })
         }
         Control::Language => {
-            let ok = t.is_empty() || ((2..=3).contains(&t.len()) && t.chars().all(|c| c.is_ascii_lowercase()));
-            (!ok).then(|| "Bitte einen Sprachcode wie „de“ oder „en“ eingeben oder leer lassen.".to_string())
+            let ok = t.is_empty()
+                || ((2..=3).contains(&t.len()) && t.chars().all(|c| c.is_ascii_lowercase()));
+            (!ok).then(|| {
+                tr!(
+                    "Bitte einen Sprachcode wie „de“ oder „en“ eingeben oder leer lassen.",
+                    "Please enter a language code such as \"en\" or \"de\", or leave it empty."
+                )
+                .to_string()
+            })
         }
-        Control::Price => (!t.is_empty() && cts_core::config::parse_price(t).is_none())
-            .then(|| "Bitte einen Preis wie „0,25“ eingeben oder leer lassen.".to_string()),
+        Control::Price => {
+            (!t.is_empty() && cts_core::config::parse_price(t).is_none()).then(|| {
+                tr!(
+                    "Bitte einen Preis wie „0,25“ eingeben oder leer lassen.",
+                    "Please enter a price such as \"0.25\", or leave it empty."
+                )
+                .to_string()
+            })
+        }
         Control::Text { .. } if path == "assistant.openai.base_url" => {
             let host = t
                 .strip_prefix("https://")
@@ -354,7 +464,13 @@ fn text_error(path: &str, control: &Control, text: &str) -> Option<String> {
                 .map(|rest| rest.split('/').next().unwrap_or(""));
             match host {
                 Some(h) if !h.is_empty() && !t.chars().any(char::is_whitespace) => None,
-                _ => Some("Bitte eine Adresse wie „https://api.openai.com/v1“ eingeben.".to_string()),
+                _ => Some(
+                    tr!(
+                        "Bitte eine Adresse wie „https://api.openai.com/v1“ eingeben.",
+                        "Please enter an address such as \"https://api.openai.com/v1\"."
+                    )
+                    .to_string(),
+                ),
             }
         }
         Control::Text { .. } if path == "assistant.system_prompt" => None,
@@ -362,9 +478,9 @@ fn text_error(path: &str, control: &Control, text: &str) -> Option<String> {
     }
 }
 
-/// Turns a key press reported by Slint into a chord like „Strg+Alt+K“. Empty while
-/// only modifiers are held. Keys a chord cannot name are passed through so the
-/// field can explain the problem.
+/// Turns a key press reported by Slint into a chord like „Strg+Alt+K“ (spelled in the
+/// UI language). Empty while only modifiers are held. Keys a chord cannot name are
+/// passed through so the field can explain the problem.
 pub fn chord_from_key(text: &str, ctrl: bool, alt: bool, shift: bool, meta: bool) -> String {
     let mut chars = text.chars();
     let (Some(c), None) = (chars.next(), chars.next()) else {
@@ -392,15 +508,16 @@ pub fn chord_from_key(text: &str, ctrl: bool, alt: bool, shift: bool, meta: bool
         c if ('\u{F700}'..='\u{F8FF}').contains(&c) => return String::new(),
         c => c.to_uppercase().collect(),
     };
+    let en = i18n::lang() == Lang::En;
     let mut parts = Vec::new();
     if ctrl {
-        parts.push("Strg".to_string());
+        parts.push(if en { "Ctrl" } else { "Strg" }.to_string());
     }
     if alt {
         parts.push("Alt".to_string());
     }
     if shift {
-        parts.push("Umschalt".to_string());
+        parts.push(if en { "Shift" } else { "Umschalt" }.to_string());
     }
     if meta {
         parts.push("Win".to_string());
@@ -462,11 +579,18 @@ mod tests {
         assert!(!form.has_errors(&NoCatalog));
 
         form.set_text("hotkeys.extra_hotkey", "Strg+Hyper");
-        assert!(form.row("hotkeys.extra_hotkey", &NoCatalog).error.contains("Hyper"));
+        assert!(
+            form.row("hotkeys.extra_hotkey", &NoCatalog)
+                .error
+                .contains("Hyper")
+        );
         form.set_text("speech.language", "Deutsch");
         assert!(!form.row("speech.language", &NoCatalog).error.is_empty());
         form.set_text("assistant.model", "");
-        assert_eq!(form.row("assistant.model", &NoCatalog).error, "Bitte ein Modell angeben.");
+        assert_eq!(
+            form.row("assistant.model", &NoCatalog).error,
+            "Bitte ein Modell angeben."
+        );
         form.set_text("assistant.vision_model", "");
         assert_eq!(form.row("assistant.vision_model", &NoCatalog).error, "");
     }
@@ -475,7 +599,11 @@ mod tests {
     fn send_delay_may_not_be_shorter_than_the_sentence_end() {
         let mut form = Form::new(&Config::default());
         form.set_text("speech.silence_ms", "1500");
-        assert!(form.row("speech.send_after_ms", &NoCatalog).error.contains("1500 ms"));
+        assert!(
+            form.row("speech.send_after_ms", &NoCatalog)
+                .error
+                .contains("1500 ms")
+        );
         form.set_text("speech.send_after_ms", "1500");
         assert!(!form.has_errors(&NoCatalog));
     }
@@ -488,7 +616,11 @@ mod tests {
         form.set_text("assistant.model", "x/text");
         assert_eq!(form.row("assistant.vision_model", &Fake).note_kind, 2);
         form.set_text("assistant.vision_model", "x/unbekannt");
-        assert!(form.row("assistant.vision_model", &Fake).note.contains("Nicht in der Modellliste"));
+        assert!(
+            form.row("assistant.vision_model", &Fake)
+                .note
+                .contains("Nicht in der Modellliste")
+        );
         assert_eq!(form.row("assistant.model", &NoCatalog).note, "");
     }
 
@@ -506,16 +638,27 @@ mod tests {
 
         // A broken value of a hidden service does not block saving.
         form.set_text("assistant.openai.base_url", "localhost");
-        assert!(!form.row("assistant.openai.base_url", &NoCatalog).error.is_empty());
+        assert!(
+            !form
+                .row("assistant.openai.base_url", &NoCatalog)
+                .error
+                .is_empty()
+        );
         assert!(!form.has_errors(&NoCatalog));
 
-        let openai = AiService::ALL.iter().position(|s| *s == AiService::OpenAi).unwrap();
+        let openai = AiService::ALL
+            .iter()
+            .position(|s| *s == AiService::OpenAi)
+            .unwrap();
         form.set_choice("assistant.service", openai);
         assert_eq!(form.service(), AiService::OpenAi);
         assert!(shown(&form, "assistant.openai.model") && !shown(&form, "assistant.model"));
         assert!(form.has_errors(&NoCatalog), "bad address and no model");
         form.set_text("assistant.openai.base_url", "http://localhost:1234/v1");
-        assert_eq!(form.row("assistant.openai.model", &NoCatalog).error, "Bitte ein Modell angeben.");
+        assert_eq!(
+            form.row("assistant.openai.model", &NoCatalog).error,
+            "Bitte ein Modell angeben."
+        );
         form.set_text("assistant.openai.model", "qwen3-8b");
         assert!(!form.has_errors(&NoCatalog));
 
@@ -527,7 +670,11 @@ mod tests {
         let c = form.config().unwrap();
         assert_eq!(c.assistant.service, AiService::OpenAi);
         assert_eq!(c.assistant.openai.prices.parsed(), Some((0.5, 1.5, None)));
-        assert_eq!(c.assistant.model, cts_core::config::DEFAULT_MODEL, "OpenRouter's model stays");
+        assert_eq!(
+            c.assistant.model,
+            cts_core::config::DEFAULT_MODEL,
+            "OpenRouter's model stays"
+        );
     }
 
     #[test]
@@ -546,11 +693,54 @@ mod tests {
     #[test]
     fn key_presses_become_chords() {
         assert_eq!(chord_from_key("k", true, true, false, false), "Strg+Alt+K");
-        assert_eq!(chord_from_key(" ", true, false, true, false), "Strg+Umschalt+Leertaste");
+        assert_eq!(
+            chord_from_key(" ", true, false, true, false),
+            "Strg+Umschalt+Leertaste"
+        );
         // F8 alone is no valid chord; it is passed through so the field can say why.
         assert_eq!(chord_from_key("\u{F70B}", false, false, false, false), "F8");
-        assert_eq!(chord_from_key("\u{F71A}", false, false, false, false), "F23");
-        assert_eq!(chord_from_key("\u{11}", true, false, false, false), "", "modifier only");
-        assert_eq!(chord_from_key("@", true, true, false, false), "Strg+Alt+@", "passed through for the error");
+        assert_eq!(
+            chord_from_key("\u{F71A}", false, false, false, false),
+            "F23"
+        );
+        assert_eq!(
+            chord_from_key("\u{11}", true, false, false, false),
+            "",
+            "modifier only"
+        );
+        assert_eq!(
+            chord_from_key("@", true, true, false, false),
+            "Strg+Alt+@",
+            "passed through for the error"
+        );
+    }
+
+    #[test]
+    fn english_ui_shows_english_chords_and_stores_german_ones() {
+        let _en = i18n::scoped(Lang::En);
+        let mut form = Form::new(&Config::default());
+        form.set_text("hotkeys.extra_hotkey", "Ctrl+Shift+Space");
+        assert_eq!(
+            form.config().unwrap().hotkeys.extra_hotkey,
+            "Strg+Umschalt+Leertaste"
+        );
+        assert_eq!(
+            form.row("hotkeys.extra_hotkey", &NoCatalog).text,
+            "Ctrl+Shift+Space"
+        );
+        assert_eq!(
+            chord_from_key(" ", true, false, true, false),
+            "Ctrl+Shift+Space"
+        );
+        form.set_text("assistant.model", "");
+        assert_eq!(
+            form.row("assistant.model", &NoCatalog).error,
+            "Please enter a model."
+        );
+        form.set_text("history.retention_days", "-1");
+        assert_eq!(
+            form.row("history.retention_days", &NoCatalog).error,
+            "Please enter a whole number from 0 to 3650 days."
+        );
     }
 }

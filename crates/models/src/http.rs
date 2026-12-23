@@ -27,13 +27,21 @@ pub fn agent(per_read: Option<Duration>) -> Agent {
         .into()
 }
 
-/// German description of a transport error.
+/// Description of a transport error in the UI language.
 pub fn describe(e: &ureq::Error) -> String {
     match e {
-        ureq::Error::Timeout(_) => "Zeitüberschreitung".into(),
-        ureq::Error::HostNotFound => "Server nicht gefunden (keine Internetverbindung?)".into(),
-        ureq::Error::ConnectionFailed => "Verbindung fehlgeschlagen".into(),
-        ureq::Error::Io(io) => format!("Verbindungsfehler: {io}"),
+        ureq::Error::Timeout(_) => cts_core::tr!("Zeitüberschreitung", "Timed out").into(),
+        ureq::Error::HostNotFound => cts_core::tr!(
+            "Server nicht gefunden (keine Internetverbindung?)",
+            "Server not found (no internet connection?)"
+        )
+        .into(),
+        ureq::Error::ConnectionFailed => {
+            cts_core::tr!("Verbindung fehlgeschlagen", "Connection failed").into()
+        }
+        ureq::Error::Io(io) => {
+            cts_core::tr!("Verbindungsfehler: {io}", "Connection error: {io}", io = io)
+        }
         other => other.to_string(),
     }
 }

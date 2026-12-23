@@ -9,7 +9,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use cts_core::config::{Config, Theme};
+use cts_core::i18n;
 use cts_core::ipc::{self, Command, IpcError};
+use cts_core::tr;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::catalog::Catalog;
@@ -46,9 +48,10 @@ pub fn init(ui: &AppWindow, loaded: &cts_core::config::Loaded) {
     if !loaded.problems.is_empty() {
         let list: Vec<String> = loaded.problems.iter().map(|p| p.to_string()).collect();
         state.set_problems(
-            format!(
-                "Sie wurden durch Standardwerte ersetzt und beim nächsten Speichern korrigiert: {}",
-                list.join("; ")
+            tr!(
+                "Sie wurden durch Standardwerte ersetzt und beim nächsten Speichern korrigiert: {list}",
+                "They were replaced with the defaults and will be corrected the next time you save: {list}",
+                list = list.join("; ")
             )
             .into(),
         );
@@ -98,7 +101,8 @@ pub fn init(ui: &AppWindow, loaded: &cts_core::config::Loaded) {
     state.on_discard(move || {
         with(|c| c.form.discard());
         let ui = w.unwrap();
-        ui.global::<SettingsState>().set_save_error(SharedString::new());
+        ui.global::<SettingsState>()
+            .set_save_error(SharedString::new());
         preview_theme(&ui);
         rebuild(&ui);
     });
@@ -106,9 +110,12 @@ pub fn init(ui: &AppWindow, loaded: &cts_core::config::Loaded) {
     state.on_reset_defaults(move || {
         ui::confirm(
             &w.unwrap(),
-            "Alle Einstellungen zurücksetzen?",
-            "Alle Werte werden auf die Standardeinstellungen gesetzt. Gespeichert wird erst mit „Speichern“. Die API-Schlüssel bleiben erhalten.",
-            "Zurücksetzen",
+            tr!("Alle Einstellungen zurücksetzen?", "Reset all settings?"),
+            tr!(
+                "Alle Werte werden auf die Standardeinstellungen gesetzt. Gespeichert wird erst mit „Speichern“. Die API-Schlüssel bleiben erhalten.",
+                "All values go back to their defaults. Nothing is saved until you select \"Save\". Your API keys are kept."
+            ),
+            tr!("Zurücksetzen", "Reset"),
             "reset-settings",
         );
     });
@@ -167,6 +174,15 @@ pub fn refresh_keys() {
     });
 }
 
+/// Shows the page in the current language after it changed.
+pub fn relabel(ui: &AppWindow) {
+    with(|c| c.form.relabel());
+    rebuild(ui);
+    let status = with(|c| c.catalog.status()).unwrap_or_default();
+    ui.global::<SettingsState>()
+        .set_catalog_status(status.into());
+}
+
 /// Unsaved changes, to warn before closing.
 pub fn is_dirty() -> bool {
     with(|c| c.form.is_dirty()).unwrap_or(false)
@@ -195,9 +211,10 @@ fn row_for(item: &Item, form: &Form, models: &dyn ModelInfo) -> SettingRow {
                 Control::Switch => row.kind = 1,
                 Control::Choice(name) => {
                     row.kind = 2;
-                    let labels: Vec<SharedString> = schema::find_choice(name)
-                        .map(|c| c.options.iter().map(|(_, l)| SharedString::from(*l)).collect())
-                        .unwrap_or_default();
+                    let labels: Vec<SharedString> = schema::choice_options(name)
+                        .into_iter()
+                        .map(|(_, label)| SharedString::from(label))
+                        .collect();
                     row.choices = ModelRc::new(VecModel::from(labels));
                 }
                 Control::Text {
@@ -205,30 +222,34 @@ fn row_for(item: &Item, form: &Form, models: &dyn ModelInfo) -> SettingRow {
                     multiline,
                 } => {
                     row.kind = if *multiline { 4 } else { 3 };
-                    row.placeholder = (*placeholder).into();
+                    row.placeholder = placeholder.get().into();
                 }
                 Control::Number { unit, .. } => {
                     row.kind = 5;
-                    row.unit = (*unit).into();
+                    row.unit = unit.get().into();
                 }
                 Control::Hotkey => row.kind = 6,
                 Control::Model { vision } => {
                     row.kind = 7;
-                    row.unit = if *vision { "vision".into() } else { SharedString::new() };
-                    row.placeholder = if *vision {
-                        "leer = Sprachmodell".into()
+                    row.unit = if *vision {
+                        "vision".into()
                     } else {
-                        "anbieter/modell".into()
+                        SharedString::new()
+                    };
+                    row.placeholder = if *vision {
+                        tr!("leer = Sprachmodell", "empty = language model").into()
+                    } else {
+                        tr!("anbieter/modell", "provider/model").into()
                     };
                 }
                 Control::Language => {
                     row.kind = 3;
-                    row.placeholder = "leer = automatisch".into();
+                    row.placeholder = tr!("leer = automatisch", "empty = automatic").into();
                 }
                 Control::Price => {
                     row.kind = 10;
-                    row.unit = "$ / Mio.".into();
-                    row.placeholder = "unbekannt".into();
+                    row.unit = tr!("$ / Mio.", "$ / M").into();
+                    row.placeholder = tr!("unbekannt", "unknown").into();
                 }
             }
             apply(&mut row, &form.row(&field.path, models));
@@ -286,7 +307,8 @@ fn refresh(ui: &AppWindow) {
 }
 
 fn update_flags(ui: &AppWindow) {
-    let (dirty, errors) = with(|c| (c.form.is_dirty(), c.form.has_errors(&c.catalog))).unwrap_or((false, false));
+    let (dirty, errors) =
+        with(|c| (c.form.is_dirty(), c.form.has_errors(&c.catalog))).unwrap_or((false, false));
     let state = ui.global::<SettingsState>();
     state.set_dirty(dirty);
     state.set_has_errors(errors);
@@ -306,23 +328,31 @@ fn preview_theme(ui: &AppWindow) {
 
 fn save(ui: &AppWindow) {
     let state = ui.global::<SettingsState>();
-    let result = with(|c| -> Result<bool, String> {
+    let result = with(|c| -> Result<Config, String> {
         if c.form.has_errors(&c.catalog) {
-            return Err("Bitte zuerst die markierten Eingaben korrigieren.".into());
+            return Err(tr!(
+                "Bitte zuerst die markierten Eingaben korrigieren.",
+                "Please fix the highlighted entries first."
+            )
+            .into());
         }
         let config = c.form.config()?;
         save_config(&config)?;
         c.form.mark_saved();
         c.saved_theme = config.ui.theme;
-        Ok(config.assistant.extended_metadata)
+        Ok(config)
     });
     match result {
-        Some(Ok(extended)) => {
+        Some(Ok(config)) => {
             state.set_save_error(SharedString::new());
             state.set_problems(SharedString::new());
             update_flags(ui);
+            let lang = i18n::resolve(config.general.language);
+            if lang != i18n::lang() && i18n::from_args().is_none() {
+                crate::ui::set_language(ui, lang);
+            }
             notify_daemon(ui);
-            crate::history::set_extended(ui, extended);
+            crate::history::set_extended(ui, config.assistant.extended_metadata);
         }
         Some(Err(e)) => state.set_save_error(e.into()),
         None => {}
@@ -333,7 +363,7 @@ fn save_config(config: &Config) -> Result<(), String> {
     let path = cts_core::paths::config_file();
     config.save_to(&path).map_err(|e| {
         cts_core::error!("Einstellungen nicht gespeichert: {e}");
-        format!("Speichern fehlgeschlagen: {e}")
+        tr!("Speichern fehlgeschlagen: {e}", "Couldn't save: {e}", e = e)
     })?;
     cts_core::info!("Einstellungen gespeichert");
     Ok(())
@@ -346,17 +376,24 @@ fn notify_daemon(ui: &AppWindow) {
     std::thread::spawn(move || {
         let result = ipc::send_to_daemon(Command::ConfigChanged);
         let _ = weak.upgrade_in_event_loop(move |ui| match result {
-            Ok(()) => ui::toast(&ui, "Gespeichert.", Severity::Success),
+            Ok(()) => ui::toast(&ui, tr!("Gespeichert.", "Saved."), Severity::Success),
             Err(IpcError::NotRunning) => ui::toast(
                 &ui,
-                "Gespeichert. Der Hintergrunddienst läuft nicht; die Änderungen gelten beim nächsten Start.",
+                tr!(
+                    "Gespeichert. Der Hintergrunddienst läuft nicht; die Änderungen gelten beim nächsten Start.",
+                    "Saved. The background service isn't running; the changes apply the next time it starts."
+                ),
                 Severity::Info,
             ),
             Err(e) => {
                 cts_core::warn!("ConfigChanged nicht zugestellt: {e}");
                 ui::toast(
                     &ui,
-                    &format!("Gespeichert, aber der Hintergrunddienst hat nicht reagiert ({e}). Die Änderungen gelten nach einem Neustart."),
+                    &tr!(
+                        "Gespeichert, aber der Hintergrunddienst hat nicht reagiert ({e}). Die Änderungen gelten nach einem Neustart.",
+                        "Saved, but the background service didn't respond ({e}). The changes apply after a restart.",
+                        e = e
+                    ),
                     Severity::Warning,
                 )
             }
@@ -393,12 +430,13 @@ fn load_catalog(ui: &AppWindow, force: bool) {
     let state = ui.global::<SettingsState>();
     state.set_catalog_busy(true);
     if force {
-        state.set_catalog_status("Wird aktualisiert …".into());
+        state.set_catalog_status(tr!("Wird aktualisiert …", "Refreshing…").into());
     }
     let weak = ui.as_weak();
     std::thread::spawn(move || {
         // A cached list shows up at once even if the refresh needs the network.
-        if !force && let Some(cached) = cts_net::ModelCatalog::cached(&crate::catalog::cache_dir()) {
+        if !force && let Some(cached) = cts_net::ModelCatalog::cached(&crate::catalog::cache_dir())
+        {
             let fresh = cached.age() < cts_net::ModelCatalog::MAX_AGE;
             let _ = weak.upgrade_in_event_loop(move |ui| {
                 with(|c| c.catalog.list = Some(cached));
@@ -430,10 +468,23 @@ fn catalog_loaded(ui: &AppWindow, error: Option<String>, done: bool) {
     let state = ui.global::<SettingsState>();
     state.set_catalog_busy(!done);
     match error {
-        Some(e) if status.is_empty() => {
-            state.set_catalog_status(format!("Modellliste nicht verfügbar: {e}").into())
-        }
-        Some(e) => state.set_catalog_status(format!("{status} · Aktualisieren fehlgeschlagen: {e}").into()),
+        Some(e) if status.is_empty() => state.set_catalog_status(
+            tr!(
+                "Modellliste nicht verfügbar: {e}",
+                "Model list unavailable: {e}",
+                e = e
+            )
+            .into(),
+        ),
+        Some(e) => state.set_catalog_status(
+            tr!(
+                "{status} · Aktualisieren fehlgeschlagen: {e}",
+                "{status} · Couldn't refresh: {e}",
+                status = status,
+                e = e
+            )
+            .into(),
+        ),
         None => state.set_catalog_status(status.into()),
     }
     // Notes under the model fields depend on the list.

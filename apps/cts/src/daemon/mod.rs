@@ -133,6 +133,7 @@ pub fn run(opts: Options) -> i32 {
     for problem in &loaded.problems {
         warn!("Einstellungen: {problem}");
     }
+    cts_core::i18n::init(&loaded.config);
 
     let hwnd = match win::create_window(
         app::DAEMON_WINDOW_CLASS_W,
@@ -506,6 +507,8 @@ impl Daemon {
         for problem in &loaded.problems {
             warn!("Einstellungen: {problem}");
         }
+        // The tray menu is built on every open and picks this up.
+        cts_core::i18n::init(&loaded.config);
         self.config = loaded.config;
         self.apply_config();
         self.workers.forward_all(Command::ConfigChanged, self.hwnd);

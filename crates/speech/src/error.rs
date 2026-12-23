@@ -1,7 +1,9 @@
-//! Errors with German messages that the pill can show as they are.
+//! Errors with messages in the UI language that the pill can show as they are.
 
 use std::fmt;
 use std::path::PathBuf;
+
+use cts_core::tr;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SpeechError {
@@ -39,29 +41,62 @@ impl SpeechError {
 
 impl fmt::Display for SpeechError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NoMicrophone => {
-                f.write_str("Kein Mikrofon gefunden. Bitte ein Mikrofon anschließen oder in den Windows-Soundeinstellungen aktivieren.")
-            }
-            Self::MicrophoneAccessDenied => f.write_str(
-                "Kein Zugriff auf das Mikrofon. Bitte unter Einstellungen › Datenschutz und Sicherheit › Mikrofon \
-                 den Zugriff für Desktop-Apps erlauben.",
+        let text = match self {
+            Self::NoMicrophone => tr!(
+                "Kein Mikrofon gefunden. Bitte ein Mikrofon anschließen oder in den Windows-Soundeinstellungen aktivieren.",
+                "No microphone found. Please connect one or turn it on in the Windows sound settings."
+            )
+            .into(),
+            Self::MicrophoneAccessDenied => tr!(
+                "Kein Zugriff auf das Mikrofon. Bitte unter Einstellungen › Datenschutz und Sicherheit › Mikrofon den Zugriff für Desktop-Apps erlauben.",
+                "No access to the microphone. Please allow desktop apps to use it under Settings › Privacy & security › Microphone."
+            )
+            .into(),
+            Self::MicrophoneInUse => tr!(
+                "Das Mikrofon wird gerade exklusiv von einer anderen App verwendet.",
+                "Another app is using the microphone exclusively right now."
+            )
+            .into(),
+            Self::MicrophoneDisconnected => tr!("Das Mikrofon wurde getrennt.", "The microphone was disconnected.").into(),
+            Self::UnsupportedFormat(fmt) => tr!(
+                "Das Audioformat des Mikrofons wird nicht unterstützt ({fmt}).",
+                "The microphone's audio format isn't supported ({fmt}).",
+                fmt = fmt
             ),
-            Self::MicrophoneInUse => f.write_str("Das Mikrofon wird gerade exklusiv von einer anderen App verwendet."),
-            Self::MicrophoneDisconnected => f.write_str("Das Mikrofon wurde getrennt."),
-            Self::UnsupportedFormat(fmt) => write!(f, "Das Audioformat des Mikrofons wird nicht unterstützt ({fmt})."),
-            Self::Audio(detail) => write!(f, "Fehler bei der Audioaufnahme ({detail})."),
-            Self::ModelMissing(path) => {
-                write!(f, "Spracherkennungsmodell nicht gefunden: {}. Bitte in der App herunterladen.", path.display())
-            }
-            Self::RuntimeMissing { path, detail } => {
-                write!(f, "ONNX Runtime konnte nicht geladen werden ({}): {detail}", path.display())
-            }
-            Self::EngineUnavailable(name) => write!(f, "Die Spracherkennung „{name}“ ist in dieser Version nicht enthalten."),
-            Self::UnknownEngine(id) => write!(f, "Unbekannte Spracherkennung „{id}“."),
-            Self::Engine(detail) => write!(f, "Fehler in der Spracherkennung: {detail}"),
-            Self::Cancelled => f.write_str("Die Spracherkennung wurde abgebrochen."),
-        }
+            Self::Audio(detail) => tr!(
+                "Fehler bei der Audioaufnahme ({detail}).",
+                "Audio recording failed ({detail}).",
+                detail = detail
+            ),
+            Self::ModelMissing(path) => tr!(
+                "Spracherkennungsmodell nicht gefunden: {path}. Bitte in der App herunterladen.",
+                "Speech recognition model not found: {path}. Please download it in the app.",
+                path = path.display()
+            ),
+            Self::RuntimeMissing { path, detail } => tr!(
+                "ONNX Runtime konnte nicht geladen werden ({path}): {detail}",
+                "Couldn't load ONNX Runtime ({path}): {detail}",
+                path = path.display(),
+                detail = detail
+            ),
+            Self::EngineUnavailable(name) => tr!(
+                "Die Spracherkennung „{name}“ ist in dieser Version nicht enthalten.",
+                "The speech recognition \"{name}\" isn't included in this version.",
+                name = name
+            ),
+            Self::UnknownEngine(id) => tr!(
+                "Unbekannte Spracherkennung „{id}“.",
+                "Unknown speech recognition \"{id}\".",
+                id = id
+            ),
+            Self::Engine(detail) => tr!(
+                "Fehler in der Spracherkennung: {detail}",
+                "Speech recognition error: {detail}",
+                detail = detail
+            ),
+            Self::Cancelled => tr!("Die Spracherkennung wurde abgebrochen.", "Speech recognition was cancelled.").into(),
+        };
+        f.write_str(&text)
     }
 }
 
@@ -85,10 +120,15 @@ pub enum SpeechWarning {
 impl fmt::Display for SpeechWarning {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::MicrophoneSilent => f.write_str(
+            Self::MicrophoneSilent => f.write_str(tr!(
                 "Das Mikrofon liefert keinen Ton. Ist es stummgeschaltet oder in den Datenschutzeinstellungen gesperrt?",
-            ),
-            Self::DeviceSwitched(name) => write!(f, "Mikrofon gewechselt: {name}"),
+                "The microphone isn't picking up any sound. Is it muted or blocked in the privacy settings?"
+            )),
+            Self::DeviceSwitched(name) => f.write_str(&tr!(
+                "Mikrofon gewechselt: {name}",
+                "Switched microphone: {name}",
+                name = name
+            )),
         }
     }
 }

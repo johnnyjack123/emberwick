@@ -9,7 +9,24 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use cts_core::i18n::{Lang, Text};
+use cts_core::tr;
 use sha2::{Digest, Sha256};
+
+/// Message of [`Error::Cancelled`]; [`crate::verify`] returns it too.
+pub const CANCELLED: Text = Text::new("Abgebrochen.", "Cancelled.");
+
+/// Whether an error message of [`crate::download()`] or [`crate::verify`] means the
+/// user cancelled. Either language: the UI language may change during a download.
+pub fn is_cancelled(message: &str) -> bool {
+    Lang::ALL.iter().any(|&l| {
+        let c = CANCELLED.of(l);
+        message == c
+            || message
+                .strip_suffix(c)
+                .is_some_and(|rest| rest.ends_with(": "))
+    })
+}
 
 #[derive(Debug, PartialEq)]
 pub enum Error {
@@ -24,14 +41,31 @@ pub enum Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Error::Cancelled => f.write_str("Abgebrochen."),
-            Error::Http(e) => write!(f, "Download fehlgeschlagen: {e}"),
-            Error::Status(404) => {
-                f.write_str("Die Datei gibt es an der Quelle nicht mehr (HTTP 404).")
-            }
-            Error::Status(s) => write!(f, "Der Server antwortet mit HTTP {s}."),
-            Error::Io(e) => write!(f, "Datei konnte nicht geschrieben werden: {e}"),
-            Error::Mismatch(e) => write!(f, "Die Datei ist beschädigt oder verändert: {e}"),
+            Error::Cancelled => f.write_str(CANCELLED.get()),
+            Error::Http(e) => f.write_str(&tr!(
+                "Download fehlgeschlagen: {e}",
+                "Download failed: {e}",
+                e = e
+            )),
+            Error::Status(404) => f.write_str(tr!(
+                "Die Datei gibt es an der Quelle nicht mehr (HTTP 404).",
+                "The file no longer exists at the source (HTTP 404)."
+            )),
+            Error::Status(s) => f.write_str(&tr!(
+                "Der Server antwortet mit HTTP {s}.",
+                "The server responded with HTTP {s}.",
+                s = s
+            )),
+            Error::Io(e) => f.write_str(&tr!(
+                "Datei konnte nicht geschrieben werden: {e}",
+                "Couldn't write the file: {e}",
+                e = e
+            )),
+            Error::Mismatch(e) => f.write_str(&tr!(
+                "Die Datei ist beschädigt oder verändert: {e}",
+                "The file is damaged or was changed: {e}",
+                e = e
+            )),
         }
     }
 }
@@ -117,14 +151,22 @@ fn fetch_to(
     }
     file.sync_all().map_err(|e| Error::Io(e.to_string()))?;
     if written != expected.size {
-        return Err(Error::Mismatch(format!(
-            "{written} statt {} Bytes erhalten",
-            expected.size
+        return Err(Error::Mismatch(tr!(
+            "{written} statt {size} Bytes erhalten",
+            "received {written} instead of {size} bytes",
+            written = written,
+            size = expected.size
         )));
     }
     let hash = hex(&hasher.finalize());
     if !hash.eq_ignore_ascii_case(expected.sha256) {
-        return Err(Error::Mismatch("Prüfsumme (SHA-256) stimmt nicht".into()));
+        return Err(Error::Mismatch(
+            tr!(
+                "Prüfsumme (SHA-256) stimmt nicht",
+                "checksum (SHA-256) doesn't match"
+            )
+            .into(),
+        ));
     }
     Ok(())
 }

@@ -76,10 +76,11 @@ impl Catalog {
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|d| d.as_millis() as i64)
                     .unwrap_or(0);
-                format!(
-                    "{} Modelle · Stand {}",
-                    list.models().len(),
-                    cts_core::time::LocalTime::from_unix_ms(fetched).german()
+                cts_core::tr!(
+                    "{n} Modelle · Stand {date}",
+                    "{n} models · as of {date}",
+                    n = list.models().len(),
+                    date = cts_core::time::LocalTime::from_unix_ms(fetched).display()
                 )
             }
         }
@@ -89,7 +90,11 @@ impl Catalog {
 fn entry(m: &Model) -> Entry {
     Entry {
         id: m.id.clone(),
-        name: if m.name.is_empty() { m.id.clone() } else { m.name.clone() },
+        name: if m.name.is_empty() {
+            m.id.clone()
+        } else {
+            m.name.clone()
+        },
         image: m.accepts_images(),
         price: price(m),
     }
@@ -97,13 +102,18 @@ fn entry(m: &Model) -> Entry {
 
 fn price(m: &Model) -> String {
     match (m.prompt_per_mtok(), m.completion_per_mtok()) {
-        (Some(p), Some(c)) if p == 0.0 && c == 0.0 => "kostenlos".into(),
-        (Some(p), Some(c)) => format!("{} / {} $ je Mio. Tokens", num(p), num(c)),
+        (Some(p), Some(c)) if p == 0.0 && c == 0.0 => cts_core::tr!("kostenlos", "free").into(),
+        (Some(p), Some(c)) => cts_core::tr!(
+            "{p} / {c} $ je Mio. Tokens",
+            "${p} / ${c} per million tokens",
+            p = num(p),
+            c = num(c)
+        ),
         _ => String::new(),
     }
 }
 
-/// German decimal comma.
+/// Decimal separator of the UI language.
 fn num(v: f64) -> String {
     let text = if v >= 10.0 {
         format!("{v:.1}")
@@ -112,7 +122,7 @@ fn num(v: f64) -> String {
     } else {
         format!("{v:.3}")
     };
-    text.replace('.', ",")
+    cts_core::i18n::decimal(&text)
 }
 
 #[cfg(test)]
@@ -141,8 +151,15 @@ mod tests {
     #[test]
     fn filters_by_words_and_vision() {
         let c = catalog();
-        assert_eq!(c.filter("", false).len(), 3, "image generators are no chat models");
-        assert_eq!(c.filter("deepseek pro", false)[0].id, "deepseek/deepseek-v4-pro");
+        assert_eq!(
+            c.filter("", false).len(),
+            3,
+            "image generators are no chat models"
+        );
+        assert_eq!(
+            c.filter("deepseek pro", false)[0].id,
+            "deepseek/deepseek-v4-pro"
+        );
         let vision = c.filter("", true);
         assert_eq!(vision.len(), 1);
         assert!(vision[0].image);

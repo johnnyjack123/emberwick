@@ -3,6 +3,8 @@
 
 use windows::core::{PCWSTR, w};
 
+use crate::i18n::Text;
+
 /// Defines a `&str` constant and its UTF-16 twin from one literal, so the two can
 /// never drift apart.
 macro_rules! name_pair {
@@ -14,8 +16,14 @@ macro_rules! name_pair {
     };
 }
 
-/// Name shown to the user (tray tooltip, window titles, exported files).
+/// Name shown to the user (tray tooltip, window titles, exported files). Product
+/// name, the same in every language; user-visible text interpolates it.
 pub const DISPLAY_NAME: &str = "Circle to Search";
+
+/// The two features as the UI names them. Descriptive on purpose: the screen
+/// search must not borrow the name of Google's feature.
+pub const SCREEN_SEARCH: Text = Text::new("Bildschirmsuche", "Screen search");
+pub const ASSISTANT: Text = Text::new("Assistent", "Assistant");
 
 /// Folder name under %APPDATA% / %LOCALAPPDATA%, credential prefix, autostart value name.
 pub const APP_ID: &str = "CircleToSearch";

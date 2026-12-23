@@ -6,12 +6,20 @@
 
 use std::path::Path;
 
-use windows::Win32::Foundation::{E_INVALIDARG, GENERIC_READ, WINCODEC_ERR_INSUFFICIENTBUFFER, WINCODEC_ERR_PALETTEUNAVAILABLE};
+use windows::Win32::Foundation::{
+    E_INVALIDARG, GENERIC_READ, WINCODEC_ERR_INSUFFICIENTBUFFER, WINCODEC_ERR_PALETTEUNAVAILABLE,
+};
 use windows::Win32::Graphics::Imaging::*;
-use windows::Win32::System::Com::StructuredStorage::{CreateStreamOnHGlobal, GetHGlobalFromStream, IPropertyBag2, PROPBAG2};
-use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IStream, STREAM_SEEK_END};
+use windows::Win32::System::Com::StructuredStorage::{
+    CreateStreamOnHGlobal, GetHGlobalFromStream, IPropertyBag2, PROPBAG2,
+};
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, CoCreateInstance, IStream, STREAM_SEEK_END,
+};
 use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
-use windows::Win32::System::Variant::{VARENUM, VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_R4, VT_UI1};
+use windows::Win32::System::Variant::{
+    VARENUM, VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_R4, VT_UI1,
+};
 use windows::core::{GUID, HSTRING, Interface, PWSTR, w};
 
 use crate::error::Result;
@@ -40,12 +48,22 @@ impl ImageLimits {
     /// DeepSeek V4.1 Flash prices (~$0.13 per million prompt tokens) even a
     /// full-screen image costs a fraction of a cent, so readability wins
     /// over token thrift.
-    pub const LLM: ImageLimits = ImageLimits { max_long_edge: 1920, max_pixels: 1920 * 1200, jpeg_quality: 0.85, chroma_444: true };
+    pub const LLM: ImageLimits = ImageLimits {
+        max_long_edge: 1920,
+        max_pixels: 1920 * 1200,
+        jpeg_quality: 0.85,
+        chroma_444: true,
+    };
 
     /// For Google Lens. Lens downsizes internally; 1600 px keeps enough
     /// detail for text and product matching while the base64 page stays
     /// small.
-    pub const LENS: ImageLimits = ImageLimits { max_long_edge: 1600, max_pixels: 1600 * 1600, jpeg_quality: 0.90, chroma_444: false };
+    pub const LENS: ImageLimits = ImageLimits {
+        max_long_edge: 1600,
+        max_pixels: 1600 * 1600,
+        jpeg_quality: 0.90,
+        chroma_444: false,
+    };
 }
 
 #[derive(Debug, Clone)]
@@ -93,10 +111,19 @@ pub fn encode_file(path: &Path, lim: &ImageLimits) -> Result<EncodedImage> {
     let _com = ComGuard::init()?;
     let f = factory()?;
     let decoder = unsafe {
-        f.CreateDecoderFromFilename(&HSTRING::from(path.as_os_str()), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?
+        f.CreateDecoderFromFilename(
+            &HSTRING::from(path.as_os_str()),
+            None,
+            GENERIC_READ,
+            WICDecodeMetadataCacheOnDemand,
+        )?
     };
     let frame: IWICBitmapSource = unsafe { decoder.GetFrame(0)?.cast()? };
-    let source = if has_alpha(&f, &frame)? { flatten_on_white(&f, &frame)? } else { frame };
+    let source = if has_alpha(&f, &frame)? {
+        flatten_on_white(&f, &frame)?
+    } else {
+        frame
+    };
     encode_source(&f, &source, lim)
 }
 
@@ -104,17 +131,35 @@ pub fn encode_file(path: &Path, lim: &ImageLimits) -> Result<EncodedImage> {
 /// capture buffer. For a crop, pass the slice starting at its top-left pixel
 /// and the full frame's stride. Alpha is ignored on purpose: desktop capture
 /// APIs do not guarantee meaningful alpha values.
-pub fn encode_bgra(pixels: &[u8], w: u32, h: u32, stride: u32, lim: &ImageLimits) -> Result<EncodedImage> {
+pub fn encode_bgra(
+    pixels: &[u8],
+    w: u32,
+    h: u32,
+    stride: u32,
+    lim: &ImageLimits,
+) -> Result<EncodedImage> {
     let needed = stride as usize * h.saturating_sub(1) as usize + w as usize * 4;
     if stride < w * 4 || pixels.len() < needed {
-        return Err(crate::Error::InvalidImage(format!("Puffer zu klein für {w}×{h} bei Zeilenabstand {stride}")));
+        return Err(crate::Error::InvalidImage(cts_core::tr!(
+            "Puffer zu klein für {w}×{h} bei Zeilenabstand {stride}",
+            "buffer too small for {w}×{h} with a row pitch of {stride}",
+            w = w,
+            h = h,
+            stride = stride
+        )));
     }
     let _com = ComGuard::init()?;
     let f = factory()?;
     // CreateBitmapFromMemory would copy the whole frame (20 MB for
     // 2880x1800). The borrowed source lets the scaler read rows straight
     // from the capture buffer instead.
-    let src: IWICBitmapSource = FrameSource { ptr: pixels.as_ptr(), w, h, stride }.into();
+    let src: IWICBitmapSource = FrameSource {
+        ptr: pixels.as_ptr(),
+        w,
+        h,
+        stride,
+    }
+    .into();
     let out = encode_source(&f, &src, lim);
     // The pipeline objects are gone once encode_source returns; this must
     // be the last reference so nothing can read `pixels` after we return.
@@ -165,8 +210,19 @@ impl IWICBitmapSource_Impl for FrameSource_Impl {
         Err(WINCODEC_ERR_PALETTEUNAVAILABLE.into())
     }
 
-    fn CopyPixels(&self, prc: *const WICRect, cbstride: u32, cbbuffersize: u32, pbbuffer: *mut u8) -> windows::core::Result<()> {
-        let full = WICRect { X: 0, Y: 0, Width: self.w as i32, Height: self.h as i32 };
+    fn CopyPixels(
+        &self,
+        prc: *const WICRect,
+        cbstride: u32,
+        cbbuffersize: u32,
+        pbbuffer: *mut u8,
+    ) -> windows::core::Result<()> {
+        let full = WICRect {
+            X: 0,
+            Y: 0,
+            Width: self.w as i32,
+            Height: self.h as i32,
+        };
         let rc = if prc.is_null() { full } else { unsafe { *prc } };
         let fits = rc.X >= 0
             && rc.Y >= 0
@@ -187,7 +243,9 @@ impl IWICBitmapSource_Impl for FrameSource_Impl {
         }
         for y in 0..rc.Height as usize {
             unsafe {
-                let src = self.ptr.add((rc.Y as usize + y) * self.stride as usize + rc.X as usize * 4);
+                let src = self
+                    .ptr
+                    .add((rc.Y as usize + y) * self.stride as usize + rc.X as usize * 4);
                 std::ptr::copy_nonoverlapping(src, pbbuffer.add(y * cbstride as usize), row);
             }
         }
@@ -208,7 +266,14 @@ fn has_alpha(f: &IWICImagingFactory, src: &IWICBitmapSource) -> Result<bool> {
 fn flatten_on_white(f: &IWICImagingFactory, src: &IWICBitmapSource) -> Result<IWICBitmapSource> {
     let conv = unsafe { f.CreateFormatConverter()? };
     unsafe {
-        conv.Initialize(src, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
+        conv.Initialize(
+            src,
+            &GUID_WICPixelFormat32bppPBGRA,
+            WICBitmapDitherTypeNone,
+            None,
+            0.0,
+            WICBitmapPaletteTypeCustom,
+        )?;
     }
     let (mut w, mut h) = (0, 0);
     unsafe { conv.GetSize(&mut w, &mut h)? };
@@ -223,11 +288,16 @@ fn flatten_on_white(f: &IWICImagingFactory, src: &IWICBitmapSource) -> Result<IW
         px[2] = px[2].saturating_add(inv);
         px[3] = 255;
     }
-    let bmp = unsafe { f.CreateBitmapFromMemory(w, h, &GUID_WICPixelFormat32bppBGR, stride, &buf)? };
+    let bmp =
+        unsafe { f.CreateBitmapFromMemory(w, h, &GUID_WICPixelFormat32bppBGR, stride, &buf)? };
     Ok(bmp.cast()?)
 }
 
-fn encode_source(f: &IWICImagingFactory, src: &IWICBitmapSource, lim: &ImageLimits) -> Result<EncodedImage> {
+fn encode_source(
+    f: &IWICImagingFactory,
+    src: &IWICBitmapSource,
+    lim: &ImageLimits,
+) -> Result<EncodedImage> {
     let (mut w, mut h) = (0, 0);
     unsafe { src.GetSize(&mut w, &mut h)? };
     let (tw, th) = fit(w, h, lim);
@@ -242,15 +312,42 @@ fn encode_source(f: &IWICImagingFactory, src: &IWICBitmapSource, lim: &ImageLimi
     };
     let conv = unsafe { f.CreateFormatConverter()? };
     unsafe {
-        conv.Initialize(&scaled, &GUID_WICPixelFormat24bppBGR, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
+        conv.Initialize(
+            &scaled,
+            &GUID_WICPixelFormat24bppBGR,
+            WICBitmapDitherTypeNone,
+            None,
+            0.0,
+            WICBitmapPaletteTypeCustom,
+        )?;
     }
-    let subsampling = if lim.chroma_444 { WICJpegYCrCbSubsampling444.0 as u8 } else { WICJpegYCrCbSubsampling420.0 as u8 };
+    let subsampling = if lim.chroma_444 {
+        WICJpegYCrCbSubsampling444.0 as u8
+    } else {
+        WICJpegYCrCbSubsampling420.0 as u8
+    };
     let opts = [
-        (w!("ImageQuality"), variant_f32(lim.jpeg_quality.clamp(0.0, 1.0))),
+        (
+            w!("ImageQuality"),
+            variant_f32(lim.jpeg_quality.clamp(0.0, 1.0)),
+        ),
         (w!("JpegYCrCbSubsampling"), variant_u8(subsampling)),
     ];
-    let bytes = write_container(f, &conv.cast()?, &GUID_ContainerFormatJpeg, GUID_WICPixelFormat24bppBGR, &opts)?;
-    Ok(EncodedImage { bytes, mime: "image/jpeg", width: tw, height: th, src_width: w, src_height: h })
+    let bytes = write_container(
+        f,
+        &conv.cast()?,
+        &GUID_ContainerFormatJpeg,
+        GUID_WICPixelFormat24bppBGR,
+        &opts,
+    )?;
+    Ok(EncodedImage {
+        bytes,
+        mime: "image/jpeg",
+        width: tw,
+        height: th,
+        src_width: w,
+        src_height: h,
+    })
 }
 
 fn variant_f32(v: f32) -> VARIANT {
@@ -264,7 +361,13 @@ fn variant_u8(v: u8) -> VARIANT {
 fn variant(vt: VARENUM, value: VARIANT_0_0_0) -> VARIANT {
     VARIANT {
         Anonymous: VARIANT_0 {
-            Anonymous: std::mem::ManuallyDrop::new(VARIANT_0_0 { vt, wReserved1: 0, wReserved2: 0, wReserved3: 0, Anonymous: value }),
+            Anonymous: std::mem::ManuallyDrop::new(VARIANT_0_0 {
+                vt,
+                wReserved1: 0,
+                wReserved2: 0,
+                wReserved3: 0,
+                Anonymous: value,
+            }),
         },
     }
 }
@@ -284,10 +387,14 @@ fn write_container(
     let mut frame: Option<IWICBitmapFrameEncode> = None;
     let mut bag: Option<IPropertyBag2> = None;
     unsafe { enc.CreateNewFrame(&mut frame, &mut bag)? };
-    let frame = frame.ok_or_else(|| crate::Error::InvalidImage("WIC hat keinen Frame geliefert".into()))?;
+    let frame =
+        frame.ok_or_else(|| crate::Error::InvalidImage("WIC hat keinen Frame geliefert".into()))?;
     if let Some(bag) = &bag {
         for (name, value) in options {
-            let pb = PROPBAG2 { pstrName: PWSTR(name.as_ptr() as *mut u16), ..Default::default() };
+            let pb = PROPBAG2 {
+                pstrName: PWSTR(name.as_ptr() as *mut u16),
+                ..Default::default()
+            };
             // Unknown options are not fatal: older WIC versions lack the
             // subsampling option, and quality alone still works.
             let _ = unsafe { bag.Write(1, &pb, value) };
@@ -344,7 +451,10 @@ mod tests {
         let start = (20 * w + 10) as usize * 4;
         let img = encode_bgra(&px[start..], 16, 8, w * 4, &ImageLimits::LENS).unwrap();
         assert_eq!((img.width, img.height), (16, 8));
-        assert!(encode_bgra(&px[start..], 16, 40, w * 4, &ImageLimits::LENS).is_err(), "runs past the buffer");
+        assert!(
+            encode_bgra(&px[start..], 16, 40, w * 4, &ImageLimits::LENS).is_err(),
+            "runs past the buffer"
+        );
     }
 
     #[test]

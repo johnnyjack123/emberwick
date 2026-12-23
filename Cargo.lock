@@ -1060,6 +1060,7 @@ dependencies = [
 name = "cts-net"
 version = "0.1.0"
 dependencies = [
+ "cts-core",
  "serde",
  "serde_json",
  "ureq",
@@ -1147,6 +1148,7 @@ dependencies = [
 name = "cts-ui"
 version = "0.1.0"
 dependencies = [
+ "cts-core",
  "cts-markdown",
  "windows 0.101.0",
  "windows-numerics 0.101.0",

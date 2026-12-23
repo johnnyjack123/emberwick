@@ -1,11 +1,13 @@
-//! Hand-written refinements of the generated settings schema.
+//! Hand-written refinements of the generated settings schema, in both languages.
 //!
 //! A config field without an entry here still appears: its doc comment's first
 //! sentence becomes the label, the rest the help text, and the control follows its
 //! type (bool → switch, choice → dropdown, number → number field, text → text field).
 //! Add an entry only for a shorter label, limits, a unit or a special control.
 
+use cts_core::app::{ASSISTANT, SCREEN_SEARCH};
 use cts_core::config::AiService;
+use cts_core::i18n::Text;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Control {
@@ -13,13 +15,13 @@ pub enum Control {
     /// Name of a `choice!` enum in the config.
     Choice(&'static str),
     Text {
-        placeholder: &'static str,
+        placeholder: Text,
         multiline: bool,
     },
     Number {
         min: i64,
         max: i64,
-        unit: &'static str,
+        unit: Text,
     },
     /// Key chord recorder (`cts_core::hotkey::Chord`).
     Hotkey,
@@ -35,12 +37,18 @@ pub enum Control {
 
 #[derive(Clone, Debug, Default)]
 pub struct FieldOverride {
-    pub label: Option<&'static str>,
-    pub help: Option<&'static str>,
+    pub label: Option<Text>,
+    pub help: Option<Text>,
     pub glyph: &'static str,
     pub control: Option<Control>,
     pub hidden: bool,
 }
+
+const fn t(de: &'static str, en: &'static str) -> Text {
+    Text::new(de, en)
+}
+
+const NO_TEXT: Text = t("", "");
 
 // Segoe Fluent Icons, as in ui/theme.slint.
 const KEYBOARD: &str = "\u{E765}";
@@ -56,6 +64,7 @@ const POWER: &str = "\u{E7E8}";
 const SHIELD: &str = "\u{EA18}";
 const CLOCK: &str = "\u{E916}";
 const GLOBE: &str = "\u{E774}";
+const LANGUAGE: &str = "\u{E8C1}";
 const LIGHTBULB: &str = "\u{EA80}";
 const DOCUMENT: &str = "\u{E8A5}";
 const SEND: &str = "\u{E724}";
@@ -83,45 +92,87 @@ pub fn shown_for(path: &str) -> Option<AiService> {
     }
 }
 
-const PRICE_HELP: &str = "US-Dollar je 1 Mio. Tokens, aus der Preisliste des Dienstes. \
-    Damit werden die Kosten unter den Antworten geschätzt; leer = keine Kostenangabe.";
+const PRICE_HELP: Text = t(
+    "US-Dollar je 1 Mio. Tokens, aus der Preisliste des Dienstes. \
+     Damit werden die Kosten unter den Antworten geschätzt; leer = keine Kostenangabe.",
+    "US dollars per 1M tokens, from the service's price list. \
+     Used to estimate the cost under each answer; empty = no cost shown.",
+);
+const LANGUAGE_MODEL: Text = t("Sprachmodell", "Language model");
+const SCREENSHOT_MODEL: Text = t("Modell für Bildschirmfotos", "Model for screenshots");
+const MODEL_ID: Text = t("Modell-ID", "Model ID");
+const EMPTY_IS_LANGUAGE_MODEL: Text = t("leer = Sprachmodell", "empty = language model");
+const UNLOAD_AFTER: Text = t("Entladen nach", "Unload after");
+const SHARE_WITH_PROGRAMS: Text = t("Für andere Programme freigeben", "Allow other programs");
+const RUNS_LOCALLY: Text = t(
+    "Läuft lokal auf diesem Gerät.",
+    "Runs locally on this device.",
+);
+const SECONDS: Text = t("s", "s");
+const MILLISECONDS: Text = t("ms", "ms");
 
 /// Title and help of a section (or sub-section, by dotted path).
-pub fn section(path: &str) -> Option<(&'static str, &'static str)> {
+pub fn section(path: &str) -> Option<(Text, Text)> {
     Some(match path {
         "hotkeys" => (
-            "Tastenkürzel",
-            "Womit Assistent und Circle to Search starten.",
+            t("Tastenkürzel", "Keyboard shortcuts"),
+            t(
+                "Womit Assistent und Bildschirmsuche starten.",
+                "What starts the assistant and screen search.",
+            ),
         ),
         "assistant" => (
-            "Assistent",
-            "Antworten kommen von einem Sprachmodell, über OpenRouter, einen Dienst mit \
-             OpenAI-kompatibler Schnittstelle oder direkt bei Anthropic.",
+            ASSISTANT,
+            t(
+                "Antworten kommen von einem Sprachmodell, über OpenRouter, einen Dienst mit \
+                 OpenAI-kompatibler Schnittstelle oder direkt bei Anthropic.",
+                "Answers come from a language model, through OpenRouter, a service with an \
+                 OpenAI-compatible API, or directly from Anthropic.",
+            ),
         ),
-        "assistant.provider" => ("Datenschutz bei den Anbietern", ""),
-        "assistant.openai" => ("OpenAI-kompatibler Dienst", ""),
-        "assistant.anthropic" => ("Anthropic", ""),
-        "assistant.openai.prices" | "assistant.anthropic.prices" => ("Eigene Preisangaben", ""),
-        "speech" => ("Spracherkennung", "Läuft lokal auf diesem Gerät."),
-        "ocr" => ("Texterkennung", "Läuft lokal auf diesem Gerät."),
-        "circle" => ("Circle to Search", ""),
-        "history" => ("Verlauf", ""),
+        "assistant.provider" => (
+            t("Datenschutz bei den Anbietern", "Provider privacy"),
+            NO_TEXT,
+        ),
+        "assistant.openai" => (
+            t("OpenAI-kompatibler Dienst", "OpenAI-compatible service"),
+            NO_TEXT,
+        ),
+        "assistant.anthropic" => (t("Anthropic", "Anthropic"), NO_TEXT),
+        "assistant.openai.prices" | "assistant.anthropic.prices" => {
+            (t("Eigene Preisangaben", "Your own prices"), NO_TEXT)
+        }
+        "speech" => (t("Spracherkennung", "Speech recognition"), RUNS_LOCALLY),
+        "ocr" => (t("Texterkennung", "Text recognition"), RUNS_LOCALLY),
+        "circle" => (SCREEN_SEARCH, NO_TEXT),
+        "history" => (t("Verlauf", "History"), NO_TEXT),
         "runtime" => (
-            "Lokale KI-Laufzeit",
-            "Andere Programme, etwa eigene Skripte oder ein Obsidian-Plugin, können die \
-             Module dieser App mitbenutzen. Nur dein Benutzerkonto hat Zugriff, und alles \
-             läuft auf diesem Gerät.",
+            t("Lokale KI-Laufzeit", "Local AI runtime"),
+            t(
+                "Andere Programme, etwa eigene Skripte oder ein Obsidian-Plugin, können die \
+                 Module dieser App mitbenutzen. Nur dein Benutzerkonto hat Zugriff, und alles \
+                 läuft auf diesem Gerät.",
+                "Other programs, such as your own scripts or an Obsidian plugin, can use this \
+                 app's modules too. Only your user account has access, and everything runs on \
+                 this device.",
+            ),
         ),
         "runtime.ocr" => (
-            "Modul Texterkennung",
-            "Abschalten behält die Modelle; sie bleiben für Circle to Search installiert.",
+            t("Modul Texterkennung", "Text recognition module"),
+            t(
+                "Abschalten behält die Modelle; sie bleiben für die Bildschirmsuche installiert.",
+                "Turning it off keeps the models; they stay installed for screen search.",
+            ),
         ),
         "runtime.stt" => (
-            "Modul Spracherkennung",
-            "Abschalten behält die Modelle; sie bleiben für den Assistenten installiert.",
+            t("Modul Spracherkennung", "Speech recognition module"),
+            t(
+                "Abschalten behält die Modelle; sie bleiben für den Assistenten installiert.",
+                "Turning it off keeps the models; they stay installed for the assistant.",
+            ),
         ),
-        "ui" => ("Darstellung", ""),
-        "general" => ("Allgemein", ""),
+        "ui" => (t("Darstellung", "Appearance"), NO_TEXT),
+        "general" => (t("Allgemein", "General"), NO_TEXT),
         _ => return None,
     })
 }
@@ -130,339 +181,448 @@ pub fn field(path: &str) -> FieldOverride {
     let o = FieldOverride::default;
     match path {
         "hotkeys.copilot_key" => FieldOverride {
-            label: Some("Copilot-Taste verwenden"),
-            help: Some(
+            label: Some(t("Copilot-Taste verwenden", "Use the Copilot key")),
+            help: Some(t(
                 "Dafür muss die App in Windows als Anbieter der Copilot-Taste ausgewählt sein \
                  (Einstellungen › Personalisierung › Texteingabe).",
-            ),
+                "The app must be chosen as the Copilot key provider in Windows \
+                 (Settings › Personalization › Text input).",
+            )),
             glyph: KEYBOARD,
             ..o()
         },
         "hotkeys.tap_action" => FieldOverride {
-            label: Some("Kurz tippen"),
-            help: Some(
+            label: Some(t("Kurz tippen", "Tap")),
+            help: Some(t(
                 "Was beim kurzen Tippen auf die Copilot-Taste passiert. Gilt auch für das \
                  zusätzliche Kürzel, wenn es wie die Copilot-Taste arbeitet.",
-            ),
+                "What a short tap on the Copilot key does. Also applies to the additional \
+                 shortcut when it works like the Copilot key.",
+            )),
             glyph: KEYBOARD,
             ..o()
         },
         "hotkeys.hold_action" => FieldOverride {
-            label: Some("Gedrückt halten"),
-            help: Some(
+            label: Some(t("Gedrückt halten", "Press and hold")),
+            help: Some(t(
                 "Was beim Gedrückthalten der Copilot-Taste passiert. Der Assistent hört zu, \
                  solange die Taste gedrückt ist. Gilt auch für das zusätzliche Kürzel, wenn es \
                  wie die Copilot-Taste arbeitet.",
-            ),
+                "What holding down the Copilot key does. The assistant listens while the key \
+                 is held. Also applies to the additional shortcut when it works like the \
+                 Copilot key.",
+            )),
             glyph: KEYBOARD,
             ..o()
         },
         "hotkeys.hook_fallback" => FieldOverride {
-            label: Some("Copilot-Taste direkt abfangen"),
-            help: Some(
+            label: Some(t(
+                "Copilot-Taste direkt abfangen",
+                "Catch the Copilot key directly",
+            )),
+            help: Some(t(
                 "Notlösung, falls die App in den Windows-Einstellungen nicht als Anbieter \
                  der Copilot-Taste auswählbar ist.",
-            ),
+                "Workaround if the app cannot be chosen as the Copilot key provider in the \
+                 Windows settings.",
+            )),
             glyph: KEYBOARD,
             ..o()
         },
         "hotkeys.extra_hotkey" => FieldOverride {
-            label: Some("Zusätzliches Tastenkürzel"),
-            help: Some("Auf „Aufnehmen“ klicken und die Tasten drücken, z. B. Strg+Alt+Leertaste."),
+            label: Some(t("Zusätzliches Tastenkürzel", "Additional shortcut")),
+            help: Some(t(
+                "Auf „Aufnehmen“ klicken und die Tasten drücken, z. B. Strg+Alt+Leertaste.",
+                "Select \"Record\" and press the keys, for example Ctrl+Alt+Space.",
+            )),
             glyph: KEYBOARD,
             control: Some(Control::Hotkey),
             ..o()
         },
         "hotkeys.extra_hotkey_action" => FieldOverride {
-            label: Some("Aktion des zusätzlichen Kürzels"),
-            help: Some(
+            label: Some(t(
+                "Aktion des zusätzlichen Kürzels",
+                "Additional shortcut does",
+            )),
+            help: Some(t(
                 "„Wie die Copilot-Taste“: kurz drücken und gedrückt halten wie oben eingestellt. \
                  Beim Assistenten gilt: Solange das Kürzel gedrückt ist, hört er zu.",
-            ),
+                "\"Like the Copilot key\": tap and hold work as set above. The assistant \
+                 listens while the shortcut is held.",
+            )),
             glyph: KEYBOARD,
             ..o()
         },
         "assistant.service" => FieldOverride {
-            label: Some("KI-Dienst"),
-            help: Some(
+            label: Some(t("KI-Dienst", "AI service")),
+            help: Some(t(
                 "Wohin deine Fragen gehen. Jeder Dienst hat seinen eigenen API-Schlüssel \
                  und sein eigenes Modell.",
-            ),
+                "Where your questions go. Each service has its own API key and its own model.",
+            )),
             glyph: CLOUD,
             ..o()
         },
         "assistant.openai.base_url" => FieldOverride {
-            label: Some("Adresse der Schnittstelle"),
-            help: Some(
+            label: Some(t("Adresse der Schnittstelle", "API address")),
+            help: Some(t(
                 "Zum Beispiel https://api.openai.com/v1, https://api.mistral.ai/v1, \
                  https://api.groq.com/openai/v1 oder \
                  https://generativelanguage.googleapis.com/v1beta/openai. Lokal: \
                  http://localhost:1234/v1 (LM Studio) oder http://localhost:11434/v1 (Ollama).",
-            ),
+                "For example https://api.openai.com/v1, https://api.mistral.ai/v1, \
+                 https://api.groq.com/openai/v1 or \
+                 https://generativelanguage.googleapis.com/v1beta/openai. Local: \
+                 http://localhost:1234/v1 (LM Studio) or http://localhost:11434/v1 (Ollama).",
+            )),
             glyph: LINK,
             control: Some(Control::Text {
-                placeholder: "https://…/v1",
+                placeholder: t("https://…/v1", "https://…/v1"),
                 multiline: false,
             }),
             ..o()
         },
         "assistant.openai.model" => FieldOverride {
-            label: Some("Sprachmodell"),
-            help: Some("Modell-ID, wie der Dienst sie nennt, z. B. „mistral-small-latest“."),
+            label: Some(LANGUAGE_MODEL),
+            help: Some(t(
+                "Modell-ID, wie der Dienst sie nennt, z. B. „mistral-small-latest“.",
+                "Model ID as the service names it, for example \"mistral-small-latest\".",
+            )),
             glyph: ROBOT,
             control: Some(Control::Text {
-                placeholder: "Modell-ID",
+                placeholder: MODEL_ID,
                 multiline: false,
             }),
             ..o()
         },
         "assistant.openai.vision_model" => FieldOverride {
-            label: Some("Modell für Bildschirmfotos"),
-            help: Some(
+            label: Some(SCREENSHOT_MODEL),
+            help: Some(t(
                 "Wird verwendet, wenn ein Bild mitgeschickt wird. Leer = das Sprachmodell. \
                  Ob ein Modell Bilder versteht, weiß nur der Dienst.",
-            ),
+                "Used when an image is sent along. Empty = the language model. Only the \
+                 service knows whether a model understands images.",
+            )),
             glyph: IMAGE,
             control: Some(Control::Text {
-                placeholder: "leer = Sprachmodell",
+                placeholder: EMPTY_IS_LANGUAGE_MODEL,
                 multiline: false,
             }),
             ..o()
         },
         "assistant.anthropic.model" => FieldOverride {
-            label: Some("Sprachmodell"),
-            help: Some("Modell-ID bei Anthropic, z. B. „claude-opus-5-6“."),
+            label: Some(LANGUAGE_MODEL),
+            help: Some(t(
+                "Modell-ID bei Anthropic, z. B. „claude-opus-5-6“.",
+                "Model ID on Anthropic, for example \"claude-opus-5-6\".",
+            )),
             glyph: ROBOT,
             control: Some(Control::Text {
-                placeholder: "Modell-ID",
+                placeholder: MODEL_ID,
                 multiline: false,
             }),
             ..o()
         },
         "assistant.anthropic.vision_model" => FieldOverride {
-            label: Some("Modell für Bildschirmfotos"),
-            help: Some("Leer = das Sprachmodell; Claude-Modelle verstehen Bilder."),
+            label: Some(SCREENSHOT_MODEL),
+            help: Some(t(
+                "Leer = das Sprachmodell; Claude-Modelle verstehen Bilder.",
+                "Empty = the language model; Claude models understand images.",
+            )),
             glyph: IMAGE,
             control: Some(Control::Text {
-                placeholder: "leer = Sprachmodell",
+                placeholder: EMPTY_IS_LANGUAGE_MODEL,
                 multiline: false,
             }),
             ..o()
         },
         "assistant.openai.prices.input" | "assistant.anthropic.prices.input" => FieldOverride {
-            label: Some("Preis für Eingabe"),
+            label: Some(t("Preis für Eingabe", "Input price")),
             help: Some(PRICE_HELP),
             glyph: TAG,
             control: Some(Control::Price),
             ..o()
         },
         "assistant.openai.prices.output" | "assistant.anthropic.prices.output" => FieldOverride {
-            label: Some("Preis für Ausgabe"),
-            help: Some("US-Dollar je 1 Mio. Tokens, einschließlich Denken."),
+            label: Some(t("Preis für Ausgabe", "Output price")),
+            help: Some(t(
+                "US-Dollar je 1 Mio. Tokens, einschließlich Denken.",
+                "US dollars per 1M tokens, including reasoning.",
+            )),
             glyph: TAG,
             control: Some(Control::Price),
             ..o()
         },
         "assistant.openai.prices.cached_input" | "assistant.anthropic.prices.cached_input" => {
             FieldOverride {
-                label: Some("Preis für Eingabe aus dem Cache"),
-                help: Some("US-Dollar je 1 Mio. Tokens. Leer = wie Eingabe."),
+                label: Some(t("Preis für Eingabe aus dem Cache", "Cached input price")),
+                help: Some(t(
+                    "US-Dollar je 1 Mio. Tokens. Leer = wie Eingabe.",
+                    "US dollars per 1M tokens. Empty = same as input.",
+                )),
                 glyph: TAG,
                 control: Some(Control::Price),
                 ..o()
             }
         }
         "assistant.extended_metadata" => FieldOverride {
-            label: Some("Erweiterte Metadaten"),
-            help: Some(
+            label: Some(t("Erweiterte Metadaten", "Extended metadata")),
+            help: Some(t(
                 "Unter jeder Antwort, auch im Verlauf, neben Modell und Kosten auch den \
                  Anbieter, den Tarif und alle Token-Zahlen zeigen.",
-            ),
+                "Under every answer, also in the history, show the provider, the pricing and \
+                 all token counts besides model and cost.",
+            )),
             glyph: INFO,
             ..o()
         },
         "assistant.model" => FieldOverride {
-            label: Some("Sprachmodell"),
-            help: Some("Modell bei OpenRouter, das deine Fragen beantwortet."),
+            label: Some(LANGUAGE_MODEL),
+            help: Some(t(
+                "Modell bei OpenRouter, das deine Fragen beantwortet.",
+                "The model on OpenRouter that answers your questions.",
+            )),
             glyph: ROBOT,
             control: Some(Control::Model { vision: false }),
             ..o()
         },
         "assistant.vision_model" => FieldOverride {
-            label: Some("Modell für Bildschirmfotos"),
-            help: Some(
+            label: Some(SCREENSHOT_MODEL),
+            help: Some(t(
                 "Wird verwendet, wenn ein Bild mitgeschickt wird. Leer = das Sprachmodell, \
                  sofern es Bilder versteht.",
-            ),
+                "Used when an image is sent along. Empty = the language model, if it \
+                 understands images.",
+            )),
             glyph: IMAGE,
             control: Some(Control::Model { vision: true }),
             ..o()
         },
         "assistant.reasoning_effort" => FieldOverride {
-            label: Some("Denkaufwand"),
-            help: Some(
+            label: Some(t("Denkaufwand", "Reasoning effort")),
+            help: Some(t(
                 "Wie lange das Modell nachdenkt. Niedrig antwortet schneller und günstiger. \
                  Ältere Claude-Modelle brauchen „Aus“; an OpenAI-kompatible Dienste wird \
                  der Wert nicht geschickt.",
-            ),
+                "How long the model thinks. Low answers faster and costs less. Older Claude \
+                 models need \"Off\"; OpenAI-compatible services don't receive this value.",
+            )),
             glyph: LIGHTBULB,
             ..o()
         },
         "assistant.system_prompt" => FieldOverride {
-            label: Some("Anweisung an das Modell"),
-            help: Some("Wird jeder Unterhaltung vorangestellt."),
+            label: Some(t("Anweisung an das Modell", "Instructions for the model")),
+            help: Some(t(
+                "Wird jeder Unterhaltung vorangestellt.",
+                "Placed before every conversation.",
+            )),
             glyph: DOCUMENT,
             control: Some(Control::Text {
-                placeholder: "",
+                placeholder: NO_TEXT,
                 multiline: true,
             }),
             ..o()
         },
         "assistant.screen_context" => FieldOverride {
-            label: Some("Bildschirm mitschicken"),
+            label: Some(t("Bildschirm mitschicken", "Share screen")),
             glyph: PHOTO,
             ..o()
         },
         "assistant.provider.data_collection" => FieldOverride {
-            label: Some("Speichern und Training durch Anbieter"),
-            help: Some(
+            label: Some(t(
+                "Speichern und Training durch Anbieter",
+                "Storage and training by providers",
+            )),
+            help: Some(t(
                 "Ob die Anbieter hinter OpenRouter deine Anfragen speichern oder zum \
                  Training nutzen dürfen.",
-            ),
+                "Whether the providers behind OpenRouter may store your requests or train \
+                 on them.",
+            )),
             glyph: SHIELD,
             ..o()
         },
         "assistant.provider.zdr" => FieldOverride {
-            label: Some("Nur Anbieter ohne Datenspeicherung"),
-            help: Some("„Zero Data Retention“. Schränkt die Auswahl der Anbieter stark ein."),
+            label: Some(t(
+                "Nur Anbieter ohne Datenspeicherung",
+                "Only providers without data retention",
+            )),
+            help: Some(t(
+                "„Zero Data Retention“. Schränkt die Auswahl der Anbieter stark ein.",
+                "Zero data retention. Narrows the choice of providers a lot.",
+            )),
             glyph: SHIELD,
             ..o()
         },
         "speech.engine" => FieldOverride {
-            label: Some("Erkennungsmodell"),
+            label: Some(t("Erkennungsmodell", "Recognition model")),
             glyph: MIC,
             ..o()
         },
         "speech.language" => FieldOverride {
-            label: Some("Sprache"),
-            help: Some("Sprachcode wie „de“ oder „en“. Leer = automatisch erkennen."),
+            label: Some(t("Sprache", "Spoken language")),
+            help: Some(t(
+                "Sprachcode wie „de“ oder „en“. Leer = automatisch erkennen.",
+                "Language code such as \"en\" or \"de\". Empty = detect automatically.",
+            )),
             glyph: GLOBE,
             control: Some(Control::Language),
             ..o()
         },
         "speech.silence_ms" => FieldOverride {
-            label: Some("Satzende nach Stille"),
-            help: Some("Nach so viel Stille wird ein Satz abgeschlossen und erkannt."),
+            label: Some(SENTENCE_END),
+            help: Some(t(
+                "Nach so viel Stille wird ein Satz abgeschlossen und erkannt.",
+                "After this much silence a sentence is closed and recognized.",
+            )),
             glyph: CLOCK,
             control: Some(Control::Number {
                 min: 100,
                 max: 5000,
-                unit: "ms",
+                unit: MILLISECONDS,
             }),
             ..o()
         },
         "speech.send_after_ms" => FieldOverride {
-            label: Some("Absenden nach Stille"),
-            help: Some("Nach so viel Stille wird die Frage an die KI geschickt."),
+            label: Some(t("Absenden nach Stille", "Send after silence")),
+            help: Some(t(
+                "Nach so viel Stille wird die Frage an die KI geschickt.",
+                "After this much silence the question is sent to the AI.",
+            )),
             glyph: SEND,
             control: Some(Control::Number {
                 min: 300,
                 max: 10_000,
-                unit: "ms",
+                unit: MILLISECONDS,
             }),
             ..o()
         },
         "ocr.engine" => FieldOverride {
-            label: Some("Verfahren"),
-            help: Some(
-                "PaddleOCR braucht die Modelle unter „Modelle“; die Windows-Texterkennung ist in Windows enthalten.",
-            ),
+            label: Some(t("Verfahren", "Engine")),
+            help: Some(t(
+                "PaddleOCR braucht die Modelle unter „Modelle“; die Windows-Texterkennung ist \
+                 in Windows enthalten.",
+                "PaddleOCR needs the models under \"Models\"; Windows text recognition comes \
+                 with Windows.",
+            )),
             glyph: TEXT,
             ..o()
         },
         "ocr.charset" => FieldOverride {
-            label: Some("Zeichenvorrat"),
+            label: Some(t("Zeichenvorrat", "Character set")),
             glyph: TEXT,
             ..o()
         },
         "circle.lens_handoff" => FieldOverride {
-            label: Some("Übergabe an Google Lens"),
-            help: Some("Wie der markierte Ausschnitt an Google Lens im Browser geht."),
+            label: Some(t("Übergabe an Google Lens", "Handoff to Google Lens")),
+            help: Some(t(
+                "Wie der markierte Ausschnitt an Google Lens im Browser geht.",
+                "How the selected area gets to Google Lens in the browser.",
+            )),
             glyph: CROP,
             ..o()
         },
         "history.enabled" => FieldOverride {
-            label: Some("Unterhaltungen speichern"),
-            help: Some("Im Verlauf dieser App, nur auf diesem Gerät."),
+            label: Some(t("Unterhaltungen speichern", "Save conversations")),
+            help: Some(t(
+                "Im Verlauf dieser App, nur auf diesem Gerät.",
+                "In this app's history, only on this device.",
+            )),
             glyph: HISTORY,
             ..o()
         },
         "history.store_screenshots" => FieldOverride {
-            label: Some("Bildschirmfotos mitspeichern"),
-            help: Some(
+            label: Some(t("Bildschirmfotos mitspeichern", "Save screenshots too")),
+            help: Some(t(
                 "Bildschirmfotos und Ausschnitte im Verlauf behalten (braucht Speicherplatz).",
-            ),
+                "Keep screenshots and selections in the history (takes disk space).",
+            )),
             glyph: PHOTO,
             ..o()
         },
         "history.retention_days" => FieldOverride {
-            label: Some("Aufbewahrung"),
-            help: Some("Ältere Unterhaltungen werden automatisch gelöscht. 0 = nie."),
+            label: Some(t("Aufbewahrung", "Keep for")),
+            help: Some(t(
+                "Ältere Unterhaltungen werden automatisch gelöscht. 0 = nie.",
+                "Older conversations are deleted automatically. 0 = never.",
+            )),
             glyph: CLOCK,
             control: Some(Control::Number {
                 min: 0,
                 max: 3650,
-                unit: "Tage",
+                unit: t("Tage", "days"),
             }),
             ..o()
         },
         "runtime.ocr.enabled" => FieldOverride {
-            label: Some("Für andere Programme freigeben"),
+            label: Some(SHARE_WITH_PROGRAMS),
             glyph: TEXT,
             ..o()
         },
         "runtime.stt.enabled" => FieldOverride {
-            label: Some("Für andere Programme freigeben"),
+            label: Some(SHARE_WITH_PROGRAMS),
             glyph: MIC,
             ..o()
         },
         "runtime.ocr.idle_s" => FieldOverride {
-            label: Some("Entladen nach"),
-            help: Some("So lange ohne Anfrage bleibt das Modell im Arbeitsspeicher (rund 150 MB)."),
+            label: Some(UNLOAD_AFTER),
+            help: Some(t(
+                "So lange ohne Anfrage bleibt das Modell im Arbeitsspeicher (rund 150 MB).",
+                "How long the model stays in memory without a request (about 150 MB).",
+            )),
             glyph: CLOCK,
             control: Some(Control::Number {
                 min: 5,
                 max: 3600,
-                unit: "s",
+                unit: SECONDS,
             }),
             ..o()
         },
         "runtime.stt.idle_s" => FieldOverride {
-            label: Some("Entladen nach"),
-            help: Some("So lange ohne Anfrage bleibt das Modell im Arbeitsspeicher (rund 750 MB)."),
+            label: Some(UNLOAD_AFTER),
+            help: Some(t(
+                "So lange ohne Anfrage bleibt das Modell im Arbeitsspeicher (rund 750 MB).",
+                "How long the model stays in memory without a request (about 750 MB).",
+            )),
             glyph: CLOCK,
             control: Some(Control::Number {
                 min: 5,
                 max: 3600,
-                unit: "s",
+                unit: SECONDS,
             }),
             ..o()
         },
         "ui.theme" => FieldOverride {
-            label: Some("Farbschema"),
-            help: Some(""),
+            label: Some(t("Farbschema", "Color scheme")),
+            help: Some(NO_TEXT),
             glyph: COLOR,
             ..o()
         },
+        "general.language" => FieldOverride {
+            label: Some(t("Sprache", "Language")),
+            help: Some(t(
+                "Gilt sofort für diese App, für Assistent und Bildschirmsuche beim nächsten \
+                 Öffnen.",
+                "Applies to this app right away, and to the assistant and screen search \
+                 the next time they open.",
+            )),
+            glyph: LANGUAGE,
+            ..o()
+        },
         "general.autostart" => FieldOverride {
-            label: Some("Mit Windows starten"),
-            help: Some(
+            label: Some(t("Mit Windows starten", "Start with Windows")),
+            help: Some(t(
                 "Startet den Hintergrunddienst bei der Anmeldung. Er braucht im Ruhezustand \
                  weniger als 5 MB Arbeitsspeicher.",
-            ),
+                "Starts the background service when you sign in. It needs less than 5 MB of \
+                 memory while idle.",
+            )),
             glyph: POWER,
             ..o()
         },
         _ => o(),
     }
 }
+
+/// Label of `speech.silence_ms`; the check of `speech.send_after_ms` names it.
+pub const SENTENCE_END: Text = t("Satzende nach Stille", "End sentence after silence");

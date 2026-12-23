@@ -9,7 +9,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
-use cts_core::time::LocalTime;
+use cts_core::time::{self, LocalTime};
+use cts_core::tr;
 use cts_store::{
     Attachment, AttachmentKind, ConversationSummary, Cursor, History, Message, MessageStatus, Role,
     Source,
@@ -54,7 +55,14 @@ pub fn init(ui: &AppWindow, enabled: bool, extended: bool) {
         Ok(db) => Some(db),
         Err(e) => {
             cts_core::error!("Verlauf nicht lesbar: {e}");
-            state.set_error(format!("Der Verlauf kann nicht geöffnet werden: {e}").into());
+            state.set_error(
+                tr!(
+                    "Der Verlauf kann nicht geöffnet werden: {e}",
+                    "Can't open the history: {e}",
+                    e = e
+                )
+                .into(),
+            );
             None
         }
     };
@@ -80,11 +88,15 @@ pub fn init(ui: &AppWindow, enabled: bool, extended: bool) {
         with(|c| {
             c.query = query.trim().to_string();
             // Typing fast should not run a query per key.
-            c.search_timer.start(TimerMode::SingleShot, Duration::from_millis(150), move || {
-                if let Some(ui) = w.upgrade() {
-                    reload(&ui);
-                }
-            });
+            c.search_timer.start(
+                TimerMode::SingleShot,
+                Duration::from_millis(150),
+                move || {
+                    if let Some(ui) = w.upgrade() {
+                        reload(&ui);
+                    }
+                },
+            );
         });
     });
     let w = ui.as_weak();
@@ -97,9 +109,13 @@ pub fn init(ui: &AppWindow, enabled: bool, extended: bool) {
         let title = ui.global::<HistoryState>().get_title();
         ui::confirm(
             &ui,
-            "Unterhaltung löschen?",
-            &format!("„{title}“ wird mit allen Nachrichten und Bildern endgültig gelöscht."),
-            "Löschen",
+            tr!("Unterhaltung löschen?", "Delete conversation?"),
+            &tr!(
+                "„{title}“ wird mit allen Nachrichten und Bildern endgültig gelöscht.",
+                "\"{title}\" will be permanently deleted with all its messages and images.",
+                title = title
+            ),
+            tr!("Löschen", "Delete"),
             "delete-conversation",
         );
     });
@@ -109,12 +125,13 @@ pub fn init(ui: &AppWindow, enabled: bool, extended: bool) {
         let total = ui.global::<HistoryState>().get_total();
         ui::confirm(
             &ui,
-            "Verlauf leeren?",
-            &format!(
-                "{} mit allen Nachrichten und Bildern werden endgültig gelöscht.",
-                count_text(total as u64)
+            tr!("Verlauf leeren?", "Clear history?"),
+            &tr!(
+                "{count} mit allen Nachrichten und Bildern werden endgültig gelöscht.",
+                "{count} will be permanently deleted with all their messages and images.",
+                count = count_text(total as u64)
             ),
-            "Verlauf leeren",
+            tr!("Verlauf leeren", "Clear history"),
             "clear-history",
         );
     });
@@ -130,15 +147,26 @@ pub fn init(ui: &AppWindow, enabled: bool, extended: bool) {
         })
         .flatten();
         if let Some(text) = text {
-            copy(&w.unwrap(), &text, "Nachricht kopiert.");
+            copy(
+                &w.unwrap(),
+                &text,
+                tr!("Nachricht kopiert.", "Message copied."),
+            );
         }
     });
     let w = ui.as_weak();
-    state.on_copy_text(move |text| copy(&w.unwrap(), &text, "Code kopiert."));
+    state.on_copy_text(move |text| copy(&w.unwrap(), &text, tr!("Code kopiert.", "Code copied.")));
     let w = ui.as_weak();
     state.on_open_link(move |url| {
         if !cts_ui::clipboard::open_url(&url) {
-            ui::toast(&w.unwrap(), "Dieser Link kann nicht geöffnet werden.", Severity::Warning);
+            ui::toast(
+                &w.unwrap(),
+                tr!(
+                    "Dieser Link kann nicht geöffnet werden.",
+                    "Can't open this link."
+                ),
+                Severity::Warning,
+            );
         }
     });
     let w = ui.as_weak();
@@ -147,16 +175,24 @@ pub fn init(ui: &AppWindow, enabled: bool, extended: bool) {
 
 fn count_text(n: u64) -> String {
     if n == 1 {
-        "Eine Unterhaltung".into()
+        tr!("Eine Unterhaltung", "One conversation").into()
     } else {
-        format!("{n} Unterhaltungen")
+        tr!(
+            "{n} Unterhaltungen",
+            "{n} conversations",
+            n = cts_core::i18n::int(n)
+        )
     }
 }
 
 fn copy(ui: &AppWindow, text: &str, done: &str) {
     match cts_ui::clipboard::set_text(text) {
         Ok(()) => ui::toast(ui, done, Severity::Success),
-        Err(e) => ui::toast(ui, &format!("Kopieren fehlgeschlagen: {e}"), Severity::Error),
+        Err(e) => ui::toast(
+            ui,
+            &tr!("Kopieren fehlgeschlagen: {e}", "Couldn't copy: {e}", e = e),
+            Severity::Error,
+        ),
     }
 }
 
@@ -173,6 +209,15 @@ pub fn set_extended(ui: &AppWindow, extended: bool) {
     }
 }
 
+/// Shows the page in the current language after it changed.
+pub fn relabel(ui: &AppWindow) {
+    reload(ui);
+    let selected = with(|c| c.selected).flatten();
+    if let Some(id) = selected {
+        select(ui, id);
+    }
+}
+
 /// Re-reads the list (or the search results) from the start.
 pub fn reload(ui: &AppWindow) {
     let state = ui.global::<HistoryState>();
@@ -185,18 +230,24 @@ pub fn reload(ui: &AppWindow) {
             let page = db.list(None, PAGE).map_err(|e| e.to_string())?;
             c.loaded = page.items;
             c.next = page.next;
-            Ok((list_rows(&c.loaded, c.next.is_some(), &LocalTime::now()), total, false))
+            Ok((
+                list_rows(&c.loaded, c.next.is_some(), &LocalTime::now()),
+                total,
+                false,
+            ))
         } else {
-            let hits = db.search(&c.query, SEARCH_LIMIT).map_err(|e| e.to_string())?;
+            let hits = db
+                .search(&c.query, SEARCH_LIMIT)
+                .map_err(|e| e.to_string())?;
             c.loaded.clear();
             c.next = None;
             let now = LocalTime::now();
             let mut rows = Vec::with_capacity(hits.len() + 1);
             if !hits.is_empty() {
                 rows.push(header(&if hits.len() == 1 {
-                    "1 Treffer".to_string()
+                    tr!("1 Treffer", "1 result").to_string()
                 } else {
-                    format!("{} Treffer", hits.len())
+                    tr!("{n} Treffer", "{n} results", n = hits.len())
                 }));
             }
             rows.extend(hits.iter().map(|h| ConvRow {
@@ -220,9 +271,12 @@ pub fn reload(ui: &AppWindow) {
                 if !empty {
                     ""
                 } else if searching {
-                    "Keine Unterhaltung passt zu dieser Suche."
+                    tr!("Keine Unterhaltung passt zu dieser Suche.", "No conversation matches this search.")
                 } else {
-                    "Noch keine Unterhaltungen. Gespräche mit dem Assistenten und Circle to Search erscheinen hier."
+                    tr!(
+                        "Noch keine Unterhaltungen. Gespräche mit dem Assistenten und der Bildschirmsuche erscheinen hier.",
+                        "No conversations yet. Your chats with the assistant and screen search appear here."
+                    )
                 }
                 .into(),
             );
@@ -232,7 +286,14 @@ pub fn reload(ui: &AppWindow) {
         }
         Err(e) => {
             cts_core::error!("Verlauf nicht lesbar: {e}");
-            state.set_error(format!("Der Verlauf kann nicht gelesen werden: {e}").into());
+            state.set_error(
+                tr!(
+                    "Der Verlauf kann nicht gelesen werden: {e}",
+                    "Can't read the history: {e}",
+                    e = e
+                )
+                .into(),
+            );
         }
     }
     // The open conversation may be gone (purged, deleted elsewhere).
@@ -256,12 +317,20 @@ fn load_more(ui: &AppWindow) {
         let page = db.list(Some(next), PAGE).map_err(|e| e.to_string())?;
         c.loaded.extend(page.items);
         c.next = page.next;
-        c.rows.set_vec(list_rows(&c.loaded, c.next.is_some(), &LocalTime::now()));
+        c.rows
+            .set_vec(list_rows(&c.loaded, c.next.is_some(), &LocalTime::now()));
         Ok(())
     });
     state.set_busy(false);
     if let Some(Err(e)) = result {
-        state.set_error(format!("Der Verlauf kann nicht gelesen werden: {e}").into());
+        state.set_error(
+            tr!(
+                "Der Verlauf kann nicht gelesen werden: {e}",
+                "Can't read the history: {e}",
+                e = e
+            )
+            .into(),
+        );
     }
 }
 
@@ -283,7 +352,11 @@ fn source_index(source: Source) -> i32 {
 
 fn title_of(title: &str) -> String {
     let t = title.trim();
-    if t.is_empty() { "Ohne Titel".into() } else { t.to_string() }
+    if t.is_empty() {
+        tr!("Ohne Titel", "Untitled").into()
+    } else {
+        t.to_string()
+    }
 }
 
 fn list_rows(items: &[ConversationSummary], more: bool, now: &LocalTime) -> Vec<ConvRow> {
@@ -328,19 +401,14 @@ fn day_number(t: &LocalTime) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-const MONTHS: [&str; 12] = [
-    "Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober",
-    "November", "Dezember",
-];
-
 fn group_title(t: &LocalTime, now: &LocalTime) -> String {
     match day_number(now) - day_number(t) {
-        i64::MIN..=0 => "Heute".into(),
-        1 => "Gestern".into(),
-        2..=6 => "Letzte 7 Tage".into(),
-        7..=29 => "Letzte 30 Tage".into(),
+        i64::MIN..=0 => tr!("Heute", "Today").into(),
+        1 => tr!("Gestern", "Yesterday").into(),
+        2..=6 => tr!("Letzte 7 Tage", "Previous 7 days").into(),
+        7..=29 => tr!("Letzte 30 Tage", "Previous 30 days").into(),
         _ => {
-            let month = MONTHS[usize::from(t.month.clamp(1, 12)) - 1];
+            let month = time::month_name(t.month);
             if t.year == now.year {
                 month.into()
             } else {
@@ -354,9 +422,9 @@ fn short_time(ms: i64, now: &LocalTime) -> String {
     let t = LocalTime::from_unix_ms(ms);
     match day_number(now) - day_number(&t) {
         i64::MIN..=0 => format!("{:02}:{:02}", t.hour, t.minute),
-        1 => "Gestern".into(),
-        _ if t.year == now.year => format!("{:02}.{:02}.", t.day, t.month),
-        _ => format!("{:02}.{:02}.{:04}", t.day, t.month, t.year),
+        1 => tr!("Gestern", "Yesterday").into(),
+        _ if t.year == now.year => t.day_month(),
+        _ => t.date(),
     }
 }
 
@@ -373,7 +441,7 @@ fn select(ui: &AppWindow, id: i64) {
         };
         let messages = db.messages(id).map_err(|e| e.to_string())?;
         let attachments = db.attachments(id).map_err(|e| e.to_string())?;
-        let created = LocalTime::from_unix_ms(conv.created_at).german();
+        let created = LocalTime::from_unix_ms(conv.created_at).display();
         let mut meta = format!("{} · {created}", conv.source.label());
         if let Some(model) = conv.model.as_deref().filter(|m| !m.is_empty()) {
             meta.push_str(" · ");
@@ -409,7 +477,14 @@ fn select(ui: &AppWindow, id: i64) {
         Ok(None) => clear_selection(ui),
         Err(e) => {
             clear_selection(ui);
-            state.set_error(format!("Die Unterhaltung kann nicht gelesen werden: {e}").into());
+            state.set_error(
+                tr!(
+                    "Die Unterhaltung kann nicht gelesen werden: {e}",
+                    "Can't read the conversation: {e}",
+                    e = e
+                )
+                .into(),
+            );
         }
     }
 }
@@ -452,9 +527,9 @@ fn chat_message(m: &Message, extended: bool) -> ChatMsg {
     let (meta, details) = meta_lines(m, extended);
     let status = match m.status {
         MessageStatus::Done => "",
-        MessageStatus::Streaming => "Antwort unvollständig",
-        MessageStatus::Error => "Fehler bei der Antwort",
-        MessageStatus::Cancelled => "Abgebrochen",
+        MessageStatus::Streaming => tr!("Antwort unvollständig", "Answer incomplete"),
+        MessageStatus::Error => tr!("Fehler bei der Antwort", "Answer failed"),
+        MessageStatus::Cancelled => tr!("Abgebrochen", "Cancelled"),
     };
     ChatMsg {
         id: m.id as i32,
@@ -480,10 +555,24 @@ fn open_attachment(ui: &AppWindow, id: i64) {
     match path {
         Some(p) if p.is_file() => {
             if !crate::win::open_file(&p) {
-                ui::toast(ui, "Die Datei kann nicht geöffnet werden.", Severity::Warning);
+                ui::toast(
+                    ui,
+                    tr!(
+                        "Die Datei kann nicht geöffnet werden.",
+                        "Can't open the file."
+                    ),
+                    Severity::Warning,
+                );
             }
         }
-        _ => ui::toast(ui, "Die Datei ist nicht mehr vorhanden.", Severity::Warning),
+        _ => ui::toast(
+            ui,
+            tr!(
+                "Die Datei ist nicht mehr vorhanden.",
+                "The file no longer exists."
+            ),
+            Severity::Warning,
+        ),
     }
 }
 
@@ -491,29 +580,52 @@ fn export(ui: &AppWindow) {
     let data = with(|c| -> Option<Result<(String, String), String>> {
         let id = c.selected?;
         let db = c.db.as_ref()?;
-        let title = db.conversation(id).ok().flatten().map(|c| c.title).unwrap_or_default();
-        Some(db.export_markdown(id).map(|md| (title, md)).map_err(|e| e.to_string()))
+        let title = db
+            .conversation(id)
+            .ok()
+            .flatten()
+            .map(|c| c.title)
+            .unwrap_or_default();
+        Some(
+            db.export_markdown(id)
+                .map(|md| (title, md))
+                .map_err(|e| e.to_string()),
+        )
     })
     .flatten();
     let (title, md) = match data {
         Some(Ok(d)) => d,
         Some(Err(e)) => {
-            ui::toast(ui, &format!("Export fehlgeschlagen: {e}"), Severity::Error);
+            ui::toast(
+                ui,
+                &tr!("Export fehlgeschlagen: {e}", "Export failed: {e}", e = e),
+                Severity::Error,
+            );
             return;
         }
         None => return,
     };
     let owner = crate::win::hwnd(ui.window());
-    let Some(path) = crate::win::save_markdown_dialog(owner, &crate::win::safe_file_name(&title_of(&title))) else {
+    let Some(path) =
+        crate::win::save_markdown_dialog(owner, &crate::win::safe_file_name(&title_of(&title)))
+    else {
         return;
     };
     match std::fs::write(&path, md.as_bytes()) {
         Ok(()) => ui::toast(
             ui,
-            &format!("Exportiert nach {}", path.display()),
+            &tr!(
+                "Exportiert nach {path}",
+                "Exported to {path}",
+                path = path.display()
+            ),
             Severity::Success,
         ),
-        Err(e) => ui::toast(ui, &format!("Export fehlgeschlagen: {e}"), Severity::Error),
+        Err(e) => ui::toast(
+            ui,
+            &tr!("Export fehlgeschlagen: {e}", "Export failed: {e}", e = e),
+            Severity::Error,
+        ),
     }
 }
 
@@ -521,23 +633,39 @@ fn export(ui: &AppWindow) {
 pub fn delete_confirmed(ui: &AppWindow) {
     let result = with(|c| -> Option<Result<bool, String>> {
         let id = c.selected?;
-        Some(c.db.as_ref()?.delete_conversation(id).map_err(|e| e.to_string()))
+        Some(
+            c.db.as_ref()?
+                .delete_conversation(id)
+                .map_err(|e| e.to_string()),
+        )
     })
     .flatten();
     match result {
         Some(Ok(_)) => {
             clear_selection(ui);
             reload(ui);
-            ui::toast(ui, "Unterhaltung gelöscht.", Severity::Info);
+            ui::toast(
+                ui,
+                tr!("Unterhaltung gelöscht.", "Conversation deleted."),
+                Severity::Info,
+            );
         }
-        Some(Err(e)) => ui::toast(ui, &format!("Löschen fehlgeschlagen: {e}"), Severity::Error),
+        Some(Err(e)) => ui::toast(
+            ui,
+            &tr!("Löschen fehlgeschlagen: {e}", "Couldn't delete: {e}", e = e),
+            Severity::Error,
+        ),
         None => {}
     }
 }
 
 /// After the user confirmed "Verlauf leeren".
 pub fn clear_confirmed(ui: &AppWindow) {
-    let result = with(|c| c.db.as_ref().map(|db| db.delete_all().map_err(|e| e.to_string()))).flatten();
+    let result = with(|c| {
+        c.db.as_ref()
+            .map(|db| db.delete_all().map_err(|e| e.to_string()))
+    })
+    .flatten();
     match result {
         Some(Ok(n)) => {
             cts_core::info!("Verlauf geleert ({n} Unterhaltungen)");
@@ -546,9 +674,17 @@ pub fn clear_confirmed(ui: &AppWindow) {
             state.set_query(SharedString::new());
             with(|c| c.query.clear());
             reload(ui);
-            ui::toast(ui, "Verlauf geleert.", Severity::Info);
+            ui::toast(
+                ui,
+                tr!("Verlauf geleert.", "History cleared."),
+                Severity::Info,
+            );
         }
-        Some(Err(e)) => ui::toast(ui, &format!("Leeren fehlgeschlagen: {e}"), Severity::Error),
+        Some(Err(e)) => ui::toast(
+            ui,
+            &tr!("Leeren fehlgeschlagen: {e}", "Couldn't clear: {e}", e = e),
+            Severity::Error,
+        ),
         None => {}
     }
 }
@@ -617,16 +753,25 @@ mod tests {
             updated_at: 0,
         };
         let (meta, details) = meta_lines(&m, false);
-        assert!(meta.starts_with("deepseek/deepseek-v4.1-flash · 0,00021 $ · "), "{meta}");
+        assert!(
+            meta.starts_with("deepseek/deepseek-v4.1-flash · 0,00021 $ · "),
+            "{meta}"
+        );
         assert_eq!(details, "");
         let (_, details) = meta_lines(&m, true);
-        assert_eq!(details, "Über OpenRouter bei DeepInfra\nTokens: 1.312 Eingabe · 57 Ausgabe");
+        assert_eq!(
+            details,
+            "Über OpenRouter bei DeepInfra\nTokens: 1.312 Eingabe · 57 Ausgabe"
+        );
 
         // Answers from before the metadata: the model alone, as before.
         m.usage = Usage::default();
         m.meta = AnswerMeta::default();
         let (meta, details) = meta_lines(&m, true);
-        assert!(meta.starts_with("deepseek/deepseek-v4.1-flash · "), "{meta}");
+        assert!(
+            meta.starts_with("deepseek/deepseek-v4.1-flash · "),
+            "{meta}"
+        );
         assert_eq!(details, "");
         m.role = Role::User;
         assert_eq!(meta_lines(&m, true).0.len(), 5, "time only");
@@ -635,9 +780,18 @@ mod tests {
     #[test]
     fn day_numbers_count_across_months_and_years() {
         assert_eq!(day_number(&at(1970, 1, 1)), 0);
-        assert_eq!(day_number(&at(2026, 3, 1)) - day_number(&at(2026, 2, 28)), 1);
-        assert_eq!(day_number(&at(2024, 3, 1)) - day_number(&at(2024, 2, 28)), 2);
-        assert_eq!(day_number(&at(2027, 1, 1)) - day_number(&at(2026, 12, 31)), 1);
+        assert_eq!(
+            day_number(&at(2026, 3, 1)) - day_number(&at(2026, 2, 28)),
+            1
+        );
+        assert_eq!(
+            day_number(&at(2024, 3, 1)) - day_number(&at(2024, 2, 28)),
+            2
+        );
+        assert_eq!(
+            day_number(&at(2027, 1, 1)) - day_number(&at(2026, 12, 31)),
+            1
+        );
     }
 
     #[test]
@@ -649,5 +803,8 @@ mod tests {
         assert_eq!(group_title(&at(2026, 11, 30), &now), "Letzte 30 Tage");
         assert_eq!(group_title(&at(2026, 3, 2), &now), "März");
         assert_eq!(group_title(&at(2025, 12, 24), &now), "Dezember 2025");
+        let _en = cts_core::i18n::scoped(cts_core::i18n::Lang::En);
+        assert_eq!(group_title(&at(2026, 12, 16), &now), "Previous 7 days");
+        assert_eq!(group_title(&at(2025, 12, 24), &now), "December 2025");
     }
 }

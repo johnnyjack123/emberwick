@@ -166,6 +166,7 @@ fn live(ipc: &Ipc, via: &str, opts: &Options) -> windows::core::Result<i32> {
     for p in &loaded.problems {
         warn!("Einstellung ignoriert: {p}");
     }
+    cts_core::i18n::init(&loaded.config);
     let cfg = loaded.config;
     let waker_slot: Arc<OnceLock<cts_ui::host::Waker>> = Arc::new(OnceLock::new());
     let ocr = if opts.no_ocr {

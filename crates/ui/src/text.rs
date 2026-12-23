@@ -14,7 +14,10 @@ pub const FONT_ICONS: &str = "Segoe Fluent Icons";
 /// Preferred code font; [`mono_family`] falls back to Consolas.
 pub const FONT_MONO: &str = "Cascadia Mono";
 pub const FONT_MONO_FALLBACK: &str = "Consolas";
-pub const LOCALE: &str = "de-DE";
+/// Locale of text formats (line breaking, font fallback): the UI language.
+pub fn locale() -> &'static str {
+    cts_core::i18n::lang().locale()
+}
 
 /// Segoe Fluent Icons code points used by the toolkit and the apps.
 pub mod icon {
@@ -166,7 +169,7 @@ pub fn format(
             DWRITE_FONT_STYLE_NORMAL,
             DWRITE_FONT_STRETCH_NORMAL,
             size,
-            &HSTRING::from(LOCALE),
+            &HSTRING::from(locale()),
         )?;
         f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
         Ok(f)

@@ -1,0 +1,197 @@
+# English texts of the client app. The msgids are the German source texts in ui/*.slint;
+# a test in src/ui.rs checks that every @tr() text has a translation here.
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: en\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+# app.slint
+msgid "Verlauf"
+msgstr "History"
+
+msgid "Einstellungen"
+msgstr "Settings"
+
+msgid "Modelle"
+msgstr "Models"
+
+msgid "Info"
+msgstr "About"
+
+# history.slint
+msgid "Nachricht kopieren"
+msgstr "Copy message"
+
+msgid "Verlauf leeren"
+msgstr "Clear history"
+
+msgid "Verlauf durchsuchen"
+msgstr "Search history"
+
+msgid "Der Verlauf ist ausgeschaltet. Neue Unterhaltungen werden nicht gespeichert."
+msgstr "History is turned off. New conversations aren't saved."
+
+msgid "Weitere laden"
+msgstr "Load more"
+
+msgid "Wähle links eine Unterhaltung aus."
+msgstr "Select a conversation on the left."
+
+msgid "Als Markdown exportieren"
+msgstr "Export as Markdown"
+
+msgid "Unterhaltung löschen"
+msgstr "Delete conversation"
+
+msgid "Anhänge:"
+msgstr "Attachments:"
+
+# info.slint
+msgid "Version {}"
+msgstr "Version {}"
+
+msgid "Ordner"
+msgstr "Folders"
+
+msgid "Noch nicht angelegt"
+msgstr "Not created yet"
+
+msgid "Öffnen"
+msgstr "Open"
+
+# markdown.slint
+msgid "Kopieren"
+msgstr "Copy"
+
+# models.slint
+msgid "verwendet"
+msgstr "in use"
+
+msgid "Herunterladen ({})"
+msgstr "Download ({})"
+
+msgid "Ergänzen"
+msgstr "Repair"
+
+msgid "Abbrechen"
+msgstr "Cancel"
+
+msgid "Prüfen"
+msgstr "Check"
+
+msgid "Ordner öffnen"
+msgstr "Open folder"
+
+msgid "Details ausblenden"
+msgstr "Hide details"
+
+msgid "Details anzeigen"
+msgstr "Show details"
+
+msgid "Ort: {}"
+msgstr "Location: {}"
+
+msgid "Quelle: {} · Lizenz: {}"
+msgstr "Source: {} · License: {}"
+
+msgid "Quelle im Browser öffnen"
+msgstr "Open source in browser"
+
+msgid "Texterkennung und Spracherkennung laufen auf diesem Gerät. Die Modelle dafür liegen in einem Ordner auf der Festplatte."
+msgstr "Text recognition and speech recognition run on this device. Their models are stored in a folder on your drive."
+
+msgid "Modellordner"
+msgstr "Models folder"
+
+msgid "Neu einlesen"
+msgstr "Rescan"
+
+msgid "Weitere Dateien im Modellordner"
+msgstr "Other files in the models folder"
+
+# settings.slint
+msgid "kein Kürzel"
+msgstr "no shortcut"
+
+msgid "Tasten drücken …"
+msgstr "Press keys…"
+
+msgid "Kein Kürzel"
+msgstr "No shortcut"
+
+msgid "Aufnehmen"
+msgstr "Record"
+
+msgid "Kürzel entfernen"
+msgstr "Remove shortcut"
+
+msgid "Bildmodelle durchsuchen"
+msgstr "Search image models"
+
+msgid "Modelle durchsuchen"
+msgstr "Search models"
+
+msgid "Modellliste wird geladen …"
+msgstr "Loading model list…"
+
+msgid "Keine passenden Modelle."
+msgstr "No matching models."
+
+msgid "{}, versteht Bilder"
+msgstr "{}, understands images"
+
+msgid "Bilder"
+msgstr "Images"
+
+msgid "Modellliste aktualisieren"
+msgstr "Refresh model list"
+
+msgid "Auswählen …"
+msgstr "Choose…"
+
+msgid "Wird nur in der Windows-Anmeldeinformationsverwaltung gespeichert, nie in einer Datei."
+msgstr "Stored only in Windows Credential Manager, never in a file."
+
+msgid "Ersetzen …"
+msgstr "Replace…"
+
+msgid "Eingeben …"
+msgstr "Enter…"
+
+msgid "Schlüssel entfernen"
+msgstr "Remove key"
+
+msgid "Neuer API-Schlüssel"
+msgstr "New API key"
+
+msgid "Speichern"
+msgstr "Save"
+
+msgid "Wird geprüft …"
+msgstr "Checking…"
+
+msgid "Ein"
+msgstr "On"
+
+msgid "Aus"
+msgstr "Off"
+
+msgid "Einige Werte waren ungültig"
+msgstr "Some values were invalid"
+
+msgid "Alle Einstellungen zurücksetzen"
+msgstr "Reset all settings"
+
+msgid "Bitte zuerst die markierten Eingaben korrigieren."
+msgstr "Please fix the highlighted entries first."
+
+msgid "Es gibt ungespeicherte Änderungen."
+msgstr "You have unsaved changes."
+
+msgid "Verwerfen"
+msgstr "Discard"
+
+# widgets.slint
+msgid "Schließen"
+msgstr "Close"

@@ -22,6 +22,10 @@ use crate::{process, win};
 
 pub fn run(mode: WorkerMode, via: &str) -> i32 {
     cts_core::log::init(mode.name());
+    // Snapshot modes render before any config is read; `--lang` still applies.
+    if let Some(lang) = cts_core::i18n::from_args() {
+        cts_core::i18n::set(lang);
+    }
     info!(
         "Worker {} gestartet (PID {}, via {via})",
         mode.name(),

@@ -61,7 +61,7 @@ const TEXT_LOCK_SECONDS: f64 = 0.4;
 const DECIDE_DIST: f32 = 10.0;
 const CLOSE_SECONDS: f64 = 0.16;
 /// The close buttons are icon-only; Esc closes the overlay anywhere.
-const TIP_CLOSE: &str = "Schließen (Esc)";
+const TIP_CLOSE: cts_core::i18n::Text = cts_core::i18n::Text::new("Schließen (Esc)", "Close (Esc)");
 
 /// What the user chose; carried out after the window is gone.
 #[derive(Clone, Debug, PartialEq)]
@@ -247,26 +247,26 @@ impl<'a> Overlay<'a> {
             stroke: Vec::new(),
             t_stroke_end: 0.0,
             router: Router::default(),
-            btn_search: Button::new("Mit Google suchen")
+            btn_search: Button::new(cts_core::tr!("Mit Google suchen", "Search with Google"))
                 .with_icon(icon::SEARCH)
                 .with_style(ButtonStyle::Accent)
                 .with_corner(BTN_RADIUS),
-            btn_copy: Button::new("Text kopieren")
+            btn_copy: Button::new(cts_core::tr!("Text kopieren", "Copy text"))
                 .with_icon(icon::COPY)
                 .with_style(ButtonStyle::Subtle)
                 .with_corner(BTN_RADIUS),
             // The icon slot is reserved with a blank glyph; the sparkle is
             // painted over it (there is no AI glyph in Segoe Fluent Icons).
-            btn_ask: Button::new("Assistent fragen")
+            btn_ask: Button::new(cts_core::tr!("Assistent fragen", "Ask assistant"))
                 .with_icon(" ")
                 .with_style(ButtonStyle::Subtle)
                 .with_corner(BTN_RADIUS),
             btn_close: Button::icon(icon::CANCEL)
                 .with_corner(BTN_RADIUS)
-                .with_tooltip(TIP_CLOSE),
+                .with_tooltip(TIP_CLOSE.get()),
             btn_close_top: Button::icon(icon::CANCEL)
                 .with_corner(20.0)
-                .with_tooltip(TIP_CLOSE),
+                .with_tooltip(TIP_CLOSE.get()),
             toast: None,
             d: None,
             t_open: None,
@@ -436,15 +436,18 @@ impl<'a> Overlay<'a> {
                         _ => m.pending() > 0,
                     });
                     let msg = if pending {
-                        "Text wird noch erkannt …"
+                        cts_core::tr!("Text wird noch erkannt …", "Still recognizing text…")
                     } else {
-                        "Kein Text ausgewählt"
+                        cts_core::tr!("Kein Text ausgewählt", "No text selected")
                     };
                     self.show_toast(msg, now);
                 } else if !self.use_clipboard || clipboard::set_text(&t).is_ok() {
-                    self.show_toast("Kopiert", now);
+                    self.show_toast(cts_core::tr!("Kopiert", "Copied"), now);
                 } else {
-                    self.show_toast("Kopieren fehlgeschlagen", now);
+                    self.show_toast(
+                        cts_core::tr!("Kopieren fehlgeschlagen", "Couldn't copy"),
+                        now,
+                    );
                 }
             }
             Act::Search => {
@@ -954,7 +957,14 @@ impl<'a> Overlay<'a> {
                 30.0,
             )?);
         } else if d.hint.is_none() {
-            let hint = text::label(gfx, &dc.fonts.body, "Kreise etwas ein oder markiere Text")?;
+            let hint = text::label(
+                gfx,
+                &dc.fonts.body,
+                cts_core::tr!(
+                    "Kreise etwas ein oder markiere Text",
+                    "Circle something or select text"
+                ),
+            )?;
             let shadow =
                 gfx.make_shadow(hint.width + 56.0, 40.0, 20.0, 12.0, th.shadow, self.dpi)?;
             for b in [

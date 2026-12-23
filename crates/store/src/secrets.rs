@@ -22,7 +22,11 @@ pub const OPENAI_COMPATIBLE_API_KEY: &str = "openai-compatible-api-key";
 /// Name of the Anthropic API key.
 pub const ANTHROPIC_API_KEY: &str = "anthropic-api-key";
 /// Every key the app may have stored, for a full removal.
-pub const ALL_API_KEYS: [&str; 3] = [OPENROUTER_API_KEY, OPENAI_COMPATIBLE_API_KEY, ANTHROPIC_API_KEY];
+pub const ALL_API_KEYS: [&str; 3] = [
+    OPENROUTER_API_KEY,
+    OPENAI_COMPATIBLE_API_KEY,
+    ANTHROPIC_API_KEY,
+];
 
 /// Credential name of a service's API key.
 pub fn api_key_name(service: AiService) -> &'static str {
@@ -57,8 +61,11 @@ pub fn set(name: &str, value: &str) -> Result<()> {
     let blob_bytes = blob.len() * 2;
     if blob_bytes > MAX_BLOB_BYTES {
         wipe(&mut blob);
-        return Err(StoreError::Invalid(format!(
-            "Der Wert ist zu lang ({blob_bytes} Bytes, höchstens {MAX_BLOB_BYTES})"
+        return Err(StoreError::Invalid(cts_core::tr!(
+            "Der Wert ist zu lang ({n} Bytes, höchstens {max})",
+            "The value is too long ({n} bytes, at most {max})",
+            n = blob_bytes,
+            max = MAX_BLOB_BYTES
         )));
     }
     let mut target = target(name);

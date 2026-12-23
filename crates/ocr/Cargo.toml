@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+cts-core = { path = "../core" }
 cts-ort = { path = "../ort" }
 # load-dynamic: onnxruntime.dll is loaded at runtime from the path the app
 # passes in, so the older Windows ML copy in System32 is never picked up and
@@ -18,7 +19,6 @@ version = "0.101"
 features = ["Win32_System_Threading"]
 
 [dev-dependencies]
-cts-core = { path = "../core" }
 # PNG decoding for the timing example only; the library takes raw pixels.
 image = { version = "0.25", default-features = false, features = ["png"] }
 

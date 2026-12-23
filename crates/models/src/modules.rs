@@ -81,6 +81,16 @@ impl Module {
         MODULES.iter().find(|m| m.id == id)
     }
 
+    /// Name in the UI language.
+    pub fn name(&self) -> &'static str {
+        cts_core::i18n::Text::new(self.name_de, self.name_en).get()
+    }
+
+    /// Description in the UI language.
+    pub fn description(&self) -> &'static str {
+        cts_core::i18n::Text::new(self.description_de, self.description_en).get()
+    }
+
     pub fn enabled(&self, cfg: &Config) -> bool {
         (self.enabled)(cfg)
     }

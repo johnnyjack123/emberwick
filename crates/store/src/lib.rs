@@ -8,6 +8,8 @@ pub mod secrets;
 
 use std::fmt;
 
+use cts_core::tr;
+
 pub use history::{
     Attachment, AttachmentKind, Conversation, ConversationSummary, Cursor, History, Message,
     MessageStatus, MessageUpdate, NewMessage, Page, Role, SearchHit, Source, Usage,
@@ -34,13 +36,15 @@ pub type Result<T> = std::result::Result<T, StoreError>;
 impl fmt::Display for StoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            StoreError::Sqlite(e) => write!(f, "Datenbankfehler: {e}"),
-            StoreError::Io(e) => write!(f, "Dateifehler: {e}"),
-            StoreError::Windows(e) => write!(f, "Windows-Fehler: {}", e.message()),
-            StoreError::SchemaTooNew { found, supported } => write!(
-                f,
-                "Der Verlauf stammt von einer neueren Version (Schema {found}, unterstützt bis {supported})"
-            ),
+            StoreError::Sqlite(e) => f.write_str(&tr!("Datenbankfehler: {e}", "Database error: {e}", e = e)),
+            StoreError::Io(e) => f.write_str(&tr!("Dateifehler: {e}", "File error: {e}", e = e)),
+            StoreError::Windows(e) => f.write_str(&tr!("Windows-Fehler: {e}", "Windows error: {e}", e = e.message())),
+            StoreError::SchemaTooNew { found, supported } => f.write_str(&tr!(
+                "Der Verlauf stammt von einer neueren Version (Schema {found}, unterstützt bis {supported})",
+                "The history comes from a newer version (schema {found}, supported up to {supported})",
+                found = found,
+                supported = supported
+            )),
             StoreError::Invalid(msg) => f.write_str(msg),
         }
     }

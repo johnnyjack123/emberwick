@@ -231,7 +231,13 @@ fn map_err(e: &windows::core::Error) -> SpeechError {
     } else if code == AUDCLNT_E_UNSUPPORTED_FORMAT {
         SpeechError::UnsupportedFormat(format!("{code}"))
     } else if code == AUDCLNT_E_SERVICE_NOT_RUNNING {
-        SpeechError::Audio("der Windows-Audiodienst läuft nicht".into())
+        SpeechError::Audio(
+            cts_core::tr!(
+                "der Windows-Audiodienst läuft nicht",
+                "the Windows audio service isn't running"
+            )
+            .into(),
+        )
     } else {
         SpeechError::Audio(format!("{:#010x}: {}", code.0, e.message().trim()))
     }

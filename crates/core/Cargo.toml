@@ -10,6 +10,7 @@ serde = { version = "1", features = ["derive"] }
 toml = { version = "1.1", default-features = false, features = ["std", "serde", "parse", "display"] }
 windows = { version = "0.101", features = [
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_System_Com",
     "Win32_System_DataExchange",
     "Win32_System_LibraryLoader",

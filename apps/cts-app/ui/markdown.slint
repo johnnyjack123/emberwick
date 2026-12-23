@@ -64,7 +64,7 @@ component CodeBlock inherits Rectangle {
             }
             IconButton {
                 glyph: Glyph.copy;
-                text: "Kopieren";
+                text: @tr("Kopieren");
                 height: 28px;
                 horizontal-stretch: 0;
                 clicked => { root.copy(root.code); }

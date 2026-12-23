@@ -1,7 +1,13 @@
 //! Parses user-written key chords such as „Strg+Alt+Leertaste“ or "Ctrl+Shift+F" into
-//! what `RegisterHotKey` needs. German and English key names are accepted.
+//! what `RegisterHotKey` needs. German and English key names are accepted in either
+//! UI language. The settings file keeps the German spelling ([`Chord::canonical`]),
+//! so its value does not change with the language; the UI shows [`Chord`]'s
+//! `Display`, which follows the language.
 
 use std::fmt;
+
+use crate::i18n::{self, Lang};
+use crate::tr;
 
 /// Modifier bits, identical to the Win32 `MOD_*` values.
 pub const MOD_ALT: u32 = 0x1;
@@ -17,34 +23,45 @@ pub struct Chord {
     pub vk: u32,
 }
 
-const NAMED_KEYS: &[(&[&str], u32, &str)] = &[
-    (&["leertaste", "space", "leer"], 0x20, "Leertaste"),
-    (&["eingabe", "enter", "return"], 0x0D, "Eingabe"),
-    (&["tab", "tabulator"], 0x09, "Tab"),
-    (&["esc", "escape"], 0x1B, "Esc"),
-    (&["einfg", "insert", "ins"], 0x2D, "Einfg"),
-    (&["entf", "delete", "del"], 0x2E, "Entf"),
-    (&["pos1", "home"], 0x24, "Pos1"),
-    (&["ende", "end"], 0x23, "Ende"),
-    (&["bildauf", "pageup", "pgup"], 0x21, "BildAuf"),
-    (&["bildab", "pagedown", "pgdn"], 0x22, "BildAb"),
-    (&["links", "left"], 0x25, "Links"),
-    (&["oben", "up"], 0x26, "Oben"),
-    (&["rechts", "right"], 0x27, "Rechts"),
-    (&["unten", "down"], 0x28, "Unten"),
-    (&["druck", "printscreen", "print", "prtsc"], 0x2C, "Druck"),
-    (&["pause"], 0x13, "Pause"),
+/// Accepted spellings (lower case), virtual-key code, and the names shown in
+/// German and English. The shown names parse again.
+const NAMED_KEYS: &[(&[&str], u32, &str, &str)] = &[
+    (&["leertaste", "space", "leer"], 0x20, "Leertaste", "Space"),
+    (&["eingabe", "enter", "return"], 0x0D, "Eingabe", "Enter"),
+    (&["tab", "tabulator"], 0x09, "Tab", "Tab"),
+    (&["esc", "escape"], 0x1B, "Esc", "Esc"),
+    (&["einfg", "insert", "ins"], 0x2D, "Einfg", "Insert"),
+    (&["entf", "delete", "del"], 0x2E, "Entf", "Delete"),
+    (&["pos1", "home"], 0x24, "Pos1", "Home"),
+    (&["ende", "end"], 0x23, "Ende", "End"),
+    (&["bildauf", "pageup", "pgup"], 0x21, "BildAuf", "PageUp"),
+    (&["bildab", "pagedown", "pgdn"], 0x22, "BildAb", "PageDown"),
+    (&["links", "left"], 0x25, "Links", "Left"),
+    (&["oben", "up"], 0x26, "Oben", "Up"),
+    (&["rechts", "right"], 0x27, "Rechts", "Right"),
+    (&["unten", "down"], 0x28, "Unten", "Down"),
+    (
+        &["druck", "printscreen", "print", "prtsc"],
+        0x2C,
+        "Druck",
+        "PrintScreen",
+    ),
+    (&["pause"], 0x13, "Pause", "Pause"),
 ];
 
 impl Chord {
-    /// Parses a chord. Error messages are German, for the settings UI.
+    /// Parses a chord. Error messages are in the UI language, for the settings page.
     pub fn parse(text: &str) -> Result<Chord, String> {
         let mut modifiers = 0;
         let mut key = None;
         for raw in text.split('+') {
             let part = raw.trim();
             if part.is_empty() {
-                return Err(format!("„{text}“ enthält einen leeren Teil"));
+                return Err(tr!(
+                    "„{text}“ enthält einen leeren Teil",
+                    "\"{text}\" has an empty part",
+                    text = text
+                ));
             }
             let lower = part.to_lowercase();
             let modifier = match lower.as_str() {
@@ -59,17 +76,75 @@ impl Chord {
                 continue;
             }
             if key.is_some() {
-                return Err(format!("„{text}“ enthält mehr als eine normale Taste"));
+                return Err(tr!(
+                    "„{text}“ enthält mehr als eine normale Taste",
+                    "\"{text}\" has more than one regular key",
+                    text = text
+                ));
             }
-            key = Some(parse_key(&lower).ok_or_else(|| format!("Unbekannte Taste „{part}“"))?);
+            key = Some(parse_key(&lower).ok_or_else(|| {
+                tr!(
+                    "Unbekannte Taste „{part}“",
+                    "Unknown key \"{part}\"",
+                    part = part
+                )
+            })?);
         }
-        let vk = key.ok_or_else(|| format!("„{text}“ enthält keine normale Taste"))?;
+        let vk = key.ok_or_else(|| {
+            tr!(
+                "„{text}“ enthält keine normale Taste",
+                "\"{text}\" has no regular key",
+                text = text
+            )
+        })?;
         // A bare letter would swallow normal typing; only keys nobody types alone may go without a modifier.
         let standalone_ok = (0x7C..=0x87).contains(&vk) || vk == 0x13 || vk == 0x2C;
         if modifiers == 0 && !standalone_ok {
-            return Err("Das Kürzel braucht mindestens Strg, Alt, Umschalt oder Win".into());
+            return Err(tr!(
+                "Das Kürzel braucht mindestens Strg, Alt, Umschalt oder Win",
+                "The shortcut needs at least Ctrl, Alt, Shift or Win"
+            )
+            .into());
         }
         Ok(Chord { modifiers, vk })
+    }
+
+    /// The spelling stored in the settings file (German, whatever the UI language).
+    pub fn canonical(&self) -> String {
+        self.spelled(Lang::De)
+    }
+
+    /// The spelling in `lang`, e.g. „Strg+Alt+K“ or "Ctrl+Alt+K".
+    pub fn spelled(&self, lang: Lang) -> String {
+        let mut out = String::new();
+        for (bit, de, en) in [
+            (MOD_CONTROL, "Strg", "Ctrl"),
+            (MOD_ALT, "Alt", "Alt"),
+            (MOD_SHIFT, "Umschalt", "Shift"),
+            (MOD_WIN, "Win", "Win"),
+        ] {
+            if self.modifiers & bit != 0 {
+                out.push_str(if lang == Lang::De { de } else { en });
+                out.push('+');
+            }
+        }
+        match self.vk {
+            0x30..=0x39 | 0x41..=0x5A => out.push(char::from_u32(self.vk).unwrap_or('?')),
+            0x70..=0x87 => out.push_str(&format!("F{}", self.vk - 0x6F)),
+            vk => match NAMED_KEYS.iter().find(|(_, v, ..)| *v == vk) {
+                Some((_, _, de, en)) => out.push_str(if lang == Lang::De { de } else { en }),
+                None => out.push_str(&format!("0x{vk:02X}")),
+            },
+        }
+        out
+    }
+}
+
+/// A stored chord as the UI shows it; text that does not parse is shown as it is.
+pub fn display(stored: &str) -> String {
+    match Chord::parse(stored) {
+        Ok(chord) => chord.to_string(),
+        Err(_) => stored.to_string(),
     }
 }
 
@@ -85,31 +160,14 @@ fn parse_key(lower: &str) -> Option<u32> {
     }
     NAMED_KEYS
         .iter()
-        .find(|(names, _, _)| names.contains(&lower))
-        .map(|(_, vk, _)| *vk)
+        .find(|(names, ..)| names.contains(&lower))
+        .map(|(_, vk, ..)| *vk)
 }
 
 impl fmt::Display for Chord {
-    /// Canonical German spelling, e.g. „Strg+Alt+K“.
+    /// Spelling in the UI language.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (bit, name) in [
-            (MOD_CONTROL, "Strg"),
-            (MOD_ALT, "Alt"),
-            (MOD_SHIFT, "Umschalt"),
-            (MOD_WIN, "Win"),
-        ] {
-            if self.modifiers & bit != 0 {
-                write!(f, "{name}+")?;
-            }
-        }
-        match self.vk {
-            0x30..=0x39 | 0x41..=0x5A => write!(f, "{}", char::from_u32(self.vk).unwrap_or('?')),
-            0x70..=0x87 => write!(f, "F{}", self.vk - 0x6F),
-            vk => match NAMED_KEYS.iter().find(|(_, v, _)| *v == vk) {
-                Some((_, _, name)) => f.write_str(name),
-                None => write!(f, "0x{vk:02X}"),
-            },
-        }
+        f.write_str(&self.spelled(i18n::lang()))
     }
 }
 
@@ -175,5 +233,26 @@ mod tests {
             Chord::parse("alt+ctrl+k").unwrap().to_string(),
             "Strg+Alt+K"
         );
+    }
+
+    #[test]
+    fn english_spelling_parses_and_storage_stays_german() {
+        let _en = i18n::scoped(Lang::En);
+        for (vk, ..) in NAMED_KEYS.iter().map(|(_, vk, de, en)| (*vk, de, en)) {
+            let chord = Chord {
+                modifiers: MOD_CONTROL | MOD_SHIFT,
+                vk,
+            };
+            for lang in Lang::ALL {
+                let spelled = chord.spelled(lang);
+                assert_eq!(Chord::parse(&spelled), Ok(chord), "{spelled}");
+            }
+        }
+        let chord = Chord::parse("Strg+Alt+Leertaste").unwrap();
+        assert_eq!(chord.to_string(), "Ctrl+Alt+Space");
+        assert_eq!(chord.canonical(), "Strg+Alt+Leertaste");
+        assert_eq!(display("Umschalt+Win+Entf"), "Shift+Win+Delete");
+        assert_eq!(display("kaputt+"), "kaputt+");
+        assert!(Chord::parse("A").unwrap_err().contains("Ctrl"));
     }
 }

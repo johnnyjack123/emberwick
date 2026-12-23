@@ -1,30 +1,42 @@
 //! The settings page's field list, derived from the config source (see `build.rs`)
-//! plus the hand-written refinements in [`super::overrides`].
+//! plus the hand-written refinements in [`super::overrides`], in the current language.
 
 use cts_core::config::AiService;
+use cts_core::i18n::{Lang, Text};
 
 use super::overrides::{self, Control};
 
 pub struct StructDef {
     pub name: &'static str,
-    pub doc: &'static str,
+    pub doc: Text,
     pub fields: &'static [FieldDef],
 }
 
 pub struct FieldDef {
     pub name: &'static str,
     pub ty: &'static str,
-    pub doc: &'static str,
+    pub doc: Text,
 }
 
 pub struct ChoiceDef {
     pub name: &'static str,
-    #[allow(dead_code)]
-    pub doc: &'static str,
-    pub options: &'static [(&'static str, &'static str)],
+    /// TOML names in declaration order.
+    pub values: &'static [&'static str],
 }
 
 include!(concat!(env!("OUT_DIR"), "/config_schema.rs"));
+
+/// TOML value and label of every option of a choice, in the current language.
+pub fn choice_options(name: &str) -> Vec<(&'static str, &'static str)> {
+    cts_core::config::choice_options(name)
+        .map(|options| {
+            options
+                .iter()
+                .map(|(toml, label)| (*toml, label.get()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
 
 /// One editable value.
 #[derive(Clone, Debug)]
@@ -40,9 +52,16 @@ pub struct Field {
 /// What the page shows, in order.
 #[derive(Clone, Debug)]
 pub enum Item {
-    Section { key: String, title: String, help: String },
+    Section {
+        key: String,
+        title: String,
+        help: String,
+    },
     /// `key` is a dotted path like a field's, for [`overrides::shown_for`].
-    SubSection { key: String, title: String },
+    SubSection {
+        key: String,
+        title: String,
+    },
     Field(Field),
     ApiKey(AiService),
 }
@@ -79,8 +98,8 @@ pub fn items() -> Vec<Item> {
             continue;
         };
         let (title, help) = overrides::section(section.name)
-            .map(|(t, h)| (t.to_string(), h.to_string()))
-            .unwrap_or_else(|| split_doc(def.doc));
+            .map(|(t, h)| (t.get().to_string(), h.get().to_string()))
+            .unwrap_or_else(|| split_doc(doc(def.doc)));
         out.push(Item::Section {
             key: section.name.to_string(),
             title,
@@ -89,6 +108,15 @@ pub fn items() -> Vec<Item> {
         push_fields(def, section.name, &mut out);
     }
     out
+}
+
+/// A doc comment in the current language; German if the English one is missing,
+/// which a test rules out for `config.rs`.
+fn doc(text: Text) -> &'static str {
+    match text.get() {
+        "" => text.of(Lang::De),
+        s => s,
+    }
 }
 
 fn push_fields(def: &StructDef, prefix: &str, out: &mut Vec<Item>) {
@@ -105,8 +133,8 @@ fn push_fields(def: &StructDef, prefix: &str, out: &mut Vec<Item>) {
         }
         if let Some(nested) = find_struct(f.ty) {
             let title = overrides::section(&path)
-                .map(|(t, _)| t.to_string())
-                .unwrap_or_else(|| split_doc(nested.doc).0);
+                .map(|(t, _)| t.get().to_string())
+                .unwrap_or_else(|| split_doc(doc(nested.doc)).0);
             out.push(Item::SubSection {
                 key: path.clone(),
                 title,
@@ -124,21 +152,28 @@ fn push_fields(def: &StructDef, prefix: &str, out: &mut Vec<Item>) {
             continue;
         }
         let Some(control) = ov.control.clone().or_else(|| infer_control(f.ty)) else {
-            cts_core::warn!("Einstellung {path} hat einen Typ ohne Eingabefeld: {}", f.ty);
+            cts_core::warn!(
+                "Einstellung {path} hat einen Typ ohne Eingabefeld: {}",
+                f.ty
+            );
             continue;
         };
-        let (doc_label, doc_help) = split_doc(f.doc);
-        let label = ov
-            .label
-            .map(str::to_string)
-            .unwrap_or_else(|| if doc_label.is_empty() { humanize(f.name) } else { doc_label.clone() });
-        let help = ov.help.map(str::to_string).unwrap_or_else(|| {
+        let field_doc = doc(f.doc);
+        let (doc_label, doc_help) = split_doc(field_doc);
+        let label = ov.label.map(|l| l.get().to_string()).unwrap_or_else(|| {
+            if doc_label.is_empty() {
+                humanize(f.name)
+            } else {
+                doc_label.clone()
+            }
+        });
+        let help = ov.help.map(|h| h.get().to_string()).unwrap_or_else(|| {
             // The first sentence is the label unless an override replaced it; a first
             // sentence of one or two words ("Zeichenvorrat.") is a title either way.
             if ov.label.is_none() || doc_label.split_whitespace().count() <= 2 {
                 doc_help
             } else {
-                f.doc.trim().to_string()
+                field_doc.trim().to_string()
             }
         });
         out.push(Item::Field(Field {
@@ -152,21 +187,22 @@ fn push_fields(def: &StructDef, prefix: &str, out: &mut Vec<Item>) {
 }
 
 fn infer_control(ty: &str) -> Option<Control> {
+    const NONE: Text = Text::new("", "");
     match ty {
         "bool" => Some(Control::Switch),
         "String" => Some(Control::Text {
-            placeholder: "",
+            placeholder: NONE,
             multiline: false,
         }),
         "u8" | "u16" | "u32" | "u64" | "usize" => Some(Control::Number {
             min: 0,
             max: u32::MAX as i64,
-            unit: "",
+            unit: NONE,
         }),
         "i8" | "i16" | "i32" | "i64" | "isize" => Some(Control::Number {
             min: i32::MIN as i64,
             max: i32::MAX as i64,
-            unit: "",
+            unit: NONE,
         }),
         other => find_choice(other).map(|c| Control::Choice(c.name)),
     }
@@ -182,9 +218,13 @@ pub fn split_doc(doc: &str) -> (String, String) {
         }
         let before: String = chars[..i].iter().collect();
         let word = before.rsplit([' ', '(']).next().unwrap_or("");
-        // "z. B.", "bzw.", "ca." and other abbreviations do not end a sentence.
+        // "z. B.", "bzw.", "e.g." and other abbreviations do not end a sentence.
         let abbreviation = word.chars().count() <= 2
-            || ["bzw", "ca", "usw", "evtl", "inkl", "ggf", "vgl", "Nr", "max", "min"].contains(&word);
+            || [
+                "bzw", "ca", "usw", "evtl", "inkl", "ggf", "vgl", "Nr", "max", "min", "e.g", "i.e",
+                "etc", "vs",
+            ]
+            .contains(&word);
         if abbreviation {
             continue;
         }
@@ -252,7 +292,11 @@ mod tests {
                 | Control::Language
                 | Control::Price => value.is_str(),
             };
-            assert!(ok, "{}: control {:?} does not fit {value:?}", f.path, f.control);
+            assert!(
+                ok,
+                "{}: control {:?} does not fit {value:?}",
+                f.path, f.control
+            );
             assert!(!f.label.is_empty(), "{} has no label", f.path);
         }
     }
@@ -270,7 +314,11 @@ mod tests {
             .collect();
         fn walk(prefix: &str, t: &toml::Table, out: &mut Vec<String>) {
             for (k, v) in t {
-                let path = if prefix.is_empty() { k.clone() } else { format!("{prefix}.{k}") };
+                let path = if prefix.is_empty() {
+                    k.clone()
+                } else {
+                    format!("{prefix}.{k}")
+                };
                 match v {
                     toml::Value::Table(inner) => walk(&path, inner, out),
                     _ => out.push(path),
@@ -281,82 +329,252 @@ mod tests {
         walk("", &table, &mut all);
         for path in all.iter().filter(|p| p.contains('.')) {
             let hidden = overrides::field(path).hidden;
-            assert!(hidden || paths.contains(path), "{path} has no settings field");
+            assert!(
+                hidden || paths.contains(path),
+                "{path} has no settings field"
+            );
         }
     }
 
     #[test]
     fn choices_match_the_real_enums() {
-        fn check<T: Copy + std::fmt::Debug>(name: &str, all: &[T], toml: fn(T) -> &'static str, label: fn(T) -> &'static str) {
+        fn check<T: Copy + std::fmt::Debug>(name: &str, all: &[T], toml: fn(T) -> &'static str) {
             let def = find_choice(name).unwrap_or_else(|| panic!("{name} not parsed"));
-            let real: Vec<(&str, &str)> = all.iter().map(|v| (toml(*v), label(*v))).collect();
-            assert_eq!(def.options, real.as_slice(), "{name}");
+            let real: Vec<&str> = all.iter().map(|v| toml(*v)).collect();
+            assert_eq!(def.values, real.as_slice(), "{name}");
+            let options: Vec<&str> = choice_options(name).iter().map(|(t, _)| *t).collect();
+            assert_eq!(
+                options, real,
+                "{name}: labels from cts_core::config::choice_options"
+            );
         }
-        check("KeyAction", config::KeyAction::ALL, config::KeyAction::as_str, config::KeyAction::label);
-        check("AiService", config::AiService::ALL, config::AiService::as_str, config::AiService::label);
-        check("HotkeyAction", config::HotkeyAction::ALL, config::HotkeyAction::as_str, config::HotkeyAction::label);
-        check("ReasoningEffort", config::ReasoningEffort::ALL, config::ReasoningEffort::as_str, config::ReasoningEffort::label);
-        check("ScreenContext", config::ScreenContext::ALL, config::ScreenContext::as_str, config::ScreenContext::label);
-        check("DataCollection", config::DataCollection::ALL, config::DataCollection::as_str, config::DataCollection::label);
-        check("SpeechEngineKind", config::SpeechEngineKind::ALL, config::SpeechEngineKind::as_str, config::SpeechEngineKind::label);
-        check("OcrEngineKind", config::OcrEngineKind::ALL, config::OcrEngineKind::as_str, config::OcrEngineKind::label);
-        check("Charset", config::Charset::ALL, config::Charset::as_str, config::Charset::label);
-        check("LensHandoff", config::LensHandoff::ALL, config::LensHandoff::as_str, config::LensHandoff::label);
-        check("Theme", config::Theme::ALL, config::Theme::as_str, config::Theme::label);
+        check(
+            "KeyAction",
+            config::KeyAction::ALL,
+            config::KeyAction::as_str,
+        );
+        check(
+            "AiService",
+            config::AiService::ALL,
+            config::AiService::as_str,
+        );
+        check(
+            "HotkeyAction",
+            config::HotkeyAction::ALL,
+            config::HotkeyAction::as_str,
+        );
+        check(
+            "ReasoningEffort",
+            config::ReasoningEffort::ALL,
+            config::ReasoningEffort::as_str,
+        );
+        check(
+            "ScreenContext",
+            config::ScreenContext::ALL,
+            config::ScreenContext::as_str,
+        );
+        check(
+            "DataCollection",
+            config::DataCollection::ALL,
+            config::DataCollection::as_str,
+        );
+        check(
+            "SpeechEngineKind",
+            config::SpeechEngineKind::ALL,
+            config::SpeechEngineKind::as_str,
+        );
+        check(
+            "OcrEngineKind",
+            config::OcrEngineKind::ALL,
+            config::OcrEngineKind::as_str,
+        );
+        check("Charset", config::Charset::ALL, config::Charset::as_str);
+        check(
+            "LensHandoff",
+            config::LensHandoff::ALL,
+            config::LensHandoff::as_str,
+        );
+        check("Theme", config::Theme::ALL, config::Theme::as_str);
+        check(
+            "UiLanguage",
+            config::UiLanguage::ALL,
+            config::UiLanguage::as_str,
+        );
+        assert_eq!(CHOICES.len(), 12, "a new choice needs a check here");
+    }
+
+    #[test]
+    fn every_config_doc_has_an_english_version() {
+        // Only the structs behind `Config` reach the page; helper types are internal.
+        fn reachable(name: &str, out: &mut Vec<&'static StructDef>) {
+            if let Some(s) = find_struct(name)
+                && !out.iter().any(|o| o.name == s.name)
+            {
+                out.push(s);
+                for f in s.fields {
+                    reachable(f.ty, out);
+                }
+            }
+        }
+        let mut structs = Vec::new();
+        reachable("Config", &mut structs);
+        assert!(structs.len() > 8, "{}", structs.len());
+        for s in structs {
+            assert!(
+                !s.doc.en.is_empty() || s.doc.de.is_empty(),
+                "{}: no `en:` doc",
+                s.name
+            );
+            for f in s.fields {
+                assert!(
+                    !f.doc.en.is_empty() || f.doc.de.is_empty(),
+                    "{}.{}: no `en:` doc",
+                    s.name,
+                    f.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_page_is_complete_in_both_languages() {
+        let de = items();
+        let en = {
+            let _en = cts_core::i18n::scoped(Lang::En);
+            items()
+        };
+        assert_eq!(de.len(), en.len());
+        let text = |i: &Item| match i {
+            Item::Section { title, help, .. } => (title.clone(), help.clone()),
+            Item::SubSection { title, .. } => (title.clone(), String::new()),
+            Item::Field(f) => (f.label.clone(), f.help.clone()),
+            Item::ApiKey(_) => (String::new(), String::new()),
+        };
+        let mut same = Vec::new();
+        for (d, e) in de.iter().zip(&en) {
+            let ((dl, dh), (el, eh)) = (text(d), text(e));
+            assert_eq!(dl.is_empty(), el.is_empty(), "{dl} / {el}");
+            assert_eq!(dh.is_empty(), eh.is_empty(), "{dh} / {eh}");
+            if !dl.is_empty() && dl == el {
+                same.push(dl);
+            }
+        }
+        // Names that read the same in both languages.
+        same.retain(|s| !["Anthropic", "OpenRouter"].contains(&s.as_str()));
+        assert!(same.is_empty(), "untranslated: {same:?}");
+        let field = |items: &[Item], path: &str| {
+            items.iter().find_map(|i| match i {
+                Item::Field(f) if f.path == path => Some(f.clone()),
+                _ => None,
+            })
+        };
+        assert_eq!(field(&en, "general.language").unwrap().label, "Language");
+        assert!(
+            field(&en, "ocr.charset")
+                .unwrap()
+                .help
+                .starts_with("\"Latin\"")
+        );
     }
 
     #[test]
     fn parser_reads_structs_fields_and_choices() {
         let src = r#"
 /// Abschnitt.
+/// en: Section.
 #[derive(Debug)]
 #[serde(default)]
 pub struct Demo {
     /// Erster Satz. Zweiter Satz,
     /// über zwei Zeilen.
+    /// en: First sentence. Second
+    /// sentence.
     pub flag: bool,
     pub count: u32,
+    /// Nur Deutsch.
     pub mode: Mode,
 }
 
 impl Default for Demo { fn default() -> Self { todo!() } }
 
 choice!(
-    /// Modus.
+    /// Mode.
     Mode {
-        Fast = "fast" / "Schnell",
-        Slow = "slow" / "Langsam (genau)",
+        Fast = "fast" / Text::new("Schnell", "Fast"),
+        Slow = "slow" / Text::new(
+            "Langsam (genau)",
+            "Slow = exact",
+        ),
+        Other = "other" / SOME_CONST,
     }
 );
 "#;
         let s = parser::parse(src);
         assert_eq!(s.structs.len(), 1);
         let demo = &s.structs[0];
-        assert_eq!((demo.name.as_str(), demo.doc.as_str()), ("Demo", "Abschnitt."));
+        assert_eq!(
+            (
+                demo.name.as_str(),
+                demo.doc.de.as_str(),
+                demo.doc.en.as_str()
+            ),
+            ("Demo", "Abschnitt.", "Section.")
+        );
         assert_eq!(demo.fields.len(), 3);
-        assert_eq!(demo.fields[0].doc, "Erster Satz. Zweiter Satz, über zwei Zeilen.");
-        assert_eq!(demo.fields[1].doc, "");
+        assert_eq!(
+            demo.fields[0].doc.de,
+            "Erster Satz. Zweiter Satz, über zwei Zeilen."
+        );
+        assert_eq!(demo.fields[0].doc.en, "First sentence. Second sentence.");
+        assert_eq!(demo.fields[1].doc, parser::Doc::default());
+        assert_eq!(
+            (
+                demo.fields[2].doc.de.as_str(),
+                demo.fields[2].doc.en.as_str()
+            ),
+            ("Nur Deutsch.", "")
+        );
         assert_eq!(demo.fields[2].ty, "Mode");
-        assert_eq!(s.choices[0].options[1], ("slow".to_string(), "Langsam (genau)".to_string()));
+        assert_eq!(s.choices[0].values, ["fast", "slow", "other"]);
         let code = parser::to_rust(&s);
         assert!(code.contains("pub static STRUCTS"));
+        assert!(
+            code.contains(r#"doc: Text::new("Abschnitt.", "Section.")"#),
+            "{code}"
+        );
     }
-
     #[test]
     fn every_service_has_a_heading_a_key_card_and_a_model() {
         let items = items();
         for service in AiService::ALL {
-            let mine: Vec<&Item> = items.iter().filter(|i| i.service() == Some(*service)).collect();
-            assert!(matches!(mine[0], Item::SubSection { .. }), "{service:?} starts with its heading");
-            assert!(matches!(mine[1], Item::ApiKey(s) if s == service), "{service:?} key card");
+            let mine: Vec<&Item> = items
+                .iter()
+                .filter(|i| i.service() == Some(*service))
+                .collect();
             assert!(
-                mine.iter().any(|i| matches!(i, Item::Field(f) if f.path.ends_with(".model"))),
+                matches!(mine[0], Item::SubSection { .. }),
+                "{service:?} starts with its heading"
+            );
+            assert!(
+                matches!(mine[1], Item::ApiKey(s) if s == service),
+                "{service:?} key card"
+            );
+            assert!(
+                mine.iter()
+                    .any(|i| matches!(i, Item::Field(f) if f.path.ends_with(".model"))),
                 "{service:?} has a model field"
             );
         }
         // Settings for every service stay visible.
-        for path in ["assistant.service", "assistant.reasoning_effort", "assistant.extended_metadata"] {
-            let item = items.iter().find(|i| matches!(i, Item::Field(f) if f.path == path)).unwrap();
+        for path in [
+            "assistant.service",
+            "assistant.reasoning_effort",
+            "assistant.extended_metadata",
+        ] {
+            let item = items
+                .iter()
+                .find(|i| matches!(i, Item::Field(f) if f.path == path))
+                .unwrap();
             assert_eq!(item.service(), None, "{path}");
         }
     }
@@ -365,9 +583,15 @@ choice!(
     fn doc_sentences_split_at_real_sentence_ends() {
         assert_eq!(
             split_doc("Zusätzliches Tastenkürzel, z. B. „Strg+Alt+Leertaste“. Leer = aus."),
-            ("Zusätzliches Tastenkürzel, z. B. „Strg+Alt+Leertaste“".into(), "Leer = aus.".into())
+            (
+                "Zusätzliches Tastenkürzel, z. B. „Strg+Alt+Leertaste“".into(),
+                "Leer = aus.".into()
+            )
         );
-        assert_eq!(split_doc("Mit Windows starten."), ("Mit Windows starten".into(), String::new()));
+        assert_eq!(
+            split_doc("Mit Windows starten."),
+            ("Mit Windows starten".into(), String::new())
+        );
     }
 
     #[test]
@@ -382,8 +606,20 @@ choice!(
                 })
                 .unwrap()
         };
-        assert!(help("speech.engine").starts_with("Parakeet"), "{}", help("speech.engine"));
+        assert!(
+            help("speech.engine").starts_with("Parakeet"),
+            "{}",
+            help("speech.engine")
+        );
         assert!(help("ocr.charset").starts_with("„Lateinisch“"));
-        assert!(help("history.enabled").is_empty() || !help("history.enabled").starts_with("Unterhaltungen speichern"));
+        assert!(
+            split_doc("Additional shortcut, e.g. Ctrl+K. Empty = off.")
+                .0
+                .ends_with("Ctrl+K")
+        );
+        assert!(
+            help("history.enabled").is_empty()
+                || !help("history.enabled").starts_with("Unterhaltungen speichern")
+        );
     }
 }

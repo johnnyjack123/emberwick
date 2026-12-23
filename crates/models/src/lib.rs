@@ -18,6 +18,8 @@ use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 use windows::core::HSTRING;
 
 use cts_core::config::{Config, OcrEngineKind, SpeechEngineKind};
+use cts_core::i18n::Text;
+use cts_core::tr;
 
 pub struct ModelFile {
     /// Relative to the models folder, with forward slashes.
@@ -40,12 +42,12 @@ impl ModelFile {
 
 pub struct Package {
     pub id: &'static str,
-    pub name: &'static str,
-    pub purpose: &'static str,
+    pub name: Text,
+    pub purpose: Text,
     pub glyph: &'static str,
     /// Folder of the package, relative to the models folder.
     pub folder: &'static str,
-    pub source: &'static str,
+    pub source: Text,
     pub source_url: &'static str,
     pub license: &'static str,
     pub files: &'static [ModelFile],
@@ -76,11 +78,14 @@ macro_rules! file {
 pub static PACKAGES: &[Package] = &[
     Package {
         id: "ocr",
-        name: "Texterkennung (PP-OCRv5 mobile, lateinisch)",
-        purpose: "Erkennt Text auf dem Bildschirm für Circle to Search und den Assistenten.",
+        name: Text::new("Texterkennung (PP-OCRv5 mobile, lateinisch)", "Text recognition (PP-OCRv5 mobile, Latin)"),
+        purpose: Text::new(
+            "Erkennt Text auf dem Bildschirm für die Bildschirmsuche und den Assistenten.",
+            "Recognizes text on the screen for screen search and the assistant.",
+        ),
         glyph: "\u{E8D2}",
         folder: "ocr",
-        source: "PaddlePaddle bei Hugging Face",
+        source: Text::new("PaddlePaddle bei Hugging Face", "PaddlePaddle on Hugging Face"),
         source_url: "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx",
         license: "Apache-2.0",
         files: &[
@@ -93,11 +98,14 @@ pub static PACKAGES: &[Package] = &[
     },
     Package {
         id: "vad",
-        name: "Spracherkennung: Silero VAD",
-        purpose: "Erkennt, wann gesprochen wird. Wird von beiden Erkennungsmodellen gebraucht.",
+        name: Text::new("Spracherkennung: Silero VAD", "Speech recognition: Silero VAD"),
+        purpose: Text::new(
+            "Erkennt, wann gesprochen wird. Wird von beiden Erkennungsmodellen gebraucht.",
+            "Detects when someone is speaking. Both recognition models need it.",
+        ),
         glyph: "\u{E720}",
         folder: "stt/silero-vad",
-        source: "snakers4/silero-vad bei GitHub (v6.3)",
+        source: Text::new("snakers4/silero-vad bei GitHub (v6.3)", "snakers4/silero-vad on GitHub (v6.3)"),
         source_url: "https://github.com/snakers4/silero-vad",
         license: "MIT",
         files: &[file!("stt/silero-vad/silero_vad.onnx", 2_204_103, "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31", GH_SILERO, "src/silero_vad/data/silero_vad.onnx")],
@@ -105,11 +113,17 @@ pub static PACKAGES: &[Package] = &[
     },
     Package {
         id: "parakeet",
-        name: "Spracherkennung: Parakeet TDT 0.6B v3 (int8)",
-        purpose: "Macht aus Sprache Text. Genauer und schneller als Whisper, braucht beim Diktat etwa 0,8 GB Arbeitsspeicher.",
+        name: Text::new("Spracherkennung: Parakeet TDT 0.6B v3 (int8)", "Speech recognition: Parakeet TDT 0.6B v3 (int8)"),
+        purpose: Text::new(
+            "Macht aus Sprache Text. Genauer und schneller als Whisper, braucht beim Diktat etwa 0,8 GB Arbeitsspeicher.",
+            "Turns speech into text. More accurate and faster than Whisper, uses about 0.8 GB of memory while dictating.",
+        ),
         glyph: "\u{E720}",
         folder: "stt/parakeet-tdt-0.6b-v3-int8",
-        source: "ONNX-Export von NVIDIA Parakeet (istupakov) bei Hugging Face",
+        source: Text::new(
+            "ONNX-Export von NVIDIA Parakeet (istupakov) bei Hugging Face",
+            "ONNX export of NVIDIA Parakeet (istupakov) on Hugging Face",
+        ),
         source_url: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx",
         license: "CC-BY-4.0",
         files: &[
@@ -123,11 +137,14 @@ pub static PACKAGES: &[Package] = &[
     },
     Package {
         id: "whisper",
-        name: "Spracherkennung: Whisper small (q8_0)",
-        purpose: "Sparsamere Alternative zu Parakeet (etwa 0,45 GB beim Diktat), etwas ungenauer und langsamer.",
+        name: Text::new("Spracherkennung: Whisper small (q8_0)", "Speech recognition: Whisper small (q8_0)"),
+        purpose: Text::new(
+            "Sparsamere Alternative zu Parakeet (etwa 0,45 GB beim Diktat), etwas ungenauer und langsamer.",
+            "Lighter alternative to Parakeet (about 0.45 GB while dictating), a little less accurate and slower.",
+        ),
         glyph: "\u{E720}",
         folder: "stt/whisper",
-        source: "ggerganov/whisper.cpp bei Hugging Face",
+        source: Text::new("ggerganov/whisper.cpp bei Hugging Face", "ggerganov/whisper.cpp on Hugging Face"),
         source_url: "https://huggingface.co/ggerganov/whisper.cpp",
         license: "MIT",
         files: &[file!("stt/whisper/ggml-small-q8_0.bin", 264_464_607, "49c8fb02b65e6049d5fa6c04f81f53b867b5ec9540406812c643f177317f779f", HF_WHISPER, "ggml-small-q8_0.bin")],
@@ -182,9 +199,13 @@ impl Package {
                 Ok(m) => {
                     present += m.len();
                     found += 1;
-                    problems.push(format!("{} hat die falsche Größe", file_name(f.rel)));
+                    problems.push(tr!(
+                        "{f} hat die falsche Größe",
+                        "{f} has the wrong size",
+                        f = file_name(f.rel)
+                    ));
                 }
-                Err(_) => problems.push(format!("{} fehlt", file_name(f.rel))),
+                Err(_) => problems.push(tr!("{f} fehlt", "{f} is missing", f = file_name(f.rel))),
             }
         }
         let state = match (found, problems.is_empty()) {
@@ -239,7 +260,7 @@ pub fn human_size(bytes: u64) -> String {
     } else {
         format!("{value:.1}")
     };
-    format!("{} {unit}", text.replace('.', ","))
+    format!("{} {unit}", cts_core::i18n::decimal(&text))
 }
 
 /// Files in the models folder that belong to no package (other model variants,
@@ -295,9 +316,16 @@ pub fn verify(
     for f in present {
         let hash =
             crate::download::hash_file(&f.path(dir), cancel, &mut |n| progress(done + n, total))
-                .map_err(|e| format!("{} kann nicht gelesen werden: {e}", file_name(f.rel)))?;
+                .map_err(|e| {
+                    tr!(
+                        "{f} kann nicht gelesen werden: {e}",
+                        "Can't read {f}: {e}",
+                        f = file_name(f.rel),
+                        e = e
+                    )
+                })?;
         let Some(hash) = hash else {
-            return Err("Abgebrochen.".into());
+            return Err(download::CANCELLED.get().into());
         };
         if !hash.eq_ignore_ascii_case(f.sha256) {
             bad.push(file_name(f.rel).to_string());
@@ -327,10 +355,11 @@ pub fn download(
         // Room for the file plus some slack for the file system.
         let needed = total + 64 * 1024 * 1024;
         if free < needed {
-            return Err(format!(
-                "Nicht genug Speicherplatz: benötigt {}, frei {}.",
-                human_size(needed),
-                human_size(free)
+            return Err(tr!(
+                "Nicht genug Speicherplatz: benötigt {needed}, frei {free}.",
+                "Not enough disk space: {needed} needed, {free} free.",
+                needed = human_size(needed),
+                free = human_size(free)
             ));
         }
     }

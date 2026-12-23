@@ -83,7 +83,14 @@ fn read_16k_mono<R: std::io::Read>(mut r: hound::WavReader<R>) -> Result<Vec<f32
                 );
             }
         }
-        (f, b) => return Err(format!("{f:?}/{b} bit wird nicht unterstützt")),
+        (f, b) => {
+            return Err(cts_core::tr!(
+                "{f:?}/{b} bit wird nicht unterstützt",
+                "{f:?}/{b} bit isn't supported",
+                f = f,
+                b = b
+            ));
+        }
     }
     resampler.process(&block, &mut out);
     resampler.flush(&mut out);

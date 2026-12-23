@@ -2,6 +2,8 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::i18n::{self, Lang};
+
 use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
@@ -77,12 +79,62 @@ impl LocalTime {
         )
     }
 
-    /// `21.12.2026, 23:30`, for the UI and exports.
-    pub fn german(&self) -> String {
-        format!(
-            "{:02}.{:02}.{:04}, {:02}:{:02}",
-            self.day, self.month, self.year, self.hour, self.minute
-        )
+    /// `21.12.2026, 23:30` or `21 Dec 2026, 23:30`, for the UI and exports.
+    pub fn display(&self) -> String {
+        format!("{}, {:02}:{:02}", self.date(), self.hour, self.minute)
+    }
+
+    /// `21.12.2026` or `21 Dec 2026`.
+    pub fn date(&self) -> String {
+        match i18n::lang() {
+            Lang::De => format!("{:02}.{:02}.{:04}", self.day, self.month, self.year),
+            Lang::En => format!("{} {}", self.day_month(), self.year),
+        }
+    }
+
+    /// `21.12.` or `21 Dec`, for dates in the current year.
+    pub fn day_month(&self) -> String {
+        match i18n::lang() {
+            Lang::De => format!("{:02}.{:02}.", self.day, self.month),
+            Lang::En => format!("{} {}", self.day, &month_name(self.month)[..3]),
+        }
+    }
+}
+
+/// Name of a month (1 to 12) in the current language.
+pub fn month_name(month: u16) -> &'static str {
+    const DE: [&str; 12] = [
+        "Januar",
+        "Februar",
+        "März",
+        "April",
+        "Mai",
+        "Juni",
+        "Juli",
+        "August",
+        "September",
+        "Oktober",
+        "November",
+        "Dezember",
+    ];
+    const EN: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    let i = usize::from(month.clamp(1, 12)) - 1;
+    match i18n::lang() {
+        Lang::De => DE[i],
+        Lang::En => EN[i],
     }
 }
 
@@ -117,6 +169,11 @@ mod tests {
             millis: 8,
         };
         assert_eq!(t.iso_millis(), "2026-03-04 05:06:07.008");
-        assert_eq!(t.german(), "04.03.2026, 05:06");
+        assert_eq!(t.display(), "04.03.2026, 05:06");
+        assert_eq!(t.day_month(), "04.03.");
+        let _en = i18n::scoped(Lang::En);
+        assert_eq!(t.display(), "4 Mar 2026, 05:06");
+        assert_eq!(t.day_month(), "4 Mar");
+        assert_eq!(month_name(9), "September");
     }
 }

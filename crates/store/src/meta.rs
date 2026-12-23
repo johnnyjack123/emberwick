@@ -4,6 +4,9 @@
 //! The pill and the client app's history both format through
 //! [`describe`], so an answer reads the same in both places.
 
+use cts_core::i18n::{self, Lang};
+use cts_core::tr;
+
 use crate::history::Usage;
 
 /// Where a stored cost comes from.
@@ -112,7 +115,7 @@ pub fn describe(
     match (&cost, tokens, extended) {
         (Some(c), _, _) => first.push(c.clone()),
         (None, true, false) => first.push(short_tokens(usage)),
-        (None, true, true) => first.push("Kosten unbekannt".into()),
+        (None, true, true) => first.push(tr!("Kosten unbekannt", "Cost unknown").into()),
         (None, false, _) => {}
     }
     let mut lines = Vec::new();
@@ -124,101 +127,125 @@ pub fn describe(
     }
 
     match (meta.service.as_deref(), meta.provider.as_deref()) {
-        (Some(s), Some(p)) if s != p => lines.push(format!("Über {s} bei {p}")),
-        (Some(s), _) => lines.push(format!("Über {s}")),
-        (None, Some(p)) => lines.push(format!("Anbieter: {p}")),
+        (Some(s), Some(p)) if s != p => {
+            lines.push(tr!("Über {s} bei {p}", "Via {s} from {p}", s = s, p = p))
+        }
+        (Some(s), _) => lines.push(tr!("Über {s}", "Via {s}", s = s)),
+        (None, Some(p)) => lines.push(tr!("Anbieter: {p}", "Provider: {p}", p = p)),
         (None, None) => {}
     }
     if let Some(t) = &meta.tariff {
         let mut parts = vec![
-            format!("{} Eingabe", usd(t.input)),
-            format!("{} Ausgabe", usd(t.output)),
+            tr!("{n} Eingabe", "{n} input", n = usd(t.input)),
+            tr!("{n} Ausgabe", "{n} output", n = usd(t.output)),
         ];
         if let Some(c) = t.cached_input {
-            parts.push(format!("{} Cache", usd(c)));
+            parts.push(tr!("{n} Cache", "{n} cache", n = usd(c)));
         }
         let source = match t.source {
-            TariffSource::Catalog => "laut Modellliste",
-            TariffSource::User => "eigene Angabe",
+            TariffSource::Catalog => tr!("laut Modellliste", "from the model list"),
+            TariffSource::User => tr!("eigene Angabe", "your entry"),
         };
-        lines.push(format!(
-            "Tarif je Mio. Tokens: {} ({source})",
-            parts.join(" · ")
+        lines.push(tr!(
+            "Tarif je Mio. Tokens: {parts} ({source})",
+            "Price per million tokens: {parts} ({source})",
+            parts = parts.join(" · "),
+            source = source
         ));
     } else if cost.is_none() && tokens {
-        lines.push("Kein Tarif bekannt. Preise lassen sich in den Einstellungen eintragen.".into());
+        lines.push(
+            tr!(
+                "Kein Tarif bekannt. Preise lassen sich in den Einstellungen eintragen.",
+                "No price known. You can enter prices in the settings."
+            )
+            .into(),
+        );
     }
     if tokens {
         let mut parts = Vec::new();
         if let Some(p) = usage.prompt_tokens {
-            let mut s = format!("{} Eingabe", group(p));
+            let mut s = tr!("{n} Eingabe", "{n} input", n = group(p));
             let mut of = Vec::new();
             if let Some(c) = usage.cached_tokens.filter(|&c| c > 0) {
-                of.push(format!("{} aus dem Cache", group(c)));
+                of.push(tr!("{n} aus dem Cache", "{n} from cache", n = group(c)));
             }
             if let Some(w) = usage.cache_write_tokens.filter(|&w| w > 0) {
-                of.push(format!("{} in den Cache", group(w)));
+                of.push(tr!("{n} in den Cache", "{n} to cache", n = group(w)));
             }
             if !of.is_empty() {
-                s.push_str(&format!(" (davon {})", of.join(", ")));
+                s.push_str(&tr!(
+                    " (davon {of})",
+                    " (of which {of})",
+                    of = of.join(", ")
+                ));
             }
             parts.push(s);
         }
         if let Some(c) = usage.completion_tokens {
-            let mut s = format!("{} Ausgabe", group(c));
+            let mut s = tr!("{n} Ausgabe", "{n} output", n = group(c));
             if let Some(r) = usage.reasoning_tokens.filter(|&r| r > 0) {
-                s.push_str(&format!(" (davon {} Denken)", group(r)));
+                s.push_str(&tr!(
+                    " (davon {n} Denken)",
+                    " (of which {n} reasoning)",
+                    n = group(r)
+                ));
             }
             parts.push(s);
         }
-        lines.push(format!("Tokens: {}", parts.join(" · ")));
+        lines.push(tr!(
+            "Tokens: {parts}",
+            "Tokens: {parts}",
+            parts = parts.join(" · ")
+        ));
     }
     lines
 }
 
 fn short_tokens(usage: &Usage) -> String {
     match (usage.prompt_tokens, usage.completion_tokens) {
-        (Some(p), Some(c)) => format!("{} Tokens ein, {} aus", group(p), group(c)),
-        (Some(p), None) => format!("{} Tokens ein", group(p)),
-        (None, Some(c)) => format!("{} Tokens aus", group(c)),
+        (Some(p), Some(c)) => tr!(
+            "{p} Tokens ein, {c} aus",
+            "{p} tokens in, {c} out",
+            p = group(p),
+            c = group(c)
+        ),
+        (Some(p), None) => tr!("{p} Tokens ein", "{p} tokens in", p = group(p)),
+        (None, Some(c)) => tr!("{c} Tokens aus", "{c} tokens out", c = group(c)),
         (None, None) => String::new(),
     }
 }
 
-/// US dollars in German notation with two significant digits for small
-/// amounts: `0,0012 $`, `0,27 $`, `1,25 $`.
+/// US dollars with two significant digits for small amounts, in the notation
+/// of the UI language: `0,0012 $` / `$0.0012`, `1,25 $` / `$1.25`.
 pub fn usd(v: f64) -> String {
-    if !v.is_finite() || v < 0.0 {
-        return "? $".into();
+    let amount = if !v.is_finite() || v < 0.0 {
+        "?".to_string()
+    } else if v == 0.0 {
+        "0".to_string()
+    } else if v < 0.000_001 {
+        return match i18n::lang() {
+            Lang::De => "< 0,000001 $".into(),
+            Lang::En => "< $0.000001".into(),
+        };
+    } else if v >= 1.0 {
+        i18n::fixed(v, 2)
+    } else {
+        let decimals = ((-v.log10()).ceil() as usize + 1).clamp(2, 6);
+        let mut s = format!("{v:.decimals$}");
+        while s.ends_with('0') && s.len() > s.find('.').map_or(0, |d| d + 3) {
+            s.pop();
+        }
+        i18n::decimal(&s)
+    };
+    match i18n::lang() {
+        Lang::De => format!("{amount} $"),
+        Lang::En => format!("${amount}"),
     }
-    if v == 0.0 {
-        return "0 $".into();
-    }
-    if v < 0.000_001 {
-        return "< 0,000001 $".into();
-    }
-    if v >= 1.0 {
-        return format!("{} $", format!("{v:.2}").replace('.', ","));
-    }
-    let decimals = ((-v.log10()).ceil() as usize + 1).clamp(2, 6);
-    let mut s = format!("{v:.decimals$}");
-    while s.ends_with('0') && s.len() > s.find('.').map_or(0, |d| d + 3) {
-        s.pop();
-    }
-    format!("{} $", s.replace('.', ","))
 }
 
-/// Thousands separated by dots: `1.312`.
+/// Thousands grouped in the UI language: `1.312` / `1,312`.
 pub fn group(n: u32) -> String {
-    let digits = n.to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    for (i, ch) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push('.');
-        }
-        out.push(ch);
-    }
-    out
+    i18n::int(u64::from(n))
 }
 
 #[cfg(test)]
@@ -252,6 +279,45 @@ mod tests {
         assert_eq!(group(1312), "1.312");
         assert_eq!(group(1_234_567), "1.234.567");
         assert_eq!(group(57), "57");
+    }
+
+    #[test]
+    fn english_notation() {
+        let _en = i18n::scoped(Lang::En);
+        assert_eq!(usd(0.0012), "$0.0012");
+        assert_eq!(usd(1.254), "$1.25");
+        assert_eq!(usd(0.0), "$0");
+        assert_eq!(usd(0.000_000_4), "< $0.000001");
+        assert_eq!(group(1_234_567), "1,234,567");
+        let meta = AnswerMeta {
+            service: Some("OpenRouter".into()),
+            provider: Some("DeepInfra".into()),
+            tariff: Some(Tariff {
+                input: 0.034,
+                output: 0.6,
+                cached_input: None,
+                source: TariffSource::User,
+            }),
+        };
+        let lines = describe(Some("m/x"), &openrouter_usage(), &meta, true);
+        assert_eq!(
+            lines,
+            vec![
+                "m/x · $0.0002",
+                "Via OpenRouter from DeepInfra",
+                "Price per million tokens: $0.034 input · $0.60 output (your entry)",
+                "Tokens: 1,312 input (of which 1,024 from cache) · 57 output (of which 21 reasoning)",
+            ]
+        );
+        let short = Usage {
+            prompt_tokens: Some(1300),
+            completion_tokens: Some(57),
+            ..Usage::default()
+        };
+        assert_eq!(
+            describe(None, &short, &AnswerMeta::default(), false),
+            vec!["1,300 tokens in, 57 out"]
+        );
     }
 
     #[test]

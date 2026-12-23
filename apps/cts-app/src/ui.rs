@@ -1,10 +1,38 @@
-//! Toasts and the confirmation dialog, shared by all pages.
+//! Toasts, the confirmation dialog and the UI language, shared by all pages.
 
 use std::time::Duration;
 
+use cts_core::i18n::{self, Lang};
 use slint::{ComponentHandle, SharedString, Timer, TimerMode};
 
-use crate::{AppState, AppWindow};
+use crate::{AppState, AppWindow, InfoState};
+
+/// Selects the bundled Slint translation of the process language and sets the
+/// product name, which is the same in every language.
+pub fn apply_language(ui: &AppWindow) {
+    // German is the source language of the .slint files, so it has no bundle.
+    let code = match i18n::lang() {
+        Lang::De => "",
+        Lang::En => "en",
+    };
+    if let Err(e) = slint::select_bundled_translation(code) {
+        cts_core::warn!("Slint-Übersetzung „{code}“ nicht verfügbar: {e}");
+    }
+    let name = cts_core::app::DISPLAY_NAME;
+    ui.global::<AppState>().set_app_name(name.into());
+    ui.global::<InfoState>().set_app_name(name.into());
+}
+
+/// Switches the running app to `lang` after the setting was saved.
+pub fn set_language(ui: &AppWindow, lang: Lang) {
+    cts_core::info!("Sprache: {}", lang.code());
+    i18n::set(lang);
+    apply_language(ui);
+    crate::settings::relabel(ui);
+    crate::history::relabel(ui);
+    crate::models_page::rescan(ui);
+    crate::info::refresh(ui);
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Severity {
@@ -27,11 +55,15 @@ pub fn toast(ui: &AppWindow, text: &str, severity: Severity) {
     let secs = if severity >= Severity::Warning { 10 } else { 4 };
     let weak = ui.as_weak();
     TOAST_TIMER.with(|t| {
-        t.start(TimerMode::SingleShot, Duration::from_secs(secs), move || {
-            if let Some(ui) = weak.upgrade() {
-                ui.global::<AppState>().set_toast(SharedString::new());
-            }
-        })
+        t.start(
+            TimerMode::SingleShot,
+            Duration::from_secs(secs),
+            move || {
+                if let Some(ui) = weak.upgrade() {
+                    ui.global::<AppState>().set_toast(SharedString::new());
+                }
+            },
+        )
     });
 }
 
@@ -52,4 +84,65 @@ pub fn confirm(ui: &AppWindow, title: &str, text: &str, confirm: &str, action: &
 
 pub fn close_dialog(ui: &AppWindow) {
     ui.global::<AppState>().set_dialog_open(false);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    /// `@tr("…")` texts of the .slint files.
+    fn slint_texts() -> Vec<String> {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui");
+        let mut out = Vec::new();
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let src = std::fs::read_to_string(entry.unwrap().path()).unwrap();
+            for part in src.split("@tr(\"").skip(1) {
+                let end = part.find('"').expect("closing quote");
+                out.push(part[..end].to_string());
+            }
+        }
+        out
+    }
+
+    /// msgid → msgstr of the English .po file (one-line entries only).
+    fn po_entries() -> BTreeMap<String, String> {
+        let po = include_str!("../translations/en/LC_MESSAGES/cts-app.po");
+        let mut out = BTreeMap::new();
+        let mut id: Option<String> = None;
+        for line in po.lines() {
+            let quoted = |prefix: &str| {
+                line.strip_prefix(prefix)
+                    .map(|rest| rest.trim().trim_matches('"').replace("\\\"", "\""))
+            };
+            if let Some(m) = quoted("msgid ") {
+                id = Some(m);
+            } else if let (Some(s), Some(m)) = (quoted("msgstr "), id.take()) {
+                out.insert(m, s);
+            }
+        }
+        out.remove("");
+        out
+    }
+
+    #[test]
+    fn every_slint_text_has_an_english_translation() {
+        let texts = slint_texts();
+        let po = po_entries();
+        assert!(texts.len() > 50, "{}", texts.len());
+        for t in &texts {
+            let en = po.get(t).unwrap_or_else(|| panic!("no English for „{t}“"));
+            assert!(!en.is_empty(), "empty English for „{t}“");
+            assert_eq!(
+                t.matches("{}").count(),
+                en.matches("{}").count(),
+                "placeholders of „{t}“"
+            );
+        }
+        for id in po.keys() {
+            assert!(
+                texts.contains(id),
+                "„{id}“ in the .po file is not used any more"
+            );
+        }
+    }
 }

@@ -13,7 +13,9 @@ use windows::Win32::System::Com::{
     CoInitializeEx, CoTaskMemFree,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX};
+use windows::Win32::System::ProcessStatus::{
+    GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
+};
 use windows::Win32::System::Threading::GetCurrentProcess;
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
@@ -21,8 +23,8 @@ use windows::Win32::UI::Shell::{
     ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, SM_CXICON, SM_CXSMICON,
-    SW_SHOWNORMAL, SendMessageW, GetSystemMetrics, IsWindowVisible, WM_SETICON,
+    GetSystemMetrics, ICON_BIG, ICON_SMALL, IMAGE_ICON, IsWindowVisible, LR_DEFAULTCOLOR,
+    LoadImageW, SM_CXICON, SM_CXSMICON, SW_SHOWNORMAL, SendMessageW, WM_SETICON,
 };
 use windows::core::{BOOL, HSTRING, PCWSTR, w};
 
@@ -132,21 +134,27 @@ pub fn save_markdown_dialog(owner: Option<HWND>, suggested: &str) -> Option<Path
         if hr.is_err() && hr != RPC_E_CHANGED_MODE {
             return None;
         }
-        let dialog: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let dialog: IFileSaveDialog =
+            CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        // Kept alive until the dialog has copied them.
+        let all_files = HSTRING::from(cts_core::tr!("Alle Dateien (*.*)", "All files (*.*)"));
         let filters = [
             COMDLG_FILTERSPEC {
                 pszName: w!("Markdown (*.md)"),
                 pszSpec: w!("*.md"),
             },
             COMDLG_FILTERSPEC {
-                pszName: w!("Alle Dateien (*.*)"),
+                pszName: PCWSTR(all_files.as_ptr()),
                 pszSpec: w!("*.*"),
             },
         ];
         let _ = dialog.SetFileTypes(&filters);
         let _ = dialog.SetDefaultExtension(w!("md"));
         let _ = dialog.SetFileName(&HSTRING::from(suggested));
-        let _ = dialog.SetTitle(w!("Unterhaltung exportieren"));
+        let _ = dialog.SetTitle(&HSTRING::from(cts_core::tr!(
+            "Unterhaltung exportieren",
+            "Export conversation"
+        )));
         if let Ok(options) = dialog.GetOptions() {
             let _ = dialog.SetOptions(options | FOS_OVERWRITEPROMPT | FOS_STRICTFILETYPES);
         }
@@ -172,11 +180,16 @@ pub fn safe_file_name(title: &str) -> String {
     let words: Vec<&str> = cleaned.split_whitespace().collect();
     let mut name = words.join(" ");
     if name.chars().count() > 80 {
-        name = name.chars().take(80).collect::<String>().trim_end().to_string();
+        name = name
+            .chars()
+            .take(80)
+            .collect::<String>()
+            .trim_end()
+            .to_string();
     }
     let name = name.trim_end_matches(['.', ' ']).to_string();
     if name.is_empty() {
-        "Unterhaltung".into()
+        cts_core::tr!("Unterhaltung", "Conversation").into()
     } else {
         name
     }

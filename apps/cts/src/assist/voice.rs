@@ -219,15 +219,19 @@ pub fn join_words(a: &str, b: &str) -> String {
     }
 }
 
-/// German hint for a dictation that cannot start; the keyboard still works.
+/// Hint for a dictation that cannot start; the keyboard still works.
 pub fn start_error_text(e: &SpeechError) -> String {
     match e {
-        SpeechError::ModelMissing(_) => "Die Spracherkennung ist nicht installiert. \
-            Du kannst tippen oder die Modelle in der App herunterladen."
-            .into(),
-        SpeechError::RuntimeMissing { .. } => {
-            "Die Spracherkennung kann nicht starten (ONNX Runtime fehlt). Du kannst tippen.".into()
-        }
+        SpeechError::ModelMissing(_) => cts_core::tr!(
+            "Die Spracherkennung ist nicht installiert. Du kannst tippen oder die Modelle in der App herunterladen.",
+            "Speech recognition isn't installed. You can type, or download the models in the app."
+        )
+        .into(),
+        SpeechError::RuntimeMissing { .. } => cts_core::tr!(
+            "Die Spracherkennung kann nicht starten (ONNX Runtime fehlt). Du kannst tippen.",
+            "Speech recognition can't start (ONNX Runtime is missing). You can type."
+        )
+        .into(),
         other => other.to_string(),
     }
 }

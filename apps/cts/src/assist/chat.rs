@@ -4,7 +4,7 @@
 use std::sync::mpsc::{self, Receiver};
 
 use cts_core::config::{AiService, Assistant, DataCollection as CfgDataCollection};
-use cts_core::{info, warn};
+use cts_core::{info, tr, warn};
 use cts_net::chat::DataCollection;
 use cts_net::{
     ApiKey, ChatRequest, Client, ClientConfig, EncodedImage, Message, Model, ModelCatalog,
@@ -28,11 +28,18 @@ pub struct Backend {
 /// Why the assistant cannot answer without a key.
 pub fn no_key(service: AiService) -> String {
     let key = match service {
-        AiService::OpenRouter => "OpenRouter-API-Schlüssel",
-        AiService::OpenAi => "API-Schlüssel für den OpenAI-kompatiblen Dienst",
-        AiService::Anthropic => "Anthropic-API-Schlüssel",
+        AiService::OpenRouter => tr!("OpenRouter-API-Schlüssel", "OpenRouter API key"),
+        AiService::OpenAi => tr!(
+            "API-Schlüssel für den OpenAI-kompatiblen Dienst",
+            "API key for the OpenAI-compatible service"
+        ),
+        AiService::Anthropic => tr!("Anthropic-API-Schlüssel", "Anthropic API key"),
     };
-    format!("Es ist kein {key} hinterlegt. Ohne Schlüssel kann der Assistent nicht antworten.")
+    tr!(
+        "Es ist kein {key} hinterlegt. Ohne Schlüssel kann der Assistent nicht antworten.",
+        "No {key} is stored. Without a key, the assistant can't answer.",
+        key = key
+    )
 }
 
 pub fn provider_kind(service: AiService) -> ProviderKind {
@@ -80,8 +87,10 @@ impl Backend {
                 warn!("API-Schlüssel nicht lesbar: {e}");
                 (
                     None,
-                    Some(format!(
-                        "Der API-Schlüssel konnte nicht gelesen werden: {e}"
+                    Some(tr!(
+                        "Der API-Schlüssel konnte nicht gelesen werden: {e}",
+                        "Couldn't read the API key: {e}",
+                        e = e
                     )),
                 )
             }
@@ -118,7 +127,11 @@ impl Backend {
             }
             Err(e) => Backend {
                 client: None,
-                problem: Some(format!("Test-Server startet nicht: {e}")),
+                problem: Some(tr!(
+                    "Test-Server startet nicht: {e}",
+                    "Test server doesn't start: {e}",
+                    e = e
+                )),
                 _mock: None,
             },
         }
@@ -303,15 +316,19 @@ pub fn image_route(cfg: &Assistant, support: Option<&ImageSupport>) -> ImageRout
     }
     if !vision.is_empty() {
         return match support.and_then(|s| s.vision) {
-            Some(false) => ImageRoute::Unavailable(format!(
-                "Das eingestellte Bildmodell „{vision}“ versteht keine Bilder."
+            Some(false) => ImageRoute::Unavailable(tr!(
+                "Das eingestellte Bildmodell „{vision}“ versteht keine Bilder.",
+                "The image model you chose, \"{vision}\", doesn't understand images.",
+                vision = vision
             )),
             _ => ImageRoute::Model(vision.into()),
         };
     }
     match main_ok {
-        Some(false) => ImageRoute::Unavailable(format!(
-            "„{model}“ versteht keine Bilder. In den Einstellungen lässt sich ein Bildmodell wählen."
+        Some(false) => ImageRoute::Unavailable(tr!(
+            "„{model}“ versteht keine Bilder. In den Einstellungen lässt sich ein Bildmodell wählen.",
+            "\"{model}\" doesn't understand images. You can choose an image model in the settings.",
+            model = model
         )),
         // Unknown (offline, no cache, or a service without a list): let the
         // service decide.

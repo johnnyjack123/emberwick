@@ -1050,7 +1050,7 @@ impl Lx<'_> {
         };
         let (mut button, copied_at) = if self.old_buttons.is_empty() {
             (
-                Button::new("Kopieren")
+                Button::new(cts_core::tr!("Kopieren", "Copy"))
                     .with_icon(icon::COPY)
                     .with_style(crate::widgets::ButtonStyle::Subtle)
                     .compact(),
@@ -1368,7 +1368,7 @@ impl Widget for MarkdownView {
                             cx.out.actions.pop();
                             let _ = clipboard::set_text(&h.code);
                             h.copied_at = Some(cx.now);
-                            h.button.set_text("Kopiert");
+                            h.button.set_text(cts_core::tr!("Kopiert", "Copied"));
                             h.button.set_glyph(Some(icon::CHECK));
                             cx.emit(Action::Copied(self.id));
                         }
@@ -1425,7 +1425,7 @@ impl Widget for MarkdownView {
                 if let Some(t) = h.copied_at {
                     if cx.now - t >= 1.5 {
                         h.copied_at = None;
-                        h.button.set_text("Kopieren");
+                        h.button.set_text(cts_core::tr!("Kopieren", "Copy"));
                         h.button.set_glyph(Some(icon::COPY));
                         cx.redraw();
                     } else {

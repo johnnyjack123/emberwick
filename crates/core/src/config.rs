@@ -1,6 +1,8 @@
 //! User settings, stored as TOML in [`crate::paths::config_file`].
 //!
-//! Field doc comments are German because the client app shows them as help texts.
+//! Field doc comments are user-visible: the client app shows them as labels and help
+//! texts. Each is German, followed by its English version on a line starting with
+//! `en:` (the build script of the client app reads both).
 //!
 //! Loading never fails: a missing file gives the defaults, and a broken value only
 //! resets that value (or its section), with the problem reported to the caller.
@@ -13,14 +15,19 @@ use std::path::{Path, PathBuf};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::{Lang, Text};
+use crate::tr;
+
 /// Bumped when a field changes meaning; [`migrate`] upgrades older files.
 pub const SCHEMA_VERSION: u32 = 1;
 
-/// Alle Einstellungen von Circle to Search.
+/// Alle Einstellungen der App.
+/// en: All settings of the app.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     /// Version des Dateiformats. Wird von der App gepflegt.
+    /// en: Version of the file format. Maintained by the app.
     pub schema_version: u32,
     pub hotkeys: Hotkeys,
     pub assistant: Assistant,
@@ -55,23 +62,33 @@ impl Default for Config {
 // ---------------------------------------------------------------------------
 
 /// Tastenkürzel.
+/// en: Keyboard shortcuts.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Hotkeys {
-    /// Die Copilot-Taste startet den Assistenten bzw. Circle to Search.
+    /// Die Copilot-Taste startet den Assistenten bzw. die Bildschirmsuche.
     /// Dafür muss die App in den Windows-Einstellungen als Anbieter der Copilot-Taste
     /// ausgewählt sein (Einstellungen › Personalisierung › Texteingabe).
+    /// en: The Copilot key starts the assistant or screen search. The app must be
+    /// chosen as the Copilot key provider in Windows (Settings › Personalization ›
+    /// Text input).
     pub copilot_key: bool,
     /// Was beim kurzen Tippen auf die Copilot-Taste passiert.
+    /// en: What a short tap on the Copilot key does.
     pub tap_action: KeyAction,
     /// Was beim Gedrückthalten der Copilot-Taste passiert.
+    /// en: What holding down the Copilot key does.
     pub hold_action: KeyAction,
     /// Notlösung: Die Copilot-Taste direkt abfangen (Tastatur-Hook), falls die App in
     /// den Windows-Einstellungen nicht als Anbieter auswählbar ist.
+    /// en: Workaround: catch the Copilot key directly (keyboard hook) if the app
+    /// cannot be chosen as its provider in Windows.
     pub hook_fallback: bool,
     /// Zusätzliches Tastenkürzel, z. B. „Strg+Alt+Leertaste“. Leer = aus.
+    /// en: Additional shortcut, for example "Ctrl+Alt+Space". Empty = off.
     pub extra_hotkey: String,
     /// Was das zusätzliche Tastenkürzel startet.
+    /// en: What the additional shortcut starts.
     pub extra_hotkey_action: HotkeyAction,
 }
 
@@ -101,37 +118,55 @@ impl Default for Hotkeys {
 // The OpenRouter fields stay at the top level of `[assistant]` where older
 // files have them; the other services get their own tables.
 /// Assistent (Pille).
+/// en: Assistant (pill).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Assistant {
     /// KI-Dienst, der die Fragen beantwortet.
+    /// en: AI service that answers the questions.
     pub service: AiService,
     /// Sprachmodell bei OpenRouter.
+    /// en: Language model on OpenRouter.
     pub model: String,
     /// Modell für Anfragen mit Bildschirmfoto. Leer = das obige Modell, sofern es Bilder versteht.
+    /// en: Model for requests with a screenshot. Empty = the model above, if it understands images.
     pub vision_model: String,
     /// Datenschutz-Vorgaben für die Anbieter hinter OpenRouter.
+    /// en: Privacy requirements for the providers behind OpenRouter.
     pub provider: ProviderPrivacy,
     /// Ein Dienst mit OpenAI-kompatibler Schnittstelle.
+    /// en: A service with an OpenAI-compatible API.
     pub openai: OpenAiCompatible,
     /// Anthropic (Claude).
+    /// en: Anthropic (Claude).
     pub anthropic: Anthropic,
     /// Wie lange das Modell nachdenkt. Niedrig antwortet schneller und günstiger.
+    /// en: How long the model thinks. Low answers faster and costs less.
     pub reasoning_effort: ReasoningEffort,
     /// Anweisung, die jeder Unterhaltung vorangestellt wird.
+    /// en: Instruction placed before every conversation.
     pub system_prompt: String,
     /// Wie der Bildschirm standardmäßig mitgeschickt wird. Jede Freigabe wird trotzdem bestätigt.
+    /// en: How the screen is sent by default. Every share is still confirmed.
     pub screen_context: ScreenContext,
     /// Erweiterte Metadaten. Unter jeder Antwort auch Anbieter, Tarif und alle Token-Zahlen zeigen.
+    /// en: Extended metadata. Also show provider, pricing and all token counts under every answer.
     pub extended_metadata: bool,
 }
 
 pub const DEFAULT_MODEL: &str = "deepseek/deepseek-v4.1-flash";
 pub const DEFAULT_ANTHROPIC_MODEL: &str = "claude-opus-5-6";
 
-pub const DEFAULT_SYSTEM_PROMPT: &str = "Du bist ein hilfreicher Assistent auf einem Windows-PC. \
+/// The built-in instruction in each language. A stored prompt equal to either one
+/// is the default and follows the language (see [`Assistant::effective_system_prompt`]).
+pub const DEFAULT_SYSTEM_PROMPT: Text = Text::new(
+    "Du bist ein hilfreicher Assistent auf einem Windows-PC. \
 Antworte knapp und auf Deutsch, außer der Nutzer schreibt in einer anderen Sprache. \
-Nutze Markdown, wenn es die Antwort übersichtlicher macht.";
+Nutze Markdown, wenn es die Antwort übersichtlicher macht.",
+    "You are a helpful assistant on a Windows PC. \
+Answer concisely and in English unless the user writes in another language. \
+Use Markdown when it makes the answer clearer.",
+);
 
 impl Default for Assistant {
     fn default() -> Self {
@@ -143,7 +178,7 @@ impl Default for Assistant {
             openai: OpenAiCompatible::default(),
             anthropic: Anthropic::default(),
             reasoning_effort: ReasoningEffort::Low,
-            system_prompt: DEFAULT_SYSTEM_PROMPT.into(),
+            system_prompt: DEFAULT_SYSTEM_PROMPT.get().into(),
             screen_context: ScreenContext::Text,
             extended_metadata: false,
         }
@@ -151,6 +186,32 @@ impl Default for Assistant {
 }
 
 impl Assistant {
+    /// The system prompt to send: the built-in one in the current language while the
+    /// user has not changed it, otherwise theirs.
+    pub fn effective_system_prompt(&self) -> &str {
+        let prompt = self.system_prompt.trim();
+        if Lang::ALL
+            .iter()
+            .any(|&l| DEFAULT_SYSTEM_PROMPT.of(l) == prompt)
+        {
+            DEFAULT_SYSTEM_PROMPT.get()
+        } else {
+            prompt
+        }
+    }
+
+    /// Swaps a built-in prompt for the one of `lang`, so the settings show the prompt
+    /// that is sent; a prompt of the user's own stays.
+    pub fn localize_system_prompt(&mut self, lang: Lang) {
+        let prompt = self.system_prompt.trim();
+        if Lang::ALL
+            .iter()
+            .any(|&l| DEFAULT_SYSTEM_PROMPT.of(l) == prompt)
+        {
+            self.system_prompt = DEFAULT_SYSTEM_PROMPT.of(lang).into();
+        }
+    }
+
     /// Model of the active service.
     pub fn chat_model(&self) -> &str {
         match self.service {
@@ -189,16 +250,21 @@ impl Assistant {
 }
 
 /// Ein Dienst mit OpenAI-kompatibler Schnittstelle (OpenAI, Mistral, Groq, Gemini, LM Studio, Ollama …).
+/// en: A service with an OpenAI-compatible API (OpenAI, Mistral, Groq, Gemini, LM Studio, Ollama …).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OpenAiCompatible {
     /// Adresse der Schnittstelle.
+    /// en: API address.
     pub base_url: String,
     /// Sprachmodell beim Dienst.
+    /// en: Language model of the service.
     pub model: String,
     /// Modell für Anfragen mit Bildschirmfoto. Leer = das obige Modell.
+    /// en: Model for requests with a screenshot. Empty = the model above.
     pub vision_model: String,
     /// Eigene Preisangaben, um Kosten zu schätzen.
+    /// en: Your own prices, to estimate costs.
     pub prices: Prices,
 }
 
@@ -214,14 +280,18 @@ impl Default for OpenAiCompatible {
 }
 
 /// Anthropic (Claude).
+/// en: Anthropic (Claude).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Anthropic {
     /// Sprachmodell bei Anthropic.
+    /// en: Language model on Anthropic.
     pub model: String,
     /// Modell für Anfragen mit Bildschirmfoto. Leer = das obige Modell.
+    /// en: Model for requests with a screenshot. Empty = the model above.
     pub vision_model: String,
     /// Eigene Preisangaben, um Kosten zu schätzen.
+    /// en: Your own prices, to estimate costs.
     pub prices: Prices,
 }
 
@@ -238,14 +308,18 @@ impl Default for Anthropic {
 // Text rather than numbers: empty means "unknown", and both "0,27" and
 // "0.27" are accepted. Never pre-filled, so no price goes stale unnoticed.
 /// Eigene Preisangaben in US-Dollar je 1 Mio. Tokens. Leer = unbekannt.
+/// en: Your own prices in US dollars per 1M tokens. Empty = unknown.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prices {
     /// Preis für Eingabe-Tokens.
+    /// en: Price of input tokens.
     pub input: String,
     /// Preis für Ausgabe-Tokens.
+    /// en: Price of output tokens.
     pub output: String,
     /// Preis für Eingabe-Tokens aus dem Cache. Leer = wie Eingabe.
+    /// en: Price of cached input tokens. Empty = same as input.
     pub cached_input: String,
 }
 
@@ -268,12 +342,15 @@ pub fn parse_price(text: &str) -> Option<f64> {
 }
 
 /// Datenschutz-Vorgaben für OpenRouter.
+/// en: Privacy requirements for OpenRouter.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProviderPrivacy {
     /// Nur Anbieter verwenden, die Anfragen nicht speichern oder zum Training nutzen.
+    /// en: Only use providers that neither store requests nor train on them.
     pub data_collection: DataCollection,
     /// Nur Anbieter mit „Zero Data Retention“ verwenden. Schränkt die Auswahl stark ein.
+    /// en: Only use providers with zero data retention. Narrows the choice a lot.
     pub zdr: bool,
 }
 
@@ -287,16 +364,21 @@ impl Default for ProviderPrivacy {
 }
 
 /// Spracherkennung (läuft lokal).
+/// en: Speech recognition (runs locally).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Speech {
     /// Erkennungsmodell. Parakeet ist genauer und schneller, Whisper braucht weniger Arbeitsspeicher.
+    /// en: Recognition model. Parakeet is more accurate and faster, Whisper needs less memory.
     pub engine: SpeechEngineKind,
     /// Sprache der Eingabe (ISO-Code, z. B. „de“). Leer = automatisch erkennen.
+    /// en: Spoken language (ISO code, such as "en"). Empty = detect automatically.
     pub language: String,
     /// Nach so viel Stille (ms) wird ein Satz abgeschlossen und erkannt.
+    /// en: After this much silence (ms), a sentence is closed and recognized.
     pub silence_ms: u32,
     /// Nach so viel Stille (ms) wird die Frage an die KI geschickt.
+    /// en: After this much silence (ms), the question is sent to the AI.
     pub send_after_ms: u32,
 }
 
@@ -312,12 +394,15 @@ impl Default for Speech {
 }
 
 /// Texterkennung (läuft lokal).
+/// en: Text recognition (runs locally).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Ocr {
     /// Texterkennungs-Engine.
+    /// en: Text recognition engine.
     pub engine: OcrEngineKind,
     /// Zeichenvorrat. „Lateinisch“ ist schneller und macht weniger Fehler bei deutschen Texten.
+    /// en: Character set. "Latin" is faster and makes fewer mistakes in European languages.
     pub charset: Charset,
 }
 
@@ -330,11 +415,13 @@ impl Default for Ocr {
     }
 }
 
-/// Circle to Search.
+/// Bildschirmsuche.
+/// en: Screen search.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Circle {
     /// Wie der Ausschnitt an Google Lens übergeben wird.
+    /// en: How the selection is handed to Google Lens.
     pub lens_handoff: LensHandoff,
 }
 
@@ -347,14 +434,18 @@ impl Default for Circle {
 }
 
 /// Verlauf.
+/// en: History.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct History {
     /// Unterhaltungen speichern.
+    /// en: Save conversations.
     pub enabled: bool,
     /// Bildschirmfotos und Ausschnitte im Verlauf mitspeichern (braucht Speicherplatz).
+    /// en: Keep screenshots and selections in the history (takes disk space).
     pub store_screenshots: bool,
     /// Einträge nach so vielen Tagen löschen. 0 = nie.
+    /// en: Delete entries after this many days. 0 = never.
     pub retention_days: u32,
 }
 
@@ -369,12 +460,15 @@ impl Default for History {
 }
 
 /// Lokale KI-Laufzeit: Module, die andere Programme nutzen können.
+/// en: Local AI runtime: modules other programs can use.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Runtime {
     /// Modul Texterkennung.
+    /// en: Text recognition module.
     pub ocr: RuntimeOcr,
     /// Modul Spracherkennung.
+    /// en: Speech recognition module.
     pub stt: RuntimeStt,
 }
 
@@ -382,22 +476,28 @@ pub struct Runtime {
 // on and off independently and later modules (embeddings, wake word) add a table
 // of their own. Separate types because the defaults differ per module.
 /// Modul Texterkennung.
+/// en: Text recognition module.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RuntimeOcr {
     /// Andere Programme dürfen die Texterkennung nutzen.
+    /// en: Other programs may use text recognition.
     pub enabled: bool,
     /// Das Modell wird nach so vielen Sekunden ohne Anfrage aus dem Arbeitsspeicher entfernt.
+    /// en: The model is removed from memory after this many seconds without a request.
     pub idle_s: u32,
 }
 
 /// Modul Spracherkennung.
+/// en: Speech recognition module.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RuntimeStt {
     /// Andere Programme dürfen die Spracherkennung nutzen.
+    /// en: Other programs may use speech recognition.
     pub enabled: bool,
     /// Das Modell wird nach so vielen Sekunden ohne Anfrage aus dem Arbeitsspeicher entfernt.
+    /// en: The model is removed from memory after this many seconds without a request.
     pub idle_s: u32,
 }
 
@@ -423,10 +523,12 @@ impl Default for RuntimeStt {
 }
 
 /// Darstellung.
+/// en: Appearance.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Ui {
     /// Farbschema.
+    /// en: Color scheme.
     pub theme: Theme,
 }
 
@@ -439,21 +541,36 @@ impl Default for Ui {
 }
 
 /// Allgemein.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+/// en: General.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct General {
+    /// Sprache der App.
+    /// en: Language of the app.
+    pub language: UiLanguage,
     /// Mit Windows starten.
+    /// en: Start with Windows.
     pub autostart: bool,
+}
+
+impl Default for General {
+    fn default() -> Self {
+        Self {
+            language: UiLanguage::Auto,
+            autostart: false,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
 // Choices
 // ---------------------------------------------------------------------------
 
-/// Declares a settings enum with its TOML spelling and German label, so the client
-/// app can build a dropdown from `ALL` without its own mapping table.
+/// Declares a settings enum with its TOML spelling and its label in both languages
+/// (a [`Text`]), so the client app can build a dropdown from `ALL` without its own
+/// mapping table. Register new choices in [`choice_options`].
 macro_rules! choice {
-    ($(#[$meta:meta])* $name:ident { $($variant:ident = $toml:literal / $label:literal),+ $(,)? }) => {
+    ($(#[$meta:meta])* $name:ident { $($variant:ident = $toml:literal / $label:expr),+ $(,)? }) => {
         $(#[$meta])*
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
         pub enum $name {
@@ -463,14 +580,22 @@ macro_rules! choice {
         impl $name {
             pub const ALL: &'static [$name] = &[$($name::$variant),+];
 
+            /// TOML value and label of every variant, in declaration order.
+            pub const OPTIONS: &'static [(&'static str, Text)] = &[$(($toml, $label)),+];
+
             /// Value as written in the TOML file.
             pub fn as_str(self) -> &'static str {
                 match self { $($name::$variant => $toml),+ }
             }
 
-            /// German label for the settings UI.
-            pub fn label(self) -> &'static str {
+            /// Label for the settings UI in both languages.
+            pub fn text(self) -> Text {
                 match self { $($name::$variant => $label),+ }
+            }
+
+            /// Label for the settings UI in the current language.
+            pub fn label(self) -> &'static str {
+                self.text().get()
             }
         }
 
@@ -482,102 +607,138 @@ macro_rules! choice {
     };
 }
 
+/// TOML values and labels of the choice enum named `name` (its type name).
+pub fn choice_options(name: &str) -> Option<&'static [(&'static str, Text)]> {
+    Some(match name {
+        "KeyAction" => KeyAction::OPTIONS,
+        "AiService" => AiService::OPTIONS,
+        "HotkeyAction" => HotkeyAction::OPTIONS,
+        "ReasoningEffort" => ReasoningEffort::OPTIONS,
+        "ScreenContext" => ScreenContext::OPTIONS,
+        "DataCollection" => DataCollection::OPTIONS,
+        "SpeechEngineKind" => SpeechEngineKind::OPTIONS,
+        "OcrEngineKind" => OcrEngineKind::OPTIONS,
+        "Charset" => Charset::OPTIONS,
+        "LensHandoff" => LensHandoff::OPTIONS,
+        "Theme" => Theme::OPTIONS,
+        "UiLanguage" => UiLanguage::OPTIONS,
+        _ => return None,
+    })
+}
+
+const NOTHING: Text = Text::new("Nichts", "Nothing");
+
 choice!(
-    /// Aktion einer Taste.
+    /// What a key does.
     KeyAction {
-        Assistant = "assistant" / "Assistent",
-        Circle = "circle" / "Circle to Search",
-        None = "none" / "Nichts",
+        Assistant = "assistant" / crate::app::ASSISTANT,
+        Circle = "circle" / crate::app::SCREEN_SEARCH,
+        None = "none" / NOTHING,
     }
 );
 
 choice!(
-    /// KI-Dienst des Assistenten.
+    /// AI service of the assistant.
     AiService {
-        OpenRouter = "openrouter" / "OpenRouter",
-        OpenAi = "openai" / "OpenAI-kompatibel",
-        Anthropic = "anthropic" / "Anthropic",
+        OpenRouter = "openrouter" / Text::new("OpenRouter", "OpenRouter"),
+        OpenAi = "openai" / Text::new("OpenAI-kompatibel", "OpenAI-compatible"),
+        Anthropic = "anthropic" / Text::new("Anthropic", "Anthropic"),
     }
 );
 
 choice!(
-    /// Aktion des zusätzlichen Tastenkürzels. Kurz drücken und Gedrückthalten werden
-    /// unterschieden, damit der Assistent auch ohne Copilot-Taste zuhört, solange man hält.
+    /// What the extra shortcut does. Tapping and holding are told apart, so the assistant
+    /// listens while the shortcut is held even without a Copilot key.
     HotkeyAction {
-        LikeCopilot = "copilot" / "Wie die Copilot-Taste (tippen oder halten)",
-        Assistant = "assistant" / "Assistent",
-        Circle = "circle" / "Circle to Search",
-        None = "none" / "Nichts",
+        LikeCopilot = "copilot" / Text::new(
+            "Wie die Copilot-Taste (tippen oder halten)",
+            "Like the Copilot key (tap or hold)",
+        ),
+        Assistant = "assistant" / crate::app::ASSISTANT,
+        Circle = "circle" / crate::app::SCREEN_SEARCH,
+        None = "none" / NOTHING,
     }
 );
 
 choice!(
-    /// Denkaufwand des Modells.
+    /// How much the model reasons.
     ReasoningEffort {
-        None = "none" / "Aus",
-        Minimal = "minimal" / "Minimal",
-        Low = "low" / "Niedrig",
-        Medium = "medium" / "Mittel",
-        High = "high" / "Hoch",
-        XHigh = "xhigh" / "Sehr hoch",
+        None = "none" / Text::new("Aus", "Off"),
+        Minimal = "minimal" / Text::new("Minimal", "Minimal"),
+        Low = "low" / Text::new("Niedrig", "Low"),
+        Medium = "medium" / Text::new("Mittel", "Medium"),
+        High = "high" / Text::new("Hoch", "High"),
+        XHigh = "xhigh" / Text::new("Sehr hoch", "Very high"),
     }
 );
 
 choice!(
-    /// Bildschirm-Kontext für den Assistenten.
+    /// How the screen goes to the assistant.
     ScreenContext {
-        Text = "text" / "Als Text (lokal erkannt)",
-        Image = "image" / "Als Bild",
-        Ask = "ask" / "Jedes Mal fragen",
+        Text = "text" / Text::new("Als Text (lokal erkannt)", "As text (recognized locally)"),
+        Image = "image" / Text::new("Als Bild", "As image"),
+        Ask = "ask" / Text::new("Jedes Mal fragen", "Ask every time"),
     }
 );
 
 choice!(
-    /// Speichern von Anfragen beim Anbieter.
+    /// Whether providers may store requests.
     DataCollection {
-        Deny = "deny" / "Nicht erlauben",
-        Allow = "allow" / "Erlauben",
+        Deny = "deny" / Text::new("Nicht erlauben", "Don't allow"),
+        Allow = "allow" / Text::new("Erlauben", "Allow"),
     }
 );
 
 choice!(
-    /// Spracherkennungs-Modell.
+    /// Speech recognition model.
     SpeechEngineKind {
-        Parakeet = "parakeet" / "Parakeet (genauer)",
-        Whisper = "whisper" / "Whisper (sparsamer)",
+        Parakeet = "parakeet" / Text::new("Parakeet (genauer)", "Parakeet (more accurate)"),
+        Whisper = "whisper" / Text::new("Whisper (sparsamer)", "Whisper (uses less memory)"),
     }
 );
 
 choice!(
-    /// Texterkennungs-Engine.
+    /// Text recognition engine.
     OcrEngineKind {
-        Paddle = "paddle" / "PaddleOCR",
-        Windows = "windows" / "Windows-Texterkennung",
+        Paddle = "paddle" / Text::new("PaddleOCR", "PaddleOCR"),
+        Windows = "windows" / Text::new("Windows-Texterkennung", "Windows text recognition"),
     }
 );
 
 choice!(
-    /// Zeichenvorrat der Texterkennung.
+    /// Character set of the text recognition.
     Charset {
-        Latin = "latin" / "Lateinisch",
-        Full = "full" / "Alle Zeichen",
+        Latin = "latin" / Text::new("Lateinisch", "Latin"),
+        Full = "full" / Text::new("Alle Zeichen", "All characters"),
     }
 );
 
 choice!(
-    /// Übergabe an Google Lens.
+    /// Handoff to Google Lens.
     LensHandoff {
-        File = "file" / "Lokale Datei im Browser",
-        Server = "server" / "Lokaler Server",
+        File = "file" / Text::new("Lokale Datei im Browser", "Local file in the browser"),
+        Server = "server" / Text::new("Lokaler Server", "Local server"),
+    }
+);
+
+const SAME_AS_WINDOWS: Text = Text::new("Wie Windows", "Use system setting");
+
+choice!(
+    /// Color scheme.
+    Theme {
+        System = "system" / SAME_AS_WINDOWS,
+        Light = "light" / Text::new("Hell", "Light"),
+        Dark = "dark" / Text::new("Dunkel", "Dark"),
     }
 );
 
 choice!(
-    /// Farbschema.
-    Theme {
-        System = "system" / "Wie Windows",
-        Light = "light" / "Hell",
-        Dark = "dark" / "Dunkel",
+    /// Language of the user interface. Language names are in their own language, so a
+    /// user who cannot read the current one finds the way back.
+    UiLanguage {
+        Auto = "auto" / SAME_AS_WINDOWS,
+        De = "de" / Text::new("Deutsch", "Deutsch"),
+        En = "en" / Text::new("English", "English"),
     }
 );
 
@@ -633,7 +794,7 @@ impl Config {
                 false,
                 vec![ConfigProblem {
                     key: String::new(),
-                    message: format!("Datei nicht lesbar: {e}"),
+                    message: tr!("Datei nicht lesbar: {e}", "File cannot be read: {e}", e = e),
                 }],
             ),
         };
@@ -653,7 +814,11 @@ impl Config {
             Err(e) => {
                 problems.push(ConfigProblem {
                     key: String::new(),
-                    message: format!("Ungültiges TOML, Standardwerte werden verwendet: {e}"),
+                    message: tr!(
+                        "Ungültiges TOML, Standardwerte werden verwendet: {e}",
+                        "Invalid TOML, using the defaults: {e}",
+                        e = e
+                    ),
                 });
                 return (Config::default(), problems);
             }
@@ -664,7 +829,10 @@ impl Config {
             Some(v) => match v.as_integer().and_then(|n| u32::try_from(n).ok()) {
                 Some(n) => n,
                 None => {
-                    problems.push(problem("schema_version", "keine gültige Zahl"));
+                    problems.push(problem(
+                        "schema_version",
+                        tr!("keine gültige Zahl", "not a valid number"),
+                    ));
                     SCHEMA_VERSION
                 }
             },
@@ -688,11 +856,14 @@ impl Config {
 
     pub fn to_toml(&self) -> String {
         let body = toml::to_string_pretty(self).expect("config always serializes");
-        format!(
-            "# Einstellungen von {}. Am einfachsten über die App ändern;\n\
-             # unbekannte oder ungültige Werte werden ignoriert.\n\n{body}",
-            crate::app::DISPLAY_NAME
-        )
+        let header = tr!(
+            "# Einstellungen von {name}. Am einfachsten über die App ändern;\n\
+             # unbekannte oder ungültige Werte werden ignoriert.",
+            "# Settings of {name}. Easiest to change in the app;\n\
+             # unknown or invalid values are ignored.",
+            name = crate::app::DISPLAY_NAME
+        );
+        format!("{header}\n\n{body}")
     }
 
     /// Saves to the user's config file.
@@ -741,7 +912,10 @@ where
         return parsed;
     }
     let toml::Value::Table(user) = value else {
-        problems.push(problem(name, "muss ein Abschnitt sein"));
+        problems.push(problem(
+            name,
+            tr!("muss ein Abschnitt sein", "must be a section"),
+        ));
         return T::default();
     };
     let mut merged = match toml::Value::try_from(T::default()) {
@@ -802,6 +976,7 @@ mod tests {
         assert!(c.history.enabled && !c.history.store_screenshots);
         assert_eq!(c.ui.theme, Theme::System);
         assert!(!c.general.autostart);
+        assert_eq!(c.general.language, UiLanguage::Auto);
         assert!(c.runtime.ocr.enabled && c.runtime.stt.enabled);
         assert_eq!((c.runtime.ocr.idle_s, c.runtime.stt.idle_s), (60, 120));
     }
@@ -937,7 +1112,7 @@ mod tests {
     fn default_extra_hotkeys_parse() {
         for text in DEFAULT_EXTRA_HOTKEYS {
             let chord = crate::hotkey::Chord::parse(text).unwrap();
-            assert_eq!(chord.to_string(), *text, "canonical spelling");
+            assert_eq!(chord.canonical(), *text, "canonical spelling");
         }
     }
 
@@ -995,5 +1170,78 @@ mod tests {
         assert_eq!(KeyAction::Circle.as_str(), "circle");
         assert_eq!(Theme::Dark.label(), "Dunkel");
         assert_eq!(ReasoningEffort::XHigh.as_str(), "xhigh");
+        assert_eq!(UiLanguage::En.as_str(), "en");
+        let _en = crate::i18n::scoped(Lang::En);
+        assert_eq!(Theme::Dark.label(), "Dark");
+        assert_eq!(KeyAction::Circle.to_string(), crate::app::SCREEN_SEARCH.en);
+        assert_eq!(
+            UiLanguage::De.label(),
+            "Deutsch",
+            "language names stay in their own language"
+        );
+    }
+
+    #[test]
+    fn every_choice_is_registered_with_labels_in_both_languages() {
+        let names = [
+            "KeyAction",
+            "AiService",
+            "HotkeyAction",
+            "ReasoningEffort",
+            "ScreenContext",
+            "DataCollection",
+            "SpeechEngineKind",
+            "OcrEngineKind",
+            "Charset",
+            "LensHandoff",
+            "Theme",
+            "UiLanguage",
+        ];
+        let src = include_str!("config.rs");
+        assert_eq!(
+            src.matches("\nchoice!(").count(),
+            names.len(),
+            "a choice! enum is missing from this list and from choice_options"
+        );
+        for name in names {
+            let options = choice_options(name).unwrap_or_else(|| panic!("{name} not registered"));
+            for (toml, label) in options {
+                assert!(
+                    !toml.is_empty() && !label.de.is_empty() && !label.en.is_empty(),
+                    "{name}"
+                );
+            }
+        }
+        assert!(choice_options("Nope").is_none());
+    }
+
+    #[test]
+    fn language_is_read_from_general() {
+        let (c, problems) = Config::from_toml("[general]\nlanguage = \"en\"\nautostart = true\n");
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(c.general.language, UiLanguage::En);
+        let (c, problems) = Config::from_toml("[general]\nlanguage = \"fr\"\n");
+        assert_eq!(c.general.language, UiLanguage::Auto);
+        assert_eq!(problems[0].key, "general.language");
+    }
+
+    #[test]
+    fn the_built_in_prompt_follows_the_language() {
+        let mut a = Assistant::default();
+        assert_eq!(a.system_prompt, DEFAULT_SYSTEM_PROMPT.de);
+        {
+            let _en = crate::i18n::scoped(Lang::En);
+            assert_eq!(a.effective_system_prompt(), DEFAULT_SYSTEM_PROMPT.en);
+        }
+        a.localize_system_prompt(Lang::En);
+        assert_eq!(a.system_prompt, DEFAULT_SYSTEM_PROMPT.en);
+        assert_eq!(a.effective_system_prompt(), DEFAULT_SYSTEM_PROMPT.de);
+        a.system_prompt = " Sei kurz. ".into();
+        a.localize_system_prompt(Lang::En);
+        assert_eq!(
+            a.system_prompt, " Sei kurz. ",
+            "the user's own prompt stays"
+        );
+        assert_eq!(a.effective_system_prompt(), "Sei kurz.");
     }
 }

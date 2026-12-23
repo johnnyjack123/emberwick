@@ -80,11 +80,11 @@ component HotkeyField inherits HorizontalLayout {
         border-color: recording ? Theme.accent : Theme.divider;
         background: Theme.dark ? #ffffff0f : #ffffffb3;
         accessible-role: text;
-        accessible-label: entry.label + ": " + (entry.text == "" ? "kein Kürzel" : entry.text);
+        accessible-label: entry.label + ": " + (entry.text == "" ? @tr("kein Kürzel") : entry.text);
         Text {
             x: 10px;
             width: parent.width - 20px;
-            text: recording ? "Tasten drücken …" : entry.text == "" ? "Kein Kürzel" : entry.text;
+            text: recording ? @tr("Tasten drücken …") : entry.text == "" ? @tr("Kein Kürzel") : entry.text;
             color: recording || entry.text == "" ? Theme.text-secondary : Theme.text;
             vertical-alignment: center;
             overflow: elide;
@@ -110,7 +110,7 @@ component HotkeyField inherits HorizontalLayout {
         }
     }
     Button {
-        text: recording ? "Abbrechen" : "Aufnehmen";
+        text: recording ? @tr("Abbrechen") : @tr("Aufnehmen");
         clicked => {
             recording = !recording;
             if (recording) {
@@ -120,7 +120,7 @@ component HotkeyField inherits HorizontalLayout {
     }
     IconButton {
         glyph: Glyph.delete;
-        tooltip: "Kürzel entfernen";
+        tooltip: @tr("Kürzel entfernen");
         enabled: entry.text != "";
         width: 32px;
         clicked => { SettingsState.edited(entry.key, ""); }
@@ -146,12 +146,12 @@ component ModelPicker inherits PopupWindow {
             padding: 12px;
             spacing: 8px;
             filter := LineEdit {
-                placeholder-text: root.vision ? "Bildmodelle durchsuchen" : "Modelle durchsuchen";
+                placeholder-text: root.vision ? @tr("Bildmodelle durchsuchen") : @tr("Modelle durchsuchen");
                 edited(text) => { SettingsState.filter-models(text, root.vision); }
-                accessible-label: "Modelle durchsuchen";
+                accessible-label: @tr("Modelle durchsuchen");
             }
             if SettingsState.models.length == 0: Text {
-                text: SettingsState.catalog-busy ? "Modellliste wird geladen …" : "Keine passenden Modelle.";
+                text: SettingsState.catalog-busy ? @tr("Modellliste wird geladen …") : @tr("Keine passenden Modelle.");
                 color: Theme.text-secondary;
                 horizontal-alignment: center;
                 vertical-stretch: 1;
@@ -164,7 +164,7 @@ component ModelPicker inherits PopupWindow {
                     border-radius: Theme.radius;
                     background: ta.has-hover ? Theme.subtle-hover : transparent;
                     accessible-role: list-item;
-                    accessible-label: m.name + (m.image ? ", versteht Bilder" : "");
+                    accessible-label: m.image ? @tr("{}, versteht Bilder", m.name) : m.name;
                     ta := TouchArea {
                         mouse-cursor: pointer;
                         clicked => {
@@ -196,7 +196,7 @@ component ModelPicker inherits PopupWindow {
                             horizontal-stretch: 0;
                             alignment: center;
                             Badge {
-                                text: "Bilder";
+                                text: @tr("Bilder");
                             }
                         }
                     }
@@ -218,7 +218,7 @@ component ModelPicker inherits PopupWindow {
                 }
                 IconButton {
                     glyph: Glyph.refresh;
-                    tooltip: "Modellliste aktualisieren";
+                    tooltip: @tr("Modellliste aktualisieren");
                     enabled: !SettingsState.catalog-busy;
                     width: 32px;
                     clicked => { SettingsState.refresh-models(); }
@@ -243,7 +243,7 @@ component ModelField inherits HorizontalLayout {
         accessible-label: entry.label;
     }
     Button {
-        text: "Auswählen …";
+        text: @tr("Auswählen …");
         clicked => {
             SettingsState.filter-models("", root.vision);
             picker.show();
@@ -291,7 +291,7 @@ component ApiKeyCard inherits Card {
                     wrap: word-wrap;
                 }
                 Text {
-                    text: "Wird nur in der Windows-Anmeldeinformationsverwaltung gespeichert, nie in einer Datei.";
+                    text: @tr("Wird nur in der Windows-Anmeldeinformationsverwaltung gespeichert, nie in einer Datei.");
                     font-size: 12px;
                     color: Theme.text-tertiary;
                     wrap: word-wrap;
@@ -301,18 +301,18 @@ component ApiKeyCard inherits Card {
                 spacing: 6px;
                 alignment: end;
                 Button {
-                    text: entry.checked ? "Ersetzen …" : "Eingeben …";
+                    text: entry.checked ? @tr("Ersetzen …") : @tr("Eingeben …");
                     primary: !entry.checked;
                     clicked => { entering = true; }
                 }
                 Button {
-                    text: "Prüfen";
+                    text: @tr("Prüfen");
                     enabled: entry.can-check && !entry.busy;
                     clicked => { SettingsState.key-check(entry.key); }
                 }
                 IconButton {
                     glyph: Glyph.delete;
-                    tooltip: "Schlüssel entfernen";
+                    tooltip: @tr("Schlüssel entfernen");
                     enabled: entry.checked && !entry.busy;
                     width: 32px;
                     clicked => { SettingsState.key-remove(entry.key); }
@@ -325,7 +325,7 @@ component ApiKeyCard inherits Card {
             key-input := LineEdit {
                 input-type: password;
                 placeholder-text: entry.placeholder;
-                accessible-label: "Neuer API-Schlüssel";
+                accessible-label: @tr("Neuer API-Schlüssel");
                 accepted(text) => {
                     SettingsState.key-save(entry.key, text);
                     self.text = "";
@@ -334,7 +334,7 @@ component ApiKeyCard inherits Card {
                 init => { self.focus(); }
             }
             Button {
-                text: "Speichern";
+                text: @tr("Speichern");
                 primary: true;
                 enabled: key-input.text != "";
                 clicked => {
@@ -344,7 +344,7 @@ component ApiKeyCard inherits Card {
                 }
             }
             Button {
-                text: "Abbrechen";
+                text: @tr("Abbrechen");
                 clicked => {
                     key-input.text = "";
                     entering = false;
@@ -366,7 +366,7 @@ component ApiKeyCard inherits Card {
                 width: 16px;
             }
             Text {
-                text: entry.busy ? "Wird geprüft …" : entry.note;
+                text: entry.busy ? @tr("Wird geprüft …") : entry.note;
                 color: Theme.text;
                 wrap: word-wrap;
                 vertical-alignment: center;
@@ -447,7 +447,7 @@ component SettingCard inherits Card {
                     alignment: end;
                     horizontal-stretch: 0;
                     Switch {
-                        text: entry.checked ? "Ein" : "Aus";
+                        text: entry.checked ? @tr("Ein") : @tr("Aus");
                         checked: entry.checked;
                         toggled => { SettingsState.toggled(entry.key, self.checked); }
                         accessible-label: entry.label;
@@ -560,11 +560,11 @@ export component SettingsPage inherits VerticalLayout {
             spacing: 4px;
             alignment: start;
             PageTitle {
-                text: "Einstellungen";
+                text: @tr("Einstellungen");
             }
             if SettingsState.problems != "": InfoBar {
                 severity: 2;
-                title: "Einige Werte waren ungültig";
+                title: @tr("Einige Werte waren ungültig");
                 message: SettingsState.problems;
             }
             for entry in SettingsState.rows: VerticalLayout {
@@ -610,7 +610,7 @@ export component SettingsPage inherits VerticalLayout {
                 padding-top: 24px;
                 alignment: start;
                 Button {
-                    text: "Alle Einstellungen zurücksetzen";
+                    text: @tr("Alle Einstellungen zurücksetzen");
                     clicked => { SettingsState.reset-defaults(); }
                 }
             }
@@ -631,20 +631,20 @@ export component SettingsPage inherits VerticalLayout {
             padding-right: 32px;
             spacing: 8px;
             Text {
-                text: SettingsState.save-error != "" ? SettingsState.save-error : SettingsState.has-errors ? "Bitte zuerst die markierten Eingaben korrigieren." : "Es gibt ungespeicherte Änderungen.";
+                text: SettingsState.save-error != "" ? SettingsState.save-error : SettingsState.has-errors ? @tr("Bitte zuerst die markierten Eingaben korrigieren.") : @tr("Es gibt ungespeicherte Änderungen.");
                 color: SettingsState.save-error != "" || SettingsState.has-errors ? Theme.critical : Theme.text-secondary;
                 vertical-alignment: center;
                 wrap: word-wrap;
                 accessible-role: text;
             }
             Button {
-                text: "Speichern";
+                text: @tr("Speichern");
                 primary: true;
                 enabled: SettingsState.dirty && !SettingsState.has-errors;
                 clicked => { SettingsState.save(); }
             }
             Button {
-                text: "Verwerfen";
+                text: @tr("Verwerfen");
                 enabled: SettingsState.dirty;
                 clicked => { SettingsState.discard(); }
             }

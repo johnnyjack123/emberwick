@@ -88,6 +88,7 @@ pub fn run(ipc: &Ipc, via: &str) -> i32 {
     for p in &loaded.problems {
         warn!("Einstellungen: {p}");
     }
+    cts_core::i18n::init(&loaded.config);
     let config = loaded.config;
     let wake = Wake::default();
 

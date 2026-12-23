@@ -73,7 +73,12 @@ fn decode(factory: &IWICImagingFactory, decoder: &IWICBitmapDecoder) -> Result<P
         let (mut w, mut h) = (0u32, 0u32);
         source.GetSize(&mut w, &mut h).map_err(|e| e.message())?;
         if w == 0 || h == 0 || w > 16_384 || h > 16_384 {
-            return Err(format!("ungültige Bildgröße {w}×{h}"));
+            return Err(cts_core::tr!(
+                "ungültige Bildgröße {w}×{h}",
+                "invalid image size {w}×{h}",
+                w = w,
+                h = h
+            ));
         }
         let stride = w * 4;
         let mut data = vec![0u8; stride as usize * h as usize];

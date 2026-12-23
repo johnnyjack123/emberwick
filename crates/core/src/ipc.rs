@@ -181,9 +181,11 @@ pub enum IpcError {
 impl fmt::Display for IpcError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            IpcError::NotRunning => "Empfänger läuft nicht",
-            IpcError::Timeout => "Empfänger antwortet nicht",
-            IpcError::Rejected => "Befehl wurde abgelehnt",
+            IpcError::NotRunning => crate::tr!("Empfänger läuft nicht", "Receiver is not running"),
+            IpcError::Timeout => {
+                crate::tr!("Empfänger antwortet nicht", "Receiver does not respond")
+            }
+            IpcError::Rejected => crate::tr!("Befehl wurde abgelehnt", "Command was rejected"),
         })
     }
 }
