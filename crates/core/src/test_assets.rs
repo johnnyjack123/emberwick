@@ -22,6 +22,8 @@ pub const VAD_MODEL: &str = "vad";
 pub const PARAKEET_MODEL: &str = "parakeet";
 /// The spike's synthesized German clips (`spikes/stt-bench/testdata`).
 pub const TEST_AUDIO: &str = "testaudio";
+/// The spike's screenshots and crops (`spikes/ocr-paddle/testdata`).
+pub const TEST_IMAGES: &str = "testimages";
 
 /// Whether every `(group, path)` of `needs` exists. If not, the calling test
 /// should return early; the skip is reported, or the test panics if a missing

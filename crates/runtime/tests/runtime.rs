@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use cts_core::test_assets;
 use cts_runtime_client::protocol::{base64, code};
 use cts_runtime_client::{Client, Error};
 
@@ -250,26 +251,27 @@ fn protocol_errors_are_answered_and_the_connection_survives() {
 #[test]
 fn ocr_and_stt_end_to_end() {
     let models = models_dir();
-    let (Some(_), true, true) = (
-        ort_dll(),
-        models.join("ocr").is_dir(),
-        models.join(r"stt\parakeet-tdt-0.6b-v3-int8").is_dir(),
-    ) else {
-        eprintln!(
-            "übersprungen: ONNX Runtime oder Modelle fehlen ({})",
-            models.display()
-        );
+    let ort = ort_dll().unwrap_or_else(|| PathBuf::from("onnxruntime.dll"));
+    let (ocr, parakeet) = (
+        models.join("ocr"),
+        models.join(r"stt\parakeet-tdt-0.6b-v3-int8"),
+    );
+    let file = |rel: &str| testdata(rel).unwrap_or_else(|| PathBuf::from(rel));
+    let screen = file(r"spikes\ocr-paddle\testdata\screen\screen150_dark.png");
+    let crop = file(r"spikes\ocr-paddle\testdata\crop\screen100_sel900x300.png");
+    let hedda1 = file(r"spikes\stt-bench\testdata\hedda\hedda_01.wav");
+    let hedda2 = file(r"spikes\stt-bench\testdata\hedda\hedda_02.wav");
+    if !test_assets::available(&[
+        (test_assets::ORT, &ort),
+        (test_assets::OCR_MODELS, &ocr),
+        (test_assets::PARAKEET_MODEL, &parakeet),
+        (test_assets::TEST_IMAGES, &screen),
+        (test_assets::TEST_IMAGES, &crop),
+        (test_assets::TEST_AUDIO, &hedda1),
+        (test_assets::TEST_AUDIO, &hedda2),
+    ]) {
         return;
-    };
-    let (Some(screen), Some(crop), Some(hedda1), Some(hedda2)) = (
-        testdata(r"spikes\ocr-paddle\testdata\screen\screen150_dark.png"),
-        testdata(r"spikes\ocr-paddle\testdata\crop\screen100_sel900x300.png"),
-        testdata(r"spikes\stt-bench\testdata\hedda\hedda_01.wav"),
-        testdata(r"spikes\stt-bench\testdata\hedda\hedda_02.wav"),
-    ) else {
-        eprintln!("übersprungen: Testdaten aus spikes\\ fehlen");
-        return;
-    };
+    }
     let setup = Setup::new("[runtime.ocr]\nidle_s = 5\n[runtime.stt]\nidle_s = 5\n");
     let mut c = setup.connect();
     let status = c.call("runtime.status", json!({})).unwrap();
