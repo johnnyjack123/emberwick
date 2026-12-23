@@ -3,6 +3,7 @@ name = "pilotlight-runtime-client"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish = false
 description = "Protocol and blocking client of the local AI runtime (JSON-RPC over a named pipe)"
 
