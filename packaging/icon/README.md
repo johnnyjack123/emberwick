@@ -46,7 +46,7 @@ cmd /c "cargo run --release --manifest-path packaging/icon/render/Cargo.toml 2>&
 Remove-Item -Recurse packaging\icon\render\target   # Platz
 ```
 
-## In der App: `cts_ui::brand::Flame`
+## In der App: `pilotlight_ui::brand::Flame`
 
 `crates/ui/src/brand.rs` zeichnet dieselbe Flamme mit Direct2D (gleiche Pfade und Farben; Änderungen
 immer in beiden Dateien). `Flame::new(gfx)` baut Geometrie und Pinsel einmal, `draw(gfx, mitte, r,
@@ -57,13 +57,13 @@ steht sie still und braucht keine Animationsbilder.
 Vorschau (Overlay- und Pillengröße bei 100–200 %, hell und dunkel, Flackern):
 
 ```powershell
-cmd /c "cargo run -p cts-ui --release --example brand_glyph 2>&1"   # → out\brand_glyph.png
+cmd /c "cargo run -p pilotlight-ui --release --example brand_glyph 2>&1"   # → out\brand_glyph.png
 ```
 
 ## Noch zu tun (nach der Umbenennung)
 
-1. `out/pilotlight.ico` als App-Symbol übernehmen (heute `apps/cts/res/cts.ico`, das auch `cts-app`
-   und `cts-setup` einbinden; der Infobereich lädt dasselbe Symbol).
+1. `out/pilotlight.ico` als App-Symbol übernehmen (heute `apps/pilotlight/res/pilotlight.ico`, das auch `pilotlight-app`
+   und `pilotlight-setup` einbinden; der Infobereich lädt dasselbe Symbol).
 2. Die drei Logos aus `out/` nach `packaging/Assets/` kopieren.
 3. `packaging/tools/make-icons.ps1` löschen (es erzeugt das alte Symbol und würde die Dateien
    überschreiben) und die Zeile zu `Assets/` in `packaging/README.md` auf dieses Verzeichnis verweisen.

@@ -1,18 +1,18 @@
-//! The brand glyph (`cts_ui::brand::Flame`) rendered offscreen, at the sizes the
+//! The brand glyph (`pilotlight_ui::brand::Flame`) rendered offscreen, at the sizes the
 //! overlay (r = 8 DIP) and the pill (r = 9 DIP) use, on light and dark acrylic.
 //!
 //! ```text
-//! cargo run -p cts-ui --release --example brand_glyph                  writes out/brand_glyph.png
-//! cargo run -p cts-ui --release --example brand_glyph -- out/x.png
+//! cargo run -p pilotlight-ui --release --example brand_glyph                  writes out/brand_glyph.png
+//! cargo run -p pilotlight-ui --release --example brand_glyph -- out/x.png
 //! ```
 //!
 //! One band per theme, left to right: overlay and pill size at 100, 125, 150, 175 and
 //! 200 %; one large flame; the pill size at 175 % while flickering, t = 0, 0.1 … 0.7 s;
 //! the still pill size at 175 %, enlarged 4x without smoothing.
 
-use cts_ui::brand::Flame;
-use cts_ui::gfx::{Gfx, rect, v2};
-use cts_ui::theme::{AccentPalette, Color, Mode, Theme};
+use pilotlight_ui::brand::Flame;
+use pilotlight_ui::gfx::{Gfx, rect, v2};
+use pilotlight_ui::theme::{AccentPalette, Color, Mode, Theme};
 use windows::Win32::Graphics::Direct2D::D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::core::Result;

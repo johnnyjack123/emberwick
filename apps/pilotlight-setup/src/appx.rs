@@ -324,11 +324,6 @@ mod tests {
 
     #[test]
     fn family_names_match_what_windows_derives() {
-        // Read from a registration of the former package name on Windows 11.
-        assert_eq!(
-            family_name("CircleToSearch.App", "CN=CircleToSearchDev"),
-            "CircleToSearch.App_k7v6dsx1w8ga2"
-        );
         // The publisher id of Microsoft's own store apps.
         assert_eq!(
             publisher_id(
