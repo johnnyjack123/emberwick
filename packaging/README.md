@@ -221,6 +221,12 @@ Ablauf je Job: Rust 1.100.0 über rustup, Clippy (`--workspace --all-targets`, `
 fehlgeschlagene, mit `#[ignore]` ausgelassene und mangels Dateien übersprungene Tests. Ein neuer Lauf
 auf demselben Branch bricht den laufenden ab.
 
+Dauer (gemessen 2026-12-23): ohne Cache ~33 (ARM64) und ~35 Minuten (x64), mit Cache 14 und
+16 Minuten. Den größten Teil kosten Tests und Setup, weil `lto = "fat"` jedes Test- und
+Programm-Binary einzeln optimiert. Bei einem privaten Repo zählen diese Minuten gegen das
+Freikontingent des Kontos (Windows-Runner nach GitHubs Preisliste mit Faktor), bei einem öffentlichen
+nicht.
+
 **Was der Runner lädt:**
 
 - ONNX Runtime 1.32.0 aus dem offiziellen Release `microsoft/onnxruntime` (SHA-256 im Workflow
