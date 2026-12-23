@@ -143,7 +143,11 @@ impl TextModel {
         }
         let mut heights: Vec<f32> = raw.iter().map(Bounds::height).collect();
         heights.sort_by(f32::total_cmp);
-        let line_height = heights.get(heights.len() / 2).copied().unwrap_or(20.0).max(4.0);
+        let line_height = heights
+            .get(heights.len() / 2)
+            .copied()
+            .unwrap_or(20.0)
+            .max(4.0);
         Self {
             bounds: order.iter().map(|&i| raw[i]).collect(),
             rank_of_box,
@@ -264,7 +268,8 @@ impl TextModel {
         &'a self,
         sel: &'a Selection,
     ) -> impl Iterator<Item = (Pos, &'a WordBox)> + 'a {
-        self.all_words().filter(move |(p, _)| self.is_selected(sel, *p))
+        self.all_words()
+            .filter(move |(p, _)| self.is_selected(sel, *p))
     }
 
     /// Selected words merged into one box per run of neighbouring words in a
@@ -486,12 +491,12 @@ mod tests {
         // Two columns whose lines sit at the same heights, plus a header
         // spanning both. A row sort would interleave the columns.
         let b = [
-            Bounds::new(0.0, 0.0, 900.0, 20.0),      // 0 header
-            Bounds::new(0.0, 40.0, 400.0, 60.0),     // 1 left
-            Bounds::new(500.0, 40.0, 900.0, 60.0),   // 2 right
-            Bounds::new(0.0, 66.0, 380.0, 86.0),     // 3 left
-            Bounds::new(500.0, 66.0, 880.0, 86.0),   // 4 right
-            Bounds::new(0.0, 120.0, 900.0, 140.0),   // 5 footer
+            Bounds::new(0.0, 0.0, 900.0, 20.0),    // 0 header
+            Bounds::new(0.0, 40.0, 400.0, 60.0),   // 1 left
+            Bounds::new(500.0, 40.0, 900.0, 60.0), // 2 right
+            Bounds::new(0.0, 66.0, 380.0, 86.0),   // 3 left
+            Bounds::new(500.0, 66.0, 880.0, 86.0), // 4 right
+            Bounds::new(0.0, 120.0, 900.0, 140.0), // 5 footer
         ];
         assert_eq!(reading_order(&b), vec![0, 1, 3, 2, 4, 5]);
     }
@@ -536,10 +541,16 @@ mod tests {
         let b = m.word_at(10.0, 40.0).unwrap();
         assert_eq!((a, b), (Pos::new(0, 1), Pos::new(1, 0)));
         // Dragging backwards selects the same words.
-        let sel = Selection::Range { anchor: b, focus: a };
+        let sel = Selection::Range {
+            anchor: b,
+            focus: a,
+        };
         assert_eq!(m.selected_text(&sel), "Welt heute\nzweite");
         // The left column is read before the right one.
-        assert_eq!(m.selected_text(&Selection::All), "Hallo Welt heute\nzweite Zeile\nrechts");
+        assert_eq!(
+            m.selected_text(&Selection::All),
+            "Hallo Welt heute\nzweite Zeile\nrechts"
+        );
     }
 
     #[test]
@@ -572,7 +583,10 @@ mod tests {
         m.apply(&lines[..1]);
         assert!(!m.region_pending(&Bounds::new(0.0, 0.0, 50.0, 50.0)));
         assert!(m.region_pending(&Bounds::new(0.0, 90.0, 50.0, 150.0)));
-        m.apply(&[LineResult { index: 1, line: None }]);
+        m.apply(&[LineResult {
+            index: 1,
+            line: None,
+        }]);
         assert!(!m.region_pending(&Bounds::new(0.0, 90.0, 50.0, 150.0)));
         assert_eq!(m.line(1), &LineState::NoText);
     }

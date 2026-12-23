@@ -38,7 +38,9 @@ use cts_ui::host::{Host, RunOptions, RunReport, WindowSpec};
 use cts_ui::metrics::{MemInfo, mem_info, ms_since_process_start};
 use cts_ui::theme::{AccentPalette, Mode, Theme};
 use cts_ui::window;
-use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL};
+use windows::Win32::System::Threading::{
+    GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
+};
 use windows_numerics::Vector2;
 
 use crate::worker::Ipc;
@@ -123,7 +125,8 @@ fn start_ocr(cfg: &Config, waker: Arc<OnceLock<cts_ui::host::Waker>>) -> OcrFeed
     if cfg.ocr.engine != cts_core::config::OcrEngineKind::Paddle {
         warn!("Windows-Texterkennung ist noch nicht eingebaut, verwende PaddleOCR");
     }
-    let mut paddle = PaddleConfig::from_models_dir(cts_core::paths::ort_dll(), cts_core::paths::models_dir());
+    let mut paddle =
+        PaddleConfig::from_models_dir(cts_core::paths::ort_dll(), cts_core::paths::models_dir());
     paddle.rec.charset = match cfg.ocr.charset {
         cts_core::config::Charset::Latin => cts_ocr::Charset::Latin,
         cts_core::config::Charset::Full => cts_ocr::Charset::All,
@@ -176,7 +179,10 @@ fn live(ipc: &Ipc, via: &str, opts: &Options) -> windows::core::Result<i32> {
     let gfx = Gfx::new()?;
     let ms_gfx = ms_since_process_start();
     let scale = mon.scale();
-    let (pw, ph) = (mon.rect.right - mon.rect.left, mon.rect.bottom - mon.rect.top);
+    let (pw, ph) = (
+        mon.rect.right - mon.rect.left,
+        mon.rect.bottom - mon.rect.top,
+    );
     let (w, h) = (pw as f32 / scale, ph as f32 / scale);
     let shot = match &opts.image {
         Some(p) => Shot::from_png(&gfx, p, w)?,
@@ -280,8 +286,17 @@ fn write_report(r: &mut String, report: &RunReport, stats: &scene::Stats, mem_sh
     let _ = writeln!(r, "ocr_load_ms = {}", opt(stats.ocr_load_ms));
     let _ = writeln!(r, "ocr_ready_ms = {}", opt(stats.ocr_ready_ms));
     let _ = writeln!(r, "readback_ms = {}", opt(stats.readback_ms));
-    let _ = writeln!(r, "detect_submitted_ms = {}", opt(stats.detect_submitted_ms));
-    let _ = writeln!(r, "boxes_ms = {} ({} lines)", opt(stats.boxes_ms), stats.boxes);
+    let _ = writeln!(
+        r,
+        "detect_submitted_ms = {}",
+        opt(stats.detect_submitted_ms)
+    );
+    let _ = writeln!(
+        r,
+        "boxes_ms = {} ({} lines)",
+        opt(stats.boxes_ms),
+        stats.boxes
+    );
     let _ = writeln!(r, "region_request_ms = {}", opt(stats.region_request_ms));
     let _ = writeln!(r, "region_done_ms = {}", opt(stats.region_done_ms));
     if let (Some(a), Some(b)) = (stats.region_request_ms, stats.region_done_ms) {
@@ -300,7 +315,11 @@ fn write_report(r: &mut String, report: &RunReport, stats: &scene::Stats, mem_sh
     let _ = writeln!(r, "frames = {}", report.frame_count);
     if let Some(n) = report.display_refreshes {
         let rate = n as f64 / report.run_seconds.max(1e-3);
-        let _ = writeln!(r, "display_refreshes = {n} in {:.2} s ({rate:.1}/s)", report.run_seconds);
+        let _ = writeln!(
+            r,
+            "display_refreshes = {n} in {:.2} s ({rate:.1}/s)",
+            report.run_seconds
+        );
         // Off or locked, DWM counts about one refresh per second; a dynamic
         // refresh rate never drops anywhere near this low.
         if rate < 20.0 {
@@ -311,7 +330,11 @@ fn write_report(r: &mut String, report: &RunReport, stats: &scene::Stats, mem_sh
             );
         }
     }
-    let _ = writeln!(r, "frame_stats = {}", report.frames.report(report.refresh_hz));
+    let _ = writeln!(
+        r,
+        "frame_stats = {}",
+        report.frames.report(report.refresh_hz)
+    );
 }
 
 /// Executes the chosen action once the overlay is gone, so the browser or
@@ -326,7 +349,13 @@ fn carry_out(o: Outcome, gfx: &Gfx, shot: &mut Shot, cfg: &Config, ipc: &Ipc) {
                     return;
                 }
             };
-            let img = match encode_bgra(px.crop_slice(r), r.width(), r.height(), px.stride, &ImageLimits::LENS) {
+            let img = match encode_bgra(
+                px.crop_slice(r),
+                r.width(),
+                r.height(),
+                px.stride,
+                &ImageLimits::LENS,
+            ) {
                 Ok(i) => i,
                 Err(e) => {
                     error!("Ausschnitt nicht kodierbar: {e}");
@@ -424,11 +453,29 @@ fn demo_script(w: f32, h: f32, copy: bool) -> Vec<(f64, Step)> {
             word: usize::MAX,
         },
     ));
-    s.push((3.2, Step::Key { vk: u16::from(b'A'), ctrl: true }));
+    s.push((
+        3.2,
+        Step::Key {
+            vk: u16::from(b'A'),
+            ctrl: true,
+        },
+    ));
     if copy {
-        s.push((3.6, Step::Key { vk: u16::from(b'C'), ctrl: true }));
+        s.push((
+            3.6,
+            Step::Key {
+                vk: u16::from(b'C'),
+                ctrl: true,
+            },
+        ));
     }
-    s.push((4.4, Step::Key { vk: 0x1B, ctrl: false }));
+    s.push((
+        4.4,
+        Step::Key {
+            vk: 0x1B,
+            ctrl: false,
+        },
+    ));
     s
 }
 
@@ -439,8 +486,17 @@ mod tests {
     #[test]
     fn parses_debug_options() {
         let o = Options::parse(
-            ["--circle", "--image", "a.png", "--demo", "--theme", "light", "--image-scale", "1.5"]
-                .map(String::from),
+            [
+                "--circle",
+                "--image",
+                "a.png",
+                "--demo",
+                "--theme",
+                "light",
+                "--image-scale",
+                "1.5",
+            ]
+            .map(String::from),
         );
         assert_eq!(o.image, Some(PathBuf::from("a.png")));
         assert!(o.demo && !o.demo_copy);

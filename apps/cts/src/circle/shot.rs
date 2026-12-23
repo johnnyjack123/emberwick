@@ -8,19 +8,25 @@ use cts_ui::capture::{self, CaptureError, Captured};
 use cts_ui::gfx::Gfx;
 use cts_ui::window::MonitorInfo;
 use windows::Win32::Foundation::GENERIC_READ;
-use windows::Win32::Graphics::Direct2D::Common::{D2D_SIZE_U, D2D1_ALPHA_MODE_IGNORE, D2D1_PIXEL_FORMAT};
-use windows::Win32::Graphics::Direct2D::{D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_PROPERTIES1, ID2D1Bitmap1};
+use windows::Win32::Graphics::Direct2D::Common::{
+    D2D_SIZE_U, D2D1_ALPHA_MODE_IGNORE, D2D1_PIXEL_FORMAT,
+};
+use windows::Win32::Graphics::Direct2D::{
+    D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_PROPERTIES1, ID2D1Bitmap1,
+};
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_CPU_ACCESS_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_TEXTURE2D_DESC,
-    D3D11_USAGE_STAGING, ID3D11Texture2D,
+    D3D11_CPU_ACCESS_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE,
+    D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING, ID3D11Texture2D,
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::DXGI_ERROR_WAS_STILL_DRAWING;
 use windows::Win32::Graphics::Imaging::{
-    CLSID_WICImagingFactory, GUID_WICPixelFormat32bppBGRA, IWICImagingFactory, WICBitmapDitherTypeNone,
-    WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand,
+    CLSID_WICImagingFactory, GUID_WICPixelFormat32bppBGRA, IWICImagingFactory,
+    WICBitmapDitherTypeNone, WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand,
 };
-use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
+};
 use windows::core::{HSTRING, Result};
 
 /// CPU copy of the shot, shared with the OCR thread without copying.
@@ -101,7 +107,10 @@ pub struct Shot {
 impl Shot {
     /// Desktop Duplication of the monitor; the CPU copy follows later with
     /// [`Shot::start_readback`] so it does not delay the first frame.
-    pub fn capture(gfx: &Gfx, mon: &MonitorInfo) -> std::result::Result<(Shot, capture::CaptureTimings), CaptureError> {
+    pub fn capture(
+        gfx: &Gfx,
+        mon: &MonitorInfo,
+    ) -> std::result::Result<(Shot, capture::CaptureTimings), CaptureError> {
         let Captured {
             texture,
             width,
@@ -206,7 +215,9 @@ impl Shot {
             let t0 = std::time::Instant::now();
             while self.poll_readback(gfx)?.is_none() {
                 if t0.elapsed() > std::time::Duration::from_secs(2) || self.readback.is_none() {
-                    return Err(windows::core::Error::from_hresult(windows::Win32::Foundation::E_FAIL));
+                    return Err(windows::core::Error::from_hresult(
+                        windows::Win32::Foundation::E_FAIL,
+                    ));
                 }
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
@@ -280,7 +291,8 @@ impl Readback {
 pub fn decode_png(path: &Path) -> Result<Pixels> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+        let wic: IWICImagingFactory =
+            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
         let decoder = wic.CreateDecoderFromFilename(
             &HSTRING::from(path.as_os_str()),
             None,

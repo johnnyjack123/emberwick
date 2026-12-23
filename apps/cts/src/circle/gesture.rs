@@ -92,7 +92,11 @@ pub fn region_from_stroke(pts: &[Vector2], w: f32, h: f32) -> Option<Rect> {
     let (cx, cy) = ((b.left + b.right) * 0.5, (b.top + b.bottom) * 0.5);
     let half_w = ((b.right - b.left) * 0.5 + REGION_PAD).max(REGION_MIN * 0.5);
     let half_h = ((b.bottom - b.top) * 0.5 + REGION_PAD).max(REGION_MIN * 0.5);
-    Some(clamp(rect(cx - half_w, cy - half_h, cx + half_w, cy + half_h), w, h))
+    Some(clamp(
+        rect(cx - half_w, cy - half_h, cx + half_w, cy + half_h),
+        w,
+        h,
+    ))
 }
 
 /// Default region around a tap on empty space.
@@ -100,8 +104,14 @@ pub fn tap_region(p: Vector2, w: f32, h: f32) -> Rect {
     let (hw, hh) = (TAP_REGION.0 * 0.5, TAP_REGION.1 * 0.5);
     // Shift instead of shrinking, so a tap near the edge still selects a
     // full-size region.
-    let cx = p.x.clamp(hw + EDGE_MARGIN, (w - hw - EDGE_MARGIN).max(hw + EDGE_MARGIN));
-    let cy = p.y.clamp(hh + EDGE_MARGIN, (h - hh - EDGE_MARGIN).max(hh + EDGE_MARGIN));
+    let cx = p.x.clamp(
+        hw + EDGE_MARGIN,
+        (w - hw - EDGE_MARGIN).max(hw + EDGE_MARGIN),
+    );
+    let cy = p.y.clamp(
+        hh + EDGE_MARGIN,
+        (h - hh - EDGE_MARGIN).max(hh + EDGE_MARGIN),
+    );
     clamp(rect(cx - hw, cy - hh, cx + hw, cy + hh), w, h)
 }
 
@@ -235,7 +245,12 @@ mod tests {
         assert!(is_circling(&third));
         // Dragging down over a few lines of text, slightly wavy.
         let drag: Vec<_> = (0..60)
-            .map(|i| v2(300.0 + i as f32 * 9.0, 200.0 + i as f32 * 2.0 + (i as f32 * 0.7).sin() * 2.0))
+            .map(|i| {
+                v2(
+                    300.0 + i as f32 * 9.0,
+                    200.0 + i as f32 * 2.0 + (i as f32 * 0.7).sin() * 2.0,
+                )
+            })
             .collect();
         assert!(!is_circling(&drag));
         let line: Vec<_> = (0..100).map(|i| v2(i as f32 * 5.0, 300.0)).collect();
@@ -247,7 +262,10 @@ mod tests {
     #[test]
     fn regions_from_strokes() {
         let (w, h) = (1600.0, 1000.0);
-        assert_eq!(region_from_stroke(&[v2(10.0, 10.0), v2(15.0, 12.0)], w, h), None);
+        assert_eq!(
+            region_from_stroke(&[v2(10.0, 10.0), v2(15.0, 12.0)], w, h),
+            None
+        );
         let r = region_from_stroke(&circle(60, 100.0), w, h).unwrap();
         assert!((r.left - 392.0).abs() < 0.5 && (r.right - 608.0).abs() < 0.5);
         // A flat horizontal stroke still yields a usable height.

@@ -27,8 +27,14 @@ pub fn write_assist(dir: &Path, crop: Option<&Crop>, text: Option<&str>) -> io::
     match crop {
         Some(c) => {
             let tmp = tmp_name(&png);
-            cts_ui::gfx::write_png(&tmp.to_string_lossy(), c.width, c.height, c.width * 4, &c.bgra)
-                .map_err(io::Error::other)?;
+            cts_ui::gfx::write_png(
+                &tmp.to_string_lossy(),
+                c.width,
+                c.height,
+                c.width * 4,
+                &c.bgra,
+            )
+            .map_err(io::Error::other)?;
             std::fs::rename(&tmp, &png)?;
         }
         None => remove_if_present(&png)?,
@@ -67,7 +73,10 @@ pub fn text_search_url(text: &str) -> Option<String> {
         return None;
     }
     let query: String = words.join(" ").chars().take(MAX_QUERY_CHARS).collect();
-    Some(format!("https://www.google.com/search?q={}&hl=de", form_encode(&query)))
+    Some(format!(
+        "https://www.google.com/search?q={}&hl=de",
+        form_encode(&query)
+    ))
 }
 
 /// `application/x-www-form-urlencoded`: unreserved characters stay, spaces
@@ -76,7 +85,9 @@ fn form_encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len() * 3);
     for b in s.bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => out.push(b as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                out.push(b as char)
+            }
             b' ' => out.push('+'),
             _ => out.push_str(&format!("%{b:02X}")),
         }
@@ -110,7 +121,10 @@ mod tests {
         };
         write_assist(&dir, Some(&crop), Some("Hallo Welt")).unwrap();
         assert!(dir.join(SELECTION_PNG).is_file());
-        assert_eq!(std::fs::read_to_string(dir.join(SELECTION_TXT)).unwrap(), "Hallo Welt");
+        assert_eq!(
+            std::fs::read_to_string(dir.join(SELECTION_TXT)).unwrap(),
+            "Hallo Welt"
+        );
         // The next handoff without text must not leave the old text behind.
         write_assist(&dir, Some(&crop), None).unwrap();
         assert!(!dir.join(SELECTION_TXT).exists());

@@ -10,7 +10,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use cts_core::error;
-use cts_ocr::{LineBox, LineResult, OcrEngine, OcrEvent, OcrSession, PaddleConfig, PaddleOcr, SessionOptions};
+use cts_ocr::{
+    LineBox, LineResult, OcrEngine, OcrEvent, OcrSession, PaddleConfig, PaddleOcr, SessionOptions,
+};
 use cts_ui::gfx::{Gfx, v2};
 use cts_ui::host::render_offscreen;
 use cts_ui::theme::{AccentPalette, Mode, Theme};
@@ -44,7 +46,13 @@ fn render(opts: &Options, dir: &Path) -> Result<(), Error> {
     let dpi = 96.0 * scale;
     let (w, h) = (px.width as f32 / scale, px.height as f32 / scale);
     let mut log = String::new();
-    let _ = writeln!(log, "image = {} ({}x{}), {w:.0}x{h:.0} DIP @ {dpi} dpi", image.display(), px.width, px.height);
+    let _ = writeln!(
+        log,
+        "image = {} ({}x{}), {w:.0}x{h:.0} DIP @ {dpi} dpi",
+        image.display(),
+        px.width,
+        px.height
+    );
 
     let (boxes, lines) = if opts.no_ocr {
         (Arc::from(Vec::new()), Vec::new())
@@ -57,7 +65,13 @@ fn render(opts: &Options, dir: &Path) -> Result<(), Error> {
 
     // Circle a block of a few lines around 40 % of the reading order.
     let target = block_bounds(&model, 0.4, 4)
-        .map(|b| (v2((b.l + b.r) / 2.0 / scale, (b.t + b.b) / 2.0 / scale), b.width() / scale, b.height() / scale))
+        .map(|b| {
+            (
+                v2((b.l + b.r) / 2.0 / scale, (b.t + b.b) / 2.0 / scale),
+                b.width() / scale,
+                b.height() / scale,
+            )
+        })
         .unwrap_or((v2(w * 0.4, h * 0.3), w * 0.2, h * 0.1));
     let (c, bw, bh) = target;
     let (rx, ry) = (bw * 0.6 + 14.0, bh * 0.68 + 14.0);
@@ -65,7 +79,10 @@ fn render(opts: &Options, dir: &Path) -> Result<(), Error> {
         drag_steps(
             1.4,
             0.35,
-            At::Word { frac: 0.62, word: 0 },
+            At::Word {
+                frac: 0.62,
+                word: 0,
+            },
             At::Word {
                 frac: 0.68,
                 word: usize::MAX,
@@ -73,7 +90,13 @@ fn render(opts: &Options, dir: &Path) -> Result<(), Error> {
         )
     };
     let mut copied = text_drag();
-    copied.push((2.0, Step::Key { vk: u16::from(b'C'), ctrl: true }));
+    copied.push((
+        2.0,
+        Step::Key {
+            vk: u16::from(b'C'),
+            ctrl: true,
+        },
+    ));
     let scenarios: Vec<Scenario> = vec![
         ("1-open", 0.3, Vec::new()),
         ("2-text-hints", 1.3, Vec::new()),
@@ -81,7 +104,17 @@ fn render(opts: &Options, dir: &Path) -> Result<(), Error> {
         ("4-region", 3.0, lasso_steps(1.3, 0.5, c, rx, ry)),
         ("5-text", 2.6, text_drag()),
         ("6-copied", 2.4, copied),
-        ("7-select-all", 2.4, vec![(1.4, Step::Key { vk: u16::from(b'A'), ctrl: true })]),
+        (
+            "7-select-all",
+            2.4,
+            vec![(
+                1.4,
+                Step::Key {
+                    vk: u16::from(b'A'),
+                    ctrl: true,
+                },
+            )],
+        ),
     ];
     for mode in [Mode::Dark, Mode::Light] {
         let theme = Theme::new(mode, AccentPalette::DEFAULT);
@@ -108,8 +141,13 @@ fn render(opts: &Options, dir: &Path) -> Result<(), Error> {
 }
 
 /// Runs OCR on the whole image and waits for every line.
-fn recognize(px: &Pixels, scale: f32, log: &mut String) -> Result<(Arc<[LineBox]>, Vec<LineResult>), Error> {
-    let cfg = PaddleConfig::from_models_dir(cts_core::paths::ort_dll(), cts_core::paths::models_dir());
+fn recognize(
+    px: &Pixels,
+    scale: f32,
+    log: &mut String,
+) -> Result<(Arc<[LineBox]>, Vec<LineResult>), Error> {
+    let cfg =
+        PaddleConfig::from_models_dir(cts_core::paths::ort_dll(), cts_core::paths::models_dir());
     let t0 = Instant::now();
     let session = OcrSession::start(
         move || Ok(Box::new(PaddleOcr::new(&cfg)?) as Box<dyn OcrEngine>),
@@ -130,7 +168,12 @@ fn recognize(px: &Pixels, scale: f32, log: &mut String) -> Result<(Arc<[LineBox]
     while let Ok(e) = session.events().recv() {
         match e {
             OcrEvent::Detected { boxes: b, .. } => {
-                let _ = writeln!(log, "ocr: {} boxes after {} ms", b.len(), t0.elapsed().as_millis());
+                let _ = writeln!(
+                    log,
+                    "ocr: {} boxes after {} ms",
+                    b.len(),
+                    t0.elapsed().as_millis()
+                );
                 boxes = Some(b);
             }
             OcrEvent::Lines(l) => lines.extend(l),
@@ -148,7 +191,10 @@ fn recognize(px: &Pixels, scale: f32, log: &mut String) -> Result<(Arc<[LineBox]
 /// Bounds of `n` consecutive text lines starting near `frac` of the reading order.
 fn block_bounds(m: &TextModel, frac: f32, n: usize) -> Option<Bounds> {
     let start = (m.len() as f32 * frac) as usize;
-    let ranks: Vec<usize> = (start..m.len()).filter(|&r| !m.words(r).is_empty()).take(n).collect();
+    let ranks: Vec<usize> = (start..m.len())
+        .filter(|&r| !m.words(r).is_empty())
+        .take(n)
+        .collect();
     ranks
         .iter()
         .map(|&r| m.line_bounds(r))

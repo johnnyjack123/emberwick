@@ -12,15 +12,21 @@ use std::sync::Arc;
 use cts_core::warn;
 use cts_ocr::{LineBox, LineResult, OcrEvent, OcrSession, RegionId};
 use cts_ui::acrylic::AcrylicSurface;
-use cts_ui::anim::{self, FLUENT_DECELERATE, ease_in_out_cubic, ease_out_cubic, lerp, progress, smoothstep};
+use cts_ui::anim::{
+    self, FLUENT_DECELERATE, ease_in_out_cubic, ease_out_cubic, lerp, progress, smoothstep,
+};
 use cts_ui::clipboard;
-use cts_ui::gfx::{Gfx, Rect, RectExt, Shadow, catmull_rom, get_transform, inflate, rect, rrect, snap, v2};
+use cts_ui::gfx::{
+    Gfx, Rect, RectExt, Shadow, catmull_rom, get_transform, inflate, rect, rrect, snap, v2,
+};
 use cts_ui::glow::GlowLayer;
 use cts_ui::host::{Presence, Scene};
 use cts_ui::metrics::ms_since_process_start;
 use cts_ui::text::{self, Label, icon};
 use cts_ui::theme::{Mode, Theme, mix, rgba, with_alpha};
-use cts_ui::widget::{Action, Cursor, Cx, DrawCx, Input, Mods, PointerButton, Router, Widget, WidgetId};
+use cts_ui::widget::{
+    Action, Cursor, Cx, DrawCx, Input, Mods, PointerButton, Router, Widget, WidgetId,
+};
 use cts_ui::widgets::{Button, ButtonStyle};
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
@@ -54,7 +60,10 @@ const CLOSE_SECONDS: f64 = 0.16;
 pub enum Outcome {
     Lens(PxRect),
     TextSearch(String),
-    Ask { crop: Option<PxRect>, text: Option<String> },
+    Ask {
+        crop: Option<PxRect>,
+        text: Option<String>,
+    },
 }
 
 /// Timings of one session, in ms since process start (UI thread view).
@@ -93,7 +102,10 @@ pub enum At {
     Abs(Vector2),
     /// Word `word` (`usize::MAX` = last) of the first line with text at or
     /// after `frac` of the reading order.
-    Word { frac: f32, word: usize },
+    Word {
+        frac: f32,
+        word: usize,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -290,7 +302,12 @@ impl<'a> Overlay<'a> {
     }
 
     fn px_bounds(&self, r: Rect) -> Bounds {
-        Bounds::new(r.left * self.kx, r.top * self.ky, r.right * self.kx, r.bottom * self.ky)
+        Bounds::new(
+            r.left * self.kx,
+            r.top * self.ky,
+            r.right * self.kx,
+            r.bottom * self.ky,
+        )
     }
 
     fn px_rect(&self, r: Rect) -> Option<PxRect> {
@@ -320,7 +337,9 @@ impl<'a> Overlay<'a> {
     }
 
     fn has_text(&self) -> bool {
-        self.text.as_ref().is_some_and(|m| m.has_selected_text(&self.sel))
+        self.text
+            .as_ref()
+            .is_some_and(|m| m.has_selected_text(&self.sel))
     }
 
     fn selected_text(&self) -> String {
@@ -356,7 +375,8 @@ impl<'a> Overlay<'a> {
         self.sel = Selection::Region(b);
         self.t_sel = now;
         if let OcrFeed::Live(s) = &self.ocr {
-            self.pending_region = Some(s.recognize_region(cts_ocr::Rect::new(b.l, b.t, b.width(), b.height())));
+            self.pending_region =
+                Some(s.recognize_region(cts_ocr::Rect::new(b.l, b.t, b.width(), b.height())));
             self.stats.region_request_ms = Some(ms_since_process_start());
             self.stats.region_done_ms = None;
         }
@@ -524,8 +544,16 @@ impl<'a> Overlay<'a> {
 
     fn hover(&mut self, pos: Vector2, cx: &mut Cx) {
         let px = self.px_of(pos);
-        let on_text = self.text.as_ref().and_then(|m| m.word_at(px.0, px.1)).is_some();
-        cx.set_cursor(if on_text { Cursor::IBeam } else { Cursor::Cross });
+        let on_text = self
+            .text
+            .as_ref()
+            .and_then(|m| m.word_at(px.0, px.1))
+            .is_some();
+        cx.set_cursor(if on_text {
+            Cursor::IBeam
+        } else {
+            Cursor::Cross
+        });
     }
 
     fn handle(&mut self, e: &Input, cx: &mut Cx) {
@@ -872,7 +900,8 @@ impl<'a> Overlay<'a> {
             )?);
         } else if d.hint.is_none() {
             let hint = text::label(gfx, &dc.fonts.body, "Kreise etwas ein oder markiere Text")?;
-            let shadow = gfx.make_shadow(hint.width + 56.0, 40.0, 20.0, 12.0, th.shadow, self.dpi)?;
+            let shadow =
+                gfx.make_shadow(hint.width + 56.0, 40.0, 20.0, 12.0, th.shadow, self.dpi)?;
             for b in [
                 &mut self.btn_search,
                 &mut self.btn_copy,
@@ -910,9 +939,12 @@ impl<'a> Overlay<'a> {
             items.push((a, bw));
         }
         let btn_h = 32.0;
-        let bar_w = BAR_PAD * 2.0 + items.iter().map(|i| i.1).sum::<f32>() + BTN_GAP * (items.len() - 1) as f32;
+        let bar_w = BAR_PAD * 2.0
+            + items.iter().map(|i| i.1).sum::<f32>()
+            + BTN_GAP * (items.len() - 1) as f32;
         let bar_h = btn_h + BAR_PAD * 2.0;
-        let x = ((sel.left + sel.right) * 0.5 - bar_w * 0.5).clamp(16.0, (self.w - 16.0 - bar_w).max(16.0));
+        let x = ((sel.left + sel.right) * 0.5 - bar_w * 0.5)
+            .clamp(16.0, (self.w - 16.0 - bar_w).max(16.0));
         let mut y = sel.bottom + BAR_GAP;
         if y + bar_h > self.h - 16.0 {
             y = sel.top - BAR_GAP - bar_h;
@@ -1005,7 +1037,14 @@ impl<'a> Overlay<'a> {
         r
     }
 
-    fn draw_layers(&mut self, dc: &DrawCx, d: &mut Deferred, now: f64, t0: f64, full: Rect) -> Result<()> {
+    fn draw_layers(
+        &mut self,
+        dc: &DrawCx,
+        d: &mut Deferred,
+        now: f64,
+        t0: f64,
+        full: Rect,
+    ) -> Result<()> {
         let gfx = dc.gfx;
         let th = dc.theme;
         let ctx = &gfx.dc;
@@ -1014,7 +1053,12 @@ impl<'a> Overlay<'a> {
         // cut-out lines up with them.
         let region = self.region_rect(now).map(|r| {
             let s = dc.scale;
-            rect(snap(r.left, s), snap(r.top, s), snap(r.right, s), snap(r.bottom, s))
+            rect(
+                snap(r.left, s),
+                snap(r.top, s),
+                snap(r.right, s),
+                snap(r.bottom, s),
+            )
         });
         let sel_k = ease_out_cubic(progress(now, self.t_sel, 0.32));
 
@@ -1032,7 +1076,10 @@ impl<'a> Overlay<'a> {
                 )?;
                 ctx.FillGeometry(&group, gfx.solid(rgba(0x000000, outside)), None);
                 if inside > 0.001 {
-                    ctx.FillRoundedRectangle(&rrect(sr, SEL_RADIUS), gfx.solid(rgba(0x000000, inside)));
+                    ctx.FillRoundedRectangle(
+                        &rrect(sr, SEL_RADIUS),
+                        gfx.solid(rgba(0x000000, inside)),
+                    );
                 }
             } else if base_dim > 0.0 {
                 ctx.FillRectangle(&full, gfx.solid(rgba(0x000000, base_dim)));
@@ -1045,7 +1092,8 @@ impl<'a> Overlay<'a> {
                 let yc = lerp(self.h + 260.0, -320.0, ease_in_out_cubic(wash_p));
                 let a = if th.mode == Mode::Dark { 0.26 } else { 0.30 } * env;
                 for (i, b) in d.wash.iter().enumerate() {
-                    let fx = [0.14, 0.38, 0.62, 0.86][i] + 0.03 * ((dt * 2.0 + i as f32) * 1.7).sin();
+                    let fx =
+                        [0.14, 0.38, 0.62, 0.86][i] + 0.03 * ((dt * 2.0 + i as f32) * 1.7).sin();
                     let (cx, cy) = (self.w * fx, yc + [0.0, 40.0, -30.0, 20.0][i]);
                     let (rx, ry) = (self.w * 0.24, 230.0);
                     b.SetCenter(v2(cx, cy));
@@ -1104,7 +1152,8 @@ impl<'a> Overlay<'a> {
             if th.mode == Mode::Dark {
                 ctx.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_ADD);
             }
-            d.glow.composite(gfx, full, th.overlay.glow_strength.min(1.0));
+            d.glow
+                .composite(gfx, full, th.overlay.glow_strength.min(1.0));
             if th.mode == Mode::Light && th.overlay.glow_strength > 1.0 {
                 d.glow.composite(gfx, full, th.overlay.glow_strength - 1.0);
             }
@@ -1133,7 +1182,11 @@ impl<'a> Overlay<'a> {
         let Some(t) = self.t_boxes else { return 0.0 };
         let show = ease_out_cubic(progress(now, t, 0.5));
         // Hints fade back once the user works with a selection.
-        let busy = if self.sel.is_none() { 0.0 } else { ease_out_cubic(progress(now, self.t_sel, 0.3)) };
+        let busy = if self.sel.is_none() {
+            0.0
+        } else {
+            ease_out_cubic(progress(now, self.t_sel, 0.3))
+        };
         show * (1.0 - 0.75 * busy)
     }
 
@@ -1142,7 +1195,11 @@ impl<'a> Overlay<'a> {
     fn draw_text_hints(&self, gfx: &Gfx, th: &Theme, now: f64, alpha: f32) {
         let Some(m) = &self.text else { return };
         let t = self.t_boxes.unwrap_or(now);
-        let sweep_y = lerp(-80.0, self.h + 80.0, ease_in_out_cubic(progress(now, t, 0.9)));
+        let sweep_y = lerp(
+            -80.0,
+            self.h + 80.0,
+            ease_in_out_cubic(progress(now, t, 0.9)),
+        );
         let base = if th.mode == Mode::Dark { 0.07 } else { 0.06 };
         let tint = if th.mode == Mode::Dark {
             rgba(0xFFFFFF, 1.0)
@@ -1166,14 +1223,19 @@ impl<'a> Overlay<'a> {
         for b in runs {
             let r = self.dip_rect(b);
             // Plain rectangles: cheapest geometry for the full-screen target.
-            gfx.fill_rect(rect(r.left - pad, r.top - pad, r.right + pad, r.bottom + pad), c);
+            gfx.fill_rect(
+                rect(r.left - pad, r.top - pad, r.right + pad, r.bottom + pad),
+                c,
+            );
         }
     }
 
     fn stroke_alpha(&self, now: f64) -> f32 {
         match &self.gesture {
             Gesture::Lasso(p) if p.len() > 1 => 1.0,
-            _ if self.stroke.len() > 1 => 1.0 - ease_out_cubic(progress(now, self.t_stroke_end, 0.35)),
+            _ if self.stroke.len() > 1 => {
+                1.0 - ease_out_cubic(progress(now, self.t_stroke_end, 0.35))
+            }
             _ => 0.0,
         }
     }
@@ -1188,7 +1250,9 @@ impl<'a> Overlay<'a> {
     }
 
     fn draw_stroke_glow(&self, gfx: &Gfx, th: &Theme, d: &Deferred, alpha: f32, phase: f32) {
-        let Some(stroke) = self.current_stroke() else { return };
+        let Some(stroke) = self.current_stroke() else {
+            return;
+        };
         let total = gesture::path_len(stroke).max(1.0);
         let (mut acc, mut seg_len) = (0.0, 0.0);
         let mut seg_start = stroke[0];
@@ -1201,7 +1265,13 @@ impl<'a> Overlay<'a> {
             if seg_len >= 8.0 || i + 1 == n {
                 let c = th.glow_at(acc / total * 0.75 + phase * 2.0);
                 unsafe {
-                    gfx.dc.DrawLine(seg_start, s[1], gfx.solid(with_alpha(c, 0.95 * alpha)), 18.0, &d.round);
+                    gfx.dc.DrawLine(
+                        seg_start,
+                        s[1],
+                        gfx.solid(with_alpha(c, 0.95 * alpha)),
+                        18.0,
+                        &d.round,
+                    );
                 }
                 seg_start = s[1];
                 seg_len = 0.0;
@@ -1237,7 +1307,8 @@ impl<'a> Overlay<'a> {
         })?;
         let width = 4.5 * (1.0 - 0.5 * retract);
         unsafe {
-            gfx.dc.DrawGeometry(&path, gfx.solid(rgba(0xFFFFFF, 1.0)), width, &d.round);
+            gfx.dc
+                .DrawGeometry(&path, gfx.solid(rgba(0xFFFFFF, 1.0)), width, &d.round);
         }
         Ok(())
     }
@@ -1251,7 +1322,12 @@ impl<'a> Overlay<'a> {
         let reveal = ease_in_out_cubic(progress(now, t0 + 0.02, 0.62));
         let e = EDGE_INSET;
         let left = [v2(w / 2.0, h - e), v2(e, h - e), v2(e, e), v2(w / 2.0, e)];
-        let right = [v2(w / 2.0, h - e), v2(w - e, h - e), v2(w - e, e), v2(w / 2.0, e)];
+        let right = [
+            v2(w / 2.0, h - e),
+            v2(w - e, h - e),
+            v2(w - e, e),
+            v2(w / 2.0, e),
+        ];
         let draw_len = reveal * (w + h);
         let mut segs = Vec::new();
         let mut fronts = Vec::new();
@@ -1276,7 +1352,13 @@ impl<'a> Overlay<'a> {
                 // Flat caps where the two halves meet (bottom and top centre).
                 let round_start = i != 0;
                 let round_end = !(i == 2 && take >= 1.0);
-                segs.push((a, end, ua, ub, (round_start as usize) * 2 + round_end as usize));
+                segs.push((
+                    a,
+                    end,
+                    ua,
+                    ub,
+                    (round_start as usize) * 2 + round_end as usize,
+                ));
                 acc += len;
                 front = end;
             }
@@ -1303,7 +1385,15 @@ impl<'a> Overlay<'a> {
 
     /// Points the cached WRAP gradient so that perimeter coordinate `ua`
     /// sits at `a` and the colours advance one turn per perimeter length.
-    fn edge_brush<'b>(&self, d: &'b Deferred, a: Vector2, b: Vector2, ua: f32, ub: f32, phase: f32) -> &'b ID2D1LinearGradientBrush {
+    fn edge_brush<'b>(
+        &self,
+        d: &'b Deferred,
+        a: Vector2,
+        b: Vector2,
+        ua: f32,
+        ub: f32,
+        phase: f32,
+    ) -> &'b ID2D1LinearGradientBrush {
         let per = 2.0 * (self.w + self.h);
         let len = dist(a, b).max(1e-3);
         let sign = if ub >= ua { 1.0 } else { -1.0 };
@@ -1312,14 +1402,23 @@ impl<'a> Overlay<'a> {
         let s = v2(a.x - dir.x * k, a.y - dir.y * k);
         unsafe {
             d.cycle.SetStartPoint(s);
-            d.cycle.SetEndPoint(v2(s.x + dir.x * per, s.y + dir.y * per));
+            d.cycle
+                .SetEndPoint(v2(s.x + dir.x * per, s.y + dir.y * per));
         }
         &d.cycle
     }
 
     /// Soft part of the edge glow (in the blurred layer). Three widths
     /// approximate a light falloff: wide wash, mid band, hot core.
-    fn draw_edge_glow(&self, gfx: &Gfx, th: &Theme, d: &Deferred, now: f64, intensity: f32, phase: f32) {
+    fn draw_edge_glow(
+        &self,
+        gfx: &Gfx,
+        th: &Theme,
+        d: &Deferred,
+        now: f64,
+        intensity: f32,
+        phase: f32,
+    ) {
         let (segs, fronts, reveal) = self.edge_segments(now);
         for (a, b, ua, ub, caps) in segs {
             if dist(a, b) < 0.5 {
@@ -1391,7 +1490,12 @@ impl<'a> Overlay<'a> {
                 sweep.SetOpacity(0.22 * (sp * std::f32::consts::PI).sin());
                 ctx.FillRoundedRectangle(&rrect(r, SEL_RADIUS), sweep);
             }
-            ctx.DrawRoundedRectangle(&rrect(r, SEL_RADIUS), gfx.solid(rgba(0xFFFFFF, 0.38 * k)), 1.25, None);
+            ctx.DrawRoundedRectangle(
+                &rrect(r, SEL_RADIUS),
+                gfx.solid(rgba(0xFFFFFF, 0.38 * k)),
+                1.25,
+                None,
+            );
         }
         if let Some(b) = &d.brackets {
             b.draw(gfx, r, s, k);
@@ -1400,10 +1504,13 @@ impl<'a> Overlay<'a> {
     }
 
     fn draw_sparkle(&self, gfx: &Gfx, d: &Deferred, c: Vector2, r: f32, opacity: f32) {
-        let Some((sparkle, brush)) = &d.sparkle else { return };
+        let Some((sparkle, brush)) = &d.sparkle else {
+            return;
+        };
         unsafe {
             let old = get_transform(&gfx.dc);
-            gfx.dc.SetTransform(&(Matrix3x2::scale(r, r) * Matrix3x2::translation(c.x, c.y) * old));
+            gfx.dc
+                .SetTransform(&(Matrix3x2::scale(r, r) * Matrix3x2::translation(c.x, c.y) * old));
             brush.SetOpacity(opacity);
             gfx.dc.FillGeometry(sparkle, brush, None);
             gfx.dc.SetTransform(&old);
@@ -1413,7 +1520,9 @@ impl<'a> Overlay<'a> {
     fn draw_hint(&self, dc: &DrawCx, d: &Deferred, now: f64) -> Result<()> {
         let t0 = self.t_open.unwrap_or(now);
         let show = FLUENT_DECELERATE.eval(progress(now, t0 + 0.35, 0.45));
-        let hide = self.t_hint_hide.map_or(0.0, |t| ease_out_cubic(progress(now, t, 0.2)));
+        let hide = self
+            .t_hint_hide
+            .map_or(0.0, |t| ease_out_cubic(progress(now, t, 0.2)));
         let a = show * (1.0 - hide);
         let (Some(acrylic), Some((hint, hint_shadow))) = (&d.acrylic, &d.hint) else {
             return Ok(());
@@ -1472,12 +1581,20 @@ impl<'a> Overlay<'a> {
         };
         let gfx = dc.gfx;
         let (bw, bh) = (bar.width(), bar.height());
-        if d.bar_shadow.as_ref().is_none_or(|(w, h, _)| (*w - bw).abs() > 0.5 || (*h - bh).abs() > 0.5) {
-            d.bar_shadow = Some((bw, bh, gfx.make_shadow(bw, bh, bh / 2.0, 14.0, dc.theme.shadow, self.dpi)?));
+        if d.bar_shadow
+            .as_ref()
+            .is_none_or(|(w, h, _)| (*w - bw).abs() > 0.5 || (*h - bh).abs() > 0.5)
+        {
+            d.bar_shadow = Some((
+                bw,
+                bh,
+                gfx.make_shadow(bw, bh, bh / 2.0, 14.0, dc.theme.shadow, self.dpi)?,
+            ));
         }
         let center = bar.center();
         let sc = 0.94 + 0.06 * a;
-        let tf = Matrix3x2::scale_around(sc, sc, center) * Matrix3x2::translation(0.0, (1.0 - a) * 14.0);
+        let tf =
+            Matrix3x2::scale_around(sc, sc, center) * Matrix3x2::translation(0.0, (1.0 - a) * 14.0);
         unsafe { gfx.dc.SetTransform(&tf) };
         if let Some((_, _, s)) = &d.bar_shadow {
             s.draw(gfx, bar, 6.0, a);
@@ -1519,7 +1636,8 @@ impl<'a> Overlay<'a> {
         let Some((_, l, check, s)) = &d.toast else {
             return Ok(());
         };
-        let a = FLUENT_DECELERATE.eval(progress(now, *t, 0.2)) * (1.0 - smoothstep(TOAST_SECONDS as f32 - 0.3, TOAST_SECONDS as f32, age as f32));
+        let a = FLUENT_DECELERATE.eval(progress(now, *t, 0.2))
+            * (1.0 - smoothstep(TOAST_SECONDS as f32 - 0.3, TOAST_SECONDS as f32, age as f32));
         let (w, h) = (l.width + 56.0, 36.0);
         // Above the bar when there is one, otherwise near the bottom.
         let anchor_y = match (self.bar_visible(), self.bar_rect) {
@@ -1527,7 +1645,11 @@ impl<'a> Overlay<'a> {
             (true, Some(b)) => b.bottom + 12.0,
             _ => self.h - 96.0,
         };
-        let x = (self.bar_rect.filter(|_| self.bar_visible()).map_or(self.w * 0.5, |b| b.center().x) - w * 0.5)
+        let x = (self
+            .bar_rect
+            .filter(|_| self.bar_visible())
+            .map_or(self.w * 0.5, |b| b.center().x)
+            - w * 0.5)
             .clamp(16.0, self.w - 16.0 - w);
         let y = anchor_y + (1.0 - a) * 8.0;
         let r = rect(x, y, x + w, y + h);
@@ -1579,7 +1701,14 @@ fn bracket_path(gfx: &Gfx, r: Rect, corner: usize) -> Result<ID2D1PathGeometry1>
     bracket_geometry(gfx, o, dx, dy, rad, len)
 }
 
-fn bracket_geometry(gfx: &Gfx, o: Vector2, dx: f32, dy: f32, rad: f32, len: f32) -> Result<ID2D1PathGeometry1> {
+fn bracket_geometry(
+    gfx: &Gfx,
+    o: Vector2,
+    dx: f32,
+    dy: f32,
+    rad: f32,
+    len: f32,
+) -> Result<ID2D1PathGeometry1> {
     let sweep = if dx * dy > 0.0 {
         D2D1_SWEEP_DIRECTION_CLOCKWISE
     } else {
@@ -1761,7 +1890,13 @@ struct BracketSprite {
 
 impl BracketSprite {
     /// Renders through the device context, so it runs inside a frame.
-    fn new(gfx: &Gfx, th: &Theme, round: &ID2D1StrokeStyle, dpi: f32, key: (i32, i32)) -> Result<Self> {
+    fn new(
+        gfx: &Gfx,
+        th: &Theme,
+        round: &ID2D1StrokeStyle,
+        dpi: f32,
+        key: (i32, i32),
+    ) -> Result<Self> {
         let s = dpi / 96.0;
         let (rad, len) = (key.0 as f32 / s, key.1 as f32 / s);
         let origin_px = (BRACKET_UNDER_W / 2.0 * s).ceil() + 1.0;
@@ -1781,8 +1916,18 @@ impl BracketSprite {
             dc.SetTransform(&Matrix3x2::identity());
             dc.Clear(Some(&rgba(0, 0.0)));
             // Dark under-stroke keeps the white brackets readable on white content.
-            dc.DrawGeometry(&path, gfx.solid(rgba(0x000000, under)), BRACKET_UNDER_W, round);
-            dc.DrawGeometry(&path, gfx.solid(th.overlay.selection_frame), BRACKET_W, round);
+            dc.DrawGeometry(
+                &path,
+                gfx.solid(rgba(0x000000, under)),
+                BRACKET_UNDER_W,
+                round,
+            );
+            dc.DrawGeometry(
+                &path,
+                gfx.solid(th.overlay.selection_frame),
+                BRACKET_W,
+                round,
+            );
             if let Some(t) = &old_target {
                 dc.SetTarget(t);
             }
@@ -1801,12 +1946,17 @@ impl BracketSprite {
     /// pixels: then the mirrored copies map pixel to pixel and stay as crisp
     /// as the strokes they replace.
     fn draw(&self, gfx: &Gfx, r: Rect, scale: f32, opacity: f32) {
-        let (a, b) = (-self.origin_px / scale, (self.size_px as f32 - self.origin_px) / scale);
+        let (a, b) = (
+            -self.origin_px / scale,
+            (self.size_px as f32 - self.origin_px) / scale,
+        );
         unsafe {
             let old = get_transform(&gfx.dc);
             for c in 0..4 {
                 let (o, dx, dy) = bracket_corner(r, c);
-                gfx.dc.SetTransform(&(Matrix3x2::scale(dx, dy) * Matrix3x2::translation(o.x, o.y) * old));
+                gfx.dc.SetTransform(
+                    &(Matrix3x2::scale(dx, dy) * Matrix3x2::translation(o.x, o.y) * old),
+                );
                 gfx.dc.DrawBitmap(
                     &self.bmp,
                     Some(&rect(a, a, b, b)),
@@ -1870,7 +2020,14 @@ impl InkLayer {
 
     fn composite(&self, gfx: &Gfx, dest: Rect) {
         unsafe {
-            gfx.dc.DrawBitmap(&self.bmp, Some(&dest), 1.0, D2D1_INTERPOLATION_MODE_LINEAR, None, None);
+            gfx.dc.DrawBitmap(
+                &self.bmp,
+                Some(&dest),
+                1.0,
+                D2D1_INTERPOLATION_MODE_LINEAR,
+                None,
+                None,
+            );
         }
     }
 }
