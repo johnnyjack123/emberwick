@@ -161,6 +161,8 @@ jobs:
             $md.Add('None.')
           }
           $md -join "`n" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          # Also in the log, for `gh run view --log`.
+          $md -join "`n"
 
       - name: Installer (signed)
         if: env.SIGNING == 'true'
