@@ -6,7 +6,7 @@
 //! --wav-fast               feed the audio as fast as the recogniser takes it
 //! --no-mic                 do not dictate at start (the mic button still works)
 //! --screen-image <file>    an image file instead of a screen capture
-//! --mock-llm               a local fake OpenRouter (no key, no network)
+//! --mock-llm               a local fake of the configured AI service (no key, no network)
 //! --mock-no-key            with --mock-llm: behave as if no API key is stored
 //! --mock-error <http401|stream>   with --mock-llm: fail the request
 //! --mock-text-only         with --mock-llm: the model takes no images

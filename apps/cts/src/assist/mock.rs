@@ -1,8 +1,10 @@
-//! `--mock-llm`: a fake OpenRouter on 127.0.0.1 that streams canned German
-//! Markdown as server-sent events. The pill talks to it through the real
-//! client, decoder and session, so only the network and the key are fake.
-//! The answer reports what arrived (messages, image, context length), which
-//! makes end-to-end runs checkable.
+//! `--mock-llm`: a fake AI service on 127.0.0.1 that streams canned German
+//! Markdown as server-sent events, in the wire format the request asks for:
+//! OpenRouter, a plain OpenAI-compatible server, or Anthropic's Messages API.
+//! The pill talks to it through the real client, decoder and session, so only
+//! the network and the key are fake. The answer reports what arrived
+//! (messages, image, context length), which makes end-to-end runs checkable;
+//! the usage looks like the real services' (cost only where they send one).
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -64,7 +66,9 @@ pub fn inspect(body: &str) -> Seen {
         let text = match &last["content"] {
             Value::String(s) => s.clone(),
             Value::Array(parts) => {
-                seen.image = parts.iter().any(|p| p["type"] == "image_url");
+                seen.image = parts
+                    .iter()
+                    .any(|p| p["type"] == "image_url" || p["type"] == "image");
                 parts
                     .iter()
                     .filter_map(|p| p["text"].as_str())
@@ -114,14 +118,60 @@ pub fn answer(seen: &Seen) -> String {
     }
 }
 
+/// Which service the request was meant for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Flavor {
+    OpenRouter,
+    /// Asks for usage with `stream_options`, which OpenRouter does not need.
+    Compatible,
+    Anthropic,
+}
+
+pub fn flavor(path: &str, body: &str) -> Flavor {
+    if path.ends_with("/messages") {
+        Flavor::Anthropic
+    } else if body.contains("\"stream_options\"") {
+        Flavor::Compatible
+    } else {
+        Flavor::OpenRouter
+    }
+}
+
+const THOUGHTS: [&str; 4] = [
+    "Der Nutzer ",
+    "fragt nach ",
+    "dem Wetter. ",
+    "Kurz antworten.",
+];
+
+/// Prompt, cached and reasoning tokens of every mock answer.
+const PROMPT: u64 = 1312;
+const CACHED: u64 = 1024;
+const REASONING: u64 = 21;
+
+/// What OpenRouter would charge at the mock catalog's tariff (0,25 $ input,
+/// 0,03 $ cached input and 1 $ output per million tokens).
+pub fn openrouter_cost(completion: u64) -> f64 {
+    ((PROMPT - CACHED) as f64 * 0.25 + CACHED as f64 * 0.03 + completion as f64) / 1e6
+}
+
 fn serve(mut s: TcpStream, failure: Option<MockFailure>) {
     let _ = s.set_read_timeout(Some(Duration::from_secs(10)));
-    let Some(body) = read_body(&mut s) else {
+    let Some((path, body)) = read_request(&mut s) else {
         return;
     };
+    let flavor = flavor(&path, &body);
     let seen = inspect(&body);
     if failure == Some(MockFailure::Unauthorized) {
-        let body = r#"{"error":{"code":401,"message":"User not found."}}"#;
+        let body = match flavor {
+            Flavor::Anthropic => {
+                r#"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#
+            }
+            Flavor::OpenRouter => r#"{"error":{"code":401,"message":"User not found."}}"#,
+            Flavor::Compatible => {
+                r#"{"error":{"message":"Incorrect API key provided.","type":"invalid_request_error","code":"invalid_api_key"}}"#
+            }
+        };
         let _ = write!(
             s,
             "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
@@ -132,23 +182,6 @@ fn serve(mut s: TcpStream, failure: Option<MockFailure>) {
     let _ = s.write_all(
         b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n",
     );
-    let event = |s: &mut TcpStream, v: Value| chunk(s, format!("data: {v}\n\n").as_bytes());
-    if !chunk(&mut s, b": OPENROUTER PROCESSING\n\n") {
-        return;
-    }
-    for piece in [
-        "Der Nutzer ",
-        "fragt nach ",
-        "dem Wetter. ",
-        "Kurz antworten.",
-    ] {
-        std::thread::sleep(Duration::from_millis(60));
-        let v = json!({"id":"mock-1","model":seen.model,"provider":"Mock",
-            "choices":[{"delta":{"reasoning":piece}}]});
-        if !event(&mut s, v) {
-            return;
-        }
-    }
     let text = answer(&seen);
     let tokens = tokenize(&text);
     let cut = if failure == Some(MockFailure::Stream) {
@@ -156,27 +189,141 @@ fn serve(mut s: TcpStream, failure: Option<MockFailure>) {
     } else {
         tokens.len()
     };
-    for (a, b) in &tokens[..cut] {
-        std::thread::sleep(Duration::from_millis(7));
-        let v = json!({"id":"mock-1","model":seen.model,"provider":"Mock",
-            "choices":[{"delta":{"content":&text[*a..*b]}}]});
-        if !event(&mut s, v) {
-            return;
+    let pieces: Vec<&str> = tokens[..cut].iter().map(|(a, b)| &text[*a..*b]).collect();
+    let broken = failure == Some(MockFailure::Stream);
+    match flavor {
+        Flavor::Anthropic => stream_anthropic(&mut s, &seen.model, &pieces, broken),
+        _ => stream_openai(&mut s, flavor, &seen.model, &pieces, broken),
+    };
+    let _ = chunk(&mut s, b"");
+}
+
+/// OpenRouter and OpenAI-compatible chunks; false once the client hung up.
+fn stream_openai(
+    s: &mut TcpStream,
+    flavor: Flavor,
+    model: &str,
+    pieces: &[&str],
+    broken: bool,
+) -> bool {
+    let router = flavor == Flavor::OpenRouter;
+    let event = |s: &mut TcpStream, mut v: Value| {
+        v["id"] = json!("mock-1");
+        v["model"] = json!(model);
+        if router {
+            v["provider"] = json!("Mock");
+        }
+        chunk(s, format!("data: {v}\n\n").as_bytes())
+    };
+    if router && !chunk(s, b": OPENROUTER PROCESSING\n\n") {
+        return false;
+    }
+    // OpenRouter calls it `reasoning`, servers like DeepSeek or LM Studio
+    // `reasoning_content`.
+    let field = if router {
+        "reasoning"
+    } else {
+        "reasoning_content"
+    };
+    for piece in THOUGHTS {
+        std::thread::sleep(Duration::from_millis(60));
+        if !event(s, json!({"choices":[{"delta":{field:piece}}]})) {
+            return false;
         }
     }
-    if failure == Some(MockFailure::Stream) {
+    for piece in pieces {
+        std::thread::sleep(Duration::from_millis(7));
+        if !event(s, json!({"choices":[{"delta":{"content":piece}}]})) {
+            return false;
+        }
+    }
+    if broken {
         let v = json!({"error":{"code":502,"message":"Provider disconnected"},
             "choices":[{"delta":{"content":""},"finish_reason":"error"}]});
-        let _ = event(&mut s, v);
-        let _ = chunk(&mut s, b"");
-        return;
+        return event(s, v);
     }
-    let v = json!({"id":"mock-1","model":seen.model,"provider":"Mock",
-        "choices":[{"delta":{"content":""},"finish_reason":"stop"}],
-        "usage":{"prompt_tokens":420,"completion_tokens":tokens.len(),"total_tokens":420 + tokens.len(),"cost":0.0}});
-    let _ = event(&mut s, v);
-    let _ = chunk(&mut s, b"data: [DONE]\n\n");
-    let _ = chunk(&mut s, b"");
+    let completion = pieces.len() as u64 + REASONING;
+    let mut usage = json!({
+        "prompt_tokens": PROMPT,
+        "completion_tokens": completion,
+        "total_tokens": PROMPT + completion,
+        "prompt_tokens_details": {"cached_tokens": CACHED},
+        "completion_tokens_details": {"reasoning_tokens": REASONING},
+    });
+    let done = if router {
+        usage["cost"] = json!(openrouter_cost(completion));
+        usage["is_byok"] = json!(false);
+        event(
+            s,
+            json!({"choices":[{"delta":{"content":""},"finish_reason":"stop"}], "usage": usage}),
+        )
+    } else {
+        // OpenAI sends the usage in an extra chunk without choices.
+        event(s, json!({"choices":[{"delta":{},"finish_reason":"stop"}]}))
+            && event(s, json!({"choices":[], "usage": usage}))
+    };
+    done && chunk(s, b"data: [DONE]\n\n")
+}
+
+/// Anthropic's Messages API events; false once the client hung up.
+fn stream_anthropic(s: &mut TcpStream, model: &str, pieces: &[&str], broken: bool) -> bool {
+    let event = |s: &mut TcpStream, v: Value| {
+        let name = v["type"].as_str().unwrap_or_default().to_string();
+        chunk(s, format!("event: {name}\ndata: {v}\n\n").as_bytes())
+    };
+    let start = json!({"type":"message_start","message":{
+        "id":"msg_mock","type":"message","role":"assistant","model":model,"content":[],
+        "stop_reason":null,"usage":{"input_tokens":PROMPT - CACHED,
+        "cache_read_input_tokens":CACHED,"cache_creation_input_tokens":0,"output_tokens":1}}});
+    if !event(s, start)
+        || !event(
+            s,
+            json!({"type":"content_block_start","index":0,
+            "content_block":{"type":"thinking","thinking":"","signature":""}}),
+        )
+    {
+        return false;
+    }
+    for piece in THOUGHTS {
+        std::thread::sleep(Duration::from_millis(60));
+        let v = json!({"type":"content_block_delta","index":0,
+            "delta":{"type":"thinking_delta","thinking":piece}});
+        if !event(s, v) {
+            return false;
+        }
+    }
+    if !event(s, json!({"type":"content_block_stop","index":0}))
+        || !event(
+            s,
+            json!({"type":"content_block_start","index":1,
+            "content_block":{"type":"text","text":""}}),
+        )
+    {
+        return false;
+    }
+    for piece in pieces {
+        std::thread::sleep(Duration::from_millis(7));
+        let v = json!({"type":"content_block_delta","index":1,
+            "delta":{"type":"text_delta","text":piece}});
+        if !event(s, v) {
+            return false;
+        }
+    }
+    if broken {
+        return event(
+            s,
+            json!({"type":"error",
+            "error":{"type":"overloaded_error","message":"Overloaded"}}),
+        );
+    }
+    event(s, json!({"type":"content_block_stop","index":1}))
+        && event(
+            s,
+            json!({"type":"message_delta",
+            "delta":{"stop_reason":"end_turn","stop_sequence":null},
+            "usage":{"output_tokens":pieces.len() as u64 + REASONING}}),
+        )
+        && event(s, json!({"type":"message_stop"}))
 }
 
 /// One HTTP chunk; false once the client hung up.
@@ -187,8 +334,9 @@ fn chunk(s: &mut TcpStream, data: &[u8]) -> bool {
         && s.flush().is_ok()
 }
 
-/// Reads one request and returns its body (Content-Length or chunked).
-fn read_body(s: &mut TcpStream) -> Option<String> {
+/// Reads one request and returns its path and body (Content-Length or
+/// chunked).
+fn read_request(s: &mut TcpStream) -> Option<(String, String)> {
     let mut data = Vec::new();
     let mut buf = [0u8; 16 * 1024];
     let head_end = loop {
@@ -202,6 +350,11 @@ fn read_body(s: &mut TcpStream) -> Option<String> {
         }
     };
     let head = String::from_utf8_lossy(&data[..head_end]).to_ascii_lowercase();
+    let path = head
+        .split_whitespace()
+        .nth(1)
+        .unwrap_or_default()
+        .to_string();
     let length = head
         .lines()
         .find_map(|l| l.strip_prefix("content-length:"))
@@ -225,7 +378,7 @@ fn read_body(s: &mut TcpStream) -> Option<String> {
     } else {
         body.to_vec()
     };
-    Some(String::from_utf8_lossy(&body).into_owned())
+    Some((path, String::from_utf8_lossy(&body).into_owned()))
 }
 
 fn dechunk(mut d: &[u8]) -> Vec<u8> {
@@ -293,6 +446,24 @@ mod tests {
         let joined: String = pieces.iter().map(|(a, b)| &t[*a..*b]).collect();
         assert_eq!(joined, t);
         assert!(pieces.len() > 4);
+    }
+
+    #[test]
+    fn the_request_names_the_flavor() {
+        assert_eq!(flavor("/api/v1/messages", "{}"), Flavor::Anthropic);
+        let compatible = r#"{"model":"m","stream":true,"stream_options":{"include_usage":true}}"#;
+        assert_eq!(
+            flavor("/api/v1/chat/completions", compatible),
+            Flavor::Compatible
+        );
+        assert_eq!(
+            flavor("/api/v1/chat/completions", r#"{"model":"m"}"#),
+            Flavor::OpenRouter
+        );
+        let anthropic_image = json!({"model":"c","messages":[{"role":"user","content":[
+            {"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":"AA=="}},
+            {"type":"text","text":"Was ist das?"}]}]});
+        assert!(inspect(&anthropic_image.to_string()).image);
     }
 
     #[test]

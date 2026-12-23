@@ -1,15 +1,16 @@
-//! OpenRouter for the pill: client and key, which model gets images, and the
-//! messages of a conversation.
+//! The AI service for the pill: client and key, which model gets images,
+//! what a model costs, and the messages of a conversation.
 
 use std::sync::mpsc::{self, Receiver};
 
-use cts_core::config::{Assistant, DataCollection as CfgDataCollection};
+use cts_core::config::{AiService, Assistant, DataCollection as CfgDataCollection};
 use cts_core::{info, warn};
 use cts_net::chat::DataCollection;
 use cts_net::{
     ApiKey, ChatRequest, Client, ClientConfig, EncodedImage, Message, Model, ModelCatalog,
-    ProviderPrefs, ReasoningOpts,
+    ProviderKind, ProviderPrefs, ReasoningOpts,
 };
+use cts_store::{AnswerMeta, CostSource, Tariff, TariffSource, Usage};
 
 use super::Wake;
 use super::mock::MockServer;
@@ -24,8 +25,30 @@ pub struct Backend {
     _mock: Option<MockServer>,
 }
 
-pub const NO_KEY: &str = "Es ist kein OpenRouter-API-Schlüssel hinterlegt. \
-    Ohne Schlüssel kann der Assistent nicht antworten.";
+/// Why the assistant cannot answer without a key.
+pub fn no_key(service: AiService) -> String {
+    let key = match service {
+        AiService::OpenRouter => "OpenRouter-API-Schlüssel",
+        AiService::OpenAi => "API-Schlüssel für den OpenAI-kompatiblen Dienst",
+        AiService::Anthropic => "Anthropic-API-Schlüssel",
+    };
+    format!("Es ist kein {key} hinterlegt. Ohne Schlüssel kann der Assistent nicht antworten.")
+}
+
+pub fn provider_kind(service: AiService) -> ProviderKind {
+    match service {
+        AiService::OpenRouter => ProviderKind::OpenRouter,
+        AiService::OpenAi => ProviderKind::OpenAiCompatible,
+        AiService::Anthropic => ProviderKind::Anthropic,
+    }
+}
+
+fn base_url(cfg: &Assistant) -> &str {
+    match cfg.service {
+        AiService::OpenAi => &cfg.openai.base_url,
+        AiService::OpenRouter | AiService::Anthropic => "",
+    }
+}
 
 impl Backend {
     /// No client and no complaint (offscreen snapshots).
@@ -37,15 +60,22 @@ impl Backend {
         }
     }
 
-    /// The real OpenRouter with the key from the Credential Manager. The key
-    /// goes straight into `ApiKey`, which never prints it.
-    pub fn openrouter() -> Backend {
-        let (client, problem) = match cts_store::secrets::openrouter_api_key() {
-            Ok(Some(key)) => match ApiKey::new(key) {
-                Some(key) => (Some(Client::new(ClientConfig::with_key(key))), None),
-                None => (None, Some(NO_KEY.to_string())),
+    /// The configured service with its key from the Credential Manager. The
+    /// key goes straight into `ApiKey`, which never prints it.
+    pub fn from_config(cfg: &Assistant) -> Backend {
+        let kind = provider_kind(cfg.service);
+        let (client, problem) = match cts_store::secrets::api_key(cfg.service) {
+            Ok(key) => match key.and_then(ApiKey::new) {
+                None if kind.needs_key() => (None, Some(no_key(cfg.service))),
+                key => (
+                    Some(Client::new(ClientConfig::for_service(
+                        kind,
+                        base_url(cfg),
+                        key,
+                    ))),
+                    None,
+                ),
             },
-            Ok(None) => (None, Some(NO_KEY.to_string())),
             Err(e) => {
                 warn!("API-Schlüssel nicht lesbar: {e}");
                 (
@@ -64,22 +94,22 @@ impl Backend {
     }
 
     /// `--mock-llm`: a local server that streams canned answers through the
-    /// same client code.
-    pub fn mock(opts: &Options) -> Backend {
+    /// same client code, in the wire format of the configured service.
+    pub fn mock(opts: &Options, cfg: &Assistant) -> Backend {
         if opts.mock_no_key {
             return Backend {
                 client: None,
-                problem: Some(NO_KEY.into()),
+                problem: Some(no_key(cfg.service)),
                 _mock: None,
             };
         }
         match MockServer::start(opts.mock_failure) {
             Ok(server) => {
-                let cfg = ClientConfig {
-                    base_url: server.base_url.clone(),
-                    api_key: ApiKey::new("mock"),
-                    ..ClientConfig::default()
-                };
+                let cfg = ClientConfig::for_service(
+                    provider_kind(cfg.service),
+                    &server.base_url,
+                    ApiKey::new("mock"),
+                );
                 Backend {
                     client: Some(Client::new(cfg)),
                     problem: None,
@@ -95,22 +125,53 @@ impl Backend {
     }
 }
 
-/// Whether the configured models take images, from OpenRouter's model list.
+/// Whether the configured models take images, and their tariffs, from
+/// OpenRouter's model list. Other services publish neither.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ImageSupport {
     pub model: Option<bool>,
     pub vision: Option<bool>,
+    pub model_tariff: Option<Tariff>,
+    pub vision_tariff: Option<Tariff>,
+}
+
+impl ImageSupport {
+    /// The tariff of `model` if it is one of the configured models.
+    pub fn tariff(&self, cfg: &Assistant, model: &str) -> Option<Tariff> {
+        if model == cfg.chat_model() {
+            self.model_tariff
+        } else if model == cfg.vision_model() {
+            self.vision_tariff
+        } else {
+            None
+        }
+    }
 }
 
 /// Loads the model list (cache, or the public endpoint once a day) on a
-/// background thread and keeps only the two answers the pill needs; the
-/// full list would cost several MB for the whole session.
+/// background thread and keeps only the answers the pill needs; the full
+/// list would cost several MB for the whole session. Only for OpenRouter:
+/// the model list of another service says nothing about images or prices,
+/// and asking OpenRouter about it would tell OpenRouter for nothing.
 pub fn image_support(cfg: &Assistant, opts: &Options, wake: Wake) -> Receiver<ImageSupport> {
     let (tx, rx) = mpsc::channel();
-    let (model, vision) = (
-        cfg.model.trim().to_string(),
-        cfg.vision_model.trim().to_string(),
-    );
+    let (model, vision) = (cfg.chat_model().to_string(), cfg.vision_model().to_string());
+    match cfg.service {
+        AiService::OpenRouter => {}
+        // Every Claude model since Claude 3 reads images.
+        AiService::Anthropic => {
+            let _ = tx.send(ImageSupport {
+                model: Some(true),
+                vision: (!vision.is_empty()).then_some(true),
+                ..ImageSupport::default()
+            });
+            return rx;
+        }
+        AiService::OpenAi => {
+            let _ = tx.send(ImageSupport::default());
+            return rx;
+        }
+    }
     let mock = opts.mock_llm.then_some(!opts.mock_text_only);
     let _ = std::thread::Builder::new()
         .name("cts-models".into())
@@ -138,6 +199,8 @@ pub fn image_support(cfg: &Assistant, opts: &Options, wake: Wake) -> Receiver<Im
                     vision: (!vision.is_empty())
                         .then(|| c.accepts_images(&vision))
                         .flatten(),
+                    model_tariff: c.get(&model).and_then(catalog_tariff),
+                    vision_tariff: c.get(&vision).and_then(catalog_tariff),
                 })
                 .unwrap_or_default();
             info!("Bildfähigkeit: {support:?}");
@@ -147,6 +210,64 @@ pub fn image_support(cfg: &Assistant, opts: &Options, wake: Wake) -> Receiver<Im
             }
         });
     rx
+}
+
+/// A tariff from OpenRouter's model list; `None` for variable prices (router
+/// pseudo-models).
+pub fn catalog_tariff(m: &Model) -> Option<Tariff> {
+    let per_mtok = |s: &Option<String>| {
+        let v: f64 = s.as_deref()?.trim().parse().ok()?;
+        (v >= 0.0).then_some(v * 1e6)
+    };
+    Some(Tariff {
+        input: per_mtok(&m.pricing.prompt)?,
+        output: per_mtok(&m.pricing.completion)?,
+        cached_input: per_mtok(&m.pricing.input_cache_read),
+        source: TariffSource::Catalog,
+    })
+}
+
+/// The tariff the user entered for the active service.
+pub fn user_tariff(cfg: &Assistant) -> Option<Tariff> {
+    let (input, output, cached_input) = cfg.user_prices()?.parsed()?;
+    Some(Tariff {
+        input,
+        output,
+        cached_input,
+        source: TariffSource::User,
+    })
+}
+
+/// Service, upstream provider and tariff of an answer from `model` (the model
+/// that was asked for: the tariffs belong to the configured models).
+pub fn answer_meta(
+    cfg: &Assistant,
+    service: &str,
+    provider: Option<String>,
+    model: &str,
+    support: Option<&ImageSupport>,
+) -> AnswerMeta {
+    let tariff = match cfg.service {
+        AiService::OpenRouter => support.and_then(|s| s.tariff(cfg, model)),
+        AiService::OpenAi | AiService::Anthropic => user_tariff(cfg),
+    };
+    AnswerMeta {
+        service: Some(service.to_string()),
+        provider: provider.filter(|p| !p.trim().is_empty()),
+        tariff,
+    }
+}
+
+/// Fills in an estimated cost when the service reported none but a tariff
+/// is known; a reported cost is never replaced.
+pub fn priced(mut usage: Usage, tariff: Option<&Tariff>) -> Usage {
+    if usage.cost.is_none()
+        && let Some(cost) = tariff.and_then(|t| t.estimate(&usage))
+    {
+        usage.cost = Some(cost);
+        usage.cost_source = Some(CostSource::Estimated);
+    }
+    usage
 }
 
 fn mock_catalog(model: &str, images: bool) -> ModelCatalog {
@@ -159,6 +280,7 @@ fn mock_catalog(model: &str, images: bool) -> ModelCatalog {
         "id": model,
         "name": "Testmodell",
         "architecture": {"input_modalities": inputs, "output_modalities": ["text"]},
+        "pricing": {"prompt": "0.00000025", "completion": "0.000001", "input_cache_read": "0.00000003"},
     }]);
     let models: Vec<Model> = serde_json::from_value(json).unwrap_or_default();
     ModelCatalog::new(models, std::time::SystemTime::now())
@@ -173,8 +295,8 @@ pub enum ImageRoute {
 }
 
 pub fn image_route(cfg: &Assistant, support: Option<&ImageSupport>) -> ImageRoute {
-    let model = cfg.model.trim();
-    let vision = cfg.vision_model.trim();
+    let model = cfg.chat_model();
+    let vision = cfg.vision_model();
     let main_ok = support.and_then(|s| s.model);
     if main_ok == Some(true) {
         return ImageRoute::Model(model.into());
@@ -191,7 +313,8 @@ pub fn image_route(cfg: &Assistant, support: Option<&ImageSupport>) -> ImageRout
         Some(false) => ImageRoute::Unavailable(format!(
             "„{model}“ versteht keine Bilder. In den Einstellungen lässt sich ein Bildmodell wählen."
         )),
-        // Unknown (offline, no cache): let OpenRouter decide.
+        // Unknown (offline, no cache, or a service without a list): let the
+        // service decide.
         _ => ImageRoute::Model(model.into()),
     }
 }
@@ -247,7 +370,11 @@ mod tests {
     use super::*;
 
     fn support(model: Option<bool>, vision: Option<bool>) -> ImageSupport {
-        ImageSupport { model, vision }
+        ImageSupport {
+            model,
+            vision,
+            ..ImageSupport::default()
+        }
     }
 
     #[test]
@@ -302,6 +429,237 @@ mod tests {
                 r#"Was steht da?\n\nText auf dem Bildschirm:\n\"\"\"\nHallo Welt\n\"\"\""#
             ),
             "{json}"
+        );
+    }
+
+    #[test]
+    fn tariffs_come_from_the_list_or_the_user() {
+        let models: Vec<Model> = serde_json::from_value(serde_json::json!([
+            {"id": "a/b", "pricing": {"prompt": "0.000000034", "completion": "0.0000006"}},
+            {"id": "openrouter/auto", "pricing": {"prompt": "-1", "completion": "-1"}},
+        ]))
+        .unwrap();
+        let t = catalog_tariff(&models[0]).unwrap();
+        assert!((t.input - 0.034).abs() < 1e-9 && (t.output - 0.6).abs() < 1e-9);
+        assert_eq!((t.cached_input, t.source), (None, TariffSource::Catalog));
+        assert_eq!(catalog_tariff(&models[1]), None, "variable prices");
+
+        let mut cfg = Assistant::default();
+        assert_eq!(user_tariff(&cfg), None, "OpenRouter has no user prices");
+        cfg.service = AiService::Anthropic;
+        assert_eq!(user_tariff(&cfg), None, "nothing entered");
+        cfg.anthropic.prices.input = "4".into();
+        cfg.anthropic.prices.output = "20,5".into();
+        let t = user_tariff(&cfg).unwrap();
+        assert_eq!(
+            (t.input, t.output, t.source),
+            (4.0, 20.5, TariffSource::User)
+        );
+    }
+
+    /// One question to the mock server in the configured service's format,
+    /// through the real client and session: what the pill would show.
+    fn ask_mock(
+        cfg: &Assistant,
+    ) -> (
+        Option<String>,
+        Option<String>,
+        String,
+        Option<cts_net::Usage>,
+    ) {
+        use cts_net::{ChatEvent, ChatSession};
+        let opts = Options {
+            mock_llm: true,
+            ..Options::default()
+        };
+        let backend = Backend::mock(&opts, cfg);
+        let client = backend.client.clone().expect("mock client");
+        let req = request(cfg, cfg.chat_model(), &[user_message("Hallo", None)]);
+        let session = ChatSession::start(&client, req, None);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let (mut model, mut provider, mut text, mut usage) = (None, None, String::new(), None);
+        loop {
+            match session.try_recv() {
+                Some(ChatEvent::Started {
+                    model: m,
+                    provider: p,
+                }) => {
+                    model = model.or(m);
+                    provider = provider.or(p);
+                }
+                Some(ChatEvent::Content(c)) => text.push_str(&c),
+                Some(ChatEvent::Usage(u)) => usage = Some(u),
+                Some(ChatEvent::Error(e)) => panic!("{e}"),
+                Some(ChatEvent::Done(sum)) => {
+                    assert!(sum.is_success(), "{sum:?}");
+                    break;
+                }
+                Some(ChatEvent::Reasoning(_)) => {}
+                None => {
+                    assert!(std::time::Instant::now() < deadline, "no answer");
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            }
+        }
+        drop(backend);
+        (model, provider, text, usage)
+    }
+
+    #[test]
+    fn every_service_answers_with_model_and_usage_through_the_mock() {
+        // OpenRouter: real cost and the upstream provider.
+        let cfg = Assistant::default();
+        let (model, provider, text, usage) = ask_mock(&cfg);
+        assert_eq!(model.as_deref(), Some(cfg.chat_model()));
+        assert_eq!(provider.as_deref(), Some("Mock"));
+        assert!(text.contains("Wetter"));
+        let u = super::super::history::usage(&usage.unwrap());
+        assert_eq!(
+            (u.prompt_tokens, u.cached_tokens, u.reasoning_tokens),
+            (Some(1312), Some(1024), Some(21))
+        );
+        assert_eq!(u.cost_source, Some(CostSource::Reported));
+        let cost = super::super::mock::openrouter_cost(u.completion_tokens.unwrap().into());
+        assert!((u.cost.unwrap() - cost).abs() < 1e-12);
+
+        // OpenAI-compatible without prices: tokens only.
+        let mut cfg = Assistant {
+            service: AiService::OpenAi,
+            ..Assistant::default()
+        };
+        cfg.openai.model = "qwen3-8b".into();
+        let (model, provider, _, usage) = ask_mock(&cfg);
+        assert_eq!((model.as_deref(), provider), (Some("qwen3-8b"), None));
+        let u = priced(
+            super::super::history::usage(&usage.unwrap()),
+            user_tariff(&cfg).as_ref(),
+        );
+        assert_eq!(
+            (u.prompt_tokens, u.cached_tokens, u.cost),
+            (Some(1312), Some(1024), None)
+        );
+        let meta = answer_meta(&cfg, "LM Studio", None, "qwen3-8b", None);
+        let lines = cts_store::meta::describe(Some("qwen3-8b"), &u, &meta, false);
+        assert!(
+            lines[0].starts_with("qwen3-8b · 1.312 Tokens ein, "),
+            "{lines:?}"
+        );
+
+        // Anthropic with the user's prices: an estimate.
+        let mut cfg = Assistant {
+            service: AiService::Anthropic,
+            ..Assistant::default()
+        };
+        cfg.anthropic.prices.input = "4".into();
+        cfg.anthropic.prices.output = "20".into();
+        cfg.anthropic.prices.cached_input = "0,4".into();
+        let (model, _, text, usage) = ask_mock(&cfg);
+        assert_eq!(
+            model.as_deref(),
+            Some(cts_core::config::DEFAULT_ANTHROPIC_MODEL)
+        );
+        assert!(text.contains("Wetter"));
+        let u = priced(
+            super::super::history::usage(&usage.unwrap()),
+            user_tariff(&cfg).as_ref(),
+        );
+        assert_eq!((u.prompt_tokens, u.cached_tokens), (Some(1312), Some(1024)));
+        assert_eq!(u.cost_source, Some(CostSource::Estimated));
+        let meta = answer_meta(
+            &cfg,
+            "Anthropic",
+            None,
+            cts_core::config::DEFAULT_ANTHROPIC_MODEL,
+            None,
+        );
+        let lines = cts_store::meta::describe(model.as_deref(), &u, &meta, true);
+        assert!(lines[0].contains(" · ≈ 0,"), "{lines:?}");
+        assert_eq!(lines[1], "Über Anthropic");
+        assert!(lines[2].ends_with("(eigene Angabe)"), "{lines:?}");
+    }
+
+    #[test]
+    fn costs_are_estimated_only_when_none_was_reported() {
+        let tariff = Tariff {
+            input: 4.0,
+            output: 20.0,
+            cached_input: Some(0.4),
+            source: TariffSource::User,
+        };
+        let usage = Usage {
+            prompt_tokens: Some(1000),
+            completion_tokens: Some(100),
+            cached_tokens: Some(500),
+            ..Usage::default()
+        };
+        let u = priced(usage, Some(&tariff));
+        let want = (500.0 * 4.0 + 500.0 * 0.4 + 100.0 * 20.0) / 1e6;
+        assert!((u.cost.unwrap() - want).abs() < 1e-12);
+        assert_eq!(u.cost_source, Some(CostSource::Estimated));
+
+        let reported = Usage {
+            cost: Some(0.5),
+            cost_source: Some(CostSource::Reported),
+            ..usage
+        };
+        assert_eq!(priced(reported, Some(&tariff)), reported);
+        assert_eq!(priced(usage, None), usage);
+    }
+
+    #[test]
+    fn answers_carry_service_provider_and_the_right_tariff() {
+        let mut cfg = Assistant::default();
+        let catalog = Tariff {
+            input: 0.25,
+            output: 1.0,
+            cached_input: None,
+            source: TariffSource::Catalog,
+        };
+        let support = ImageSupport {
+            model_tariff: Some(catalog),
+            ..ImageSupport::default()
+        };
+        let m = answer_meta(
+            &cfg,
+            "OpenRouter",
+            Some("DeepInfra".into()),
+            &cfg.model.clone(),
+            Some(&support),
+        );
+        assert_eq!(m.service.as_deref(), Some("OpenRouter"));
+        assert_eq!(m.provider.as_deref(), Some("DeepInfra"));
+        assert_eq!(m.tariff, Some(catalog));
+        let other = answer_meta(&cfg, "OpenRouter", None, "x/y", Some(&support));
+        assert_eq!(other.tariff, None, "not a configured model");
+
+        cfg.service = AiService::Anthropic;
+        let m = answer_meta(&cfg, "Anthropic", None, "claude-opus-5-6", Some(&support));
+        assert_eq!(
+            m.tariff, None,
+            "the OpenRouter list does not price Anthropic"
+        );
+        cfg.anthropic.prices.input = "4".into();
+        cfg.anthropic.prices.output = "20".into();
+        let m = answer_meta(&cfg, "Anthropic", None, "claude-opus-5-6", None);
+        assert_eq!(m.tariff.map(|t| t.source), Some(TariffSource::User));
+    }
+
+    #[test]
+    fn other_services_use_their_own_models_for_images() {
+        let mut cfg = Assistant {
+            service: AiService::Anthropic,
+            ..Assistant::default()
+        };
+        cfg.anthropic.vision_model = "claude-x".into();
+        assert_eq!(
+            image_route(&cfg, Some(&support(Some(true), Some(true)))),
+            ImageRoute::Model(cfg.anthropic.model.clone())
+        );
+        cfg.service = AiService::OpenAi;
+        cfg.openai.model = "qwen3-8b".into();
+        assert_eq!(
+            image_route(&cfg, Some(&support(None, None))),
+            ImageRoute::Model("qwen3-8b".into())
         );
     }
 

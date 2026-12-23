@@ -208,11 +208,17 @@ impl Banner {
 pub struct Turn {
     pub question: String,
     pub answer: String,
+    /// Model, cost and (extended) tokens, shown under the answer.
+    pub caption: Vec<String>,
 }
 
 struct Stream {
     session: ChatSession,
+    /// The model asked for; the service may answer with a more exact name.
     model: String,
+    service: String,
+    reported_model: Option<String>,
+    provider: Option<String>,
     answer: String,
     reasoning: String,
     thinking: bool,
@@ -805,7 +811,7 @@ impl<'a> Pill<'a> {
         }
         let model = match (&route, use_image || self.has_image) {
             (ImageRoute::Model(m), true) => m.clone(),
-            _ => self.config.assistant.model.trim().to_string(),
+            _ => self.config.assistant.chat_model().to_string(),
         };
         let msg = chat::user_message(
             &q,
@@ -823,6 +829,7 @@ impl<'a> Pill<'a> {
         self.turns.push(Turn {
             question: q.clone(),
             answer: String::new(),
+            caption: Vec::new(),
         });
         self.rebuild_answer_view();
         self.question_layout = None;
@@ -846,6 +853,9 @@ impl<'a> Pill<'a> {
         self.stream = Some(Stream {
             session,
             model: model.clone(),
+            service: client.service().to_string(),
+            reported_model: None,
+            provider: None,
             answer: String::new(),
             reasoning: String::new(),
             thinking: false,
@@ -878,6 +888,10 @@ impl<'a> Pill<'a> {
                     md.push_str(&close_fences(&t.answer));
                     md.push_str("\n\n");
                 }
+                if !t.caption.is_empty() {
+                    md.push_str(&MarkdownView::caption_markdown(&t.caption));
+                    md.push_str("\n\n");
+                }
                 md.push_str("---\n\n");
             }
             md.push_str(&format!("> {}\n\n", escape_md(&self.turns[n - 1].question)));
@@ -896,11 +910,15 @@ impl<'a> Pill<'a> {
         let mut done = None;
         while let Some(ev) = s.session.try_recv() {
             match ev {
-                ChatEvent::Started { model, provider } => info!(
-                    "Antwort startet: Modell {}, Anbieter {}",
-                    model.as_deref().unwrap_or("?"),
-                    provider.as_deref().unwrap_or("?")
-                ),
+                ChatEvent::Started { model, provider } => {
+                    info!(
+                        "Antwort startet: Modell {}, Anbieter {}",
+                        model.as_deref().unwrap_or("?"),
+                        provider.as_deref().unwrap_or("?")
+                    );
+                    s.reported_model = s.reported_model.take().or(model);
+                    s.provider = s.provider.take().or(provider);
+                }
                 ChatEvent::Reasoning(r) => {
                     s.reasoning.push_str(&r);
                     s.thinking = true;
@@ -957,9 +975,41 @@ impl<'a> Pill<'a> {
         };
         // Dropping the session cancels it if it is still running.
         drop(s.session);
+        let cfg = &self.config.assistant;
+        let meta = chat::answer_meta(
+            cfg,
+            &s.service,
+            s.provider.clone(),
+            &s.model,
+            self.image_support.as_ref(),
+        );
+        let usage = s
+            .usage
+            .as_ref()
+            .map(|u| chat::priced(history::usage(u), meta.tariff.as_ref()));
+        let model = s.reported_model.clone().unwrap_or_else(|| s.model.clone());
+        let caption = if s.answer.trim().is_empty() {
+            Vec::new()
+        } else {
+            cts_store::meta::describe(
+                Some(&model),
+                &usage.unwrap_or_default(),
+                &meta,
+                cfg.extended_metadata,
+            )
+        };
+        if !caption.is_empty() {
+            // Closes a fence the answer left open, so the caption is not code.
+            let closed = close_fences(&s.answer);
+            self.scroll.content.push(&closed[s.answer.len()..]);
+            self.scroll
+                .content
+                .push(&format!("\n\n{}", MarkdownView::caption_markdown(&caption)));
+        }
         self.scroll.content.finish();
         if let Some(t) = self.turns.last_mut() {
             t.answer = s.answer.clone();
+            t.caption = caption;
         }
         if s.answer.trim().is_empty() {
             // A question without answer would make the next request start
@@ -1003,7 +1053,9 @@ impl<'a> Pill<'a> {
             h.send(Op::Finish {
                 content: s.answer,
                 reasoning: Some(s.reasoning),
-                usage: s.usage.as_ref().map(history::usage),
+                usage,
+                model: s.reported_model,
+                meta,
                 status,
             });
         }

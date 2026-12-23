@@ -10,13 +10,15 @@ use windows::Win32::Graphics::Direct2D::{
 };
 use windows::core::Result;
 
-use cts_core::config::{Config, ScreenContext};
+use cts_core::config::{AiService, Config, ScreenContext};
+use cts_store::{AnswerMeta, CostSource, Tariff, TariffSource, Usage};
 use cts_ui::gfx::{Gfx, Rect, inflate, rect, v2, xywh};
 use cts_ui::host::render_offscreen;
 use cts_ui::theme::{AccentPalette, Mode, Theme, rgba, with_alpha};
+use cts_ui::widgets::MarkdownView;
 
 use super::Wake;
-use super::chat::{Backend, ImageSupport, NO_KEY};
+use super::chat::{Backend, ImageSupport, no_key as no_key_text};
 use super::image::{self, Pixels};
 use super::options::Options;
 use super::pill::{
@@ -50,7 +52,7 @@ pub fn render_all(dir: &Path, opts: &Options) -> Result<()> {
         .as_deref()
         .and_then(|p| image::decode_file(p).ok())
         .map(|p| image::thumbnail(&p, 192, 120, true));
-    let states: [(&str, f64, Prepare); 9] = [
+    let states: [(&str, f64, Prepare); 10] = [
         ("listening", 1.2, listening),
         ("choice", 1.0, choice),
         ("choice-text-only", 1.0, choice_text_only),
@@ -58,6 +60,7 @@ pub fn render_all(dir: &Path, opts: &Options) -> Result<()> {
         ("thinking", 1.0, thinking),
         ("streaming", 1.6, streaming),
         ("follow-up", 1.6, follow_up),
+        ("metadata", 1.6, metadata),
         ("no-key", 1.0, no_key),
         ("error", 1.6, error),
     ];
@@ -86,7 +89,7 @@ pub fn render_all(dir: &Path, opts: &Options) -> Result<()> {
             pill.demo = true;
             pill.image_support = Some(ImageSupport {
                 model: Some(true),
-                vision: None,
+                ..ImageSupport::default()
             });
             prepare(&mut pill, &thumb);
             let off = render_offscreen(&gfx, &mut pill, &theme, (WIDTH, MAX_H), DPI, at, 60.0)?;
@@ -112,7 +115,7 @@ fn choice(p: &mut Pill, _: &Option<Pixels>) {
 fn choice_text_only(p: &mut Pill, _: &Option<Pixels>) {
     p.image_support = Some(ImageSupport {
         model: Some(false),
-        vision: None,
+        ..ImageSupport::default()
     });
     p.choosing = true;
 }
@@ -131,6 +134,7 @@ fn thinking(p: &mut Pill, _: &Option<Pixels>) {
     p.turns.push(Turn {
         question: "Wie wird das Wetter morgen in München?".into(),
         answer: String::new(),
+        caption: Vec::new(),
     });
     p.demo_streaming = true;
 }
@@ -144,24 +148,82 @@ fn streaming(p: &mut Pill, _: &Option<Pixels>) {
     p.scroll.content.push(&ANSWER[..cut]);
 }
 
+/// What OpenRouter reports for a short answer of DeepSeek V4.1 Flash.
+fn openrouter_answer(extended: bool, prompt: u32, cached: u32, out: u32) -> Vec<String> {
+    let usage = Usage {
+        prompt_tokens: Some(prompt),
+        completion_tokens: Some(out),
+        reasoning_tokens: Some(out / 3),
+        cached_tokens: Some(cached),
+        cache_write_tokens: None,
+        cost: Some(
+            (f64::from(prompt - cached) * 0.034
+                + f64::from(cached) * 0.0085
+                + f64::from(out) * 0.6)
+                / 1e6,
+        ),
+        cost_source: Some(CostSource::Reported),
+    };
+    let meta = AnswerMeta {
+        service: Some("OpenRouter".into()),
+        provider: Some("DeepInfra".into()),
+        tariff: Some(Tariff {
+            input: 0.034,
+            output: 0.6,
+            cached_input: Some(0.0085),
+            source: TariffSource::Catalog,
+        }),
+    };
+    cts_store::meta::describe(
+        Some("deepseek/deepseek-v4.1-flash"),
+        &usage,
+        &meta,
+        extended,
+    )
+}
+
+fn finish_with(p: &mut Pill, answer: &str, caption: Vec<String>) {
+    p.scroll.content.push(answer);
+    p.scroll
+        .content
+        .push(&format!("\n\n{}", MarkdownView::caption_markdown(&caption)));
+    p.scroll.content.finish();
+    if let Some(t) = p.turns.last_mut() {
+        t.answer = answer.into();
+        t.caption = caption;
+    }
+}
+
 fn follow_up(p: &mut Pill, _: &Option<Pixels>) {
     p.turns.push(Turn {
         question: "Wie wird das Wetter morgen in München?".into(),
         answer: ANSWER.into(),
+        caption: openrouter_answer(false, 1312, 0, 214),
     });
     p.turns.push(Turn {
         question: "Und als PowerShell-Befehl?".into(),
-        answer: FOLLOW_UP.into(),
+        answer: String::new(),
+        caption: Vec::new(),
     });
     p.rebuild_answer_view();
-    p.scroll.content.push(FOLLOW_UP);
-    p.scroll.content.finish();
+    finish_with(p, FOLLOW_UP, openrouter_answer(false, 1540, 1024, 57));
+}
+
+/// The extended metadata of an answer, the way a user sees it with the
+/// setting on.
+fn metadata(p: &mut Pill, _: &Option<Pixels>) {
+    p.turns.push(Turn {
+        question: "Und als PowerShell-Befehl?".into(),
+        answer: String::new(),
+        caption: Vec::new(),
+    });
+    finish_with(p, FOLLOW_UP, openrouter_answer(true, 1540, 1024, 57));
 }
 
 fn no_key(p: &mut Pill, _: &Option<Pixels>) {
     p.banner = Some(Banner::new(
         BannerKind::Error,
-        NO_KEY,
+        no_key_text(AiService::OpenRouter),
         Some(BannerAction::OpenSettings),
     ));
     p.field.set_text("Wie wird das Wetter morgen in München?");
@@ -171,6 +233,7 @@ fn error(p: &mut Pill, _: &Option<Pixels>) {
     p.turns.push(Turn {
         question: "Wie wird das Wetter morgen in München?".into(),
         answer: String::new(),
+        caption: Vec::new(),
     });
     p.scroll
         .content

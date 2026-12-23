@@ -8,8 +8,8 @@ use std::time::Duration;
 use cts_core::config;
 use cts_core::{info, warn};
 use cts_store::{
-    AttachmentKind, CostSource, History, MessageStatus, MessageUpdate, NewMessage, Role, Source,
-    Usage,
+    AnswerMeta, AttachmentKind, CostSource, History, MessageStatus, MessageUpdate, NewMessage,
+    Role, Source, Usage,
 };
 
 /// A file that goes with a question.
@@ -32,6 +32,9 @@ pub enum Op {
         content: String,
         reasoning: Option<String>,
         usage: Option<Usage>,
+        /// The model the service named, if it said.
+        model: Option<String>,
+        meta: AnswerMeta,
         status: MessageStatus,
     },
 }
@@ -154,6 +157,8 @@ fn apply(
             content,
             reasoning,
             usage,
+            model,
+            meta,
             status,
         } => {
             if let Some(id) = answer.take() {
@@ -162,9 +167,10 @@ fn apply(
                     &MessageUpdate {
                         content: Some(&content),
                         reasoning: reasoning.as_deref().filter(|r| !r.is_empty()),
+                        model: model.as_deref().filter(|m| !m.trim().is_empty()),
                         usage,
+                        meta: Some(&meta),
                         status: Some(status),
-                        ..MessageUpdate::default()
                     },
                 )?;
             }
@@ -267,6 +273,12 @@ mod tests {
                     content: content.into(),
                     reasoning: Some(String::new()),
                     usage: Some(Usage::default()),
+                    model: Some("vendor/model-2026".into()),
+                    meta: AnswerMeta {
+                        service: Some("OpenRouter".into()),
+                        provider: Some("DeepInfra".into()),
+                        tariff: None,
+                    },
                     status: MessageStatus::Done,
                 },
                 &mut c,
@@ -279,6 +291,8 @@ mod tests {
                 (content, MessageStatus::Done)
             );
             assert_eq!(m.reasoning, None);
+            assert_eq!(m.model.as_deref(), Some("vendor/model-2026"));
+            assert_eq!(m.meta.provider.as_deref(), Some("DeepInfra"));
         }
         let conv = c.unwrap();
         assert_eq!(h.conversation(conv).unwrap().unwrap().title, "Erste Frage");

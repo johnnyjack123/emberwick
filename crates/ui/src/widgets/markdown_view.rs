@@ -51,11 +51,18 @@ mod style {
     pub const CELL_PAD_Y: f32 = 6.0;
 }
 
+/// Starts a paragraph that is drawn as a caption: small and dimmed, like the
+/// model and cost under an answer. An invisible separator, removed before
+/// layout, so it never shows or ends up in a copy.
+pub const CAPTION_MARK: char = '\u{2063}';
+
 struct MdFonts {
     body: IDWriteTextFormat,
     headings: [IDWriteTextFormat; 4],
     code: IDWriteTextFormat,
     caption: IDWriteTextFormat,
+    /// Caption size, wrapping (`caption` is for single-line labels).
+    note: IDWriteTextFormat,
     check: IDWriteTextFormat,
     mono: &'static str,
 }
@@ -82,6 +89,7 @@ impl MdFonts {
             ],
             code,
             caption: text::format_style(gfx, &text::ramp::CAPTION, false)?,
+            note: text::format_style(gfx, &text::ramp::CAPTION, true)?,
             check: text::format(gfx, text::FONT_ICONS, 10.0, DWRITE_FONT_WEIGHT_NORMAL)?,
             mono,
         })
@@ -107,6 +115,8 @@ struct TextItem {
     /// List marker etc., copied when the selection includes the item start.
     prefix: String,
     secondary: bool,
+    /// Drawn in the tertiary text colour (see [`CAPTION_MARK`]).
+    caption: bool,
 }
 
 impl TextItem {
@@ -162,6 +172,9 @@ struct BlockLayout {
     height: f32,
     before: f32,
     after: f32,
+    /// `before` is the whole gap, not a minimum: a caption sits closer to
+    /// its answer than paragraphs do to each other.
+    snug: bool,
     texts: Vec<TextItem>,
     decor: Vec<Decor>,
     codes: Vec<CodeHeader>,
@@ -597,6 +610,7 @@ impl MarkdownView {
                 lx.out.height = h;
                 lx.out.before = before;
                 lx.out.after = after;
+                lx.out.snug = is_caption(&db.block);
             }
             let cb = CachedBlock {
                 id: db.id,
@@ -634,7 +648,11 @@ impl MarkdownView {
         let mut prev_after = 0.0f32;
         for (i, c) in self.cache.iter_mut().enumerate() {
             if i > 0 {
-                y += prev_after.max(c.layout.before);
+                y += if c.layout.snug {
+                    c.layout.before
+                } else {
+                    prev_after.max(c.layout.before)
+                };
             }
             c.y = y;
             y += c.layout.height;
@@ -645,8 +663,52 @@ impl MarkdownView {
     }
 }
 
+/// The text of a caption paragraph without its mark; `None` for any other.
+fn caption_text(inl: &[Inline]) -> Option<StyledText> {
+    let mut st = styled_text(inl);
+    if !st.text.starts_with(CAPTION_MARK) {
+        return None;
+    }
+    let n = CAPTION_MARK.len_utf8();
+    st.text.drain(..n);
+    for sp in &mut st.spans {
+        sp.range = sp.range.start.saturating_sub(n)..sp.range.end.saturating_sub(n);
+    }
+    st.spans.retain(|sp| !sp.range.is_empty());
+    Some(st)
+}
+
+fn is_caption(b: &Block) -> bool {
+    matches!(b, Block::Paragraph(inl) if matches!(inl.first(), Some(Inline::Text(t)) if t.starts_with(CAPTION_MARK)))
+}
+
+impl MarkdownView {
+    /// Markdown for a caption paragraph, one line per entry. The lines are
+    /// plain text: Markdown characters in them are escaped.
+    pub fn caption_markdown(lines: &[String]) -> String {
+        let escaped: Vec<String> = lines
+            .iter()
+            .map(|l| {
+                let mut out = String::with_capacity(l.len());
+                for c in l.chars() {
+                    if c.is_ascii_punctuation() {
+                        out.push('\\');
+                    }
+                    out.push(c);
+                }
+                out
+            })
+            .collect();
+        format!("{CAPTION_MARK}{}", escaped.join("\\\n"))
+    }
+}
+
 /// Space before and after a top-level block.
 fn spacing(b: &Block) -> (f32, f32) {
+    if is_caption(b) {
+        // Close under the answer it describes.
+        return (6.0, style::PARA_GAP);
+    }
     match b {
         Block::Heading { level: 1, .. } => (20.0, 8.0),
         Block::Heading { level: 2, .. } => (18.0, 6.0),
@@ -776,6 +838,7 @@ impl Lx<'_> {
             sep,
             prefix: String::new(),
             secondary,
+            caption: false,
         };
         item.remeasure();
         let h = item.h;
@@ -803,18 +866,23 @@ impl Lx<'_> {
     ) -> Result<f32> {
         match b {
             Block::Paragraph(inl) => {
+                let at = Place {
+                    x,
+                    y,
+                    w,
+                    secondary,
+                    sep,
+                };
+                if let Some(st) = caption_text(inl) {
+                    let fmt = self.f.note.clone();
+                    let h = self.text(&st, &fmt, at)?;
+                    if let Some(item) = self.out.texts.last_mut() {
+                        item.caption = true;
+                    }
+                    return Ok(h);
+                }
                 let fmt = self.f.body.clone();
-                self.inlines(
-                    inl,
-                    &fmt,
-                    Place {
-                        x,
-                        y,
-                        w,
-                        secondary,
-                        sep,
-                    },
-                )
+                self.inlines(inl, &fmt, at)
             }
             Block::Heading { level, content } => {
                 let fmt = self.f.headings[(*level as usize).clamp(1, 4) - 1].clone();
@@ -1418,7 +1486,9 @@ impl Widget for MarkdownView {
                         }
                     }
                 }
-                let col = if t.secondary {
+                let col = if t.caption {
+                    th.c.text_tertiary
+                } else if t.secondary {
                     th.c.text_secondary
                 } else {
                     th.c.text_primary
@@ -1589,6 +1659,32 @@ mod tests {
             assert_eq!(
                 v.selected_text().unwrap(),
                 "Größe:\n\n• eins\n• zwei\n\nA\tB\n1\t2"
+            );
+        });
+    }
+
+    #[test]
+    fn captions_are_small_dimmed_and_copy_without_their_mark() {
+        with_cx(|cx| {
+            let lines = vec![
+                "~vendor/model_x · ≈ 0,0012 $".to_string(),
+                "Tokens: 1.312 Eingabe".to_string(),
+            ];
+            let mut v = MarkdownView::new();
+            v.set_markdown(&format!(
+                "Antwort.\n\n{}",
+                MarkdownView::caption_markdown(&lines)
+            ));
+            v.measure(400.0, cx);
+            let texts = &v.cache[1].layout.texts;
+            assert_eq!(texts.len(), 1);
+            assert!(texts[0].caption && !v.cache[0].layout.texts[0].caption);
+            let gap = v.cache[1].y - (v.cache[0].y + v.cache[0].layout.height);
+            assert_eq!(gap, 6.0);
+            v.select_all();
+            assert_eq!(
+                v.selected_text().unwrap(),
+                "Antwort.\n\n~vendor/model_x · ≈ 0,0012 $\nTokens: 1.312 Eingabe"
             );
         });
     }

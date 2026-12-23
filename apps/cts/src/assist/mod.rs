@@ -103,9 +103,9 @@ pub fn run(ipc: &Ipc, via: &str) -> i32 {
 
     let history = Some(history::Writer::start(&config.history));
     let backend = if opts.mock_llm {
-        chat::Backend::mock(&opts)
+        chat::Backend::mock(&opts, &config.assistant)
     } else {
-        chat::Backend::openrouter()
+        chat::Backend::from_config(&config.assistant)
     };
     let images = chat::image_support(&config.assistant, &opts, wake.clone());
 
