@@ -22,6 +22,9 @@ Plan, Entscheidungen und Messergebnisse stehen in `PLAN.md`; die Prototypen und 
 - `apps/cts-app`: Client-App (Slint).
 - `apps/cts-setup`: Installer für Nutzer (`cts-setup.exe`) und sein Packwerkzeug `cts-pack`; gebaut mit
   `packaging\build-setup.ps1`, beschrieben in `packaging/README.md`.
+- `.github/workflows/build.yml`: CI, nativ auf x64 (`windows-latest`) und ARM64 (`windows-11-arm`): Clippy,
+  Tests (Release) und Setups als Artefakte. Läuft nur bei Pushes auf `main` und von Hand
+  (`gh workflow run build.yml --ref main`, dann `gh run watch`); Details in `packaging/README.md` („CI“).
 - `spikes/*`: Prototypen aus Phase 0, jeweils eigener Cargo-Workspace. Nur als Referenz; neue Arbeit gehört in `crates/` und `apps/`.
 - „cts“ ist ein Arbeitsname. App-Name und Pfade kommen aus Konstanten in `cts-core`, damit ein Umbenennen trivial bleibt.
 

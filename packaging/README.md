@@ -130,6 +130,17 @@ Paket und den öffentlichen Teil des Zertifikats an `cts-setup.exe` an (`cts-pac
 SHA-256 je Datei). Zwischenstände liegen in `target\setup\`, Ergebnisse in `out\setup\` (ignoriert).
 `cts-pack list out\setup\cts-setup.exe` zeigt den Inhalt.
 
+Für die CI (siehe unten) gibt es zwei weitere Arten:
+
+- `-Unsigned`: ohne Paket und Zertifikat, Ergebnis `cts-setup[-x64]-unsigned.exe`. Das Setup fragt
+  dann nicht nach der Copilot-Taste, sondern richtet ein Tastenkürzel ein. Ein Paket, das eine
+  frühere signierte Installation für denselben Programmordner registriert hat, bleibt und gilt weiter
+  (die Identität in `cts.exe` nennt Paketname und Herausgeber, keine Version).
+- `-Pfx <Datei>`: signiert mit dem Zertifikat aus der PFX-Datei, Passwort in der Umgebungsvariable
+  `CTS_SIGNING_PFX_PASSWORD`. Das Zertifikat liegt nur während des Signierens im Benutzerspeicher;
+  passt es nicht (Betreff ≠ `Publisher`, keine Codesignatur, abgelaufen), bricht das Skript ab, statt
+  ein neues zu erzeugen.
+
 ### Was das Setup ändert
 
 Alles für den angemeldeten Nutzer und ohne Adminrechte, außer dem Zertifikat (Schritt 4):
@@ -185,6 +196,82 @@ führt, einen Knopf, der die Einstellungsseite öffnet (`ms-settings:personaliza
 Offen: Das Paket bringt einen eigenen Startmenü-Eintrag „Circle to Search“ mit (startet `cts.exe`),
 neben der Verknüpfung auf die Client-App. Ihn auszublenden (`AppListEntry="none"`) ist ungetestet,
 weil es die Auswahl in den Einstellungen beeinflussen könnte.
+
+## CI (GitHub Actions)
+
+`.github/workflows/build.yml` läuft bei jedem Push auf `main` und auf Knopfdruck, nicht bei Pull
+Requests:
+
+```powershell
+gh workflow run build.yml --ref main   # starten
+gh run watch                           # verfolgen
+gh run download <Lauf-ID>              # Setups holen (Artefakte cts-setup-x64, cts-setup-arm64)
+```
+
+Zwei Jobs, beide nativ und unabhängig voneinander (ein Fehler auf x64 bricht ARM64 nicht ab):
+
+| Job | Runner | Ziel |
+|---|---|---|
+| `x64` | `windows-latest` | `x86_64-pc-windows-msvc` |
+| `arm64` | `windows-11-arm` | `aarch64-pc-windows-msvc` |
+
+Ablauf je Job: Rust 1.100.0 über rustup, Clippy (`--workspace --all-targets`, `-D warnings`), Tests
+(`cargo test --workspace --release -- --test-threads=1`), dann `build-setup.ps1` und
+`cts-setup*.exe` als Artefakt (7 Tage). Die Zusammenfassung eines Laufs listet Zahl der Tests,
+fehlgeschlagene, mit `#[ignore]` ausgelassene und mangels Dateien übersprungene Tests. Ein neuer Lauf
+auf demselben Branch bricht den laufenden ab.
+
+**Was der Runner lädt:**
+
+- ONNX Runtime 1.32.0 aus dem offiziellen Release `microsoft/onnxruntime` (SHA-256 im Workflow
+  festgeschrieben, dazu Prüfung der Microsoft-Signatur der DLL). Nur DLL und Lizenzen landen in
+  `third_party\onnxruntime-win-<Arch>-1.32.0\` wie lokal; `CTS_ORT_DLL` zeigt darauf.
+- Testmodelle: OCR und Silero VAD (zusammen ~15 MB) über den Katalog in `crates/models`
+  (`cargo run --release -p cts-models --example fetch -- models ocr vad`, Adressen und SHA-256 also nur
+  an einer Stelle) nach `models\`; `CTS_MODELS_DIR` zeigt darauf.
+- **Parakeet (630 MB) nicht:** Jeder Test mit Parakeet braucht auch die Hedda-Aufnahmen aus
+  `spikes/stt-bench/testdata`. Die dürfen nicht ins Repo, und auf dem Runner lassen sie sich nicht
+  erzeugen (dort fehlt die deutsche Stimme). Ein Cache für Parakeet kostete also 630 MB je Architektur
+  vom Cache-Kontingent, ohne dass ein Test mehr liefe.
+
+**Caches:** `Swatinem/rust-cache` hält Registry und die gebauten Abhängigkeiten in `target\`
+(eigene Crates baut jeder Lauf neu), ORT und Modelle liegen in je einem eigenen Eintrag. GitHub hält
+höchstens 10 GB je Repo und räumt Einträge weg, die eine Woche ungenutzt sind. Caches von `main`
+können alle Branches lesen, die eines Branches nur er selbst.
+
+**Übersprungene Tests:** Tests, die ORT, Modelle oder Testaudio brauchen, bestehen lokal mit einem
+Hinweis, wenn etwas fehlt (`cts_core::test_assets`). In der CI listet `CTS_TEST_REQUIRE=ort,ocr,vad`
+die Gruppen, die da sein müssen: Fehlt davon etwas, schlägt der Test fehl, statt still zu bestehen.
+Übersprungen werden dort also nur die Tests mit Parakeet oder Testaudio; sie stehen mit dem fehlenden
+Pfad in der Zusammenfassung (`CTS_TEST_SKIP_LOG`).
+
+**Signieren:** Das lokale Zertifikat ist nicht exportierbar und verlässt den Rechner nicht.
+
+- Ohne Geheimnisse, und für jeden Lauf außerhalb von `main`, baut der Workflow mit `-Unsigned`
+  (Copilot-Taste nicht einrichtbar, siehe oben).
+- Mit den Repository-Geheimnissen `SIGNING_PFX_BASE64` (PFX-Datei als Base64) und
+  `SIGNING_PFX_PASSWORD` signiert er Läufe von `main` mit `-Pfx`. Die PFX-Datei liegt nur für diesen
+  Schritt auf dem Runner; Pull Requests (auch aus Forks) starten den Workflow gar nicht.
+
+Ein eigenes Zertifikat für die CI anlegen (einmalig, auf einem eigenen Rechner). Der Betreff muss
+exakt dem `Publisher` im Manifest entsprechen; dann bleibt die Paketfamilie gleich, und ein Setup aus
+der CI aktualisiert ein lokal signiertes Paket an Ort und Stelle (das Setup fragt dafür einmal per UAC,
+ob der Rechner dem neuen Zertifikat vertrauen soll):
+
+```powershell
+$cert = New-SelfSignedCertificate -Type Custom -Subject 'CN=CircleToSearchDev' `
+    -KeyUsage DigitalSignature -KeyExportPolicy Exportable -FriendlyName 'Circle to Search (CI)' `
+    -NotAfter (Get-Date).AddYears(3) -CertStoreLocation 'Cert:\CurrentUser\My' `
+    -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
+$pfx = "$env:TEMP\CircleToSearchCI.pfx"
+Export-PfxCertificate -Cert $cert -FilePath $pfx -Password (Read-Host -AsSecureString 'PFX-Passwort')
+[Convert]::ToBase64String([IO.File]::ReadAllBytes($pfx)) | gh secret set SIGNING_PFX_BASE64
+gh secret set SIGNING_PFX_PASSWORD                  # fragt nach demselben Passwort
+Remove-Item $pfx; Remove-Item "Cert:\CurrentUser\My\$($cert.Thumbprint)" -DeleteKey
+```
+
+Strenger wäre eine Umgebung (*Settings › Environments*) `signing`, die nur `main` darf, mit den
+Geheimnissen dort und `environment: signing` am Job.
 
 ## Namen ändern
 
