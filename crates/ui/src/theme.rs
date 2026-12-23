@@ -194,6 +194,10 @@ pub struct Colors {
     pub card_stroke: Color,
     pub divider: Color,
     pub surface_stroke: Color,
+    /// Tooltips and other small flyouts: solid stand-in for WinUI's in-app
+    /// acrylic (its fallback colour) and `SurfaceStrokeColorFlyout`.
+    pub flyout_fill: Color,
+    pub flyout_stroke: Color,
     pub focus_outer: Color,
     pub focus_inner: Color,
     pub solid_base: Color,
@@ -239,6 +243,24 @@ pub mod radius {
     pub const OVERLAY: f32 = 8.0;
     /// Matches DWM's `DWMWCP_ROUND`: our drawing must follow DWM's clip.
     pub const WINDOW: f32 = 8.0;
+    /// DWM's `DWMWCP_ROUNDSMALL`, which Windows 11 uses for tooltips and menus.
+    pub const TOOLTIP: f32 = 4.0;
+}
+
+/// Drop shadows of floating surfaces (DIPs).
+pub mod elevation {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Elevation {
+        /// Gaussian blur sigma; the shadow reaches about three times as far.
+        pub blur: f32,
+        /// Downward shift: light comes from above.
+        pub offset_y: f32,
+    }
+
+    pub const TOOLTIP: Elevation = Elevation {
+        blur: 4.0,
+        offset_y: 2.0,
+    };
 }
 
 /// Spacing ramp (DIPs).
@@ -318,6 +340,8 @@ impl Theme {
                 card_stroke: rgba(0x000000, 0.1),
                 divider: rgba(0xFFFFFF, 0.084),
                 surface_stroke: rgba(0x757575, 0.4),
+                flyout_fill: rgba(0x2C2C2C, 1.0),
+                flyout_stroke: rgba(0x000000, 0.2),
                 focus_outer: rgba(0xFFFFFF, 1.0),
                 focus_inner: rgba(0x000000, 0.7),
                 solid_base: rgba(0x202020, 1.0),
@@ -358,6 +382,8 @@ impl Theme {
                 card_stroke: rgba(0x000000, 0.058),
                 divider: rgba(0x000000, 0.08),
                 surface_stroke: rgba(0x000000, 0.058),
+                flyout_fill: rgba(0xF9F9F9, 1.0),
+                flyout_stroke: rgba(0x000000, 0.058),
                 focus_outer: rgba(0x000000, 0.894),
                 focus_inner: rgba(0xFFFFFF, 0.7),
                 solid_base: rgba(0xF3F3F3, 1.0),

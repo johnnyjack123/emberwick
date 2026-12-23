@@ -1,10 +1,12 @@
-//! Every widget in one window: buttons, icon buttons, text fields and a
-//! scroll view, with a short scripted interaction (focus, typing, wheel,
-//! hovering the scrollbar).
+//! Every widget in one window: buttons, icon buttons with tooltips, text
+//! fields and a scroll view, with a short scripted interaction (focus,
+//! typing, wheel, hovering the scrollbar, resting on two icon buttons, a
+//! click that closes the tooltip).
 //!
 //! ```text
 //! cargo run -p cts-ui --release --example widgets_demo                   live, closes itself after 5 s
-//! cargo run -p cts-ui --release --example widgets_demo -- --snapshot out/widgets.png --at 2 --theme light
+//! cargo run -p cts-ui --release --example widgets_demo -- --bench        live, rendering every vsync
+//! cargo run -p cts-ui --release --example widgets_demo -- --snapshot out/widgets.png --at 2.8 --theme light
 //! ```
 
 mod common;
@@ -13,7 +15,7 @@ use common::*;
 use cts_ui::acrylic::{Backdrop, Corners};
 use cts_ui::gfx::{Gfx, inflate, rect, v2, xywh};
 use cts_ui::host::{Host, RunOptions, Scene, WindowSpec, render_offscreen};
-use cts_ui::metrics::mem_info;
+use cts_ui::metrics::{MemInfo, mem_info};
 use cts_ui::text::{self, Label, icon};
 use cts_ui::theme::Theme;
 use cts_ui::widget::{Action, Cx, DrawCx, Input, Router, Widget, WidgetId};
@@ -21,7 +23,9 @@ use cts_ui::widgets::{Button, ButtonStyle, MarkdownView, ScrollView, TextField};
 use cts_ui::window::{self, Mods};
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_NONE;
+use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindowRect, IsWindowVisible};
 use windows::core::Result;
+use windows::core::w;
 
 const W: f32 = 520.0;
 const H: f32 = 620.0;
@@ -67,6 +71,10 @@ struct Demo {
     next_step: usize,
     w: f32,
     h: f32,
+    /// Memory before the first tooltip and while the second one shows.
+    mem: [Option<MemInfo>; 2],
+    /// Whether the tooltip window was on screen while the second one showed.
+    popup: Option<String>,
 }
 
 fn mods() -> Mods {
@@ -124,6 +132,46 @@ impl Demo {
                 mods: mods(),
             },
         });
+        // Resting on the first icon button, moving on to the second (the
+        // tooltip follows quickly), then a click that closes it.
+        let icon = |i: f32| v2(PAD + 16.0 + i * 36.0, 156.0);
+        for (at, input) in [
+            (
+                2.0,
+                Input::PointerMove {
+                    pos: icon(0.0),
+                    down: false,
+                    mods: mods(),
+                },
+            ),
+            (
+                3.0,
+                Input::PointerMove {
+                    pos: icon(1.0),
+                    down: false,
+                    mods: mods(),
+                },
+            ),
+            (
+                3.8,
+                Input::PointerDown {
+                    pos: icon(1.0),
+                    button: cts_ui::widget::PointerButton::Primary,
+                    clicks: 1,
+                    mods: mods(),
+                    pen: false,
+                },
+            ),
+            (
+                3.85,
+                Input::PointerUp {
+                    pos: icon(1.0),
+                    mods: mods(),
+                },
+            ),
+        ] {
+            script.push(Step { at, input });
+        }
         Self {
             t0: None,
             router: Router::default(),
@@ -134,10 +182,10 @@ impl Demo {
                 .with_style(ButtonStyle::Subtle),
             disabled_btn,
             icons: [
-                Button::icon(icon::SEARCH),
-                Button::icon(icon::SETTINGS),
-                Button::icon(icon::HISTORY),
-                Button::icon(icon::REFRESH),
+                Button::icon(icon::SEARCH).with_tooltip("Suchen"),
+                Button::icon(icon::SETTINGS).with_tooltip("Einstellungen"),
+                Button::icon(icon::HISTORY).with_tooltip("Verlauf"),
+                Button::icon(icon::REFRESH).with_tooltip("Aktualisieren"),
             ],
             compact: Button::new("Kopieren")
                 .with_icon(icon::COPY)
@@ -154,6 +202,8 @@ impl Demo {
             next_step: 0,
             w: W,
             h: H,
+            mem: [None, None],
+            popup: None,
         }
     }
 
@@ -279,9 +329,23 @@ impl Scene for Demo {
             cx.wake_at(t0 + self.script[self.next_step].at);
         }
         self.layout(cx);
-        let (_, mut ws) = self.widgets();
+        let (router, mut ws) = self.widgets();
         for w in ws.iter_mut() {
             w.update(cx);
+        }
+        router.update_tooltip(&mut ws, cx);
+        if t >= 1.9 && self.mem[0].is_none() {
+            self.mem[0] = Some(mem_info());
+        }
+        if t >= 3.5 && self.mem[1].is_none() {
+            self.mem[1] = Some(mem_info());
+            self.popup = Some(popup_state());
+        }
+        for at in [1.9, 3.5] {
+            if t < at {
+                cx.wake_at(t0 + at);
+                break;
+            }
         }
     }
 
@@ -345,11 +409,41 @@ impl Scene for Demo {
     }
 }
 
+/// The tooltip window as the system sees it: visible, and where.
+fn popup_state() -> String {
+    unsafe {
+        match FindWindowW(w!("CtsTooltip"), None) {
+            Ok(h) => {
+                let mut r = RECT::default();
+                let _ = GetWindowRect(h, &mut r);
+                format!(
+                    "visible {}, {}x{} px at ({}, {})",
+                    IsWindowVisible(h).as_bool(),
+                    r.right - r.left,
+                    r.bottom - r.top,
+                    r.left,
+                    r.top
+                )
+            }
+            Err(_) => "not created".into(),
+        }
+    }
+}
+
 fn snapshot(theme: &Theme, path: &str, at: f64) -> Result<()> {
     let gfx = Gfx::new()?;
     let mut demo = Demo::new();
     let off = render_offscreen(&gfx, &mut demo, theme, (W, H), DPI, at, 120.0)?;
-    save_on_background(&gfx, &off.bitmap, off.client, theme.c.solid_base, DPI, path)?;
+    let tip = off.tooltip.as_ref().map(|t| (t, theme));
+    save_on_background(
+        &gfx,
+        &off.bitmap,
+        off.client,
+        theme.c.solid_base,
+        tip,
+        DPI,
+        path,
+    )?;
     println!(
         "snapshot {path}: t = {at:.2} s, {} of {} scripted inputs",
         demo.next_step,
@@ -358,7 +452,7 @@ fn snapshot(theme: &Theme, path: &str, at: f64) -> Result<()> {
     Ok(())
 }
 
-fn live(theme: &Theme, max_s: f64) -> Result<()> {
+fn live(theme: &Theme, max_s: f64, continuous: bool) -> Result<()> {
     arm_watchdog(max_s + 2.0);
     let gfx = Gfx::new()?;
     let mon = window::primary_monitor();
@@ -387,7 +481,7 @@ fn live(theme: &Theme, max_s: f64) -> Result<()> {
         RunOptions {
             max_seconds: Some(max_s),
             no_activate: true,
-            continuous: false,
+            continuous,
         },
     )?;
     println!(
@@ -396,6 +490,13 @@ fn live(theme: &Theme, max_s: f64) -> Result<()> {
     );
     print_frames(&report.frames, report.refresh_hz);
     print_mem("first frame", report.mem_first_frame);
+    if let [Some(before), Some(after)] = demo.mem {
+        print_mem("before tooltips", before);
+        print_mem("with a tooltip shown", after);
+    }
+    if let Some(p) = &demo.popup {
+        println!("  tooltip window: {p}");
+    }
     print_mem("peak", report.mem_peak);
     print_mem("end", mem_info());
     Ok(())
@@ -408,5 +509,5 @@ fn main() -> Result<()> {
     if let Some(path) = &args.snapshot {
         return snapshot(&theme, path, args.at);
     }
-    live(&theme, args.max_seconds)
+    live(&theme, args.max_seconds, args.bench)
 }

@@ -4,6 +4,26 @@
 //! timestamp. That keeps the live renderer and the offscreen snapshot renderer
 //! bit-identical: a snapshot at `--at 1.25` just evaluates the same functions.
 
+use windows::Win32::UI::WindowsAndMessaging::{
+    SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+};
+use windows::core::BOOL;
+
+/// "Animation effects" in Settings > Accessibility > Visual effects. Off
+/// means things appear and disappear without fading.
+pub fn animations_enabled() -> bool {
+    let mut on = BOOL(1);
+    let read = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some(&mut on as *mut BOOL as *mut _),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    read.is_err() || on.as_bool()
+}
+
 pub fn clamp01(x: f32) -> f32 {
     x.clamp(0.0, 1.0)
 }

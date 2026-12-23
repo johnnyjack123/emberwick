@@ -7,6 +7,7 @@
 //!   effects, Desktop Duplication, measurements, clipboard and links.
 //! - [`widget`] + [`host`]: input model, focus routing, the frame loop and
 //!   offscreen rendering.
+//! - [`tooltip`]: when tooltips show, how they look, and their popup window.
 //! - [`widgets`]: buttons, text field, scroll view and the Markdown view.
 
 pub mod acrylic;
@@ -20,6 +21,7 @@ pub mod metrics;
 pub mod surface;
 pub mod text;
 pub mod theme;
+pub mod tooltip;
 pub mod widget;
 pub mod widgets;
 pub mod window;

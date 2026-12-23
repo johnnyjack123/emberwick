@@ -1,7 +1,8 @@
 //! Window host: creates a composition window, converts window messages into
 //! DIP [`Input`], and drives a [`Scene`] with a vsync-paced frame loop that
-//! sleeps completely while nothing animates. [`render_offscreen`] runs the
-//! same scene against a simulated clock for snapshots.
+//! sleeps completely while nothing animates. It also shows the tooltip a
+//! scene publishes, in a popup window of its own. [`render_offscreen`] runs
+//! the same scene against a simulated clock for snapshots.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -23,6 +24,7 @@ use crate::metrics::{
 use crate::surface::WindowSurface;
 use crate::text::Fonts;
 use crate::theme::{Theme, rgba};
+use crate::tooltip::{Tooltip, TooltipPopup};
 use crate::widget::{Cx, CxOut, DrawCx, Input, PointerButton};
 use crate::window::{self, Cursor, WinEvent, WinFlags};
 
@@ -305,6 +307,11 @@ pub struct Host {
     /// Shared with every [`Waker`]: set while a wake message is in flight, so
     /// a chatty producer (token stream, audio level) posts at most one.
     wake_pending: Arc<AtomicBool>,
+    /// Created when the first tooltip shows; most windows never need it.
+    tooltip: Option<TooltipPopup>,
+    /// Creating the popup failed once: do not retry every frame.
+    tooltip_failed: bool,
+    exclude_from_capture: bool,
 }
 
 /// Lets a worker thread (network, OCR, audio) schedule a frame. The host
@@ -391,6 +398,9 @@ impl Host {
             rect: spec.rect,
             destroyed: false,
             wake_pending: Arc::new(AtomicBool::new(false)),
+            tooltip: None,
+            tooltip_failed: false,
+            exclude_from_capture: spec.exclude_from_capture,
         })
     }
 
@@ -512,6 +522,9 @@ impl Host {
             if opts.max_seconds.is_some() {
                 timeout = timeout.min(100);
             }
+            if let Some(t) = self.tooltip.as_ref().and_then(TooltipPopup::hide_at) {
+                timeout = timeout.min(((t - now) * 1000.0).clamp(0.0, 1000.0).ceil() as u32);
+            }
             let wake = crate::wait(self.surface.waitable, want_frame, timeout);
             if !window::pump() {
                 break;
@@ -520,6 +533,9 @@ impl Host {
                 continue;
             }
             let now = now_s();
+            if let Some(p) = self.tooltip.as_mut() {
+                p.tick(now);
+            }
             if out.wake_at.is_some_and(|t| now >= t) {
                 out.wake_at = None;
                 out.redraw = true;
@@ -592,6 +608,7 @@ impl Host {
             let t_cpu = now_s();
             out.redraw = false;
             out.animating = false;
+            out.tooltip = None;
             {
                 let mut cx = self.cx(&mut out, now, dt);
                 scene.update(&mut cx);
@@ -661,6 +678,8 @@ impl Host {
                 }
                 last_presence = Some(p);
             }
+            // After the window moved, so the tooltip follows a growing pill.
+            self.sync_tooltip(out.tooltip.as_ref(), now);
             if frame > 1 {
                 report.frames.frame_cpu(((now_s() - t_cpu) * 1000.0) as f32);
             }
@@ -705,6 +724,33 @@ impl Host {
             .zip(display_refresh_count())
             .map(|(a, b)| b.saturating_sub(a));
         Ok(report)
+    }
+
+    /// Shows, moves or hides the tooltip popup to match what the scene
+    /// published this frame.
+    fn sync_tooltip(&mut self, tip: Option<&Tooltip>, now: f64) {
+        if tip.is_none() && self.tooltip.as_ref().is_none_or(|p| !p.is_visible()) {
+            return;
+        }
+        if self.tooltip.is_none() && !self.tooltip_failed {
+            match TooltipPopup::new(&self.gfx, self.hwnd, self.exclude_from_capture) {
+                Ok(p) => self.tooltip = Some(p),
+                Err(e) => {
+                    eprintln!("host: tooltip window failed: {e}");
+                    self.tooltip_failed = true;
+                }
+            }
+        }
+        let Some(popup) = self.tooltip.as_mut() else {
+            return;
+        };
+        let r = match tip {
+            Some(t) => popup.show(&self.gfx, &self.theme, t, self.rect, self.dpi),
+            None => popup.hide(&self.gfx, now),
+        };
+        if let Err(e) = r {
+            eprintln!("host: tooltip failed: {e}");
+        }
     }
 
     fn cx<'a>(&'a self, out: &'a mut CxOut, now: f64, dt: f32) -> Cx<'a> {
@@ -780,6 +826,7 @@ pub fn render_offscreen(
         let now = (i as f64 * step).min(at);
         let dt = (now - last) as f32;
         last = now;
+        out.tooltip = None;
         {
             let mut cx = Cx {
                 gfx,
@@ -829,6 +876,7 @@ pub fn render_offscreen(
     Ok(Offscreen {
         bitmap: target,
         client,
+        tooltip: out.tooltip.take(),
     })
 }
 
@@ -838,6 +886,9 @@ pub struct Offscreen {
     pub bitmap: ID2D1Bitmap1,
     /// Client size the scene ended with (DIPs), after any size requests.
     pub client: (f32, f32),
+    /// The tooltip visible in the last frame. It lives in a window of its
+    /// own, so it is not part of `bitmap`; see [`crate::tooltip::Bubble`].
+    pub tooltip: Option<Tooltip>,
 }
 
 /// Converts a DIP rect inside a window to client pixels.

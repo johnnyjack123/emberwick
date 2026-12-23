@@ -40,6 +40,7 @@ pub struct Button {
     border: Option<ID2D1LinearGradientBrush>,
     border_theme: Option<(f32, bool)>,
     compact: bool,
+    tooltip: Option<String>,
 }
 
 /// Padding and gaps from the WinUI button template.
@@ -66,6 +67,7 @@ impl Button {
             border: None,
             border_theme: None,
             compact: false,
+            tooltip: None,
         }
     }
 
@@ -107,6 +109,20 @@ impl Button {
     pub fn with_corner(mut self, r: f32) -> Self {
         self.corner = r;
         self
+    }
+
+    /// Tooltip text; icon-only buttons should always have one. Name a
+    /// keyboard shortcut in parentheses, e.g. "Senden (Eingabe)".
+    pub fn with_tooltip(mut self, text: impl Into<String>) -> Self {
+        self.tooltip = Some(text.into());
+        self
+    }
+
+    /// Changes the tooltip at runtime, e.g. with the icon (send / stop).
+    pub fn set_tooltip(&mut self, text: &str) {
+        if self.tooltip.as_deref() != Some(text) {
+            self.tooltip = Some(text.into());
+        }
     }
 
     pub fn set_rect(&mut self, r: Rect) {
@@ -287,6 +303,10 @@ impl Widget for Button {
 
     fn focusable(&self) -> bool {
         self.enabled
+    }
+
+    fn tooltip(&self) -> Option<&str> {
+        self.tooltip.as_deref()
     }
 
     fn input(&mut self, e: &Input, cx: &mut Cx) -> bool {

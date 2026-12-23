@@ -592,6 +592,31 @@ impl Gfx {
         }
     }
 
+    /// Soft drop shadow under a small rounded rect at `r`: rounded rings of
+    /// falling alpha that stack up to a Gaussian edge profile (`sigma` DIPs,
+    /// `color` with its alpha at the peak). Unlike [`Self::make_shadow`] it
+    /// needs no blur effect, whose shader setup and intermediate textures
+    /// cost a tooltip +2.8 MB private and 8 ms the first time (measured).
+    /// Meant to be covered by an opaque shape: inside `r` it is approximate.
+    pub fn ring_shadow(&self, r: Rect, radius: f32, sigma: f32, color: Color) {
+        // Normal CDF, logistic approximation (error below 1 %).
+        let cdf = |x: f32| 1.0 / (1.0 + (-1.702 * x).exp());
+        // Shadow alpha at distance `d` outside the edge.
+        let profile = |d: f32| color.a * (1.0 - cdf(d / sigma));
+        let steps = (sigma * 3.0).ceil() as i32;
+        // Ring k covers everything closer than k DIPs to the edge. Drawn
+        // outermost first, each tops up what the rings outside it already
+        // cover to the profile in the middle of its own band.
+        let mut covered = 0.0;
+        for k in (0..=steps).rev() {
+            let d = k as f32;
+            let want = profile(d - 0.5);
+            let a = 1.0 - (1.0 - want) / (1.0 - covered);
+            self.fill_rrect(inflate(r, d), radius + d, Color { a, ..color });
+            covered = want;
+        }
+    }
+
     /// Tileable grain like Fluent acrylic's noise layer; generated, not shipped.
     pub fn noise_brush(&self, dpi: f32) -> Result<ID2D1BitmapBrush1> {
         let n = 128u32;

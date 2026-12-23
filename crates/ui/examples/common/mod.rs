@@ -4,10 +4,11 @@
 
 #![allow(dead_code)]
 
-use cts_ui::gfx::{Gfx, Rect, inflate, rect, rrect, v2, xywh};
+use cts_ui::gfx::{Gfx, Rect, inflate, rect, rrect, snap, v2, xywh};
 use cts_ui::metrics::{FrameStats, MemInfo, summary};
 use cts_ui::text;
 use cts_ui::theme::{AccentPalette, Color, Mode, Theme, rgba, with_alpha};
+use cts_ui::tooltip::{self, Bubble, Tooltip};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D_RECT_F, D2D1_COMPOSITE_MODE_SOURCE_OVER, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED,
 };
@@ -477,11 +478,14 @@ pub fn compose_popup(
 }
 
 /// Content on an opaque background (normal windows).
+/// Saves `content` over a solid background, with the tooltip of the last
+/// frame drawn where the live popup would place it (inside the window here).
 pub fn save_on_background(
     gfx: &Gfx,
     content: &ID2D1Bitmap1,
     client: (f32, f32),
     bg: Color,
+    tip: Option<(&Tooltip, &Theme)>,
     dpi: f32,
     path: &str,
 ) -> Result<()> {
@@ -506,6 +510,12 @@ pub fn save_on_background(
             Some(&r),
             None,
         );
+        if let Some((t, theme)) = tip {
+            let bubble = Bubble::new(gfx, &tooltip::text_format(gfx)?, &t.text)?;
+            let at = tooltip::place(t.anchor, bubble.size(), r, r, tooltip::GAP);
+            let at = v2(snap(at.left, scale), snap(at.top, scale));
+            bubble.draw(gfx, theme, at, scale);
+        }
         dc.EndDraw(None, None)?;
     }
     ensure_parent(path);
