@@ -20,6 +20,12 @@
   „Verifier“ taugt dafür nicht (EER 18 %).
 - **Empfehlung:** optionales Laufzeit-Modul (eigener Prozess, Silero-Gate, nur in entsperrter Sitzung, Pause bei
   Anrufen, optional nur am Netzteil), Sprecherprüfung in der Pille, Produktwort mit der vollen Pipeline trainieren.
+- **Nachtrag: frei wählbares Weckwort ohne Training geht** (Abschnitt „Frei wählbares Weckwort“ unten). Zwei Wege:
+  - Phrase 3× einsprechen (Vorlagen + DTW auf dem openWakeWord-Merkmalteil): 96–98 % für die eigene Stimme bei
+    ≤ 0,2 Fehlauslösungen / h, Kosten wie openWakeWord, nur synthetische Stimmen geprüft.
+  - Nur eintippen (Lautmodell ZIPA + Keyword-Spotting): 69–91 %, ~140 MB, ~0,4 s Latenz.
+
+  Ein Produktwort zu trainieren ist damit nicht mehr nötig.
 
 ## Was getestet wurde
 
@@ -362,4 +368,461 @@ cmd /c "cargo build --release 2>&1"
 .\target\release\wakeword.exe eval --engine oww --pos testdata\streams\pos_jarvis.wav --neg mls=testdata\lists\mls_test.txt --out out\x.json
 .\target\release\wakeword.exe cpu --engine oww --vad --wav testdata\cpu\speech.wav --seconds 120
 .\target\release\wakeword.exe spk-eval --model models\spk\3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx --manifest testdata\mls\test\manifest.jsonl
+```
+
+## Frei wählbares Weckwort (ohne Training)
+
+Frage: Geht ein Weckwort, das der Nutzer selbst wählt (ein oder mehrere Wörter, deutsch oder englisch), ganz ohne
+Training und ohne festes Produktwort? Zwei Wege wurden gemessen, dazu ihre Kombination:
+
+- **Text:** Die Phrase wird eingetippt. Silero-Gate → kleines Lautmodell (CTC) auf überlappenden Fenstern →
+  Keyword-Spotting der Phrase direkt in den Laut-Posteriors (beste Ausrichtung, keine Transkription). Zum Vergleich
+  ein Buchstabenmodell und Textabgleich auf Parakeet-Transkripten.
+- **Aufnahmen (Query-by-Example):** Der Nutzer spricht die Phrase 3–5×; die Laufzeit vergleicht den Live-Ton mit
+  diesen Vorlagen (openWakeWord-Merkmalteil + DTW). Alternativ ergänzen die Aufnahmen den Text als zusätzliche
+  Aussprache-Varianten.
+
+Gleiche Ströme, Negativdaten und Zählweise wie oben (Treffer bis 1,5 s nach Clip-Ende, 2 s Sperre). Neu sind zwei
+Phrasen mit denselben 15 Windows-Stimmen, Tempi, Tonhöhen und Störungen: „Okay Lumo“ und „Hallo Rechner“ (je 675
+Ereignisse, davon 405 de+en; je 144 Verwechsler von 6 Stimmen). Kommandos: `asr-dump`, `asr-eval`,
+`asr-eval-enroll`, `qbe-dump`, `qbe-eval`.
+
+### Kurzfazit
+
+- **Ja, ohne Training geht es, auf zwei Wegen.** Zusammen decken sie alles ab, was eine App oder die API braucht.
+- **Aufnahmen sind der bessere Standard, solange die Messung mit echter Stimme hält.** 3× sprechen, Vergleich der
+  openWakeWord-Merkmale (Googles `speech_embedding`) per DTW. Ergebnis für die angemeldete Stimme:
+  - Recall **96–98 %** bei ≤ 0,2 Fehlauslösungen / h Sprache, 0 bei Geräusch und FLEURS.
+  - Eine Schwelle für alle Phrasen (≈ 0,5).
+  - Auslösung schon am Wortende.
+  - **Kosten wie openWakeWord** (~27 MB, 2–5 % eines Kerns).
+  - Andere Stimmen erkennt es zu 34–79 % (schwacher Personenfilter). Mitbewohner sprechen also selbst ein.
+  - Ähnliche Phrasen derselben Stimme gehen oft durch.
+  - Achtung: Synthetische Stimmen schwanken von Aufnahme zu Aufnahme viel weniger als Menschen. Vor der Entscheidung
+    mit echter Stimme prüfen.
+- **Text geht mit einem Lautmodell, nicht mit Buchstaben oder Transkripten.** ZIPA-CR small (mehrsprachige
+  IPA-Lauterkennung, 64 M Parameter, int8 71 MB, CC BY 4.0) plus Spotting über eine regelbasierte Aussprache
+  (deutsche und englische Lesart je Wort).
+  - Ergebnis bei deutschen und englischen Stimmen: „Hey Jarvis“ 88 %, „Okay Lumo“ 91 %, „Hallo Rechner“ 87 %,
+    „Hey Pilo“ 69 %. Dabei 0–1 Fehlauslösung in 2,5 h Sprache, 0 bei Geräusch und FLEURS.
+  - Empfindlicher eingestellt: 98,5 / 92 / 90 / 74 %.
+  - Vorteil: sprecherunabhängig.
+  - Nachteile: teuer (~140 MB, ~5 % eines Kerns in Ruhe, ~18 % bei Sprache), Auslösung ~0,4 s nach dem Wortende.
+  - Die Schwelle muss je Phrase kalibriert werden (0,14–0,41). Das macht die Laufzeit beim Anmelden selbst, in ~7 s
+    gegen ~5 MB mitgelieferte Posteriors.
+- **Text plus Aufnahmen:**
+  - Die gehörten Laute aus 3 Aufnahmen als zusätzliche Varianten → 90–95 % für die angemeldete Stimme.
+  - Oder Text-Kandidaten, die die Aufnahmen bestätigen müssen → 84–99,5 % bei 0 Fehlauslösungen in 5 h.
+  - Beides kostet so viel wie der Text-Weg.
+- **Grenzen beider Wege:** ähnlich klingende Phrasen (Verwechsler deutlich häufiger als bei openWakeWord), kurze
+  Wörter („Pilo“ allein ist kaum brauchbar) und beim Text englische Namen mit unregelmäßiger Schreibung („Siri“,
+  „Alexa“). Dagegen helfen: Warnung bei der Eingabe, zwei Wörter, Aufnahmen.
+- **Nicht tauglich:**
+  - Buchstaben-CTC (zipfa-de) hört kurze Phrasen nicht.
+  - Parakeet + Textvergleich ist keine Obergrenze, sondern schlechter: 57–76 %, 2,7 s Latenz, 0,7–1,1 GB RAM. Es
+    macht aus Fantasiewörtern echte Wörter („Hey Pillow“, „Okay Lomo“, „Hello Reckner“).
+  - Audio-Fingerprinting wie bei der Song-Erkennung (siehe unten).
+- **Ein festes, trainiertes Produktwort ist nicht nötig.** Fertige, frei lizenzierte Wortmodelle gibt es praktisch
+  keine (siehe unten).
+
+### Was getestet wurde
+
+| Baustein | Modell | Größe | Lizenz | Ergebnis |
+|---|---|---|---|---|
+| Vorlagen (QbE) | openWakeWord-Merkmalteil (Googles `speech_embedding`, 96 Werte je 80 ms) + Subsequenz-DTW, Kosinus-Abstand | 2,4 MB | Apache 2.0 (TF-Hub-Original; s. Lizenzen oben) | **bester Recall, billig** |
+| Lautmodell (Text) | ZIPA-CR small 300k (`anyspeech/zipa-small-crctc-300k`): Zipformer, CTC über 127 IPA-Zeichen, 50 Bilder/s, mehrsprachig (IPAPack++) | int8 71 MB | CC BY 4.0 (Code MIT; die `ns`-Varianten sind CC BY-NC-SA) | **gewählt für Text** |
+| Buchstabenmodell | zipfa-german / zipfa-english (`aloudreader`): Zipformer, CTC über a–z | je 19 MB | Apache 2.0 | taub für kurze Phrasen, verworfen |
+| „Obergrenze“ | Parakeet TDT 0.6B v3 int8 (wie in der App) + Textvergleich (Levenshtein über Buchstaben bzw. Kölner Phonetik) | 660 MB | CC BY 4.0 | schlechter und teuer |
+| Gate | Silero VAD | 2 MB | MIT | wie oben |
+
+Nicht geladen:
+- Weitere CTC-Modelle mit BPE- oder Wort-Token (NeMo FastConformer, Vosk de): Ein Lautmodell passt direkter zu
+  Fantasiewörtern und braucht keine Sprachzuordnung je Wort.
+- Whisper tiny/base: Seq2seq auf 30-s-Fenstern, zum Spotten ungeeignet und so „korrigierend“ wie Parakeet.
+
+### Verfahren
+
+**Text (ZIPA-Spotter):**
+
+1. **Gate:** Silero wie oben (1,5 s Vorlauf, 1 s Nachlauf).
+2. **Lautmodell auf Fenstern:** ZIPA ist nicht streamend.
+   - Fenster von 1,5 s: 0,8 s Kontext links, 0,4 s neu, 0,3 s rechts.
+   - Behalten werden nur die Bilder der neuen 0,4 s. So entsteht ein lückenloser Strom von Laut-Posteriors (50 / s)
+     bei 3,75-facher Überlappung.
+   - Mit 0,8 s Schritt sinkt die CPU um ~40 % (Qualität nicht gemessen, im Mittel 0,2 s mehr Latenz).
+3. **Aussprache aus Text** (`src/g2p.rs`):
+   - Regeln für Deutsch und Englisch je Wort plus eine kleine Ausnahmeliste (hey, hallo, hello, ok/okay, computer).
+   - Jede Kombination der Lesarten ist eine Variante, höchstens 8. „Hey Jarvis“ → `ha(ɪ)ja(ʁ)fis`,
+     `he(ɪ)dʒɑ(ɹ)vɪs` …
+   - Jeder Laut lässt ähnliche Laute zu: Gewicht 0,6 für die gleiche Klasse, 0,25 für benachbarte Vokale.
+   - Längenzeichen, Glottisschlag usw. zählen wie Pause. r nach Vokal und zweite Diphthonghälften sind optional.
+4. **Spotting** (`src/kwspot.rs`): Viterbi über die Laute der Phrase mit freiem Start.
+   - Je Bild zählt der absolute Log-Posterior des Lauts.
+   - Pausen zählen relativ zum besten Token, langsames Sprechen kostet also nichts.
+   - Ein eingeschobener fremder Laut kostet höchstens 2 nats.
+   - Danach müssen 0,12 s Pause folgen, sonst löst „Pilot“ für „Pilo“ aus.
+   - Sicherheit = geometrisches Mittel je Laut.
+   - Verworfen:
+     - Rein relative Wertung: Flache Posteriors von Geräusch bekommen 0,4–0,6, das gibt 39 Fehlauslösungen / h.
+     - Mindest-Spitzenwert je Laut: Der Recall bricht ein.
+     - Ausgelassener Laut gegen Strafe: kein Gewinn.
+   - Option „schwächstes Wort statt Mittel“: halbiert die Verwechsler bei „Okay Lumo“ (46 → 20), kostet aber 5–25
+     Punkte Recall.
+5. **Schwelle je Phrase:**
+   - **normal**: niedrigste Schwelle ohne Treffer auf der ersten Hälfte von MLS (2,5 h) und Geräusch (20 min).
+   - **empfindlich**: ein Treffer erlaubt.
+   - **streng**: normal + 0,05.
+   - Gemessen wird auf der zweiten Hälfte (2,5 h MLS, 20 min Geräusch) und FLEURS (7 min).
+
+**Aufnahmen (QbE, `src/bin/wakeword/qbe.rs`):**
+
+1. openWakeWord-Merkmalteil wie oben: ein 96er-Vektor je 80 ms, der die letzten ~0,8 s beschreibt.
+2. Die Vektoren werden um den Mittelwert eines Sprachkorpus verschoben und auf Länge 1 gebracht. Ohne die
+   Verschiebung sind alle Kosinus-Werte hoch, und alles passt.
+3. **Vorlage** = die Vektoren einer Aufnahme, vom Clipanfang + 0,2 s bis Clipende + 0,3 s (~15–20 Vektoren).
+4. **Subsequenz-DTW** jeder Vorlage gegen den Strom: freier Anfang und freies Ende, Schritte diagonal, Strom allein
+   oder Vorlage allein, Vorgänger nach mittleren Kosten gewählt.
+5. Sicherheit = 1 − mittlere Kosten der besten Vorlage. Rechenaufwand je 80 ms und Vorlage: ~20 × 96
+   Multiplikationen, also vernachlässigbar.
+6. Getestet je Windows-Stimme (de+en, 9 Stimmen):
+   - Anmeldung: 3 saubere Aufnahmen in normalem Tempo (drei Tonhöhen); bzw. 5 Aufnahmen, dazu 0,85 und 1,2 bei
+     normaler Tonhöhe.
+   - Gemessen auf den übrigen 40–42 Aufnahmen derselben Stimme (andere Tempi, Tonhöhen, Störungen, mit und ohne
+     Befehl).
+   - Zusätzlich auf allen Aufnahmen der anderen Stimmen und auf den Verwechslern.
+   - Fehlauslösungen: jede Stimme gegen alle Negativdaten, angegeben je „Nutzer-Stunde“.
+
+### Ergebnisse
+
+„de+en“ = die 9 Windows-Stimmen über alle Tempi, Tonhöhen und Störungen (405 Ereignisse), wie oben.
+Fehlauslösungen:
+- ZIPA-Text: auf den ungesehenen 2,5 h MLS bzw. 20 min Geräusch + 7 min FLEURS.
+- openWakeWord und Aufnahmen: auf allen 5,06 h.
+- Aufnahmen und Kombination: je Nutzer gerechnet, also über alle angemeldeten Stimmen gemittelt.
+
+Latenz: Abstand zum Clip-Ende, das noch etwas Stille der Sprachsynthese enthält; negativ = schon davor. openWakeWord
+ist genauso gemessen.
+
+**Text, Laut-Spotting (ZIPA):**
+
+| Phrase | Einstellung | Recall de+en | Recall alle | Fehlausl. Sprache | Geräusch / FLEURS | Verwechsler | Latenz p50 / p90 |
+|---|---|---|---|---|---|---|---|
+| openWakeWord „Hey Jarvis“ (fest trainiert, Vergleich) | 0,5 | **97,3 %** | 53,6 % | 0,2 / h | 0 / – | 12 / 120 | 60 / 280 ms |
+| „Hey Jarvis“ | normal (0,41) | 87,7 % | 41,8 % | 0 | 0 / 0 | 6 / 120 | 450 / 650 ms |
+| | empfindlich (0,25) | **98,5 %** | 70,4 % | 0 | 0 / 0 | 38 / 120 | 420 / 630 ms |
+| | streng (0,46) | 79,8 % | 34,4 % | 0 | 0 / 0 | 0 / 120 | 440 / 650 ms |
+| „Okay Lumo“ | normal (0,20) | 90,6 % | 93,2 % | 0,4 / h (1) | 0 / 0 | 46 / 144 | 390 / 590 ms |
+| | empfindlich (0,19) | 91,6 % | 93,8 % | 0,8 / h (2) | 0 / 0 | 53 / 144 | 390 / 580 ms |
+| | streng (0,25) | 83,2 % | 87,0 % | 0,4 / h (1) | 0 / 0 | 29 / 144 | 420 / 600 ms |
+| „Hey Pilo“ | normal (0,35) | 68,6 % | 58,0 % | 0 | 0 / 0 | 30 / 144 | 380 / 600 ms |
+| | empfindlich (0,32) | 74,1 % | 66,4 % | 0 | 0 / 0 | 35 / 144 | 370 / 590 ms |
+| | streng (0,40) | 58,8 % | 43,9 % | 0 | 0 / 0 | 26 / 144 | 400 / 610 ms |
+| „Hallo Rechner“ | normal (0,14) | 87,2 % | 72,0 % | 0 | 0 / 0 | 107 / 144 | 370 / 560 ms |
+| | empfindlich (0,13) | 90,4 % | 77,2 % | 0 | 3 / h (1) / 0 | 110 / 144 | 370 / 570 ms |
+| | streng (0,19) | 64,2 % | 51,4 % | 0 | 0 / 0 | 87 / 144 | 350 / 550 ms |
+
+Vergleichswege, Text:
+
+| Verfahren | Einstellung | Recall de+en (Jarvis / Lumo / Pilo / Rechner) | Fehlausl. | Verwechsler | Latenz |
+|---|---|---|---|---|---|
+| Parakeet + Textvergleich (Buchstaben) | MLS ≤ 0,2 / h | 75,8 / 70,1 / 64,4 / 57,0 % | ≤ 0,2 / h, 0 / 0 | 13–30 / 144 | 2,7 / 7,7 s |
+| Parakeet + Kölner Phonetik | MLS ≤ 0,2 / h | 63,2 / 62,0 / – / 75,1 % | ≤ 0,2 / h | 0–19 | 2,7 s |
+| zipfa-de (Buchstaben-CTC) | ohne Fehlausl. auf Geräusch | – / 0 / 0,5 / – % | | | |
+| openWakeWord „Hey Pilo“ (Mini-Training, oben) | 0,5 | – / – / 63,7 / – % | 16 / h, 120 / h | 47 / 144 | |
+
+**Aufnahmen (QbE), 3 Aufnahmen, Schwelle bei ≤ 0,2 Fehlauslösungen / h Sprache und 0 bei Geräusch und FLEURS:**
+
+| Phrase | Schwelle | eigene Stimme | andere Stimmen de+en | andere Sprachen | Verwechsler eigene Stimme | Verwechsler andere | Fehlausl. MLS | Latenz p50 / p90 |
+|---|---|---|---|---|---|---|---|---|
+| „Hey Jarvis“ | 0,525 | **97,9 %** | 78,7 % | 21,2 % | 75 / 120 | 233 / 960 | 0,11 / h | −200 / −50 ms |
+| „Okay Lumo“ | 0,525 | **98,4 %** | 52,1 % | 59,2 % | 109 / 144 | 321 / 1152 | 0 | −180 / −30 ms |
+| „Hey Pilo“ | 0,525 | **96,0 %** | 34,4 % | 27,2 % | 71 / 144 | 179 / 1152 | 0,20 / h | −150 / −20 ms |
+| „Hallo Rechner“ | 0,475 | **98,4 %** | 37,8 % | 14,0 % | 136 / 144 | 380 / 1152 | 0,11 / h | −240 / −90 ms |
+
+Varianten der Aufnahmen:
+
+| Variante | eigene Stimme (Jarvis / Lumo / Pilo / Rechner) | andere de+en | Verwechsler eigene Stimme |
+|---|---|---|---|
+| 5 statt 3 Aufnahmen | 97,5 / 96,9 / 95,3 / 97,8 % | 32–75 % | ähnlich |
+| ohne Mittelwert-Verschiebung (Schwelle 0,83–0,88) | 88,6 / 93,7 / 83,6 / 96,3 % | **13–28 %** | 26 / 72 / 30 / 121 |
+| Vorlage nur bis Clipende + 0,1 s | 99,2 / 96,6 / 89,9 / 96,8 % | 23–79 % | 64 / 107 / 38 / 120 |
+
+**Text plus Aufnahmen:**
+
+| Verfahren | eigene Stimme (Jarvis / Lumo / Pilo / Rechner) | andere de+en | Fehlausl. | Verwechsler eigene Stimme | Latenz | Kosten |
+|---|---|---|---|---|---|---|
+| ZIPA, gehörte Laute aus 3 Aufnahmen als weitere Varianten (`asr-eval-enroll`, Schwelle 0,41 / 0,23 / 0,32 / 0,20) | 93,7 / 94,7 / 89,9 / 95,2 % | wie Text | ≤ 0,2 / h, 0 / 0 | wie Text | ~0,4 s | wie ZIPA |
+| ZIPA-Kandidaten (empfindlich: 0,20 / 0,15 / 0,25 / 0,10), Aufnahmen bestätigen (QbE ≥ 0,40–0,45) | 99,5 / 95,8 / 84,4 / 95,2 % | 96 / 76 / 55 / 46 % | **0 in 5 h**, 0 / 0 | 45 / 74 / 46 / 121 | ~0,36 s | ZIPA + Merkmalteil |
+
+### Details
+
+- **Störungen (Text, normal, alle Stimmen):**
+  - „Okay Lumo“: sauber 99 %, SNR 20 dB 99 %, 10 dB 96 %, 5 dB 87 %, Hall 86 %.
+  - „Hey Pilo“ leidet unter Hall: sauber 67 %, Hall 47 %.
+  - „Hallo Rechner“ (sauber 74 %, Hall 76 %) und „Hey Jarvis“ kaum.
+- **Direkt angehängter Befehl** schadet nicht: Lumo 92 % mit, 94,5 % ohne; Rechner 72,6 / 71,3 %.
+- **Stimmen und Sprachen (Text):**
+  - Eine lautschriftlich eindeutige Phrase klappt auch mit fremdem Akzent: „Okay Lumo“ nl/fr/es/it 93–98 %.
+  - Englische Namen nicht: „Hey Jarvis“ fr/es 0–1 %, it 24 %, Windows-Deutsch 69–78 %.
+  - Piper (deutsch gelesen) 3–20 % bei normal, 57 % bei empfindlich (openWakeWord: 29 %). Hier hilft, dass die
+    deutsche Lesart eine eigene Variante ist.
+  - Schwächste Stimmen bei „Hey Pilo“: Katja und Frank 20 %, Julie 11 %, George 44 %. Katja sagt hörbar
+    `hɛjipilajot`. Genau hier helfen Aufnahmen: Katja 95 % mit Lauten aus 3 Aufnahmen.
+- **Verwechsler:** Ohne Negativbeispiele urteilen beide Wege nur nach Ähnlichkeit.
+  - Text:
+    - „Okay Lumo“ nimmt „Hey Lumo“ und „Lumo“ allein immer (12/12); das fehlende „Okay“ verschwindet im Mittel.
+    - „Hallo Rechner“ nimmt „Hallo Rainer / Rechnung / Rentner / Recher“ und „Halle Rechner“ fast immer.
+    - „Hey Pilo“ nimmt „Hey Pablo / Paula / Pirlo“ in ~10 von 12 Fällen.
+    - „Hey Jarvis“ (normal) nur „Hey Travis“ (6/12).
+  - Aufnahmen: Dieselbe Stimme mit ähnlicher Phrase geht meist durch.
+  - Abhilfe: „streng“, die Kombination, längere oder ungewöhnlichere Phrasen. Im Alltag sind solche Fast-Treffer
+    selten (MLS: 0–1 Treffer in 2,5 h).
+- **Kurze Wörter (Text):** nur Fehlauslösungen gemessen, keine Positivdaten. Kalibrierte Schwelle und
+  Fehlauslösungen / h bei 0,3. Zweiwortige Phrasen liegen bei 0,14–0,41:
+
+  | Phrase | Laute | kalibriert | MLS bei 0,3 | Geräusch bei 0,3 |
+  |---|---|---|---|---|
+  | „Hallo Pilotlight“ | 13 | 0,15 | 0 | 0 |
+  | „Okay Rechner bitte“ | 12 | 0,16 | 0 | 0 |
+  | „Computer“ | 8 | 0,24 | 0 | 0 |
+  | „Lumo“ | 4 | 0,27 | 0,2 / h | 0 |
+  | „Alexa“ | 6 | 0,35 | 0,8 / h | 0 |
+  | „Hey Siri“ | 6 | 0,41 | 3,6 / h | 1,5 / h |
+  | „Jarvis“ | 5–6 | 0,51 | 0,2 / h | 1,5 / h |
+  | „Pilo“ | 4 | 0,54 | 3,8 / h | 4,5 / h |
+
+  - Faustregel: Ab ~8 Lauten oder zwei Wörtern unproblematisch, darunter warnt die App.
+  - Die Regeln lesen englische Namen mit unregelmäßiger Schreibung falsch: „Siri“ `sə(ɹ)a(ɪ)`, „Alexa“ `e(ɪ)likse(ɪ)`,
+    „Pilotlight“ deutsch `pilotligt`. Abhilfe: Ausnahmeliste bzw. englisches Aussprachelexikon (CMUdict, BSD-artig),
+    oder Aufnahmen.
+- **Latenz:**
+  - Text ~0,4 s nach dem Clipende. Das sind 0,3 s rechter Kontext, im Mittel die Hälfte des 0,4-s-Schritts, 0,12 s
+    Pause und ~25 ms Rechnen je Fenster.
+  - Aufnahmen lösen am Wortende aus, also 0,15–0,25 s vor dem Clipende und rund 0,2 s früher als openWakeWord.
+  - In beiden Fällen holt die App den Satzanfang über `wakeword.take_audio`.
+- **Parakeet (Text):**
+  - Transkribiert wird jeder Gate-Abschnitt in Stücken bis 10 s (3 s Überlappung). Verglichen werden Buchstaben
+    (Levenshtein über aufeinanderfolgende Wörter) oder die Kölner Phonetik.
+  - Die Transkripte sind gut, aber das Modell schreibt echte Wörter: „Hey Pillow“, „Hey Pelo“, „Okay Lomo“, „Okay,
+    Luno“, „Hello Reckner“, „Hello Regna“, „Herr Ijavis“.
+  - Latenz = Ende des Gate-Abschnitts (p50 2,7 s).
+  - Kosten: Echtzeitfaktor 0,15–0,20 mit 2 Threads, 0,7–1,1 GB privat.
+- **Aufnahmen als Personenfilter:** Andere Stimmen erkennt QbE zu 34–79 % (de+en) bzw. 13–28 % ohne
+  Mittelwert-Verschiebung. Das ist Komfort, keine Sicherheit; für „nur meine Stimme“ bleibt CAM++ besser (EER 5 %).
+  Umgekehrt muss jede Person, die das Wort benutzen soll, selbst einsprechen. Das ist billig: ~20 kB je Vorlage.
+- **Warum die Aufnahmen hier so gut abschneiden:** Je Stimme unterscheiden sich die Testaufnahmen nur in Tempo
+  (0,85–1,2), Tonhöhe (±10 %) und Störungen. Sprachsynthese spricht sonst jedes Mal gleich. Echte Menschen variieren
+  Betonung, Lautstärke, Abstand zum Mikrofon und Mikrofon. Das trifft QbE (Vorlagen) stärker als den Text-Weg (Modell
+  über Tausende Sprecher). Nächster Schritt vor einer Entscheidung: 3 Anmeldeaufnahmen plus 30–50 Testaufnahmen
+  echter Personen am Laptop-Mikrofon (auch leise, weiter weg, mit Musik), dazu 1 h Alltagsaudio, mit `qbe-eval` und
+  `asr-eval` auswerten.
+
+### Warum keine „Song-Erkennung“ (Audio-Fingerprinting)
+
+- **So arbeitet ein Audio-Fingerprint:** Er (Shazam-Art) hasht Konstellationen von Spektral-Spitzen (Frequenz, Zeit,
+  Abstand) **einer bestimmten Aufnahme**. Das ist robust gegen Rauschen und Kompression, weil dieselbe Aufnahme immer
+  dieselben Spitzen hat.
+- **Warum das bei Sprache nicht trägt:** Zwei Aussprachen desselben Worts haben nie dieselben Spitzen. Grundton
+  (Lage der Harmonischen), Formanten, Dauer und Timing ändern sich schon bei derselben Person von Mal zu Mal und
+  erst recht zwischen Personen. Die Hashes passen dann nicht.
+- **In anderer Form trägt die Idee doch:** Sprache braucht Merkmale, die gegen diese Unterschiede unempfindlich
+  sind (gelernte Embeddings oder Laut-Wahrscheinlichkeiten), und eine elastische Zeitachse (DTW) statt exakter
+  Zeitabstände. Genau das ist der QbE-Weg oben: Vorlagen statt Hashes. Snips' „Personal Wake Word“ und Rhasspy Raven
+  (MFCC + DTW, ≥ 3 Vorlagen) arbeiten ebenso.
+- **Echte Fingerprints helfen an anderer Stelle: gegen bekannte Aufnahmen.** Amazon fingerprintet eigene
+  Werbespots, in denen „Alexa“ fällt, und ignoriert passende Auslösungen (nach eigener Angabe bleiben 80–90 % der
+  Geräte still). Für uns wäre das Gegenstück, die eigene Sprachausgabe nicht als Weckwort zu nehmen. Das löst man
+  aber besser mit Echounterdrückung bzw. Pausieren während der Ausgabe.
+
+### Fertige Wortmodelle und eigenes Training
+
+Frei lizenzierte (nicht NC), fertige Weckwort-Modelle gibt es kaum:
+
+| Quelle | Wörter | Lizenz | Haken |
+|---|---|---|---|
+| openWakeWord | hey_jarvis, alexa, hey_mycroft, hey_rhasspy … | **CC BY-NC-SA 4.0** | nicht kommerziell; laut README wegen Trainingsdaten mit unklarer/einschränkender Lizenz |
+| microWakeWord (ESPHome, `micro-wake-word-models`) | okay_nabu, hey_jarvis, hey_mycroft, alexa | Repo Apache 2.0 („gilt für den ganzen Inhalt“) | trainiert mit Negativ-Merkmalen, die als **CC BY-NC 4.0** veröffentlicht sind (u. a. FMA, FSD50K, WHAM, LibriSpeech, VOiCES, CHiME-6, DiPCo) → Lizenzkette fraglich; TFLite Micro für ESP32, nur Englisch |
+| Picovoice Porcupine | eingebaute Wörter und eigene über die Konsole | proprietär, AccessKey | nicht offen, Konto nötig |
+| Snowboy (Kitt.ai) | alexa, jarvis, computer, snowboy … | Apache 2.0, Kern nur als Binärbibliothek | 2020 eingestellt, kein Windows/ARM64 |
+| Mycroft Precise | hey mycroft | Apache 2.0 | eingestellt, TensorFlow 1 |
+| Google Speech Commands (Datensatz, CC BY 4.0) | 35 Einzelwörter („marvin“, „sheila“ …) | Modelle je nach Quelle | Befehlswort-Erkennung, nicht für Dauerbetrieb gebaut |
+
+**Ein eigenes festes Wort trainieren** (openWakeWord-Pipeline, siehe oben):
+- Positive: ~20–50 Tsd. synthetische Clips (Piper-Sample-Generator, MIT; Stimmen mit sauberer Lizenz: thorsten und
+  kerstin CC0, libritts_r CC BY 4.0) plus Verwechsler.
+- Negative: ein paar tausend Stunden Sprache, Geräusch und Musik.
+- Training ~1 h auf einer GPU, 20–40 GB vorübergehend. Merkmale für ~2000 h Negative: auf der CPU ~80 h (Merkmalteil
+  RTF 0,04), auf einer GPU 1–2 h.
+- Mietkosten im einstelligen Euro-Bereich, Aufwand 1–2 Tage mit Prüfung.
+- **Die Lizenz des Ergebnisses hängt an den Negativdaten:**
+  - Die fertigen ACAV100M-Merkmale von openWakeWord sind NC-SA, die microWakeWord-Merkmale NC.
+  - Sauber wäre ein eigener Satz aus Common Voice (CC0), MLS und LibriSpeech (CC BY 4.0), MUSAN (CC BY 4.0, Musikteil
+    je Stück prüfen), DEMAND und den CC0/CC-BY-Clips von FSD50K.
+  - Ohne FMA-NC-Stücke, WHAM und CHiME.
+  - Dann sind die Gewichte unter eigener Lizenz (z. B. MIT/Apache) mit Namensnennung verteilbar.
+- Nach den Ergebnissen oben ist das nur noch nötig, wenn ein festes Wort für alle Nutzer ohne Aufnahme gewünscht
+  ist.
+
+### CPU und RAM
+
+Echtzeit-Takt wie oben (`wakeword cpu --engine ctc --vad`, 20-ms-Pakete). Die Maschine war durch andere Prozesse zu
+95–99 % ausgelastet; die CPU-Werte sind deshalb eher zu hoch. RAM ohne die 8 MB der Testdatei.
+
+| Konfiguration | CPU bei Sprache | CPU in Ruhe | RAM privat | Laden |
+|---|---|---|---|---|
+| Silero allein | 2,0 % eines Kerns | – | 21 MB | 0,1 s |
+| **Silero + Aufnahmen (QbE)** = Silero + openWakeWord-Merkmalteil (oben gemessen) + DTW | **~4,5 %** | **~2,4 %** | **~27 MB** (+ ~20 kB je Vorlage) | 0,2 s |
+| **Silero + ZIPA-Spotter, 1 Phrase** | **18,0 %** (1,5 % des Rechners) | **4,8 %** (Gate 21 % offen) | **~140 MB** | 3,3–4,4 s |
+| Silero + ZIPA-Spotter, 4 Phrasen | 19,9 % | – | ~146 MB | 3,5 s |
+| Silero + ZIPA, 0,8-s-Schritt | 11,3 % | – | ~148 MB | 3,4 s |
+| Text + Aufnahmen (Kombination), geschätzt als Summe | ~21 % | ~6 % | ~165 MB | 3–4 s |
+
+- **ZIPA-Fenster:** Ein Fenster (1,5 s) kostet ~25 ms ohne Fremdlast. Unter Last lag das 99. Perzentil eines
+  20-ms-Pakets bei 150 ms. Das Modell rechnet also in einem eigenen Thread hinter einem Puffer, nie im
+  Aufnahme-Callback.
+- **ZIPA-RAM:**
+  - Zusammensetzung: 71 MB Gewichte, ~20 MB ONNX Runtime, der Rest Puffer.
+  - Ohne „Prepacking“ der int8-Gewichte 13 MB weniger, aber 35 % mehr CPU – lohnt nicht.
+  - Ziel ≤ 100 MB verfehlt. Ein kleineres Lautmodell bietet ZIPA nicht an.
+- **Kalibrieren einer Text-Phrase:**
+  - Der Spotter läuft über gespeicherte Posteriors: ~2,5 s je Stunde Daten unter Last, also ~7 s für 2,8 h.
+  - Speicher: Als u8 (−log p × 10) kosten die Posteriors 23 MB je Stunde. Mit Untergrenze 6 nats und lzma sind es
+    **~1,7 MB je Stunde**.
+  - Das Ergebnis bleibt praktisch gleich: Recall 88,1 / 90,1 / 72,3 / 85,4 % statt 87,7 / 90,6 / 68,6 / 87,2 %.
+  - QbE braucht keine Kalibrierung: Die Schwelle lag für alle vier Phrasen bei 0,475–0,525.
+
+### Empfehlung
+
+1. **Ein Weckwort-Modul, zwei Wege, ein gemeinsamer Ablauf:** Gate, Ringpuffer, Anmeldungen, Notification und
+   `take_audio` sind für beide Wege gleich.
+   - **Aufnahmen (Standard in der App):**
+     - Der Nutzer tippt die Phrase (für Anzeige und Prüfung) und spricht sie 3×.
+     - Erkannt wird per QbE auf dem openWakeWord-Merkmalteil.
+     - Kosten wie openWakeWord: ~27 MB, 2–5 % eines Kerns; Auslösung am Wortende.
+     - Weitere Personen sprechen selbst ein.
+   - **Nur Text** (API-Apps ohne Aufnahme, oder wer nicht einsprechen will):
+     - ZIPA-Spotter mit beim Anmelden kalibrierter Schwelle.
+     - ZIPA lädt nur, solange es eine solche Anmeldung gibt: ~140 MB, ~5 % eines Kerns in Ruhe, ~18 % bei Sprache.
+   - **„streng“ / gegen Fehlauslösungen:**
+     - Text und Aufnahmen kombinieren (0 in 5 h).
+     - Oder billiger: Die Pille prüft den übergebenen Puffer ohnehin mit Parakeet und schließt sich, wenn der Text
+       nicht mit dem Weckwort beginnt (unscharfer Vergleich; nicht gemessen).
+2. **Vor der Festlegung des Standards mit echten Stimmen prüfen** (siehe „Warum die Aufnahmen hier so gut
+   abschneiden“). Fällt QbE dort deutlich ab, wird der Text-Weg mit Lauten aus den Aufnahmen der Standard (90–95 %,
+   sprecherunabhängig, aber ~140 MB).
+3. **Eingabe prüfen** (`wakeword.check`):
+   - Warnen bei weniger als ~8 Lauten oder einem einzelnen kurzen Wort.
+   - Warnen bei hoher kalibrierter Schwelle („klingt wie viele Alltagswörter“).
+   - Lautschrift der Varianten anzeigen.
+4. **Sensitivität:**
+   - Text: je Phrase kalibriert; normal = kein Treffer auf ~3 h Kalibrierdaten, empfindlich = einer, streng =
+     normal + 0,05.
+   - Aufnahmen: 0,45 / 0,5 / 0,55.
+   - Standard: normal.
+5. **Am Akku** standardmäßig aus (wie oben), beim Text-Weg erst recht.
+6. **„Nur meine Stimme“** bleibt CAM++ in der Pille. QbE filtert nur schwach.
+7. **Kein Produktwort trainieren.** Erst wenn ein festes Wort ohne Aufnahme für alle gewünscht ist: eigene
+   openWakeWord-Pipeline mit sauber lizenzierten Negativdaten (siehe oben).
+8. **Nächste Arbeiten im echten Modul:**
+   - Merkmalteil aus dem TF-Hub-Original selbst nach ONNX konvertieren (Lizenz).
+   - Englisches Aussprachelexikon für Namen.
+   - Kalibrier-Posteriors aus MLS + Geräusch erzeugen und dem Modul beilegen (~5 MB).
+   - Dateizugriffe des Moduls (Vorlagen, Kalibrierdaten) über fsguard.
+
+### Vorschlag: Laufzeit-API `wakeword`
+
+- **Ein gemeinsamer Detektor** in der Laufzeit: ein Mikrofonstrom, ein Silero-Gate, ein Ringpuffer von ~10 s nur im
+  RAM.
+- **Die Wege werden nur bei Bedarf geladen:** der Merkmalteil (QbE), sobald eine Anmeldung Aufnahmen hat; ZIPA,
+  sobald eine Anmeldung nur Text hat.
+- **Weitere Anmeldungen kosten fast nichts:** Jede ist nur eine weitere Phrase im Spotter bzw. ein paar Vorlagen.
+  Gleiche Phrasen mehrerer Apps teilen sich die Rechnung, jede App hat ihre eigene Schwelle.
+- **Laufzeit:** Die Laufzeit hört nur, solange mindestens eine Anmeldung besteht, und beendet sich wie bisher, wenn
+  keine mehr da ist.
+- **Anmeldungen hängen an der Verbindung:** Schließt die App die Pipe, ist ihre Anmeldung weg.
+  - Bei der eigenen App hält der Hintergrundprozess (läuft ohnehin, < 5 MB) die Verbindung.
+  - Eine App, die nicht dauerhaft läuft, bräuchte später eine dauerhafte Anmeldung mit Startbefehl. Das ist bewusst
+    nicht in Version 1: Ein per API hinterlegter Startbefehl ist ein Angriffspunkt.
+
+| Methode | Parameter | Ergebnis |
+|---|---|---|
+| `wakeword.check` | `phrase`, optional `languages` (`["de","en"]`) | `variants` (Lautschrift je Lesart), `phones`, `threshold` (kalibriert), `warnings` (`too_short`, `single_word`, `sounds_common`) – für die Eingabe im UI, meldet nichts an |
+| `wakeword.subscribe` | `phrase` (Text, optional, wenn `samples` da sind), `samples` (optional: 1–5 Aufnahmen, je wie `audio` bei `stt.transcribe`), `sensitivity` (`low` / `normal` / `high` oder Zahl 0–1), `mode` (`auto` / `samples` / `text` / `both`), optional `languages` | `subscription`, `mode` (gewählter Weg), `variants`, `warnings` |
+| `wakeword.add_samples` | `subscription`, `samples` | `{"templates": n}`; z. B. weitere Personen |
+| `wakeword.unsubscribe` | `subscription` | `{}` |
+| `wakeword.pause` / `wakeword.resume` | optional `ms` | `{}`; z. B. solange die Pille selbst aufnimmt oder spricht |
+| `wakeword.take_audio` | `detection`, optional `pre_ms` (Standard 1000), `max_ms` (Standard 10000) | Audio von `word_end − pre_ms` bis jetzt (`pcm16_base64`, 16 kHz mono) und `end_ms` (Wanduhr); einmalig und nur bis ~10 s nach der Auslösung |
+
+- `mode: auto` nimmt die Aufnahmen, wenn es welche gibt, sonst den Text. `both` ist die strenge Kombination.
+
+Notification bei Auslösung, nur an die Verbindung, die die Phrase angemeldet hat (keine Audiodaten):
+
+```json
+{"jsonrpc":"2.0","method":"wakeword.detected","params":{"subscription":"w1","detection":"d17","phrase":"Okay Lumo",
+ "mode":"samples","confidence":0.58,"word_end_ms":1766500000123,"latency_ms":40}}
+```
+
+- **Zeiten:** `word_end_ms` ist die Wanduhrzeit (Unix-ms) des geschätzten Wortendes, `latency_ms` der Abstand bis
+  zur Notification.
+- **Satzanfang ohne Lücke:**
+  1. Die App startet zuerst ihre eigene Aufnahme.
+  2. Dann holt sie mit `take_audio` die Zeit seit kurz vor dem Wortende (`pre_ms`, Standard 1 s, weil die
+     Wortende-Schätzung um ±0,2 s schwankt).
+  3. Die Überlappung schneidet sie über `end_ms` ab.
+  Die Laufzeit nimmt dafür nicht länger auf; der Ringpuffer läuft ohnehin.
+- **Aufnahmen werden nicht gespeichert:** Die Laufzeit behält nur die Vorlagen (Merkmale, ~20 kB, ohne Audio). Sie
+  liegen im Datenordner der Laufzeit und werden beim Abmelden bzw. Deinstallieren gelöscht.
+
+### Lizenzen (Ergänzung)
+
+| Teil | Lizenz | Folge |
+|---|---|---|
+| ZIPA-CR small 300k (Gewichte) | CC BY 4.0 | Namensnennung in den Lizenzhinweisen |
+| ZIPA-Code (`lingjzhu/zipa`) | MIT | wird nicht gebraucht (nur das ONNX-Modell) |
+| zipfa-german / zipfa-english | Apache 2.0 | verworfen, gelöscht |
+| Parakeet TDT 0.6B v3 | CC BY 4.0 | nur Vergleich |
+| Googles `speech_embedding` (QbE) | Apache 2.0 | aus dem TF-Hub-Original selbst konvertieren (siehe oben) |
+| Kalibrier-Posteriors | abgeleitet aus MLS (CC BY 4.0) und DEMAND | Namensnennung; keine Audiodaten im Modul |
+
+### Dateien und Reproduktion
+
+- `src/ctc.rs` – CTC-Modell (Kaldi-Fbank → `log_probs`) und gefensterter Betrieb (`ChunkedCtc`).
+- `src/kwspot.rs` – Spotter (Viterbi über Laut-Slots, Pause danach, Wortminimum als Option).
+- `src/g2p.rs` – Aussprache-Regeln de/en, Lautklassen, Text-Abgleich (Levenshtein, Kölner Phonetik).
+- `src/parakeet.rs` – Parakeet-TDT-Dekoder mit Wortzeiten (nur Vergleich).
+- `src/bin/wakeword/asr.rs` – `asr-dump` (Posteriors bzw. Parakeet-Transkripte speichern), `asr-eval`,
+  `asr-eval-enroll`, `asr-debug`, `ctc-trace`; Detektor `cpu --engine ctc`.
+- `src/bin/wakeword/qbe.rs` – `qbe-dump` (Merkmale speichern), `qbe-eval` (QbE, mit `--zipa` die Kombination).
+- `scripts/prepare_data.py` – neue Phrasen „Okay Lumo“, „Hallo Rechner“ mit Verwechslern (`--words`, `--src`).
+- Umgebungsvariablen nur für Messungen:
+  - `WAKEWORD_MODELS`: Modellordner, z. B. der des Haupt-Checkouts aus einem Worktree.
+  - `WAKEWORD_CLAMP`: Untergrenze der Posteriors.
+  - `WAKEWORD_SPARSE`: nur die k besten Token. Ändert die Wertung selbst, verworfen.
+  - `WAKEWORD_PREPACK=0`.
+  - `WAKEWORD_OPT`: Optimierungsstufe.
+- **Behalten** (git-ignoriert, unter `models/` des Haupt-Checkouts):
+  - `asr/zipa-s/` (`model.int8.onnx` + `tokens.txt`, 68 MB), von
+    `https://huggingface.co/anyspeech/zipa-small-crctc-300k`.
+  - `vad/silero_vad.onnx` (2,2 MB, eigene Kopie). Quelle: `snakers4/silero-vad`,
+    `src/silero_vad/data/silero_vad.onnx`, Commit `63d4a2a`, wie im Modellkatalog der App.
+  - Der Merkmalteil liegt schon in `models/oww`.
+- **Gelöscht:** zipfa-de/-en, alle Dumps unter `out/`, Python-Umgebung.
+- **Parakeet** (nur für `--parakeet`) nicht kopiert. Quelle: `istupakov/parakeet-tdt-0.6b-v3-onnx` (Commit
+  `2b137cc`, Dateien `nemo128.onnx`, `encoder-model.int8.onnx`, `decoder_joint-model.int8.onnx`, `vocab.txt`), wie
+  im Modellkatalog.
+- Neue Testdaten (TTS-Clips und Ströme für Lumo/Rechner, Verwechsler-Ströme) mit `scripts/tts_windows.ps1` und
+  `prepare_data.py --words lumo,rechner` neu erzeugen.
+
+```powershell
+$env:ORT_DYLIB_PATH = "…\third_party\onnxruntime-win-arm64-1.32.0\lib\onnxruntime.dll"
+# Text: Posteriors einmal speichern (immer hinter dem Silero-Gate), dann beliebig auswerten
+.\target\release\wakeword.exe asr-dump --model models\asr\zipa-s --pos testdata\streams\pos_lumo.wav --out out\dumps\zipa-s\pos_lumo
+.\target\release\wakeword.exe asr-dump --model models\asr\zipa-s --list testdata\lists\mls_test.txt --out out\dumps\zipa-s\mls
+.\target\release\wakeword.exe asr-eval --dumps out\dumps\zipa-s --phrases "lumo=Okay Lumo;jarvis=Hey Jarvis" --neg mls,noise,fleurs --alpha 0 --ins 2 --thresholds 0.1,0.15,0.2,0.3 --out out\eval\zipa.json
+.\target\release\wakeword.exe asr-eval-enroll --dumps out\dumps\zipa-s --phrases "lumo=Okay Lumo" --alpha 0 --ins 2
+# Aufnahmen (QbE): Merkmale speichern, auswerten (mit --zipa die Kombination)
+.\target\release\wakeword.exe qbe-dump --pos testdata\streams\pos_lumo.wav --out out\emb\pos_lumo
+.\target\release\wakeword.exe qbe-eval --emb out\emb --phrases "lumo=Okay Lumo" --neg mls,noise,fleurs --center --takes 3 --thresholds 0.45,0.5,0.55
+# Echtzeit-CPU/RAM
+.\target\release\wakeword.exe cpu --engine ctc --vad --model models\asr\zipa-s --phrase "Okay Lumo" --wav testdata\cpu\speech.wav --seconds 120
 ```

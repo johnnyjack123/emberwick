@@ -167,21 +167,32 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
 - **Weckwort („Hey …“):** Die Sprachaktivierung von Windows (`ConversationalAgent`) ist ein „Limited Access
   Feature“. Sie braucht einen Freischalt-Token und ein Schlüsselwortmodell von Microsoft, ist für uns also nicht
   nutzbar. Stattdessen ein eigenes, optionales Modul (Spike `spikes/wakeword`, Prototyp 6):
-  - openWakeWord-Bauart in Rust mit `ort`, Silero-Gate davor, in der Laufzeit, die dann dauerhaft läuft, solange eine App ein Weckwort angemeldet hat (~27 MB privat,
-    2–5 % eines Kerns); der Hintergrundprozess bleibt unter 5 MB. Alles lokal; Windows zeigt dabei dauerhaft das
-    Mikrofon-Symbol.
+  - Wort frei wählbar, ohne Training. Ein Detektor in Rust mit `ort`, Silero-Gate davor, in der Laufzeit, die dann
+    dauerhaft läuft, solange eine App ein Weckwort angemeldet hat; der Hintergrundprozess bleibt unter 5 MB. Alles
+    lokal; Windows zeigt dabei dauerhaft das Mikrofon-Symbol. Zwei Wege:
+    - **Aufnahmen (Standard in der App):** Phrase eintippen und 3× sprechen; Vergleich der openWakeWord-Merkmale
+      (Googles `speech_embedding`) per DTW mit diesen Vorlagen. Im Spike 96–98 % für die eigene Stimme bei ≤ 0,2
+      Fehlauslösungen/h, Auslösung am Wortende, Kosten wie openWakeWord (~27 MB, 2–5 % eines Kerns). Weitere Personen
+      sprechen selbst ein. Nur mit synthetischen Stimmen geprüft: vor der Festlegung mit echten Stimmen messen.
+    - **Nur Text** (API-Apps, oder ohne Aufnahme): Lautmodell ZIPA-CR small (71 MB, CC BY 4.0) + Keyword-Spotting
+      über eine regelbasierte Aussprache (de/en), Schwelle beim Anmelden gegen mitgelieferte Posteriors kalibriert
+      (~7 s). 69–91 % sprecherunabhängig, ~140 MB, ~5 % (Ruhe) bzw. ~18 % (Sprache) eines Kerns, ~0,4 s nach dem
+      Wort; lädt nur, solange es eine solche Anmeldung gibt.
+    - Beide kombiniert als „streng“ (0 Fehlauslösungen in 5 h). Warnung bei kurzen Phrasen (< ~8 Laute).
   - Hört nur in der entsperrten Sitzung bei eingeschaltetem Bildschirm, pausiert bei Anrufen/fremder Aufnahme und
     während der eigenen Pille, optional nur am Netzteil. Bei Auslösung bekommt die anmeldende App nur eine
     Notification (Wort, Zeit, Sicherheit); das Mikrofon öffnet sie danach selbst. Weil der Befehl oft ohne Pause
-    folgt, kann sie die Sekunden seit dem Wortende einmalig abholen (`wakeword.take_audio`, nur kurz nach der
-    Auslösung, danach verworfen); die Pille nutzt das, damit der Satzanfang nicht fehlt.
-  - Wort: vortrainierte openWakeWord-Wörter sind CC BY-NC-SA und englisch auszusprechen. Ein eigenes Produktwort mit
-    der vollen openWakeWord-Pipeline auf einer GPU trainieren und mit `wakeword eval` prüfen; ein Mini-Training auf
-    der CPU reicht nicht.
+    folgt, kann sie die Zeit ab ~1 s vor dem Wortende einmalig abholen (`wakeword.take_audio`, nur kurz nach der
+    Auslösung, danach verworfen); die Pille nutzt das, damit der Satzanfang nicht fehlt. API-Vorschlag
+    (`wakeword.check/subscribe/add_samples/unsubscribe/pause/take_audio`) in `spikes/wakeword/RESULTS.md`.
+  - Kein Produktwort trainieren: vortrainierte openWakeWord-Wörter sind CC BY-NC-SA, frei lizenzierte fertige Wörter
+    gibt es praktisch nicht, und ein eigenes Training lohnt erst, wenn ein festes Wort ohne Aufnahme gewünscht ist
+    (dann mit sauber lizenzierten Negativdaten).
   - „Nur meine Stimme“ optional als Komfortfilter (keine Sicherheit): CAM++-Embedding in der Pille nach der
     Auslösung, Anmeldung mit 5× Weckwort + ~4 s Satz.
-  - Deaktivieren: Prozess aus, Modelle und Stimmprofil bleiben. Deinstallieren: Wortmodell, Merkmal-Teil,
-    Sprechermodell und Stimmprofil löschen (~4 MB bzw. ~34 MB mit Sprecherprüfung).
+  - Deaktivieren: Prozess aus, Modelle, Vorlagen und Stimmprofil bleiben. Deinstallieren: Merkmal-Teil, Lautmodell
+    mit Kalibrierdaten, Vorlagen, Sprechermodell und Stimmprofil löschen (~3 MB, mit Text-Weg ~80 MB, mit
+    Sprecherprüfung +30 MB).
 
 ## Phase 0: Prototypen (`spikes/`)
 
@@ -196,7 +207,7 @@ Code, der sich bewährt, wandert in Phase 1 in die echten Crates.
 | 3 | `stt-bench` | Whisper (mehrere Größen) vs. Parakeet v3, jeweils mit Silero VAD: Wortfehlerrate Deutsch, Tempo, RAM | ✅ Parakeet: 5,1 % WER, fertiger Text ~0,2 s nach Sprechende, ~0,8 GB RAM beim Diktat. Whisper small-q8_0: 10,3 % WER, ~1,2 s, ~0,45 GB. Turbo/medium zu langsam (5–9 s pro Satz). whisper.cpp braucht Clang auf ARM64 |
 | 4 | `openrouter-lens` | DeepSeek-Streaming, Modellfähigkeiten aus `/api/v1/models`, Bildanfrage; Lens-HTML im Standardbrowser | ✅ Client 805 KB / ~4 MB RAM (SChannel). V4.1 Flash nimmt Bilder, V4 Pro nur Text; Denkmodus standardmäßig „hoch“ → für die Pille niedrig. Lens akzeptiert `file://`-Seiten (Origin `null`). Echter Chat braucht noch den API-Key des Nutzers |
 | 5 | `overlay-ui` | Transparentes Overlay mit Glow-Animation + Einkreisen, Acryl-Pille; flüssig? RAM? | ✅ Overlay 110–183 ms bis zum ersten Bild, 60 fps; ~56 MB, nach dem ersten Zeichnen einmalig +64 MB vom Adreno-Treiber. Pille 63–70 ms, ~20 MB. Offizielles Acryl nur mit Fokus → undokumentierte Accent-API |
-| 6 | `wakeword` | Lokales Weckwort: openWakeWord vs. KWS mit offenem Vokabular (sherpa-onnx), eigenes Wort, „nur meine Stimme“; CPU, RAM, Fehlauslösungen | ✅ openWakeWord „Hey Jarvis“: 97 % bei deutschen/englischen Stimmen (englisch ausgesprochen; deutsch gelesen 11–29 %), 0,2 Fehlauslösungen/h auf 5 h deutscher Sprache, 0 auf Geräusch, Auslösung ~60 ms nach dem Wort; mit Silero-Gate 2–5 % eines Kerns, ~27 MB. KWS ohne Deutsch und zu taub (35–46 %). Eigenes Wort im Mini-Training (50 min CPU): 16 Fehlauslösungen/h → volle Pipeline auf GPU nötig. Sprecherprüfung (CAM++): EER 5 % bei 1 s, 2 % bei 3 s – Komfort, keine Sicherheit |
+| 6 | `wakeword` | Lokales Weckwort: openWakeWord vs. KWS mit offenem Vokabular (sherpa-onnx), eigenes Wort, „nur meine Stimme“; CPU, RAM, Fehlauslösungen | ✅ openWakeWord „Hey Jarvis“: 97 % bei deutschen/englischen Stimmen (englisch ausgesprochen; deutsch gelesen 11–29 %), 0,2 Fehlauslösungen/h auf 5 h deutscher Sprache, 0 auf Geräusch, Auslösung ~60 ms nach dem Wort; mit Silero-Gate 2–5 % eines Kerns, ~27 MB. KWS ohne Deutsch und zu taub (35–46 %). Eigenes Wort im Mini-Training (50 min CPU): 16 Fehlauslösungen/h → volle Pipeline auf GPU nötig. Sprecherprüfung (CAM++): EER 5 % bei 1 s, 2 % bei 3 s – Komfort, keine Sicherheit. **Frei wählbares Wort ohne Training:** 3× einsprechen (openWakeWord-Merkmale + DTW) 96–98 % für die eigene Stimme bei ≤ 0,2/h, ~27 MB; nur Text (Lautmodell ZIPA + Spotting, Schwelle je Phrase kalibriert) 69–91 %, 0–0,4/h, ~140 MB, ~0,4 s Latenz; Parakeet-Textabgleich schlechter (57–76 %, 2,7 s) |
 | 7 | `embed-bench` | Einbettungsmodell und Index für die semantische Notizsuche: Deutsch/Englisch, RAM, Tempo, Tokenizer in Rust, SQLite | ✅ embeddinggemma-300m 4 Bit: beste Qualität (GermanQuAD MRR@10 0,84, englische Fragen über deutsche Texte 0,92; besser als bge-m3), 120–230 MB RAM, ~0,4 CPU-s je Chunk, Anfrage 20–35 ms. multilingual-e5-small: MRR 0,79 / 0,82, 5–7× weniger CPU, ~400 MB RAM (davon 275 MB Tokenizer). `tokenizers` 1.0 ohne Clang, IDs identisch zur Referenz. int8-Vektoren verlustfrei; 2.000 Notizen → ~7.000 Chunks, 17 MB Datenbank, Brute Force < 1 ms (100.000 Chunks: 2,6 ms) |
 
 ### Erkenntnisse für die nächsten Phasen
