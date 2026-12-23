@@ -1,0 +1,190 @@
+//! The runtime's view of its modules ([`cts_models::modules`]): whether one may
+//! run, and how it shows up in `runtime.hello`, `runtime.status` and
+//! `runtime.modules`.
+
+use serde_json::{Value, json};
+
+use cts_core::config::Config;
+use cts_models::State as PackageState;
+use cts_models::modules::Module;
+use cts_runtime_client::protocol::code;
+
+use super::rpc::RpcError;
+use super::service::{Service, State};
+
+const INSTALL_HINT: &str = "Die Modelle lassen sich in der App unter „Modelle“ herunterladen.";
+
+/// Settings as this build follows them (e.g. the speech engine it really has).
+pub fn effective(cfg: &Config) -> Config {
+    super::stt::effective(cfg)
+}
+
+/// Whether `module` may run now: enabled, ONNX Runtime present, models complete.
+pub fn check(module: &Module, cfg: &Config) -> Result<(), RpcError> {
+    let cfg = effective(cfg);
+    if !module.enabled(&cfg) {
+        return Err(RpcError::new(
+            code::MODULE_DISABLED,
+            format!(
+                "Das Modul „{}“ ist in den Einstellungen abgeschaltet (Lokale KI-Laufzeit).",
+                module.name_de
+            ),
+        )
+        .with_data(json!({ "module": module.id })));
+    }
+    let missing = module.missing(&cfg, &cts_core::paths::models_dir());
+    if !missing.is_empty() {
+        return Err(RpcError::new(
+            code::MODEL_MISSING,
+            format!(
+                "Das Modul „{}“ ist nicht installiert. {INSTALL_HINT}",
+                module.name_de
+            ),
+        )
+        .with_data(json!({
+            "module": module.id,
+            "missing": missing.iter().map(|(p, problems)| json!({
+                "package": p.id,
+                "name": p.name,
+                "problems": problems,
+            })).collect::<Vec<_>>(),
+        })));
+    }
+    let ort = cts_core::paths::ort_dll();
+    if !ort.is_file() {
+        return Err(RpcError::unavailable(format!(
+            "ONNX Runtime fehlt ({}). Bitte die App neu installieren.",
+            ort.display()
+        ))
+        .with_data(json!({ "module": module.id })));
+    }
+    Ok(())
+}
+
+/// One word for clients: `loaded`/`loading` win (the model is in memory, even if
+/// the module was just switched off), then what keeps it from running.
+pub fn state<E>(service: &Service<E>, check: &Result<(), RpcError>) -> &'static str {
+    let snap = service.snapshot();
+    if snap.state != State::Idle {
+        return snap.state.as_str();
+    }
+    match check {
+        Ok(()) => "idle",
+        Err(e) if e.code == code::MODEL_MISSING => "not_installed",
+        Err(e) if e.code == code::MODULE_DISABLED => "disabled",
+        Err(_) => "unavailable",
+    }
+}
+
+/// For `runtime.hello`: what a client needs to decide whether to use it.
+pub fn summary<E>(service: &Service<E>, cfg: &Config) -> Value {
+    let m = service.module;
+    json!({
+        "state": state(service, &check(m, cfg)),
+        "methods": m.methods,
+        "notifications": m.notifications,
+    })
+}
+
+/// For `runtime.status`.
+pub fn status<E>(service: &Service<E>, cfg: &Config, engine: &str) -> Value {
+    let m = service.module;
+    let check = check(m, cfg);
+    let cfg = effective(cfg);
+    let models_dir = cts_core::paths::models_dir();
+    let snap = service.snapshot();
+    let mut v = json!({
+        "name": m.name_de,
+        "state": state(service, &check),
+        "installed": m.installed(&cfg, &models_dir),
+        "enabled": m.enabled(&cfg),
+        "loaded": snap.state == State::Loaded,
+        "engine": engine,
+        "active_requests": snap.requests,
+        "idle_unload_s": snap.idle_unload.as_secs(),
+        "last_load_ms": snap.load_ms,
+        "packages": packages(m, &cfg),
+    });
+    if let Err(e) = check {
+        v["problem"] = json!(e.message);
+    }
+    v
+}
+
+fn packages(m: &Module, cfg: &Config) -> Vec<Value> {
+    let models_dir = cts_core::paths::models_dir();
+    let required = (m.required)(cfg);
+    m.packages
+        .iter()
+        .filter_map(|id| cts_models::Package::by_id(id))
+        .map(|p| {
+            let scan = p.scan(&models_dir);
+            json!({
+                "id": p.id,
+                "name": p.name,
+                "required": required.contains(&p.id),
+                "state": match scan.state {
+                    PackageState::Complete => "complete",
+                    PackageState::Missing => "missing",
+                    PackageState::Incomplete => "incomplete",
+                },
+                "size": p.total_size(),
+                "folder": models_dir.join(p.folder.replace('/', "\\")).display().to_string(),
+                "problems": scan.problems,
+            })
+        })
+        .collect()
+}
+
+/// For `runtime.modules`: the manifest, so apps can check their requirements and
+/// an installer knows what belongs to a module.
+pub fn manifest(m: &Module, cfg: &Config) -> Value {
+    let cfg = effective(cfg);
+    json!({
+        "id": m.id,
+        "name": { "de": m.name_de, "en": m.name_en },
+        "description": { "de": m.description_de, "en": m.description_en },
+        "methods": m.methods,
+        "notifications": m.notifications,
+        "installed": m.installed(&cfg, &cts_core::paths::models_dir()),
+        "enabled": m.enabled(&cfg),
+        "default_idle_unload_s": m.default_idle_s,
+        "packages": packages(m, &cfg),
+        "data": m
+            .data_dirs(&cts_core::paths::data_dir())
+            .iter()
+            .map(|d| d.display().to_string())
+            .collect::<Vec<_>>(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn a_disabled_module_says_so_before_anything_else() {
+        let m = Module::by_id("ocr").unwrap();
+        let mut cfg = Config::default();
+        cfg.runtime.ocr.enabled = false;
+        let e = check(m, &cfg).err().unwrap();
+        assert_eq!(e.code, code::MODULE_DISABLED);
+        assert!(e.message.contains("Texterkennung"));
+        let s: Service<()> = Service::new(m, Duration::from_secs(60));
+        assert_eq!(state(&s, &Err(e)), "disabled");
+    }
+
+    #[test]
+    fn the_manifest_names_what_the_module_owns() {
+        let m = Module::by_id("stt").unwrap();
+        let v = manifest(m, &Config::default());
+        assert_eq!(v["id"], "stt");
+        assert_eq!(v["name"]["en"], "Speech recognition");
+        assert_eq!(v["methods"][0], "stt.transcribe");
+        let packages = v["packages"].as_array().unwrap();
+        assert_eq!(packages.len(), 3);
+        assert_eq!(packages.iter().filter(|p| p["required"] == true).count(), 2);
+        assert!(v["data"][0].as_str().unwrap().ends_with(r"modules\stt"));
+    }
+}

@@ -1085,6 +1085,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "cts-runtime"
+version = "0.1.0"
+dependencies = [
+ "cts-core",
+ "cts-models",
+ "cts-ocr",
+ "cts-runtime-client",
+ "cts-speech",
+ "serde_json",
+ "windows 0.101.0",
+]
+
+[[package]]
 name = "cts-runtime-client"
 version = "0.1.0"
 dependencies = [
