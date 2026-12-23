@@ -1,10 +1,10 @@
 [package]
-name = "pilotlight-icon"
+name = "emberwick-icon"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
 publish = false
-description = "Renders the Pilotlight icon (.ico, package logos, preview sheets) from its SVG sources"
+description = "Renders the Emberwick icon (.ico, package logos, preview sheets) from its SVG sources"
 
 # Own workspace: a build tool for the maintainer, not part of the app.
 [workspace]

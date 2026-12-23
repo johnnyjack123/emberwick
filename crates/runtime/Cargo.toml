@@ -1,5 +1,5 @@
 [package]
-name = "pilotlight-runtime"
+name = "emberwick-runtime"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -7,18 +7,18 @@ license.workspace = true
 publish = false
 description = "Local AI runtime: OCR and speech recognition for other programs over a named pipe"
 
-# The library is what `pilotlight.exe --runtime` runs; the binary is the same runtime as a
+# The library is what `emberwick.exe --runtime` runs; the binary is the same runtime as a
 # small program of its own, for installations without the apps.
 [[bin]]
-name = "pilotlight-runtime"
+name = "emberwick-runtime"
 path = "src/main.rs"
 
 [dependencies]
-pilotlight-core = { path = "../core" }
-pilotlight-models = { path = "../models" }
-pilotlight-ocr = { path = "../ocr" }
-pilotlight-runtime-client = { path = "../runtime-client" }
-pilotlight-speech = { path = "../speech" }
+emberwick-core = { path = "../core" }
+emberwick-models = { path = "../models" }
+emberwick-ocr = { path = "../ocr" }
+emberwick-runtime-client = { path = "../runtime-client" }
+emberwick-speech = { path = "../speech" }
 serde_json = "1"
 
 [dependencies.windows]

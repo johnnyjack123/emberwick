@@ -1,4 +1,4 @@
-//! ONNX Runtime bootstrap, set up the way the app's `pilotlight-ort` does it.
+//! ONNX Runtime bootstrap, set up the way the app's `emberwick-ort` does it.
 //!
 //! `load-dynamic` with an absolute path: Windows ships an older
 //! `onnxruntime.dll` in System32 (Windows ML) that a plain `LoadLibrary`

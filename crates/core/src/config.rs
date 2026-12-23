@@ -950,7 +950,7 @@ mod tests {
 
     fn temp_dir(tag: &str) -> PathBuf {
         let dir =
-            std::env::temp_dir().join(format!("pilotlight-config-{tag}-{}", std::process::id()));
+            std::env::temp_dir().join(format!("emberwick-config-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -1002,7 +1002,7 @@ mod tests {
     #[test]
     fn saved_file_is_human_readable() {
         let text = Config::default().to_toml();
-        assert!(text.starts_with("# Einstellungen von Pilotlight"));
+        assert!(text.starts_with("# Einstellungen von Emberwick"));
         for header in [
             "[hotkeys]",
             "[assistant]",

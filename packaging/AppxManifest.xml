@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   Sparse package ("packaged with external location"): it holds only this manifest,
-  the logos and the Public folder; pilotlight.exe stays in the external folder. That gives
+  the logos and the Public folder; emberwick.exe stays in the external folder. That gives
   the exe package identity, which the Copilot key provider extension requires.
 
-  Name and Publisher must match the <msix> element in apps/pilotlight/app.manifest and
+  Name and Publisher must match the <msix> element in apps/emberwick/app.manifest and
   PACKAGE_NAME / PACKAGE_PUBLISHER in crates/core/src/app.rs.
 -->
 <Package
@@ -15,11 +15,11 @@
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
   IgnorableNamespaces="uap uap3 uap10 rescap">
 
-  <Identity Name="Pilotlight.App" Publisher="CN=Pilotlight" Version="0.1.0.0" ProcessorArchitecture="arm64" />
+  <Identity Name="Emberwick.App" Publisher="CN=Emberwick" Version="0.1.0.0" ProcessorArchitecture="arm64" />
 
   <Properties>
-    <DisplayName>Pilotlight</DisplayName>
-    <PublisherDisplayName>Pilotlight</PublisherDisplayName>
+    <DisplayName>Emberwick</DisplayName>
+    <PublisherDisplayName>Emberwick</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
     <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
   </Properties>
@@ -38,9 +38,9 @@
   </Capabilities>
 
   <Applications>
-    <Application Id="App" Executable="pilotlight.exe" uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
+    <Application Id="App" Executable="emberwick.exe" uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
       <uap:VisualElements
-        DisplayName="Pilotlight"
+        DisplayName="Emberwick"
         Description="KI-Assistent und Bildschirmsuche für Windows"
         BackgroundColor="transparent"
         Square150x150Logo="Assets\Square150x150Logo.png"
@@ -49,20 +49,20 @@
         <!-- Used by Windows when no instance is running (otherwise it sends the
              fast-path window message to the running daemon). -->
         <uap:Extension Category="windows.protocol">
-          <uap:Protocol Name="pilotlight-copilotkey">
-            <uap:DisplayName>Pilotlight Copilot-Taste</uap:DisplayName>
+          <uap:Protocol Name="emberwick-copilotkey">
+            <uap:DisplayName>Emberwick Copilot-Taste</uap:DisplayName>
           </uap:Protocol>
         </uap:Extension>
         <uap3:Extension Category="windows.appExtension">
           <uap3:AppExtension Name="com.microsoft.windows.copilotkeyprovider"
-            Id="Pilotlight"
-            DisplayName="Pilotlight"
+            Id="Emberwick"
+            DisplayName="Emberwick"
             Description="KI-Assistent und Bildschirmsuche per Copilot-Taste"
             PublicFolder="Public">
             <uap3:Properties>
-              <SingleTap MessageWParam="0">pilotlight-copilotkey://?state=Tap</SingleTap>
-              <PressAndHoldStart MessageWParam="1">pilotlight-copilotkey://?state=Down</PressAndHoldStart>
-              <PressAndHoldStop MessageWParam="2">pilotlight-copilotkey://?state=Up</PressAndHoldStop>
+              <SingleTap MessageWParam="0">emberwick-copilotkey://?state=Tap</SingleTap>
+              <PressAndHoldStart MessageWParam="1">emberwick-copilotkey://?state=Down</PressAndHoldStart>
+              <PressAndHoldStop MessageWParam="2">emberwick-copilotkey://?state=Up</PressAndHoldStop>
             </uap3:Properties>
           </uap3:AppExtension>
         </uap3:Extension>

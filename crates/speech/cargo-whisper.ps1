@@ -7,16 +7,16 @@
 # and CRT-compatible with the MSVC-built Rust side.
 #
 # Usage (all arguments go to cargo):
-#   powershell -ExecutionPolicy Bypass -File crates\speech\cargo-whisper.ps1 build --release -p pilotlight-speech --features whisper
-#   powershell -ExecutionPolicy Bypass -File crates\speech\cargo-whisper.ps1 run --release -p pilotlight-speech --features whisper --example dictate_file -- --engine whisper
+#   powershell -ExecutionPolicy Bypass -File crates\speech\cargo-whisper.ps1 build --release -p emberwick-speech --features whisper
+#   powershell -ExecutionPolicy Bypass -File crates\speech\cargo-whisper.ps1 run --release -p emberwick-speech --features whisper --example dictate_file -- --engine whisper
 #
-# LLVM is looked up in $env:PILOTLIGHT_LLVM_DIR, then in third_party\ and
+# LLVM is looked up in $env:EMBERWICK_LLVM_DIR, then in third_party\ and
 # spikes\stt-bench\.toolchain\ of this checkout and of the main checkout
 # (a git worktree has neither).
 $ErrorActionPreference = "Stop"
 
 function Find-Llvm {
-    if ($env:PILOTLIGHT_LLVM_DIR) { return Get-Item $env:PILOTLIGHT_LLVM_DIR }
+    if ($env:EMBERWICK_LLVM_DIR) { return Get-Item $env:EMBERWICK_LLVM_DIR }
     $roots = @((Resolve-Path "$PSScriptRoot\..\..").Path)
     $common = git -C $PSScriptRoot rev-parse --path-format=absolute --git-common-dir 2>$null
     if ($common) { $roots += (Split-Path $common -Parent) }
@@ -27,7 +27,7 @@ function Find-Llvm {
             if ($found) { return $found }
         }
     }
-    throw "LLVM fehlt: clang+llvm-<Version>-aarch64-pc-windows-msvc nach third_party\ entpacken oder PILOTLIGHT_LLVM_DIR setzen"
+    throw "LLVM fehlt: clang+llvm-<Version>-aarch64-pc-windows-msvc nach third_party\ entpacken oder EMBERWICK_LLVM_DIR setzen"
 }
 
 $llvm = Find-Llvm

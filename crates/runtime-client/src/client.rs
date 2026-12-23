@@ -61,7 +61,7 @@ pub enum Error {
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        use pilotlight_core::tr;
+        use emberwick_core::tr;
         let text = match self {
             Error::NotRunning { pipe } => tr!(
                 "Die lokale KI-Laufzeit ist nicht erreichbar ({pipe}); sie ließ sich nicht rechtzeitig starten.",
@@ -71,7 +71,7 @@ impl fmt::Display for Error {
             Error::NotInstalled => tr!(
                 "Die lokale KI-Laufzeit ist nicht installiert. Bitte {name} installieren.",
                 "The local AI runtime isn't installed. Please install {name}.",
-                name = pilotlight_core::app::DISPLAY_NAME
+                name = emberwick_core::app::DISPLAY_NAME
             ),
             Error::Start(detail) => tr!(
                 "Die lokale KI-Laufzeit startet nicht: {detail}",
@@ -123,12 +123,12 @@ pub struct Client {
 }
 
 impl Client {
-    /// Connects to the runtime of this user (`\\.\pipe\Pilotlight.Runtime.<SID>`,
-    /// or `PILOTLIGHT_RUNTIME_PIPE`) and starts it first if it is not running
+    /// Connects to the runtime of this user (`\\.\pipe\Emberwick.Runtime.<SID>`,
+    /// or `EMBERWICK_RUNTIME_PIPE`) and starts it first if it is not running
     /// ([`crate::start_runtime`]).
     pub fn connect() -> Result<Client, Error> {
         Self::connect_or_start(
-            &pilotlight_core::paths::runtime_pipe(),
+            &emberwick_core::paths::runtime_pipe(),
             START_TIMEOUT,
             &mut crate::start_runtime,
         )

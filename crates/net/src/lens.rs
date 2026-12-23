@@ -20,9 +20,9 @@
 //!   A CSP sandbox makes the origin opaque.
 //!
 //! ```no_run
-//! # fn demo(crop: &[u8], w: u32, h: u32, stride: u32) -> pilotlight_net::Result<()> {
-//! use pilotlight_net::image::{ImageLimits, encode_bgra};
-//! use pilotlight_net::lens::{self, LensMode};
+//! # fn demo(crop: &[u8], w: u32, h: u32, stride: u32) -> emberwick_net::Result<()> {
+//! use emberwick_net::image::{ImageLimits, encode_bgra};
+//! use emberwick_net::lens::{self, LensMode};
 //! let image = encode_bgra(crop, w, h, stride, &ImageLimits::LENS)?;
 //! let handoff = lens::open(&image, LensMode::File)?;
 //! // Before the process exits: returns at once for file://, waits for the
@@ -113,10 +113,10 @@ impl Default for LensOptions {
     }
 }
 
-/// `%TEMP%\pilotlight\lens`: per-user and only readable by the user.
+/// `%TEMP%\emberwick\lens`: per-user and only readable by the user.
 pub fn default_handoff_dir() -> PathBuf {
     std::env::temp_dir()
-        .join(pilotlight_core::app::APP_ID)
+        .join(emberwick_core::app::APP_ID)
         .join("lens")
 }
 
@@ -333,10 +333,10 @@ fn handoff_html(image: &[u8], mime: &str, action: &str) -> String {
     let ext = if mime == "image/png" { "png" } else { "jpg" };
     let mut b64 = String::new();
     crate::b64::encode_into(image, &mut b64);
-    use pilotlight_core::tr;
+    use emberwick_core::tr;
     // The texts contain no double quotes or markup, so they need no escaping in
     // the HTML and the JavaScript strings.
-    PAGE.replace("{{LANG}}", pilotlight_core::i18n::lang().code())
+    PAGE.replace("{{LANG}}", emberwick_core::i18n::lang().code())
         .replace(
             "{{SENDING}}",
             tr!(
@@ -781,7 +781,7 @@ fn open_with_https_handler(url: &str, info: &BrowserInfo) -> Result<()> {
         return shell_open(url);
     }
     Err(Error::NoBrowser(
-        pilotlight_core::tr!(
+        emberwick_core::tr!(
             "Für https ist kein startbarer Standardbrowser eingetragen.",
             "No default browser that can be started is set for https."
         )
@@ -801,7 +801,7 @@ fn shell_open(url: &str) -> Result<()> {
         )
     };
     if r.0 as isize <= 32 {
-        return Err(Error::NoBrowser(pilotlight_core::tr!(
+        return Err(Error::NoBrowser(emberwick_core::tr!(
             "ShellExecute meldet Fehler {code}",
             "ShellExecute reports error {code}",
             code = r.0 as isize
@@ -841,10 +841,10 @@ mod tests {
 
     #[test]
     fn file_urls_are_encoded() {
-        let p = Path::new(r"C:\Users\Jörg Müller\AppData\Local\Temp\pilotlight\lens\lens-1.html");
+        let p = Path::new(r"C:\Users\Jörg Müller\AppData\Local\Temp\emberwick\lens\lens-1.html");
         assert_eq!(
             file_url(p),
-            "file:///C:/Users/J%C3%B6rg%20M%C3%BCller/AppData/Local/Temp/pilotlight/lens/lens-1.html"
+            "file:///C:/Users/J%C3%B6rg%20M%C3%BCller/AppData/Local/Temp/emberwick/lens/lens-1.html"
         );
     }
 
@@ -893,7 +893,7 @@ mod tests {
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir =
-            std::env::temp_dir().join(format!("pilotlight-net-test-{}-{name}", std::process::id()));
+            std::env::temp_dir().join(format!("emberwick-net-test-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
     }

@@ -8,7 +8,7 @@ pub mod secrets;
 
 use std::fmt;
 
-use pilotlight_core::tr;
+use emberwick_core::tr;
 
 pub use history::{
     Attachment, AttachmentKind, Conversation, ConversationSummary, Cursor, History, Message,

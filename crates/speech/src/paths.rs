@@ -44,7 +44,7 @@ impl ModelPaths {
 
 /// Defaults for tests, examples and development builds.
 ///
-/// `PILOTLIGHT_MODELS_DIR` and `PILOTLIGHT_ORT_DLL` override them. Without overrides the
+/// `EMBERWICK_MODELS_DIR` and `EMBERWICK_ORT_DLL` override them. Without overrides the
 /// workspace's own `models/` and `third_party/` are used if present, else the
 /// main checkout's (a git worktree has neither). Models fall back to where the
 /// app keeps them, since the checkout usually has none.
@@ -81,12 +81,12 @@ pub mod dev {
     }
 
     pub fn models_dir() -> PathBuf {
-        if let Some(p) = std::env::var_os("PILOTLIGHT_MODELS_DIR") {
+        if let Some(p) = std::env::var_os("EMBERWICK_MODELS_DIR") {
             return PathBuf::from(p);
         }
         Some(in_checkout(Path::new("models")))
             .filter(|p| p.is_dir())
-            .unwrap_or_else(pilotlight_core::paths::models_dir)
+            .unwrap_or_else(emberwick_core::paths::models_dir)
     }
 
     pub fn model_paths() -> ModelPaths {
@@ -94,7 +94,7 @@ pub mod dev {
     }
 
     pub fn ort_dll() -> PathBuf {
-        if let Some(p) = std::env::var_os("PILOTLIGHT_ORT_DLL") {
+        if let Some(p) = std::env::var_os("EMBERWICK_ORT_DLL") {
             return PathBuf::from(p);
         }
         in_checkout(Path::new(ORT_DLL))

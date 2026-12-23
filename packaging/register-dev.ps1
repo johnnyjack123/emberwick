@@ -1,10 +1,10 @@
 ﻿<#
 .SYNOPSIS
-Registriert pilotlight.exe als Sparse-Paket "Pilotlight.App" für den aktuellen Benutzer.
+Registriert emberwick.exe als Sparse-Paket "Emberwick.App" für den aktuellen Benutzer.
 
 .DESCRIPTION
 Lose Registrierung im Entwicklermodus: keine Signatur, keine Adminrechte. Das Paket enthält
-nur Manifest, Logos und den Ordner Public; pilotlight.exe bleibt im Build-Ordner (-ExternalLocation).
+nur Manifest, Logos und den Ordner Public; emberwick.exe bleibt im Build-Ordner (-ExternalLocation).
 Danach in den Einstellungen die App als Anbieter der Copilot-Taste auswählen.
 
 Rückgängig: unregister-dev.ps1. Nach "cargo clean" erneut ausführen.
@@ -13,7 +13,7 @@ Rückgängig: unregister-dev.ps1. Nach "cargo clean" erneut ausführen.
 powershell -ExecutionPolicy Bypass -File packaging\register-dev.ps1
 #>
 param(
-    # Ordner mit pilotlight.exe. Standard: target\release dieses Checkouts.
+    # Ordner mit emberwick.exe. Standard: target\release dieses Checkouts.
     [string]$ExternalLocation,
     # Nicht vorher bauen.
     [switch]$NoBuild
@@ -32,17 +32,17 @@ if ($devMode -ne 1) {
 if (-not $NoBuild) {
     # cargo reports progress on stderr, which Windows PowerShell 5.1 turns into a
     # terminating error under 'Stop'; let cmd merge the streams instead.
-    cmd /c "cargo build --release -p pilotlight --manifest-path `"$(Join-Path $repo 'Cargo.toml')`" 2>&1"
+    cmd /c "cargo build --release -p emberwick --manifest-path `"$(Join-Path $repo 'Cargo.toml')`" 2>&1"
     if ($LASTEXITCODE -ne 0) { throw 'cargo build fehlgeschlagen' }
 }
-$exe = Join-Path $ExternalLocation 'pilotlight.exe'
-if (-not (Test-Path $exe)) { throw "pilotlight.exe nicht gefunden: $exe" }
+$exe = Join-Path $ExternalLocation 'emberwick.exe'
+if (-not (Test-Path $exe)) { throw "emberwick.exe nicht gefunden: $exe" }
 $ExternalLocation = (Resolve-Path $ExternalLocation).Path
 
-# Both packages declare the pilotlight-copilotkey protocol and the provider extension.
-if (Get-AppxPackage -Name 'Pilotlight.Dev') {
-    Write-Warning ('Das Testpaket Pilotlight.Dev (spikes\copilot-provider) ist noch registriert. ' +
-        'Beide melden das Protokoll pilotlight-copilotkey an; vorher spikes\copilot-provider\unregister.ps1 ausführen.')
+# Both packages declare the emberwick-copilotkey protocol and the provider extension.
+if (Get-AppxPackage -Name 'Emberwick.Dev') {
+    Write-Warning ('Das Testpaket Emberwick.Dev (spikes\copilot-provider) ist noch registriert. ' +
+        'Beide melden das Protokoll emberwick-copilotkey an; vorher spikes\copilot-provider\unregister.ps1 ausführen.')
 }
 
 # The provider extension's PublicFolder must also exist next to the exe.
@@ -68,5 +68,5 @@ Get-AppxPackage -Name $packageName |
     Format-List
 Write-Host 'Registriert. Nächste Schritte:'
 Write-Host '  1. Einstellungen > Personalisierung > Texteingabe > Copilot-Taste auf der Tastatur anpassen:'
-Write-Host '     "Pilotlight" auswählen.'
+Write-Host '     "Emberwick" auswählen.'
 Write-Host "  2. Hintergrundprozess starten: $exe"

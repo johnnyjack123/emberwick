@@ -5,14 +5,14 @@
 //! when idle), so callers need nothing else installed or running beforehand.
 //!
 //! ```no_run
-//! use pilotlight_runtime_client::Client;
+//! use emberwick_runtime_client::Client;
 //! use serde_json::json;
 //!
 //! let mut client = Client::connect()?;
 //! client.hello("mein-skript")?;
 //! let result = client.call("ocr.recognize", json!({ "image": { "path": r"C:\scan.png" } }))?;
 //! println!("{}", result["text"]);
-//! # Ok::<(), pilotlight_runtime_client::Error>(())
+//! # Ok::<(), emberwick_runtime_client::Error>(())
 //! ```
 //!
 //! [`protocol`] holds what the runtime itself shares with its clients: framing,

@@ -1,7 +1,7 @@
-# Pilotlight
+# Emberwick
 
 A tiny native AI assistant and screen search for Windows 11, written in Rust and built first for
-Windows on Snapdragon. Its companion **Pilotlight Runtime** offers local text and speech recognition to
+Windows on Snapdragon. Its companion **Emberwick Runtime** offers local text and speech recognition to
 any other program on the machine.
 
 The resident process stays below 5 MB of private memory. Everything heavier (the overlay, the assistant,
@@ -12,7 +12,7 @@ Windows gets all of their memory back.
 
 ## The two products
 
-**Pilotlight** is the app:
+**Emberwick** is the app:
 
 - **Screen search.** Press the Copilot key (or a hotkey of your choice) and the screen freezes under an
   overlay. Circle or tap what you mean; the text on screen is recognized locally and can be selected word by
@@ -22,16 +22,16 @@ Windows gets all of their memory back.
   sends the request when you let go and streams the answer as Markdown. It can include the screen as text
   (local OCR) or as an image, and asks you every time before it does.
 - **Client app.** Conversation history with search and export, all settings, and model downloads.
-- **Copilot key.** Pilotlight registers as a Copilot key provider through the official Windows extension, so
+- **Copilot key.** Emberwick registers as a Copilot key provider through the official Windows extension, so
   tap and hold can be told apart. Without that, a free hotkey does the same.
 - German and English UI, light and dark Fluent look.
 
-**Pilotlight Runtime** is a local AI runtime for other programs: scripts, your own apps, editor plugins. It
+**Emberwick Runtime** is a local AI runtime for other programs: scripts, your own apps, editor plugins. It
 serves OCR and speech recognition over a named pipe with JSON-RPC 2.0, starts on demand when a client
 connects and exits when nobody needs it, so it costs no memory while idle. Every signed-in user gets their
-own instance. The Pilotlight setup installs it; it does not need the app. See
+own instance. The Emberwick setup installs it; it does not need the app. See
 [docs/runtime-api.md](docs/runtime-api.md) (German) for the protocol, a Node.js example and the Rust client
-crate `pilotlight-runtime-client`.
+crate `emberwick-runtime-client`.
 
 ## Privacy
 
@@ -52,13 +52,13 @@ crate `pilotlight-runtime-client`.
 
 ## Install
 
-There are no releases yet. Every build on `main` leaves `pilotlight-setup-arm64` and `pilotlight-setup-x64`
+There are no releases yet. Every build on `main` leaves `emberwick-setup-arm64` and `emberwick-setup-x64`
 as artifacts of the GitHub Actions workflow `Build` (kept for 7 days). Builds without the signing secrets are
-unsigned and leave out the Copilot key package; a hotkey takes its place. Run `pilotlight-setup.exe` and pick
-the models you want; it installs to `%LOCALAPPDATA%\Programs\Pilotlight` and can be removed from
+unsigned and leave out the Copilot key package; a hotkey takes its place. Run `emberwick-setup.exe` and pick
+the models you want; it installs to `%LOCALAPPDATA%\Programs\Emberwick` and can be removed from
 *Settings › Apps*.
 
-`pilotlight-setup.exe --dry-run --target <folder>` walks through the whole setup without changing the
+`emberwick-setup.exe --dry-run --target <folder>` walks through the whole setup without changing the
 system, `--silent` installs without questions; see [packaging/README.md](packaging/README.md) (German).
 
 ## Building
@@ -66,7 +66,7 @@ system, `--silent` installs without questions; see [packaging/README.md](packagi
 You need Rust 1.100 with the MSVC toolchain (`aarch64-pc-windows-msvc` or `x86_64-pc-windows-msvc`) and the
 ONNX Runtime 1.32.0 release for your architecture from
 [microsoft/onnxruntime](https://github.com/microsoft/onnxruntime/releases), unpacked to
-`third_party\onnxruntime-win-<arch>-1.32.0\` (or point `PILOTLIGHT_ORT_DLL` at its `onnxruntime.dll`).
+`third_party\onnxruntime-win-<arch>-1.32.0\` (or point `EMBERWICK_ORT_DLL` at its `onnxruntime.dll`).
 No Clang is needed; TLS goes through SChannel.
 
 ```powershell
@@ -75,17 +75,17 @@ cargo test --workspace
 powershell -ExecutionPolicy Bypass -File packaging\build-setup.ps1 -Unsigned   # setup without the package
 ```
 
-Models are not in the repository. The app and the tests look for them in `%LOCALAPPDATA%\Pilotlight\models\`
-(or `PILOTLIGHT_MODELS_DIR`); the client app and the setup download them with SHA-256 checks.
+Models are not in the repository. The app and the tests look for them in `%LOCALAPPDATA%\Emberwick\models\`
+(or `EMBERWICK_MODELS_DIR`); the client app and the setup download them with SHA-256 checks.
 
 Layout: `crates/` holds the libraries, `crates/runtime` and `crates/runtime-client` the runtime, `apps/` the
-programs (`pilotlight.exe`, `pilotlight-app.exe`, `pilotlight-setup.exe`), `packaging/` the package manifest
+programs (`emberwick.exe`, `emberwick-app.exe`, `emberwick-setup.exe`), `packaging/` the package manifest
 and build scripts, and `spikes/` the prototypes the design is based on, with measurements in their
 `RESULTS.md`. Plans and decisions are in [PLAN.md](PLAN.md) (German).
 
 ## Third-party models and libraries
 
-Pilotlight downloads these models on request; they keep their own licenses:
+Emberwick downloads these models on request; they keep their own licenses:
 
 | Component | Used for | Source | License |
 |---|---|---|---|
@@ -97,7 +97,7 @@ Pilotlight downloads these models on request; they keep their own licenses:
 
 The Rust crates the programs are built from are listed in `Cargo.lock`, each under its own license.
 
-Google Lens, Copilot and the names of LLM providers belong to their owners; Pilotlight is not affiliated
+Google Lens, Copilot and the names of LLM providers belong to their owners; Emberwick is not affiliated
 with them.
 
 ## License

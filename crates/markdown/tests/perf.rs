@@ -3,7 +3,7 @@ mod common;
 use std::time::{Duration, Instant};
 
 use common::chunks_of;
-use pilotlight_markdown::{StreamingDocument, parse};
+use emberwick_markdown::{StreamingDocument, parse};
 
 /// Realistic top-level blocks of an LLM answer; `{n}` makes each copy unique.
 const BLOCKS: &[&str] = &[
@@ -95,7 +95,7 @@ fn push_cost_is_proportional_to_the_tail() {
 }
 
 /// Timing benchmark; run with
-/// `cargo test --release -p pilotlight-markdown --test perf -- --ignored --nocapture`.
+/// `cargo test --release -p emberwick-markdown --test perf -- --ignored --nocapture`.
 #[test]
 #[ignore]
 fn push_timing() {

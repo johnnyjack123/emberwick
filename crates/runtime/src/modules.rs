@@ -1,19 +1,19 @@
-//! The runtime's view of its modules ([`pilotlight_models::modules`]): whether one may
+//! The runtime's view of its modules ([`emberwick_models::modules`]): whether one may
 //! run, and how it shows up in `runtime.hello`, `runtime.status` and
 //! `runtime.modules`.
 
 use serde_json::{Value, json};
 
-use pilotlight_core::config::Config;
-use pilotlight_core::tr;
-use pilotlight_models::State as PackageState;
-use pilotlight_models::modules::Module;
-use pilotlight_runtime_client::protocol::code;
+use emberwick_core::config::Config;
+use emberwick_core::tr;
+use emberwick_models::State as PackageState;
+use emberwick_models::modules::Module;
+use emberwick_runtime_client::protocol::code;
 
 use super::rpc::RpcError;
 use super::service::{Service, State};
 
-const INSTALL_HINT: pilotlight_core::i18n::Text = pilotlight_core::i18n::Text::new(
+const INSTALL_HINT: emberwick_core::i18n::Text = emberwick_core::i18n::Text::new(
     "Die Modelle lassen sich in der App unter „Modelle“ herunterladen.",
     "You can download the models in the app under \"Models\".",
 );
@@ -37,7 +37,7 @@ pub fn check(module: &Module, cfg: &Config) -> Result<(), RpcError> {
         )
         .with_data(json!({ "module": module.id })));
     }
-    let missing = module.missing(&cfg, &pilotlight_core::paths::models_dir());
+    let missing = module.missing(&cfg, &emberwick_core::paths::models_dir());
     if !missing.is_empty() {
         return Err(RpcError::new(
             code::MODEL_MISSING,
@@ -57,7 +57,7 @@ pub fn check(module: &Module, cfg: &Config) -> Result<(), RpcError> {
             })).collect::<Vec<_>>(),
         })));
     }
-    let ort = pilotlight_core::paths::ort_dll();
+    let ort = emberwick_core::paths::ort_dll();
     if !ort.is_file() {
         return Err(RpcError::unavailable(tr!(
             "ONNX Runtime fehlt ({path}). Bitte die App neu installieren.",
@@ -99,7 +99,7 @@ pub fn status<E>(service: &Service<E>, cfg: &Config, engine: &str) -> Value {
     let m = service.module;
     let check = check(m, cfg);
     let cfg = effective(cfg);
-    let models_dir = pilotlight_core::paths::models_dir();
+    let models_dir = emberwick_core::paths::models_dir();
     let snap = service.snapshot();
     let mut v = json!({
         "name": m.name(),
@@ -120,11 +120,11 @@ pub fn status<E>(service: &Service<E>, cfg: &Config, engine: &str) -> Value {
 }
 
 fn packages(m: &Module, cfg: &Config) -> Vec<Value> {
-    let models_dir = pilotlight_core::paths::models_dir();
+    let models_dir = emberwick_core::paths::models_dir();
     let required = (m.required)(cfg);
     m.packages
         .iter()
-        .filter_map(|id| pilotlight_models::Package::by_id(id))
+        .filter_map(|id| emberwick_models::Package::by_id(id))
         .map(|p| {
             let scan = p.scan(&models_dir);
             json!({
@@ -154,12 +154,12 @@ pub fn manifest(m: &Module, cfg: &Config) -> Value {
         "description": { "de": m.description_de, "en": m.description_en },
         "methods": m.methods,
         "notifications": m.notifications,
-        "installed": m.installed(&cfg, &pilotlight_core::paths::models_dir()),
+        "installed": m.installed(&cfg, &emberwick_core::paths::models_dir()),
         "enabled": m.enabled(&cfg),
         "default_idle_unload_s": m.default_idle_s,
         "packages": packages(m, &cfg),
         "data": m
-            .data_dirs(&pilotlight_core::paths::data_dir())
+            .data_dirs(&emberwick_core::paths::data_dir())
             .iter()
             .map(|d| d.display().to_string())
             .collect::<Vec<_>>(),

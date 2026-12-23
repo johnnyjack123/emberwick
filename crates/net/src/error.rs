@@ -1,4 +1,4 @@
-use pilotlight_core::tr;
+use emberwick_core::tr;
 
 use crate::chat::ApiError;
 use crate::provider::{ProviderKind, Service};

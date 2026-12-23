@@ -12,7 +12,7 @@
 //!   falls back before the LLM call.
 //!
 //! ```no_run
-//! use pilotlight_speech::{Dictation, DictationConfig, DictationEvent, EngineChoice, EngineKind, ModelPaths, OrtRuntime};
+//! use emberwick_speech::{Dictation, DictationConfig, DictationEvent, EngineChoice, EngineKind, ModelPaths, OrtRuntime};
 //! # fn ui(_: &str) {}
 //! let models = ModelPaths::new(r"C:\…\models");
 //! let cfg = DictationConfig::new(
@@ -30,7 +30,7 @@
 //!         _ => {}
 //!     }
 //! }
-//! # Ok::<(), pilotlight_speech::SpeechError>(())
+//! # Ok::<(), emberwick_speech::SpeechError>(())
 //! ```
 
 mod core;

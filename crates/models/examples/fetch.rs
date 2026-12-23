@@ -3,14 +3,14 @@
 //! only in the catalog. Files that are present and intact are not fetched again.
 //!
 //! ```text
-//! cargo run --release -p pilotlight-models --example fetch -- <models folder> <package id>...
+//! cargo run --release -p emberwick-models --example fetch -- <models folder> <package id>...
 //! ```
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::AtomicBool;
 
-use pilotlight_models::{PACKAGES, Package, human_size};
+use emberwick_models::{PACKAGES, Package, human_size};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -29,8 +29,8 @@ fn main() -> ExitCode {
             eprintln!("Unbekanntes Paket {id} (bekannt: {})", ids.join(", "));
             return ExitCode::FAILURE;
         };
-        let result = pilotlight_models::verify(pkg, &dir, &cancel, &mut |_, _| {})
-            .and_then(|bad| pilotlight_models::download(pkg, &dir, &bad, &cancel, &mut |_, _| {}));
+        let result = emberwick_models::verify(pkg, &dir, &cancel, &mut |_, _| {})
+            .and_then(|bad| emberwick_models::download(pkg, &dir, &bad, &cancel, &mut |_, _| {}));
         if let Err(e) = result {
             eprintln!("{id}: {e}");
             return ExitCode::FAILURE;

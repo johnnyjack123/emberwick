@@ -1,28 +1,28 @@
 # Paket für die Copilot-Taste
 
 Windows reicht die Copilot-Taste nur an Apps mit **Paket-Identität** weiter („Copilot hardware key
-provider“). `pilotlight.exe` bekommt diese Identität über ein **Sparse-Paket** („packaged with external
+provider“). `emberwick.exe` bekommt diese Identität über ein **Sparse-Paket** („packaged with external
 location“): Das Paket enthält nur Manifest, Logos und den Ordner `Public`; die Programmdatei bleibt
-in ihrem Ordner (`-ExternalLocation`). Das `<msix>`-Element im eingebetteten Manifest von `pilotlight.exe`
-(`apps/pilotlight/app.manifest`) verbindet beides.
+in ihrem Ordner (`-ExternalLocation`). Das `<msix>`-Element im eingebetteten Manifest von `emberwick.exe`
+(`apps/emberwick/app.manifest`) verbindet beides.
 
 | Datei | Zweck |
 |---|---|
-| `AppxManifest.xml` | Paket `Pilotlight.App`, Herausgeber `CN=Pilotlight`, Protokoll `pilotlight-copilotkey`, Erweiterung `com.microsoft.windows.copilotkeyprovider` |
-| `Assets/` | Paket-Logos, kopiert aus `icon/out/` (siehe `icon/README.md`, ebenso `apps/pilotlight/res/pilotlight.ico`) |
+| `AppxManifest.xml` | Paket `Emberwick.App`, Herausgeber `CN=Emberwick`, Protokoll `emberwick-copilotkey`, Erweiterung `com.microsoft.windows.copilotkeyprovider` |
+| `Assets/` | Paket-Logos, kopiert aus `icon/out/` (siehe `icon/README.md`, ebenso `apps/emberwick/res/emberwick.ico`) |
 | `Public/` | Pflichtordner der Erweiterung (`PublicFolder`) |
 | `register-dev.ps1` / `unregister-dev.ps1` | Registrierung im Entwicklermodus, ohne Signatur (entfernt auch die signierte Variante) |
 | `register-signed.ps1` | Signiertes Paket, nötig für die Auswahl in den Einstellungen |
-| `build-setup.ps1` | Baut `pilotlight-setup.exe`, den Installer für Nutzer (siehe unten) |
+| `build-setup.ps1` | Baut `emberwick-setup.exe`, den Installer für Nutzer (siehe unten) |
 
 ## Ablauf der Copilot-Taste
 
-1. Nutzer wählt „Pilotlight“ unter *Einstellungen › Personalisierung › Texteingabe ›
+1. Nutzer wählt „Emberwick“ unter *Einstellungen › Personalisierung › Texteingabe ›
    Copilot-Taste auf der Tastatur anpassen*.
-2. Läuft `pilotlight.exe` bereits, schickt Windows die Taste als Fenstermeldung `WM_APP + 1` an dessen
+2. Läuft `emberwick.exe` bereits, schickt Windows die Taste als Fenstermeldung `WM_APP + 1` an dessen
    verstecktes Fenster („Fast Path“): `wParam` 0 = Tippen, 1 = Halten beginnt, 2 = Halten endet.
-3. Läuft nichts, startet Windows `pilotlight.exe pilotlight-copilotkey://?state=Tap|Down|Up`. Das neue
-   `pilotlight.exe` wird dann selbst zum Hintergrundprozess, oder reicht den Befehl per IPC weiter,
+3. Läuft nichts, startet Windows `emberwick.exe emberwick-copilotkey://?state=Tap|Down|Up`. Das neue
+   `emberwick.exe` wird dann selbst zum Hintergrundprozess, oder reicht den Befehl per IPC weiter,
    falls doch schon einer läuft.
 
 ## Entwickler-Registrierung (ohne Signatur)
@@ -34,15 +34,15 @@ powershell -ExecutionPolicy Bypass -File packaging\register-dev.ps1     # baut u
 powershell -ExecutionPolicy Bypass -File packaging\unregister-dev.ps1   # entfernt
 ```
 
-- `register-dev.ps1` baut `pilotlight.exe` (Release), kopiert Manifest, Logos und `Public` nach
+- `register-dev.ps1` baut `emberwick.exe` (Release), kopiert Manifest, Logos und `Public` nach
   `target\package-dev\` und registriert diese Kopie mit `-ExternalLocation target\release`.
-  Andere Ordner: `-ExternalLocation <Ordner mit pilotlight.exe>`, ohne Bauen: `-NoBuild`.
+  Andere Ordner: `-ExternalLocation <Ordner mit emberwick.exe>`, ohne Bauen: `-NoBuild`.
 - Ein laufender Hintergrundprozess wird vorher beendet, denn er behält die Identität, mit der er
   gestartet wurde.
-- Das Testpaket aus `spikes/copilot-provider` (`Pilotlight.Dev`) meldet dasselbe Protokoll an.
+- Das Testpaket aus `spikes/copilot-provider` (`Emberwick.Dev`) meldet dasselbe Protokoll an.
   Vorher mit `spikes\copilot-provider\unregister.ps1` entfernen; das Skript warnt, falls es noch da ist.
 - Nach `cargo clean` fehlen Paketkopie und Programmdatei: erneut registrieren.
-- Prüfen: Das Protokoll unter `%LOCALAPPDATA%\Pilotlight\logs\daemon.log` nennt beim Start
+- Prüfen: Das Protokoll unter `%LOCALAPPDATA%\Emberwick\logs\daemon.log` nennt beim Start
   den Paketnamen statt „keine Paket-Identität“.
 
 ## Signierte Variante
@@ -57,7 +57,7 @@ powershell -ExecutionPolicy Bypass -File packaging\register-signed.ps1
 
 Das Skript erzeugt beim ersten Mal ein selbstsigniertes Zertifikat im Benutzerspeicher (privater
 Schlüssel nicht exportierbar, keine PFX-Datei) und legt den öffentlichen Teil unter
-`%LOCALAPPDATA%\Pilotlight\signing\Pilotlight.cer` ab. Vertraut der Rechner ihm noch nicht,
+`%LOCALAPPDATA%\Emberwick\signing\Emberwick.cer` ab. Vertraut der Rechner ihm noch nicht,
 nennt es den einen Befehl, der als Administrator nötig ist, und bricht ab. Beim zweiten Lauf baut,
 packt, signiert und installiert es das Paket ohne Adminrechte.
 
@@ -67,77 +67,77 @@ Die Einzelschritte von Hand, falls nötig. Zertifikat und PFX-Datei gehören **n
 1. **Zertifikat erzeugen** (einmalig). Der Betreff muss exakt dem `Publisher` im Manifest entsprechen:
 
    ```powershell
-   $cert = New-SelfSignedCertificate -Type Custom -Subject 'CN=Pilotlight' `
-       -KeyUsage DigitalSignature -FriendlyName 'Pilotlight (Dev)' `
+   $cert = New-SelfSignedCertificate -Type Custom -Subject 'CN=Emberwick' `
+       -KeyUsage DigitalSignature -FriendlyName 'Emberwick (Dev)' `
        -CertStoreLocation 'Cert:\CurrentUser\My' `
        -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
    $pw = Read-Host -AsSecureString 'Passwort für die PFX-Datei'
-   Export-PfxCertificate -Cert $cert -FilePath "$env:USERPROFILE\Pilotlight.pfx" -Password $pw
-   Export-Certificate -Cert $cert -FilePath "$env:USERPROFILE\Pilotlight.cer"
+   Export-PfxCertificate -Cert $cert -FilePath "$env:USERPROFILE\Emberwick.pfx" -Password $pw
+   Export-Certificate -Cert $cert -FilePath "$env:USERPROFILE\Emberwick.cer"
    ```
 
 2. **Zertifikat vertrauen** (PowerShell als Administrator):
 
    ```powershell
-   Import-Certificate -FilePath "$env:USERPROFILE\Pilotlight.cer" `
+   Import-Certificate -FilePath "$env:USERPROFILE\Emberwick.cer" `
        -CertStoreLocation 'Cert:\LocalMachine\TrustedPeople'
    ```
 
 3. **Paket packen.** Inhalt wie bei der Entwickler-Registrierung (`target\package-dev\`, entsteht
    durch `register-dev.ps1`, oder Manifest + `Assets` + `Public` von Hand kopieren). `/nv`
-   überspringt die semantische Prüfung, die bei Sparse-Paketen fehlschlägt, weil `pilotlight.exe` nicht im
+   überspringt die semantische Prüfung, die bei Sparse-Paketen fehlschlägt, weil `emberwick.exe` nicht im
    Paket liegt:
 
    ```powershell
    $sdk = 'C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\arm64'
-   & "$sdk\makeappx.exe" pack /d target\package-dev /p target\Pilotlight.msix /nv /o
+   & "$sdk\makeappx.exe" pack /d target\package-dev /p target\Emberwick.msix /nv /o
    ```
 
 4. **Signieren:**
 
    ```powershell
-   & "$sdk\signtool.exe" sign /fd SHA256 /f "$env:USERPROFILE\Pilotlight.pfx" /p '<Passwort>' `
-       target\Pilotlight.msix
+   & "$sdk\signtool.exe" sign /fd SHA256 /f "$env:USERPROFILE\Emberwick.pfx" /p '<Passwort>' `
+       target\Emberwick.msix
    ```
 
-   Optional `pilotlight.exe` mit demselben Befehl signieren (für das Paket nicht erforderlich).
+   Optional `emberwick.exe` mit demselben Befehl signieren (für das Paket nicht erforderlich).
 
 5. **Installieren** (vorher die Entwickler-Registrierung entfernen):
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File packaging\unregister-dev.ps1
-   Add-AppxPackage -Path target\Pilotlight.msix -ExternalLocation (Resolve-Path target\release)
+   Add-AppxPackage -Path target\Emberwick.msix -ExternalLocation (Resolve-Path target\release)
    ```
 
-   Entfernen wie gehabt mit `unregister-dev.ps1` (bzw. `Get-AppxPackage Pilotlight.App | Remove-AppxPackage`).
+   Entfernen wie gehabt mit `unregister-dev.ps1` (bzw. `Get-AppxPackage Emberwick.App | Remove-AppxPackage`).
 
 Hinweis: `makeappx pack /nv` mit diesem Manifest ist geprüft (Schema gültig); Installation und
 Auswahl in den Einstellungen sind es noch nicht.
 
-## Installer (`pilotlight-setup.exe`)
+## Installer (`emberwick-setup.exe`)
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File packaging\build-setup.ps1            # → out\setup\pilotlight-setup.exe (arm64)
-powershell -ExecutionPolicy Bypass -File packaging\build-setup.ps1 -Arch x64  # → out\setup\pilotlight-setup-x64.exe
+powershell -ExecutionPolicy Bypass -File packaging\build-setup.ps1            # → out\setup\emberwick-setup.exe (arm64)
+powershell -ExecutionPolicy Bypass -File packaging\build-setup.ps1 -Arch x64  # → out\setup\emberwick-setup-x64.exe
 ```
 
 In einem Worktree zusätzlich `-OnnxRuntime <Pfad zur onnxruntime.dll im Haupt-Checkout>` angeben.
-Das Skript baut `pilotlight.exe`, `pilotlight-app.exe` und `pilotlight-setup.exe` (Release), stempelt das Manifest mit
+Das Skript baut `emberwick.exe`, `emberwick-app.exe` und `emberwick-setup.exe` (Release), stempelt das Manifest mit
 Architektur und Version (`0.1.<Tage seit 2025-01-01>.<Minute des Tages, UTC>`, damit jedes neue Setup
 das installierte Paket an Ort und Stelle aktualisieren kann), packt und signiert das Paket mit dem
 Zertifikat aus dem Benutzerspeicher (wie `register-signed.ps1`) und hängt Programme, ONNX Runtime,
-Paket und den öffentlichen Teil des Zertifikats an `pilotlight-setup.exe` an (`pilotlight-pack setup`, Brotli,
+Paket und den öffentlichen Teil des Zertifikats an `emberwick-setup.exe` an (`emberwick-pack setup`, Brotli,
 SHA-256 je Datei). Zwischenstände liegen in `target\setup\`, Ergebnisse in `out\setup\` (ignoriert).
-`pilotlight-pack list out\setup\pilotlight-setup.exe` zeigt den Inhalt.
+`emberwick-pack list out\setup\emberwick-setup.exe` zeigt den Inhalt.
 
 Für die CI (siehe unten) gibt es zwei weitere Arten:
 
-- `-Unsigned`: ohne Paket und Zertifikat, Ergebnis `pilotlight-setup[-x64]-unsigned.exe`. Das Setup fragt
+- `-Unsigned`: ohne Paket und Zertifikat, Ergebnis `emberwick-setup[-x64]-unsigned.exe`. Das Setup fragt
   dann nicht nach der Copilot-Taste, sondern richtet ein Tastenkürzel ein. Ein Paket, das eine
   frühere signierte Installation für denselben Programmordner registriert hat, bleibt und gilt weiter
-  (die Identität in `pilotlight.exe` nennt Paketname und Herausgeber, keine Version).
+  (die Identität in `emberwick.exe` nennt Paketname und Herausgeber, keine Version).
 - `-Pfx <Datei>`: signiert mit dem Zertifikat aus der PFX-Datei, Passwort in der Umgebungsvariable
-  `PILOTLIGHT_SIGNING_PFX_PASSWORD`. Das Zertifikat liegt nur während des Signierens im Benutzerspeicher;
+  `EMBERWICK_SIGNING_PFX_PASSWORD`. Das Zertifikat liegt nur während des Signierens im Benutzerspeicher;
   passt es nicht (Betreff ≠ `Publisher`, keine Codesignatur, abgelaufen), bricht das Skript ab, statt
   ein neues zu erzeugen.
 
@@ -145,22 +145,22 @@ Für die CI (siehe unten) gibt es zwei weitere Arten:
 
 Alles für den angemeldeten Nutzer und ohne Adminrechte, außer dem Zertifikat (Schritt 4):
 
-1. beendet einen laufenden Hintergrundprozess (`Command::Quit` wie `pilotlight.exe --quit`) und wartet darauf;
+1. beendet einen laufenden Hintergrundprozess (`Command::Quit` wie `emberwick.exe --quit`) und wartet darauf;
    ist die Client-App offen, bittet es, sie zu schließen (und macht von selbst weiter),
-2. entpackt `pilotlight.exe`, `pilotlight-app.exe`, `onnxruntime.dll` und `Public\` nach
-   `%LOCALAPPDATA%\Programs\Pilotlight\` und legt sich selbst ohne Nutzlast als `uninstall.exe` dazu,
-3. legt im Startmenü „Pilotlight.lnk“ für die Client-App an,
+2. entpackt `emberwick.exe`, `emberwick-app.exe`, `onnxruntime.dll` und `Public\` nach
+   `%LOCALAPPDATA%\Programs\Emberwick\` und legt sich selbst ohne Nutzlast als `uninstall.exe` dazu,
+3. legt im Startmenü „Emberwick.lnk“ für die Client-App an,
 4. nur mit Copilot-Taste: vertraut der Rechner dem Zertifikat noch nicht, startet es sich selbst mit
    `--trust-certificate` per UAC und trägt das Zertifikat aus der eigenen Nutzlast in
    `LocalMachine\TrustedPeople` ein (kein Pfad als Argument). Dann registriert es das Paket mit
    `ExternalLocation` = Programmordner, als Aktualisierung an Ort und Stelle, falls es schon da ist,
 5. schreibt `general.autostart`, `hotkeys.copilot_key` und, ohne Copilot-Taste, ein freies
    Tastenkürzel (`Strg+Alt+Leertaste`, sonst die nächste Alternative aus `DEFAULT_EXTRA_HOTKEYS`;
-   ein vorhandenes bleibt) in `%APPDATA%\Pilotlight\config.toml`,
-6. setzt den Autostart `HKCU\…\Run\Pilotlight` (derselbe Wert, den `pilotlight.exe` selbst schreibt) und
-   den Deinstallationseintrag `HKCU\…\Uninstall\Pilotlight`,
+   ein vorhandenes bleibt) in `%APPDATA%\Emberwick\config.toml`,
+6. setzt den Autostart `HKCU\…\Run\Emberwick` (derselbe Wert, den `emberwick.exe` selbst schreibt) und
+   den Deinstallationseintrag `HKCU\…\Uninstall\Emberwick`,
 7. startet den Hintergrundprozess und lädt die gewählten Modelle nach
-   `%LOCALAPPDATA%\Pilotlight\models\` (vorhandene werden per SHA-256 geprüft, nicht neu geladen).
+   `%LOCALAPPDATA%\Emberwick\models\` (vorhandene werden per SHA-256 geprüft, nicht neu geladen).
 
 Ein erneuter Start aktualisiert an Ort und Stelle und fragt nicht noch einmal nach der Copilot-Taste
 (die Wahl steht im Deinstallationseintrag). `uninstall.exe` entfernt Programmordner, Verknüpfung,
@@ -170,12 +170,12 @@ vertrauenswürdig (Entfernen bräuchte wieder Adminrechte).
 
 | Aufruf | Wirkung |
 |---|---|
-| `pilotlight-setup.exe` | Installieren oder Aktualisieren mit Dialog |
-| `pilotlight-setup.exe --silent [--copilot-key yes\|no] [--models keine\|ocr\|alle] [--autostart\|--no-autostart]` | ohne Dialog; Exit-Code 0 = gut, 1 = Fehler, 3 = Client-App offen |
-| `pilotlight-setup.exe --dry-run --target <Ordner> [--models-dir <Ordner>] …` | Probelauf (auch mit Dialog): entpackt nur nach `<Ordner>` und protokolliert jede Änderung am System in `<Ordner>\setup.log`, statt sie auszuführen. Modelle werden ohne `--models-dir` nur geprüft |
+| `emberwick-setup.exe` | Installieren oder Aktualisieren mit Dialog |
+| `emberwick-setup.exe --silent [--copilot-key yes\|no] [--models keine\|ocr\|alle] [--autostart\|--no-autostart]` | ohne Dialog; Exit-Code 0 = gut, 1 = Fehler, 3 = Client-App offen |
+| `emberwick-setup.exe --dry-run --target <Ordner> [--models-dir <Ordner>] …` | Probelauf (auch mit Dialog): entpackt nur nach `<Ordner>` und protokolliert jede Änderung am System in `<Ordner>\setup.log`, statt sie auszuführen. Modelle werden ohne `--models-dir` nur geprüft |
 | `uninstall.exe [--uninstall] [--silent] [--delete-data]` | Entfernen |
 
-Protokoll: `%LOCALAPPDATA%\Pilotlight\logs\setup.log`.
+Protokoll: `%LOCALAPPDATA%\Emberwick\logs\setup.log`.
 
 ### Copilot-Taste: Erkennen und Auswahl in den Einstellungen
 
@@ -187,7 +187,7 @@ von Win nicht das Startmenü öffnet.
 Welche App die Taste öffnet, wählt der Nutzer unter *Einstellungen › Personalisierung › Texteingabe ›
 Copilot-Taste auf der Tastatur anpassen*. Gespeichert wird das unter
 `HKCU\Software\Microsoft\Windows\Shell\BrandedKey` (`BrandedKeyChoiceType` = `App`,
-`AppAumid` = `<Paketfamilie>!App`). Die Paketfamilie (`Pilotlight.App_<Herausgeber-ID>`) leitet Windows
+`AppAumid` = `<Paketfamilie>!App`). Die Paketfamilie (`Emberwick.App_<Herausgeber-ID>`) leitet Windows
 aus Paketname und Herausgeber ab; das Setup liest sie aus der Registrierung bzw. berechnet sie
 (`appx::family_name`), statt sie festzuschreiben. Microsoft beschreibt diese Werte nur zum
 **Lesen** („Check if your app is the user's target … by querying“) und verlangt, die Wahl des Nutzers
@@ -195,7 +195,7 @@ zu respektieren; Administratoren steuern sie über die Richtlinie `WindowsAI/Set
 Das Setup schreibt dort deshalb nichts: Es liest den Wert und zeigt, falls die Taste noch nicht zur App
 führt, einen Knopf, der die Einstellungsseite öffnet (`ms-settings:personalization-textinput`).
 
-Offen: Das Paket bringt einen eigenen Startmenü-Eintrag „Pilotlight“ mit (startet `pilotlight.exe`),
+Offen: Das Paket bringt einen eigenen Startmenü-Eintrag „Emberwick“ mit (startet `emberwick.exe`),
 neben der Verknüpfung auf die Client-App. Ihn auszublenden (`AppListEntry="none"`) ist ungetestet,
 weil es die Auswahl in den Einstellungen beeinflussen könnte.
 
@@ -207,7 +207,7 @@ Requests:
 ```powershell
 gh workflow run build.yml --ref main   # starten
 gh run watch                           # verfolgen
-gh run download <Lauf-ID>              # Setups holen (Artefakte pilotlight-setup-x64, pilotlight-setup-arm64)
+gh run download <Lauf-ID>              # Setups holen (Artefakte emberwick-setup-x64, emberwick-setup-arm64)
 ```
 
 Vier Jobs, alle nativ, gleichzeitig und unabhängig voneinander (ein Fehler bricht die anderen nicht ab):
@@ -224,7 +224,7 @@ je Architektur `tests` und `setup`.
   Linken jedes einzelnen Test-Binarys den Großteil der Zeit kostete. Die Zusammenfassung eines Laufs
   listet Zahl der Tests, fehlgeschlagene, mit `#[ignore]` ausgelassene und mangels Dateien
   übersprungene Tests.
-- `setup`: `build-setup.ps1` (Release-Profil wie lokal), `pilotlight-setup*.exe` als Artefakt (7 Tage). Das
+- `setup`: `build-setup.ps1` (Release-Profil wie lokal), `emberwick-setup*.exe` als Artefakt (7 Tage). Das
   Setup entsteht also auch, wenn Tests fehlschlagen; der Lauf ist dann rot.
 
 Jeder Job hat seinen eigenen Cache. Ein neuer Lauf auf demselben Branch bricht den laufenden ab.
@@ -240,10 +240,10 @@ nicht.
 
 - ONNX Runtime 1.32.0 aus dem offiziellen Release `microsoft/onnxruntime` (SHA-256 im Workflow
   festgeschrieben, dazu Prüfung der Microsoft-Signatur der DLL). Nur DLL und Lizenzen landen in
-  `third_party\onnxruntime-win-<Arch>-1.32.0\` wie lokal; `PILOTLIGHT_ORT_DLL` zeigt darauf.
+  `third_party\onnxruntime-win-<Arch>-1.32.0\` wie lokal; `EMBERWICK_ORT_DLL` zeigt darauf.
 - Testmodelle: OCR und Silero VAD (zusammen ~15 MB) über den Katalog in `crates/models`
-  (`cargo run --release -p pilotlight-models --example fetch -- models ocr vad`, Adressen und SHA-256 also nur
-  an einer Stelle) nach `models\`; `PILOTLIGHT_MODELS_DIR` zeigt darauf.
+  (`cargo run --release -p emberwick-models --example fetch -- models ocr vad`, Adressen und SHA-256 also nur
+  an einer Stelle) nach `models\`; `EMBERWICK_MODELS_DIR` zeigt darauf.
 - **Parakeet (630 MB) nicht:** Jeder Test mit Parakeet braucht auch die Hedda-Aufnahmen aus
   `spikes/stt-bench/testdata`. Die dürfen nicht ins Repo, und auf dem Runner lassen sie sich nicht
   erzeugen (dort fehlt die deutsche Stimme). Ein Cache für Parakeet kostete also 630 MB je Architektur
@@ -255,10 +255,10 @@ höchstens 10 GB je Repo und räumt Einträge weg, die eine Woche ungenutzt sind
 können alle Branches lesen, die eines Branches nur er selbst.
 
 **Übersprungene Tests:** Tests, die ORT, Modelle oder Testaudio brauchen, bestehen lokal mit einem
-Hinweis, wenn etwas fehlt (`pilotlight_core::test_assets`). In der CI listet `PILOTLIGHT_TEST_REQUIRE=ort,ocr,vad`
+Hinweis, wenn etwas fehlt (`emberwick_core::test_assets`). In der CI listet `EMBERWICK_TEST_REQUIRE=ort,ocr,vad`
 die Gruppen, die da sein müssen: Fehlt davon etwas, schlägt der Test fehl, statt still zu bestehen.
 Übersprungen werden dort also nur die Tests mit Parakeet oder Testaudio; sie stehen mit dem fehlenden
-Pfad in der Zusammenfassung (`PILOTLIGHT_TEST_SKIP_LOG`).
+Pfad in der Zusammenfassung (`EMBERWICK_TEST_SKIP_LOG`).
 
 **Signieren:** Das lokale Zertifikat ist nicht exportierbar und verlässt den Rechner nicht.
 
@@ -274,11 +274,11 @@ der CI aktualisiert ein lokal signiertes Paket an Ort und Stelle (das Setup frag
 ob der Rechner dem neuen Zertifikat vertrauen soll):
 
 ```powershell
-$cert = New-SelfSignedCertificate -Type Custom -Subject 'CN=Pilotlight' `
-    -KeyUsage DigitalSignature -KeyExportPolicy Exportable -FriendlyName 'Pilotlight (CI)' `
+$cert = New-SelfSignedCertificate -Type Custom -Subject 'CN=Emberwick' `
+    -KeyUsage DigitalSignature -KeyExportPolicy Exportable -FriendlyName 'Emberwick (CI)' `
     -NotAfter (Get-Date).AddYears(3) -CertStoreLocation 'Cert:\CurrentUser\My' `
     -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
-$pfx = "$env:TEMP\PilotlightCI.pfx"
+$pfx = "$env:TEMP\EmberwickCI.pfx"
 Export-PfxCertificate -Cert $cert -FilePath $pfx -Password (Read-Host -AsSecureString 'PFX-Passwort')
 [Convert]::ToBase64String([IO.File]::ReadAllBytes($pfx)) | gh secret set SIGNING_PFX_BASE64
 gh secret set SIGNING_PFX_PASSWORD                  # fragt nach demselben Passwort
@@ -291,7 +291,7 @@ Geheimnissen dort und `environment: signing` am Job.
 ## Namen ändern
 
 Paketname und Herausgeber stehen an drei Stellen, die übereinstimmen müssen:
-`AppxManifest.xml` (`Identity`), `apps/pilotlight/app.manifest` (`<msix>`) und `crates/core/src/app.rs`
-(`PACKAGE_NAME`, `PACKAGE_PUBLISHER`). Das Protokoll `pilotlight-copilotkey` steht im Manifest und in
+`AppxManifest.xml` (`Identity`), `apps/emberwick/app.manifest` (`<msix>`) und `crates/core/src/app.rs`
+(`PACKAGE_NAME`, `PACKAGE_PUBLISHER`). Das Protokoll `emberwick-copilotkey` steht im Manifest und in
 `app.rs` (`COPILOT_PROTOCOL`). Ein neuer Herausgeber (Betreff des Zertifikats) ergibt eine neue
 Paketfamilie: Nutzer müssen die App dann in den Einstellungen erneut für die Copilot-Taste auswählen.

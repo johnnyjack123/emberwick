@@ -1,4 +1,4 @@
-//! End-to-end tests of the local AI runtime: `pilotlight-runtime.exe` on pipe names of
+//! End-to-end tests of the local AI runtime: `emberwick-runtime.exe` on pipe names of
 //! their own (never the real one), with their own config and data folders and
 //! the models of the installed app, started on demand like clients do.
 //!
@@ -14,9 +14,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use pilotlight_core::test_assets;
-use pilotlight_runtime_client::protocol::{base64, code};
-use pilotlight_runtime_client::{Client, Error};
+use emberwick_core::test_assets;
+use emberwick_runtime_client::protocol::{base64, code};
+use emberwick_runtime_client::{Client, Error};
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
@@ -43,11 +43,11 @@ fn testdata(rel: &str) -> Option<PathBuf> {
 }
 
 fn models_dir() -> PathBuf {
-    pilotlight_core::paths::models_dir()
+    emberwick_core::paths::models_dir()
 }
 
 fn ort_dll() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("PILOTLIGHT_ORT_DLL").map(PathBuf::from) {
+    if let Some(p) = std::env::var_os("EMBERWICK_ORT_DLL").map(PathBuf::from) {
         return p.is_file().then_some(p);
     }
     let rel = r"third_party\onnxruntime-win-arm64-1.32.0\lib\onnxruntime.dll";
@@ -70,9 +70,9 @@ impl Setup {
 
     fn with_grace(config: &str, grace_ms: u32) -> Setup {
         let n = NEXT.fetch_add(1, Ordering::SeqCst);
-        let name = format!("Pilotlight.Test.{}.{n}", std::process::id());
+        let name = format!("Emberwick.Test.{}.{n}", std::process::id());
         let dir = std::env::temp_dir().join(format!(
-            "pilotlight-runtime-test-{}-{n}",
+            "emberwick-runtime-test-{}-{n}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);
@@ -92,15 +92,15 @@ impl Setup {
     }
 
     fn command(&self) -> Command {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_pilotlight-runtime"));
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_emberwick-runtime"));
         cmd.arg("--runtime")
-            .env("PILOTLIGHT_RUNTIME_PIPE", &self.pipe)
-            .env("PILOTLIGHT_CONFIG_DIR", self.dir.join("config"))
-            .env("PILOTLIGHT_DATA_DIR", self.dir.join("data"))
-            .env("PILOTLIGHT_MODELS_DIR", models_dir())
-            .env("PILOTLIGHT_RUNTIME_GRACE_MS", self.grace_ms.to_string());
+            .env("EMBERWICK_RUNTIME_PIPE", &self.pipe)
+            .env("EMBERWICK_CONFIG_DIR", self.dir.join("config"))
+            .env("EMBERWICK_DATA_DIR", self.dir.join("data"))
+            .env("EMBERWICK_MODELS_DIR", models_dir())
+            .env("EMBERWICK_RUNTIME_GRACE_MS", self.grace_ms.to_string());
         if let Some(dll) = ort_dll() {
-            cmd.env("PILOTLIGHT_ORT_DLL", dll);
+            cmd.env("EMBERWICK_ORT_DLL", dll);
         }
         cmd
     }
@@ -394,7 +394,7 @@ fn ocr_and_stt_end_to_end() {
         r["segments"][0]["end_ms"].as_u64().unwrap()
             > r["segments"][0]["start_ms"].as_u64().unwrap()
     );
-    let pcm = pilotlight_speech::wav::load_16k_mono(&hedda1).unwrap();
+    let pcm = emberwick_speech::wav::load_16k_mono(&hedda1).unwrap();
     let bytes: Vec<u8> = pcm
         .iter()
         .flat_map(|s| ((s.clamp(-1.0, 1.0) * 32_767.0) as i16).to_le_bytes())

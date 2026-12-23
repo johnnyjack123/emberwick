@@ -1,4 +1,4 @@
-# Plan: Pilotlight – Assistent und Bildschirmsuche für Windows on Snapdragon
+# Plan: Emberwick – Assistent und Bildschirmsuche für Windows on Snapdragon
 
 Ziel: ein KI-Assistent und eine Bildschirmsuche (Bereich einkreisen, Text erkennen, nachfragen oder an Google Lens
 geben), wie man sie von Smartphones kennt, aber als winzige native Windows-App.
@@ -12,20 +12,22 @@ Zielgerät: Snapdragon X Elite (X1E80100), 16 GB RAM, Windows 11 ARM64.
 ## Name und Produkte
 
 Bis Dezember 2026 lief das Projekt unter dem Arbeitsnamen „cts“ und dem Namen einer Google-Funktion; das Repo wird
-öffentlich, deshalb heißt es jetzt **Pilotlight** (Markenprüfung steht noch aus). Zwei Produkte:
+öffentlich, deshalb heißt es jetzt **Emberwick** (Glut und Docht, passend zur Flamme im Symbol). Der Zwischenname
+„Pilotlight“ fiel weg: In Klasse 9 (Software) gab es eine frische US-Anmeldung und eine australische mit
+Flammen-Logo. Für „Emberwick“ fand die Markensuche nur einen Eintrag in Klasse 33 (Spirituosen). Zwei Produkte:
 
-- **Pilotlight**: die Apps – Hintergrundprozess, Bildschirmsuche, Assistent und Client-App. Ihr Setup bringt die
+- **Emberwick**: die Apps – Hintergrundprozess, Bildschirmsuche, Assistent und Client-App. Ihr Setup bringt die
   Laufzeit mit.
-- **Pilotlight Runtime**: die lokale KI-Laufzeit aus Phase 7, ein eigenes Produkt für beliebige Programme.
+- **Emberwick Runtime**: die lokale KI-Laufzeit aus Phase 7, ein eigenes Produkt für beliebige Programme.
 
 Der Name steht nur in den Konstanten von `crates/core/src/app.rs`, in Crate- und Programmnamen, Manifesten,
-`.rc`-Dateien, Packaging-Skripten, CI und Doku; ein weiteres Umbenennen ist Suchen und Ersetzen von `Pilotlight`,
-`pilotlight` und `PILOTLIGHT`. Daraus folgen Ordner (`%LOCALAPPDATA%\Pilotlight`, `%APPDATA%\Pilotlight`,
-`%LOCALAPPDATA%\Programs\Pilotlight`), Registry (`HKCU\Software\Pilotlight`, Deinstallationseintrag und Autostart-Wert
-`Pilotlight`), Sparse-Paket (`Pilotlight.App`, Herausgeber `CN=Pilotlight`, Protokoll `pilotlight-copilotkey`), Pipe
-(`Pilotlight.Runtime.<SID>`) und Umgebungsvariablen (`PILOTLIGHT_*`). Eine Installation unter dem alten Namen wird
+`.rc`-Dateien, Packaging-Skripten, CI und Doku; ein weiteres Umbenennen ist Suchen und Ersetzen von `Emberwick`,
+`emberwick` und `EMBERWICK`. Daraus folgen Ordner (`%LOCALAPPDATA%\Emberwick`, `%APPDATA%\Emberwick`,
+`%LOCALAPPDATA%\Programs\Emberwick`), Registry (`HKCU\Software\Emberwick`, Deinstallationseintrag und Autostart-Wert
+`Emberwick`), Sparse-Paket (`Emberwick.App`, Herausgeber `CN=Emberwick`, Protokoll `emberwick-copilotkey`), Pipe
+(`Emberwick.Runtime.<SID>`) und Umgebungsvariablen (`EMBERWICK_*`). Eine Installation unter dem alten Namen wird
 nicht übernommen: vorher deinstallieren, dann neu installieren (Modelle lassen sich vorher nach
-`%LOCALAPPDATA%\Pilotlight\models\` verschieben).
+`%LOCALAPPDATA%\Emberwick\models\` verschieben).
 
 ## Entscheidungen
 
@@ -49,11 +51,11 @@ nicht übernommen: vorher deinstallieren, dann neu installieren (Modelle lassen 
 ## Architektur
 
 ```
-pilotlight.exe            läuft dauerhaft (< 5 MB): Hook, Tray, startet die anderen
-pilotlight.exe --circle   Bildschirmsuche: Overlay, PaddleOCR, Lens    → beendet sich danach
-pilotlight.exe --assist   Pille: Spracherkennung, KI-Dienst, Markdown  → beendet sich danach
-pilotlight-app.exe        Client-App (Slint): Verlauf, Einstellungen, Modell-Downloads
-pilotlight-runtime.exe    Pilotlight Runtime: lokale KI-Laufzeit für andere Programme (auch `pilotlight.exe --runtime`)
+emberwick.exe            läuft dauerhaft (< 5 MB): Hook, Tray, startet die anderen
+emberwick.exe --circle   Bildschirmsuche: Overlay, PaddleOCR, Lens    → beendet sich danach
+emberwick.exe --assist   Pille: Spracherkennung, KI-Dienst, Markdown  → beendet sich danach
+emberwick-app.exe        Client-App (Slint): Verlauf, Einstellungen, Modell-Downloads
+emberwick-runtime.exe    Emberwick Runtime: lokale KI-Laufzeit für andere Programme (auch `emberwick.exe --runtime`)
                           → startet bei Bedarf, beendet sich ohne Clients und geladene Modelle
 
 Austauschbar:  OcrEngine (Paddle | Windows)   SpeechEngine (Whisper | Parakeet)   LLM-Dienst (OpenRouter | OpenAI-kompatibel | Anthropic)
@@ -67,12 +69,12 @@ Der Arbeitsprozess beendet sich nach jeder Nutzung. So gibt Windows garantiert a
 | Phase | Inhalt | Status |
 |---|---|---|
 | 0 – Prototypen | siehe unten | ✅ Copilot-Taste: unsigniertes Paket ist in den Einstellungen nicht auswählbar → signiertes Paket (`packaging/register-signed.ps1`) |
-| 1 – Fundament | Workspace, Einstellungen, Secret-Speicher, SQLite-Verlauf, Hintergrundprozess, IPC; Engines als Crates (`pilotlight-ocr`, `pilotlight-net`, `pilotlight-speech`, gemeinsame ONNX-Runtime-Umgebung in `pilotlight-ort`) | ✅ Hintergrundprozess 2,1 MB privat im Ruhezustand (2,8 MB, seit `pilotlight.exe` auch Overlay und Pille enthält); Tray-Menü und Explorer-Neustart noch nicht von Hand geprüft |
+| 1 – Fundament | Workspace, Einstellungen, Secret-Speicher, SQLite-Verlauf, Hintergrundprozess, IPC; Engines als Crates (`emberwick-ocr`, `emberwick-net`, `emberwick-speech`, gemeinsame ONNX-Runtime-Umgebung in `emberwick-ort`) | ✅ Hintergrundprozess 2,1 MB privat im Ruhezustand (2,8 MB, seit `emberwick.exe` auch Overlay und Pille enthält); Tray-Menü und Explorer-Neustart noch nicht von Hand geprüft |
 | 2 – UI-Baukasten | Animationen, Hell/Dunkel/Akzent, Textfeld, Scrollen, Markdown-Darstellung | ✅ Pille 17–20 MB privat, erstes Bild nach 61 ms, 60 fps ohne Aussetzer, Markdown-Neulayout ~0,04 ms pro Token. Tastatur/IME noch nicht live getestet |
 | 3 – Bildschirmsuche | Aufnahme, Glow-Overlay, Einkreisen, OCR mit Wortauswahl, Aktionsleiste, Lens | ✅ mit Testbild durchgespielt: erstes Bild nach 55–70 ms an DWM übergeben, Textstellen nach ~0,6 s, eingekreister Bereich ~0,27 s nach Anfrage lesbar, alles nach ~2,1 s; Spitze ~230 MB privat. Ohne Bildschirm: 3,6–3,8 ms pro Frame bei laufender OCR. Mit eingeschaltetem Bildschirm, Stift/Touch, mehreren Monitoren und echter Aufnahme noch von Hand prüfen |
 | 4 – Pille | Live-Transkript, Bildschirm-Bestätigung (Text/Bild), Streaming, Rückfragen, Verlauf | ✅ mit Testaudio, Testbild und Test-Server durchgespielt: erstes Bild nach 56–88 ms, Pille 17,5–21 MB privat, Diktat bis ~775 MB, danach 33 MB (ONNX Runtime bleibt bis Prozessende), OCR bis 183 MB; Sprechende → Anfrage ~1,0–1,25 s, Halten loslassen → Anfrage 0,23 s. Schließt beim Klick daneben; eine laufende Antwort holt der Prozess ohne Fenster zu Ende und speichert sie im Verlauf. Eigene Stimme, echter Schlüssel und Fokus nach der Copilot-Taste noch von Hand prüfen |
 | 5 – Client-App | Verlauf, Einstellungen, Modell-Downloads | ✅ Slint mit Software-Renderer: Fenster nach ~30 ms, 14 MB privat. Verlauf mit Suche und Export, alle Einstellungen aus dem Schema erzeugt, API-Key nur im Anmeldeinformationsspeicher, Modell-Downloads mit SHA-256 (nur Silero real getestet). Echter Key, Downloads großer Modelle und Tastenkürzel-Aufnahme noch von Hand prüfen |
-| 6 – Feinschliff | RAM-Ziele messen, mehrere Monitore/DPI, Admin-Fenster; Installer `pilotlight-setup.exe` für arm64 und x64 (`packaging/build-setup.ps1`, siehe `packaging/README.md`): installiert pro Nutzer ohne Adminrechte, Autostart, Startmenü, Deinstallation, Modelle zum Auswählen; fragt nach der Copilot-Taste und erkennt sie, indem man sie einmal drückt (Windows bietet keine Abfrage). Nur dann Zertifikat nach UAC-Abfrage in `TrustedPeople` und Paket registrieren, sonst ein freies Tastenkürzel; Halten beim zusätzlichen Tastenkürzel erkennen, damit Push-to-Talk auch ohne Copilot-Taste geht; DLLs der Worker verzögert laden (Hintergrundprozess wieder ~2 MB); `speech.language` und `ocr.engine = windows` sind noch ohne Wirkung | Installer gebaut und im Probelauf (`--dry-run --target`) mit allen Seiten geprüft, Modell-Download und Reparatur echt getestet; die echte Installation macht der Nutzer. Tastenkürzel unterscheidet Tippen und Halten (300 ms; Ablauf per Unit-Test geprüft, an der Tastatur noch von Hand prüfen). Rest offen |
+| 6 – Feinschliff | RAM-Ziele messen, mehrere Monitore/DPI, Admin-Fenster; Installer `emberwick-setup.exe` für arm64 und x64 (`packaging/build-setup.ps1`, siehe `packaging/README.md`): installiert pro Nutzer ohne Adminrechte, Autostart, Startmenü, Deinstallation, Modelle zum Auswählen; fragt nach der Copilot-Taste und erkennt sie, indem man sie einmal drückt (Windows bietet keine Abfrage). Nur dann Zertifikat nach UAC-Abfrage in `TrustedPeople` und Paket registrieren, sonst ein freies Tastenkürzel; Halten beim zusätzlichen Tastenkürzel erkennen, damit Push-to-Talk auch ohne Copilot-Taste geht; DLLs der Worker verzögert laden (Hintergrundprozess wieder ~2 MB); `speech.language` und `ocr.engine = windows` sind noch ohne Wirkung | Installer gebaut und im Probelauf (`--dry-run --target`) mit allen Seiten geprüft, Modell-Download und Reparatur echt getestet; die echte Installation macht der Nutzer. Tastenkürzel unterscheidet Tippen und Halten (300 ms; Ablauf per Unit-Test geprüft, an der Tastatur noch von Hand prüfen). Rest offen |
 | 7 – Lokale KI-Laufzeit | siehe „Phase 7: eigene lokale KI-Laufzeit“ | Schritt 1 ✅ (Branch `feat/runtime-core`): Laufzeit-Kern mit Modulen `ocr` und `stt`, Start bei Bedarf, Rust-Client, `--rpc`, API-Doku `docs/runtime-api.md`. Im Leerlauf 0 MB (kein Prozess), gestartet ohne Modelle 1,8 MB privat; Messwerte unten. Schritte 2–5 offen |
 | später | NPU-Experimente, Windows-OCR als zweite Engine | offen |
 
@@ -81,29 +83,29 @@ Der Arbeitsprozess beendet sich nach jeder Nutzung. So gibt Windows garantiert a
 Ein schlanker Gegenentwurf zum KI-Stack von Windows: lokale KI-Dienste hinter einer Schnittstelle, die jedes
 Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-Plugin), statt sie neu zu bauen.
 
-- **Eigenes Produkt (Pilotlight Runtime):** Die Laufzeit braucht weder die Bildschirmsuche noch den Assistenten noch deren
-  Hintergrundprozess. Crates `pilotlight-runtime` (Bibliothek und `pilotlight-runtime.exe`) und `pilotlight-runtime-client`; `pilotlight.exe
-  --runtime` startet dieselbe Laufzeit, solange der Installer `pilotlight-runtime.exe` noch nicht mitliefert. Die Laufzeit
+- **Eigenes Produkt (Emberwick Runtime):** Die Laufzeit braucht weder die Bildschirmsuche noch den Assistenten noch deren
+  Hintergrundprozess. Crates `emberwick-runtime` (Bibliothek und `emberwick-runtime.exe`) und `emberwick-runtime-client`; `emberwick.exe
+  --runtime` startet dieselbe Laufzeit, solange der Installer `emberwick-runtime.exe` noch nicht mitliefert. Die Laufzeit
   zieht keinen UI-, Overlay- oder Pillen-Code mit. Alle Namen (Pipe, Mutex, Registry, Programm) kommen aus
-  Konstanten in `pilotlight-core`.
+  Konstanten in `emberwick-core`.
 - **Lebenszyklus:**
   - Die Laufzeit besitzt die Pipe, solange sie läuft. Clients starten sie bei Bedarf: Fehlt die Pipe, startet der
-    Client das Programm aus `HKCU\Software\Pilotlight\Runtime` (`Path`, schreibt der Installer) und verbindet
+    Client das Programm aus `HKCU\Software\Emberwick\Runtime` (`Path`, schreibt der Installer) und verbindet
     sich, sobald die Pipe da ist.
   - Ohne Clients und geladene Modelle beendet sie sich nach 10 s. Eine Installation ohne Nutzung kostet also 0 MB.
   - Eine Instanz pro Sitzung über einen Mutex. Beim Beenden nimmt sie zuerst keine Verbindungen mehr an, dann gibt
     sie den Mutex frei; ein Client, der genau dazwischen kommt, startet die nächste Instanz, die auf den Mutex wartet.
     Getestet mit 8 gleichzeitig startenden Clients und 30 Verbindungen rund um das Beenden.
-- **Module:** Jeder Dienst ist ein Modul mit Manifest in `pilotlight-models` (`crates/models/src/modules.rs`): `id`, Name
+- **Module:** Jeder Dienst ist ein Modul mit Manifest in `emberwick-models` (`crates/models/src/modules.rs`): `id`, Name
   und Beschreibung (de/en), Methoden, die eigenen Modellpakete und Datenordner, Standard-Leerlaufzeit. Zustände: nicht
   installiert → installiert und eingeschaltet → installiert und abgeschaltet (`[runtime.<id>] enabled`, Modelle
   bleiben). Sauberes Deinstallieren löscht Pakete und Datenordner des Moduls (Daten liegen im Manifest, eine
   Oberfläche fehlt noch). `runtime.modules` liefert die Manifeste, damit Apps ihre Pflicht- und optionalen Module
   prüfen können. Spätere Module: `embed`, `index`, `wakeword`.
 - **Schnittstelle:**
-  - JSON-RPC 2.0 als zeilenweises UTF-8-JSON über die Named Pipe `\\.\pipe\Pilotlight.Runtime.<SID>`: Pipe-Namen
+  - JSON-RPC 2.0 als zeilenweises UTF-8-JSON über die Named Pipe `\\.\pipe\Emberwick.Runtime.<SID>`: Pipe-Namen
     sind rechnerweit, mit der SID hat jeder angemeldete Benutzer seine eigene Laufzeit. Der Installer trägt den
-    vollständigen Namen zusätzlich unter `HKCU\Software\Pilotlight\Runtime` (`Pipe`) ein.
+    vollständigen Namen zusätzlich unter `HKCU\Software\Emberwick\Runtime` (`Pipe`) ein.
   - Zugriff nur für den eigenen Benutzer (ACL), keine Verbindungen übers Netz (`PIPE_REJECT_REMOTE_CLIENTS`), erste
     Instanz exklusiv (`FILE_FLAG_FIRST_PIPE_INSTANCE`).
   - Fortschritt und Live-Ergebnisse kommen als Notifications. Bilder und Audio gehen als Dateipfad oder Base64.
@@ -126,13 +128,13 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
   Start bis zur ersten Antwort ~30 ms. OCR 900×300: kalt 0,9 s (davon Laden 0,2 s), warm 0,6 s; Bildschirm 150 %
   (134 Zeilen) 3,6 s. Spracherkennung 5 s Audio: kalt 1,6 s (Laden 1,3 s), warm 0,19 s für 2,9 s Audio.
 - **Verwaltung:** Die Laufzeit selbst bleibt ohne Oberfläche, damit andere Programme sie ohne UI-Code nutzen.
-  Dazu kommt ein eigenes kleines Programm „Pilotlight Runtime“ mit Startmenü-Eintrag (Slint, startet nur bei Bedarf,
+  Dazu kommt ein eigenes kleines Programm „Emberwick Runtime“ mit Startmenü-Eintrag (Slint, startet nur bei Bedarf,
   spricht dasselbe JSON-RPC): Module mit Größe, Zustand und den Apps, die sie nutzen; installieren, abschalten,
   sauber deinstallieren; Modellwahl (Gemma oder e5); freigegebene Ordner je App mit Widerruf; Indexstand; Weckwort.
   Die Freigabe-Abfrage für Ordner kommt ebenfalls von diesem Programm.
-- **Offen:** Installer liefert noch kein eigenes `pilotlight-runtime.exe` und trägt `pilotlight.exe` ein; Updates warten, solange
+- **Offen:** Installer liefert noch kein eigenes `emberwick-runtime.exe` und trägt `emberwick.exe` ein; Updates warten, solange
   eine Laufzeit läuft (der Installer wartet 5 s auf Prozesse im Installationsordner); ~~bei mehreren angemeldeten
-  Benutzern gehört die Pipe dem ersten~~ (erledigt: Pipe je Benutzer); Whisper ist in `pilotlight` nicht einkompiliert (Laufzeit
+  Benutzern gehört die Pipe dem ersten~~ (erledigt: Pipe je Benutzer); Whisper ist in `emberwick` nicht einkompiliert (Laufzeit
   nimmt dann Parakeet); Bilddekodierung (WIC) doppelt sich mit der App; Oberfläche zum Deinstallieren von Modulen.
 - **Reihenfolge:**
   1. Laufzeit-Kern mit OCR und Spracherkennung (Datei), Rust-Client, Befehlszeile zum Testen, API-Doku.
@@ -147,7 +149,7 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
     CPU, etwas schwächer, sprachübergreifend deutlich schwächer). Beide liegen unter `models\embed\`.
   - Tokenizer: `tokenizers` 1.0 mit Feature `regex` (reines Rust).
   - Vektoren int8 je Vektor in SQLite, Chunks ~256 Tokens mit Überschriftenpfad, Suche per Brute Force im RAM.
-    Eine Datenbank je Ordner unter `%LOCALAPPDATA%\Pilotlight\index\`, FTS5 für den Stichwortmodus.
+    Eine Datenbank je Ordner unter `%LOCALAPPDATA%\Emberwick\index\`, FTS5 für den Stichwortmodus.
   - Methoden: `embed.texts`, `index.add_folder`, `index.sync`, `index.search` (`semantic` | `hybrid` |
     `keyword`), `index.status`/`list`/`remove`, Notification `index.progress`; Präfixe setzt die Laufzeit.
   - Abgleich ohne dauerhaften Dateiwächter und nie vor einer Suche (bei vielen Notizen würde jede Suche warten):
@@ -160,7 +162,7 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
     einen Lauf sofort an. Die Suche nimmt den aktuellen Index und nennt dessen Stand. Erstaufbau: 2.000 Notizen
     ≈ 25–35 min mit Gemma, ≈ 5 min mit e5.
   - Explorer: Ins Suchfeld des Explorers kann sich kein Programm einklinken (keine offizielle Schnittstelle).
-    Stattdessen ein Kontextmenü-Eintrag an Ordnern („Mit Pilotlight durchsuchen“, `IExplorerCommand` über das
+    Stattdessen ein Kontextmenü-Eintrag an Ordnern („Mit Emberwick durchsuchen“, `IExplorerCommand` über das
     vorhandene Paket), der den Launcher auf diesen Ordner eingegrenzt öffnet.
 - **Weckwort („Hey …“):** Die Sprachaktivierung von Windows (`ConversationalAgent`) ist ein „Limited Access
   Feature“. Sie braucht einen Freischalt-Token und ein Schlüsselwortmodell von Microsoft, ist für uns also nicht
@@ -208,15 +210,15 @@ Code, der sich bewährt, wandert in Phase 1 in die echten Crates.
 - **Diktat im echten Crate:** Parakeet fertiger Satz ~0,8 s nach Sprechende (inkl. 600 ms Stille), Whisper small ~1,5 s; nach dem Diktat bleiben ~16 MB privat. Was in den ersten 100–180 ms vor dem Mikrofonstart gesagt wird, fehlt → Aufnahme schon beim Tastendruck öffnen.
 - **Copilot-Taste in der Praxis:** Tastenumbelegungen (PowerToys-Tastaturmanager, AutoHotkey) können F23 abfangen; dann kommt bei Windows nichts an (auch „Suche“ geht nicht). Die Shell meldet auf diesem Gerät „Halten endet“ schon ~70 ms nach „Halten beginnt“, obwohl die Taste noch gedrückt ist; der Hintergrundprozess fragt deshalb während des Haltens den Zustand von Win, Umschalt und F23 ab und beendet das Halten erst beim Loslassen. Kurz gehalten ohne zu sprechen → die Pille hört freihändig weiter zu.
 - **Gesten im Overlay:** Bei einem Zug, der auf Text beginnt, entscheidet die erste Bewegung (10 DIPs): seitwärts = Text markieren, hoch/runter = einkreisen. Seitwärts begonnene Züge können nur in den ersten 0,4 s noch zum Einkreisen werden; danach bleiben sie Textauswahl. Die Linie wird gleichmäßig abgetastet und gemittelt; die 48 Punkte (Adreno-Budget) werden nach Krümmung verteilt, sonst entstehen in engen Kurven sichtbare Knicke.
-- **KI-Dienste und Kosten:** `pilotlight-net` bleibt beim blockierenden `ureq` mit SChannel und eigenem SSE-Decoder und spricht drei Formate: OpenRouter, OpenAI-kompatibel (`/chat/completions`; Token-Zahlen über `stream_options.include_usage`, Server, die das mit 400/422 ablehnen, bekommen die Anfrage noch einmal ohne) und Anthropic (`/messages`, `anthropic-version: 2026-10-21`, Denken als `thinking`-Blöcke mit `display: summarized`; `temperature` lehnt diese Version ab und wird nie geschickt). Das offizielle Anthropic-SDK wäre asynchron (tokio) und brächte eine eigene TLS-Schicht mit, daher rohes HTTP. Echte Kosten meldet nur OpenRouter (`usage.cost`, bei eigenem Anbieter-Schlüssel plus `upstream_inference_cost`), den Tarif liefert die zwischengespeicherte Modellliste. Für die anderen Dienste gibt es keine verlässliche Preisquelle über die API; statt einer eingebauten Preistabelle, die still veraltet, trägt der Nutzer Preise selbst ein, die Kosten erscheinen dann als Schätzung. Der Verlauf (Schema 3) speichert je Antwort Dienst, Anbieter, Tarif, Cache-Tokens und Kostenquelle; ältere Programmversionen öffnen eine Datenbank mit Schema 3 nicht mehr. Gegen die echten Dienste nicht live getestet, nur mit Parser-Tests und dem Mock-Server der Pille (`--mock-llm` spricht das Format des eingestellten Dienstes).
+- **KI-Dienste und Kosten:** `emberwick-net` bleibt beim blockierenden `ureq` mit SChannel und eigenem SSE-Decoder und spricht drei Formate: OpenRouter, OpenAI-kompatibel (`/chat/completions`; Token-Zahlen über `stream_options.include_usage`, Server, die das mit 400/422 ablehnen, bekommen die Anfrage noch einmal ohne) und Anthropic (`/messages`, `anthropic-version: 2026-10-21`, Denken als `thinking`-Blöcke mit `display: summarized`; `temperature` lehnt diese Version ab und wird nie geschickt). Das offizielle Anthropic-SDK wäre asynchron (tokio) und brächte eine eigene TLS-Schicht mit, daher rohes HTTP. Echte Kosten meldet nur OpenRouter (`usage.cost`, bei eigenem Anbieter-Schlüssel plus `upstream_inference_cost`), den Tarif liefert die zwischengespeicherte Modellliste. Für die anderen Dienste gibt es keine verlässliche Preisquelle über die API; statt einer eingebauten Preistabelle, die still veraltet, trägt der Nutzer Preise selbst ein, die Kosten erscheinen dann als Schätzung. Der Verlauf (Schema 3) speichert je Antwort Dienst, Anbieter, Tarif, Cache-Tokens und Kostenquelle; ältere Programmversionen öffnen eine Datenbank mit Schema 3 nicht mehr. Gegen die echten Dienste nicht live getestet, nur mit Parser-Tests und dem Mock-Server der Pille (`--mock-llm` spricht das Format des eingestellten Dienstes).
 - **Hintergrund-Threads wecken die UI** über `Host::waker()` (eine zusammengefasste Fenstermeldung), statt dass die UI pollt.
 - **Messungen nur mit eingeschaltetem Bildschirm:** Bei gesperrter Sitzung oder aus geschaltetem Display drosselt DWM auf ~1 Bild pro Sekunde; der Overlay-Bericht warnt dann (`display_refreshes`).
-- **Werkzeuge und Modelle:** Modelle liegen nicht mehr im Repo, sondern in `%LOCALAPPDATA%\Pilotlight\models` (dort sucht sie die App, und dort legt sie später der Installer bzw. der Modell-Download ab). Gelöscht, um Platz zu schaffen: das LLVM für whisper.cpp (5,8 GB), die Whisper-ggml-Modelle (2,2 GB) und die nicht genutzten OCR-Server-, fp16- und int8-Modelle. Whisper lässt sich nur nach erneutem Laden von LLVM und Modell wieder bauen.
+- **Werkzeuge und Modelle:** Modelle liegen nicht mehr im Repo, sondern in `%LOCALAPPDATA%\Emberwick\models` (dort sucht sie die App, und dort legt sie später der Installer bzw. der Modell-Download ab). Gelöscht, um Platz zu schaffen: das LLVM für whisper.cpp (5,8 GB), die Whisper-ggml-Modelle (2,2 GB) und die nicht genutzten OCR-Server-, fp16- und int8-Modelle. Whisper lässt sich nur nach erneutem Laden von LLVM und Modell wieder bauen.
 - **Installer:** Assistent aus `TaskDialogIndirect`-Seiten (systemeigen, ohne UI-Bibliothek; bleibt allerdings auch im
   dunklen Modus hell). Die Nutzlast hängt als Overlay hinter der exe (je Datei Brotli in reinem Rust, SHA-256); dieselbe
   exe ohne Nutzlast wird zu `uninstall.exe`. arm64: 12,8 MB (Stub 1,3 MB, entpackt 36 MB, Packen ~36 s mit Qualität 11).
   Windows startet Programme ohne Manifest, deren Name „setup“ enthält, mit Adminrechten (Installer-Erkennung) – auch die
-  Test-exe `pilotlight_setup-<hash>.exe` („erfordert erhöhte Rechte“, os error 740); das `asInvoker`-Manifest geht deshalb an alle
+  Test-exe `emberwick_setup-<hash>.exe` („erfordert erhöhte Rechte“, os error 740); das `asInvoker`-Manifest geht deshalb an alle
   gelinkten Ziele.
 - **Copilot-Taste und Einstellungen:** Die Wahl des Nutzers steht in `HKCU\Software\Microsoft\Windows\Shell\BrandedKey`
   (`BrandedKeyChoiceType` = `App`, `AppAumid` = `<Paketfamilie>!App`, die Familie leitet Windows aus Name und Herausgeber
@@ -229,7 +231,7 @@ Code, der sich bewährt, wandert in Phase 1 in die echten Crates.
 - **x64:** baut als Cross-Build auf dem ARM64-Rechner ohne weitere VS-Komponenten (Rust-Ziel `x86_64-pc-windows-msvc`;
   MSVC 14.44 bringt `lib\x64` und `bin\Hostarm64\x64` mit). Die Manifeste nennen dann `amd64`, das Paket
   `ProcessorArchitecture="x64"`. ONNX Runtime 1.32.0 für x64 stammt aus dem offiziellen Release (von Microsoft
-  signiert) und liegt ohne PDBs unter `third_party\onnxruntime-win-x64-1.32.0\`. `pilotlight-setup-x64.exe` 14,1 MB. Unter
+  signiert) und liegt ohne PDBs unter `third_party\onnxruntime-win-x64-1.32.0\`. `emberwick-setup-x64.exe` 14,1 MB. Unter
   Emulation geprüft: Programme starten, Setup-Probelauf und Deinstallation laufen durch. OCR, Spracherkennung und
   Overlay auf echter x64-Hardware noch offen.
-- **Client-App (Slint 1.19.1, Adreno, 175 %):** Software-Renderer: Fenster sichtbar ~30 ms nach Start von `main`, 14 MB privat / 36 MB Working Set, Scrollen einer Unterhaltung mit Code, Tabelle und Listen 1,2 ms pro Bild (Spitze 4 ms), exe 14,8 MB. FemtoVG (OpenGL): 0,3–0,8 s bis zum ersten Bild, 143–165 MB privat, beim ersten Scrollen Hänger bis 0,44 s, exe 14,6 MB. FemtoVG-wgpu nicht verlässlich gemessen (GPU-Weg wie FemtoVG, daher nicht weiter verfolgt); Skia lässt sich mit MSVC 14.44 nicht linken. Messung: `pilotlight-app --bench <datei> --select <id>` (5 Läufe je Renderer, Fenster außerhalb des Bildschirms).
+- **Client-App (Slint 1.19.1, Adreno, 175 %):** Software-Renderer: Fenster sichtbar ~30 ms nach Start von `main`, 14 MB privat / 36 MB Working Set, Scrollen einer Unterhaltung mit Code, Tabelle und Listen 1,2 ms pro Bild (Spitze 4 ms), exe 14,8 MB. FemtoVG (OpenGL): 0,3–0,8 s bis zum ersten Bild, 143–165 MB privat, beim ersten Scrollen Hänger bis 0,44 s, exe 14,6 MB. FemtoVG-wgpu nicht verlässlich gemessen (GPU-Weg wie FemtoVG, daher nicht weiter verfolgt); Skia lässt sich mit MSVC 14.44 nicht linken. Messung: `emberwick-app --bench <datei> --select <id>` (5 Läufe je Renderer, Fenster außerhalb des Bildschirms).

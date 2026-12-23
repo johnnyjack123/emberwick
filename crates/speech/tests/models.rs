@@ -1,15 +1,15 @@
 //! End-to-end tests with the real models and the spike's test audio. They
 //! skip (and pass) when models, ONNX Runtime or test data are not on this
 //! machine; see `paths::dev` for where they are looked up and
-//! `pilotlight_core::test_assets` for how CI reports skips.
+//! `emberwick_core::test_assets` for how CI reports skips.
 
 use std::path::PathBuf;
 
-use pilotlight_core::test_assets::{self, ORT, PARAKEET_MODEL, TEST_AUDIO, VAD_MODEL};
-use pilotlight_speech::paths::dev;
-use pilotlight_speech::vad::{SileroVad, VoiceDetector};
-use pilotlight_speech::wav::{comfort_noise, load_16k_mono};
-use pilotlight_speech::{
+use emberwick_core::test_assets::{self, ORT, PARAKEET_MODEL, TEST_AUDIO, VAD_MODEL};
+use emberwick_speech::paths::dev;
+use emberwick_speech::vad::{SileroVad, VoiceDetector};
+use emberwick_speech::wav::{comfort_noise, load_16k_mono};
+use emberwick_speech::{
     AudioInput, Dictation, DictationConfig, DictationEvent, EngineChoice, EngineKind, Mode,
     OrtRuntime, SAMPLE_RATE,
 };
@@ -31,7 +31,7 @@ enum Needs {
 }
 
 /// The runtime if this machine has what `needs` names, else `None` (the test
-/// then skips, see `pilotlight_core::test_assets`).
+/// then skips, see `emberwick_core::test_assets`).
 #[track_caller]
 fn setup(needs: Needs) -> Option<OrtRuntime> {
     let models = dev::model_paths();
@@ -82,10 +82,10 @@ fn environment_is_created_once_and_reused() {
     );
     assert_eq!(first, again);
     // Sharing an environment does not replace the one already in use.
-    let shared = pilotlight_speech::ort_env::current().unwrap();
-    pilotlight_speech::ort_env::share(shared);
+    let shared = emberwick_speech::ort_env::current().unwrap();
+    emberwick_speech::ort_env::share(shared);
     assert_eq!(
-        format!("{:?}", pilotlight_speech::ort_env::current().unwrap()),
+        format!("{:?}", emberwick_speech::ort_env::current().unwrap()),
         first
     );
 }
@@ -216,8 +216,8 @@ fn push_to_talk_transcribes_everything_at_the_end() {
 
 #[test]
 fn missing_model_is_reported_before_recording() {
-    let models = pilotlight_speech::ModelPaths::new(
-        std::env::temp_dir().join("pilotlight-speech-no-models"),
+    let models = emberwick_speech::ModelPaths::new(
+        std::env::temp_dir().join("emberwick-speech-no-models"),
     );
     let cfg = DictationConfig::new(
         EngineChoice::recommended(EngineKind::Parakeet, &models),
@@ -227,7 +227,7 @@ fn missing_model_is_reported_before_recording() {
     let err = Dictation::start(cfg).err().expect("must fail");
     assert!(matches!(
         err,
-        pilotlight_speech::SpeechError::ModelMissing(_)
+        emberwick_speech::SpeechError::ModelMissing(_)
     ));
     assert!(err.to_string().contains("nicht gefunden"));
 }

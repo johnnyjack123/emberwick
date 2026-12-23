@@ -5,16 +5,16 @@
 //! per process.
 //!
 //! ```text
-//! cargo run -p pilotlight-ui --release --example adreno_probe -- <kind> [--size WxH] [--dpi 168] [--warp]
+//! cargo run -p emberwick-ui --release --example adreno_probe -- <kind> [--size WxH] [--dpi 168] [--warp]
 //! options: --count N (rects, text, polylines), --aliased, --noclear,
 //! --shot (draw a full-size opaque bitmap first, like the overlay), --target bitmap|cannot_draw|swap
 //! kinds: none rect rrect_fill rrect_stroke ellipse lines path_stroke path_fill arcs layer text
 //! ```
 
-use pilotlight_ui::gfx::{Gfx, rect, rrect, v2};
-use pilotlight_ui::metrics::mem_info;
-use pilotlight_ui::text;
-use pilotlight_ui::theme::rgba;
+use emberwick_ui::gfx::{Gfx, rect, rrect, v2};
+use emberwick_ui::metrics::mem_info;
+use emberwick_ui::text;
+use emberwick_ui::theme::rgba;
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT_NORMAL;

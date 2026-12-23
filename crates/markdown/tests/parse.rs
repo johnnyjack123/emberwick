@@ -1,4 +1,4 @@
-use pilotlight_markdown::{
+use emberwick_markdown::{
     Alignment, Block, CodeBlock, Inline, InlineStyle, List, ListItem, StyleSpan, StyledText, Table,
     inlines_to_plain_text, parse, styled_text, to_plain_text,
 };

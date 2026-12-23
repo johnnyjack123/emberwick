@@ -3638,34 +3638,34 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5be167a7af36ee22fe3115051bc51f6e6c7054c9348e28deb4f49bd6f705a315"
 
 [[package]]
-name = "pilotlight"
+name = "emberwick"
 version = "0.1.0"
 dependencies = [
  "embed-resource",
- "pilotlight-core",
- "pilotlight-markdown",
- "pilotlight-net",
- "pilotlight-ocr",
- "pilotlight-runtime",
- "pilotlight-speech",
- "pilotlight-store",
- "pilotlight-ui",
+ "emberwick-core",
+ "emberwick-markdown",
+ "emberwick-net",
+ "emberwick-ocr",
+ "emberwick-runtime",
+ "emberwick-speech",
+ "emberwick-store",
+ "emberwick-ui",
  "serde_json",
  "windows 0.101.0",
  "windows-numerics 0.101.0",
 ]
 
 [[package]]
-name = "pilotlight-app"
+name = "emberwick-app"
 version = "0.1.0"
 dependencies = [
  "embed-resource",
- "pilotlight-core",
- "pilotlight-markdown",
- "pilotlight-models",
- "pilotlight-net",
- "pilotlight-store",
- "pilotlight-ui",
+ "emberwick-core",
+ "emberwick-markdown",
+ "emberwick-models",
+ "emberwick-net",
+ "emberwick-store",
+ "emberwick-ui",
  "raw-window-handle",
  "rusqlite",
  "serde",
@@ -3677,7 +3677,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "pilotlight-core"
+name = "emberwick-core"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -3686,27 +3686,27 @@ dependencies = [
 ]
 
 [[package]]
-name = "pilotlight-markdown"
+name = "emberwick-markdown"
 version = "0.1.0"
 dependencies = [
  "pulldown-cmark",
 ]
 
 [[package]]
-name = "pilotlight-models"
+name = "emberwick-models"
 version = "0.1.0"
 dependencies = [
- "pilotlight-core",
+ "emberwick-core",
  "sha2",
  "ureq",
  "windows 0.101.0",
 ]
 
 [[package]]
-name = "pilotlight-net"
+name = "emberwick-net"
 version = "0.1.0"
 dependencies = [
- "pilotlight-core",
+ "emberwick-core",
  "serde",
  "serde_json",
  "ureq",
@@ -3715,87 +3715,87 @@ dependencies = [
 ]
 
 [[package]]
-name = "pilotlight-ocr"
+name = "emberwick-ocr"
 version = "0.1.0"
 dependencies = [
  "image",
  "ort",
- "pilotlight-core",
- "pilotlight-ort",
+ "emberwick-core",
+ "emberwick-ort",
  "windows 0.101.0",
 ]
 
 [[package]]
-name = "pilotlight-ort"
+name = "emberwick-ort"
 version = "0.1.0"
 dependencies = [
  "ort",
- "pilotlight-core",
+ "emberwick-core",
 ]
 
 [[package]]
-name = "pilotlight-runtime"
+name = "emberwick-runtime"
 version = "0.1.0"
 dependencies = [
- "pilotlight-core",
- "pilotlight-models",
- "pilotlight-ocr",
- "pilotlight-runtime-client",
- "pilotlight-speech",
+ "emberwick-core",
+ "emberwick-models",
+ "emberwick-ocr",
+ "emberwick-runtime-client",
+ "emberwick-speech",
  "serde_json",
  "windows 0.101.0",
 ]
 
 [[package]]
-name = "pilotlight-runtime-client"
+name = "emberwick-runtime-client"
 version = "0.1.0"
 dependencies = [
- "pilotlight-core",
+ "emberwick-core",
  "serde_json",
  "windows 0.101.0",
 ]
 
 [[package]]
-name = "pilotlight-setup"
+name = "emberwick-setup"
 version = "0.1.0"
 dependencies = [
  "brotli",
  "brotli-decompressor",
  "embed-resource",
- "pilotlight-core",
- "pilotlight-models",
- "pilotlight-store",
+ "emberwick-core",
+ "emberwick-models",
+ "emberwick-store",
  "sha2",
  "windows 0.101.0",
 ]
 
 [[package]]
-name = "pilotlight-speech"
+name = "emberwick-speech"
 version = "0.1.0"
 dependencies = [
  "hound",
  "ort",
- "pilotlight-core",
- "pilotlight-ort",
+ "emberwick-core",
+ "emberwick-ort",
  "whisper-rs",
  "windows 0.101.0",
 ]
 
 [[package]]
-name = "pilotlight-store"
+name = "emberwick-store"
 version = "0.1.0"
 dependencies = [
- "pilotlight-core",
+ "emberwick-core",
  "rusqlite",
  "windows 0.101.0",
 ]
 
 [[package]]
-name = "pilotlight-ui"
+name = "emberwick-ui"
 version = "0.1.0"
 dependencies = [
- "pilotlight-core",
- "pilotlight-markdown",
+ "emberwick-core",
+ "emberwick-markdown",
  "windows 0.101.0",
  "windows-numerics 0.101.0",
 ]

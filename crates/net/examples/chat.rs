@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! $env:OPENROUTER_API_KEY = "..."
-//! cargo run -p pilotlight-net --example chat -- "Frage" [--model ID] [--image bild.png] [--reasoning low|none|high]
+//! cargo run -p emberwick-net --example chat -- "Frage" [--model ID] [--image bild.png] [--reasoning low|none|high]
 //! ```
 //!
 //! The key comes from the environment here only; the app passes it in from
@@ -11,8 +11,8 @@
 use std::path::Path;
 use std::time::Instant;
 
-use pilotlight_net::image::encode_file;
-use pilotlight_net::{
+use emberwick_net::image::encode_file;
+use emberwick_net::{
     ApiKey, ChatEvent, ChatRequest, ChatSession, Client, ClientConfig, ImageLimits, Message, ModelCatalog, ReasoningOpts,
 };
 
@@ -38,7 +38,7 @@ fn main() {
     request.messages.push(Message::system("Antworte knapp auf Deutsch, in Markdown."));
     match opt("--image") {
         Some(path) => {
-            let cache = std::env::temp_dir().join("pilotlight");
+            let cache = std::env::temp_dir().join("emberwick");
             match ModelCatalog::load(&client, &cache, ModelCatalog::MAX_AGE).map(|c| c.accepts_images(&model)) {
                 Ok(Some(false)) => fail(format!("{model} nimmt keine Bilder an.")),
                 Ok(None) => eprintln!("Hinweis: {model} steht nicht in der Modellliste."),

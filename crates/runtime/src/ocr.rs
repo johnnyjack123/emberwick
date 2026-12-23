@@ -2,12 +2,12 @@
 
 use std::path::PathBuf;
 
-use pilotlight_core::tr;
+use emberwick_core::tr;
 use serde_json::{Value, json};
 
-use pilotlight_core::config::{Charset, Config};
-use pilotlight_ocr::{ImageView, OcrEngine, PaddleConfig, PaddleOcr, Quad, TextLine};
-use pilotlight_runtime_client::protocol::base64;
+use emberwick_core::config::{Charset, Config};
+use emberwick_ocr::{ImageView, OcrEngine, PaddleConfig, PaddleOcr, Quad, TextLine};
+use emberwick_runtime_client::protocol::base64;
 
 use super::rpc::{Params, RpcError};
 
@@ -17,12 +17,12 @@ const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
 
 pub fn paddle_config(cfg: &Config) -> PaddleConfig {
     let mut paddle = PaddleConfig::from_models_dir(
-        pilotlight_core::paths::ort_dll(),
-        pilotlight_core::paths::models_dir(),
+        emberwick_core::paths::ort_dll(),
+        emberwick_core::paths::models_dir(),
     );
     paddle.rec.charset = match cfg.ocr.charset {
-        Charset::Latin => pilotlight_ocr::Charset::Latin,
-        Charset::Full => pilotlight_ocr::Charset::All,
+        Charset::Latin => emberwick_ocr::Charset::Latin,
+        Charset::Full => emberwick_ocr::Charset::All,
     };
     paddle
 }
@@ -277,8 +277,8 @@ pub fn result_json(image: &Image, lines: &[TextLine]) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pilotlight_ocr::{Point, Word};
-    use pilotlight_runtime_client::protocol::code;
+    use emberwick_ocr::{Point, Word};
+    use emberwick_runtime_client::protocol::code;
 
     fn params(v: Value) -> serde_json::Map<String, Value> {
         v.as_object().unwrap().clone()
@@ -325,7 +325,7 @@ mod tests {
 
     #[test]
     fn missing_files_and_oversized_images_are_input_errors() {
-        let missing = Source::Path(std::env::temp_dir().join("pilotlight-gibt-es-nicht.png"));
+        let missing = Source::Path(std::env::temp_dir().join("emberwick-gibt-es-nicht.png"));
         assert_eq!(decode(missing).err().unwrap().code, code::INVALID_INPUT);
         let huge = Source::Bgra {
             data: Vec::new(),

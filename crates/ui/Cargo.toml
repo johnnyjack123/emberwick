@@ -1,5 +1,5 @@
 [package]
-name = "pilotlight-ui"
+name = "emberwick-ui"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,8 +8,8 @@ publish = false
 description = "Hand-drawn UI toolkit on DirectComposition, Direct2D and DirectWrite, plus screen capture"
 
 [dependencies]
-pilotlight-core = { path = "../core" }
-pilotlight-markdown = { path = "../markdown" }
+emberwick-core = { path = "../core" }
+emberwick-markdown = { path = "../markdown" }
 windows-numerics = "0.101"
 
 [dependencies.windows]

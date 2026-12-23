@@ -1,10 +1,11 @@
-# App-Symbol „Pilotlight“
+# App-Symbol „Emberwick“
 
 ## Idee
 
-Eine **Strich-Flamme mit Zündflamme**: außen eine blaue Flamme aus einer runden Linie, innen eine
-kleine warme Flamme. Die Zündflamme eines Gasbrenners brennt klein und immer bereit und entzündet den
-großen Brenner erst bei Bedarf, so wie die Laufzeit erst bei Bedarf startet und die Apps antreibt.
+Eine **Strich-Flamme mit Glut**: außen eine blaue Flamme aus einer runden Linie, innen eine kleine
+warme Flamme (im Code „pilot“, wie die Zündflamme eines Gasbrenners). Sie brennt klein und immer bereit
+und entfacht die große Flamme erst bei Bedarf, so wie die Laufzeit erst bei Bedarf startet und die Apps
+antreibt; der Name Emberwick (Glut und Docht) greift das auf.
 Dasselbe Symbol gilt für die Apps und für die Laufzeit (die keine Oberfläche hat; ihr Symbol erscheint
 nur im Setup und in der Liste der installierten Apps).
 
@@ -27,7 +28,7 @@ zuerst das gewählte Symbol, dann die Dateien aus `variants/` nach Namen.
 
 | Datei | Bewertung |
 |---|---|
-| `pilotlight.svg` (**gewählt**) | Freistehende Strich-Flamme. Dasselbe Bild als App-Symbol, im Setup und als Glyphe in der App; frei stehende Symbole sind unter Windows 11 die Regel. Bei 16 px die schwächste Fernwirkung der neuen Entwürfe, liest sich dort aber noch als blauer Ring mit orangem Kern. |
+| `emberwick.svg` (**gewählt**) | Freistehende Strich-Flamme. Dasselbe Bild als App-Symbol, im Setup und als Glyphe in der App; frei stehende Symbole sind unter Windows 11 die Regel. Bei 16 px die schwächste Fernwirkung der neuen Entwürfe, liest sich dort aber noch als blauer Ring mit orangem Kern. |
 | `variants/d-kachel.svg` (Zweitplatzierte) | Dieselbe Flamme weiß mit bernsteinfarbener Zündflamme auf blauer Kachel. Bei 16 px und auf jedem Hintergrund am kräftigsten, aber ein anderes Bild als die Glyphe in der App, und Kacheln sind unter Windows 11 die Ausnahme. Die Wahl, wenn Sichtbarkeit im Infobereich und in Listen vor allem anderen geht. |
 | `variants/e-offen.svg` | Der Strich bleibt links unten offen, wie in einem Zug gezeichnet. Lebendiger, aber bei 16–32 px wirkt die Lücke wie ein Fehler; dort gilt deshalb die geschlossene Form, und der Unterschied bleibt auf große Größen beschränkt. |
 | `variants/f-nacht.svg` | Die farbige Flamme auf nachtblauer Kachel. Edel und auf hellen Taskleisten kräftig, auf dunklen verschwindet die Kachel fast. |
@@ -58,14 +59,14 @@ demselben Raster (32 × 32) mit denselben Pfaden:
 
 | Datei | Wofür | Unterschied |
 |---|---|---|
-| `pilotlight.svg` | 40 px und größer, `Square150x150Logo.png` | Strich 2,6; Zündflamme als Strich |
-| `pilotlight.small.svg` | 16–32 px, `Square44x44Logo.png`, `StoreLogo.png`, Glyphe in der App | 6 % größer und mittig, Strich 3,2; Zündflamme gefüllt, ihr Innenraum liefe sonst zu |
+| `emberwick.svg` | 40 px und größer, `Square150x150Logo.png` | Strich 2,6; Zündflamme als Strich |
+| `emberwick.small.svg` | 16–32 px, `Square44x44Logo.png`, `StoreLogo.png`, Glyphe in der App | 6 % größer und mittig, Strich 3,2; Zündflamme gefüllt, ihr Innenraum liefe sonst zu |
 
 `Square44x44Logo.png` und `StoreLogo.png` bekommen die kleine Zeichnung, weil die Shell ohne
 `resources.pri` keine `targetsize-*`-Varianten hat und das 44-px-Logo selbst verkleinert, auf der
 Taskleiste bis auf 24 px.
 
-## In der App: `pilotlight_ui::brand::Flame`
+## In der App: `emberwick_ui::brand::Flame`
 
 `crates/ui/src/brand.rs` zeichnet die kleine Zeichnung mit Direct2D (gleiche Pfade und Farben;
 Änderungen immer in beiden Dateien). `Flame::new(gfx)` baut Geometrie, Strichstil und Pinsel einmal,
@@ -93,7 +94,7 @@ nur Start- und Endpunkt seines Verlaufs. Mehrkosten während der Animation: zwei
 Vorschau (Overlay- und Pillengröße bei 100–200 %, hell und dunkel, Animationsstreifen):
 
 ```powershell
-cmd /c "cargo run -p pilotlight-ui --release --example brand_glyph 2>&1"   # → out\brand_glyph.png
+cmd /c "cargo run -p emberwick-ui --release --example brand_glyph 2>&1"   # → out\brand_glyph.png
 ```
 
 Zeilen je Thema: still in allen Größen samt 4-fach-Vergrößerung; Pille bei 175 % mit `busy = 1`,
@@ -103,10 +104,10 @@ t = 0 … 1,5 s; dasselbe in Overlay-Größe bei 100 %; groß, während `busy` v
 
 | Datei | Inhalt |
 |---|---|
-| `pilotlight.svg`, `pilotlight.small.svg` | Quellen, siehe oben |
+| `emberwick.svg`, `emberwick.small.svg` | Quellen, siehe oben |
 | `variants/` | andere und verworfene Entwürfe (`<name>.small.svg` = deren kleine Zeichnung), `gallery.png`, `preview.png` |
 | `render/` | Werkzeug, das alles unter `out/` und die Vergleiche in `variants/` erzeugt (eigener Cargo-Workspace, `resvg`, kein Clang nötig) |
-| `out/pilotlight.ico` | 16, 20, 24, 28, 32, 40, 48, 64 px (32 Bit) und 256 px (PNG). 28 px ist das kleine Symbol (Infobereich) bei 175 % |
+| `out/emberwick.ico` | 16, 20, 24, 28, 32, 40, 48, 64 px (32 Bit) und 256 px (PNG). 28 px ist das kleine Symbol (Infobereich) bei 175 % |
 | `out/Square44x44Logo.png`, `out/Square150x150Logo.png`, `out/StoreLogo.png` | Paket-Logos, gleiche Größen und Ränder wie bisher |
 | `out/preview.png` | alle Größen bis 256 px auf heller und dunkler Taskleiste und Acryl, 16/24/32 px zusätzlich pixelgenau vergrößert |
 
@@ -126,8 +127,8 @@ cmd /c "cargo run --release --manifest-path packaging/icon/render/Cargo.toml -- 
 
 ## Nach dem Rendern
 
-`out/pilotlight.ico` ist das Programmsymbol in `apps/pilotlight/res/pilotlight.ico` (auch `pilotlight-app`
-und `pilotlight-setup` binden es ein; der Infobereich lädt dasselbe Symbol). Die drei Logos aus `out/`
+`out/emberwick.ico` ist das Programmsymbol in `apps/emberwick/res/emberwick.ico` (auch `emberwick-app`
+und `emberwick-setup` binden es ein; der Infobereich lädt dasselbe Symbol). Die drei Logos aus `out/`
 gehören nach `packaging/Assets/`. Beide Kopien nach jedem Rendern aktualisieren.
 
 `Square44x44Logo.targetsize-*`-Varianten bringen nur etwas mit einer `resources.pri` (makepri). Das Paket

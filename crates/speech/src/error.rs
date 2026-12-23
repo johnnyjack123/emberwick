@@ -3,7 +3,7 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use pilotlight_core::tr;
+use emberwick_core::tr;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SpeechError {

@@ -1,7 +1,7 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use pilotlight_core::tr;
+use emberwick_core::tr;
 
 /// Everything that can go wrong in OCR. `Display` is in the UI language because
 /// the overlay shows these messages to the user; technical details from ONNX

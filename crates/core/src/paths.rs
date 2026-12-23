@@ -1,11 +1,11 @@
 //! Where things live on disk.
 //!
-//! - Config (roams with the user): `%APPDATA%\Pilotlight\config.toml`
-//! - Data (machine-local): `%LOCALAPPDATA%\Pilotlight\` with the history database,
+//! - Config (roams with the user): `%APPDATA%\Emberwick\config.toml`
+//! - Data (machine-local): `%LOCALAPPDATA%\Emberwick\` with the history database,
 //!   attachments, logs and the default models folder.
 //!
-//! Development overrides: `PILOTLIGHT_CONFIG_DIR`, `PILOTLIGHT_DATA_DIR`, `PILOTLIGHT_MODELS_DIR`, `PILOTLIGHT_ORT_DLL`,
-//! `PILOTLIGHT_RUNTIME_PIPE`, `PILOTLIGHT_RUNTIME_EXE`.
+//! Development overrides: `EMBERWICK_CONFIG_DIR`, `EMBERWICK_DATA_DIR`, `EMBERWICK_MODELS_DIR`, `EMBERWICK_ORT_DLL`,
+//! `EMBERWICK_RUNTIME_PIPE`, `EMBERWICK_RUNTIME_EXE`.
 //! Without them, models and ONNX Runtime fall back to the source checkout this crate
 //! was built from, so dev builds find the large local assets without setup.
 
@@ -24,19 +24,19 @@ use crate::app::APP_ID;
 pub const ORT_DIST_DIR: &str = "onnxruntime-win-arm64-1.32.0";
 const ORT_DLL: &str = "onnxruntime.dll";
 
-pub const ENV_CONFIG_DIR: &str = "PILOTLIGHT_CONFIG_DIR";
-pub const ENV_DATA_DIR: &str = "PILOTLIGHT_DATA_DIR";
-pub const ENV_MODELS_DIR: &str = "PILOTLIGHT_MODELS_DIR";
-pub const ENV_ORT_DLL: &str = "PILOTLIGHT_ORT_DLL";
+pub const ENV_CONFIG_DIR: &str = "EMBERWICK_CONFIG_DIR";
+pub const ENV_DATA_DIR: &str = "EMBERWICK_DATA_DIR";
+pub const ENV_MODELS_DIR: &str = "EMBERWICK_MODELS_DIR";
+pub const ENV_ORT_DLL: &str = "EMBERWICK_ORT_DLL";
 /// Pipe of the local AI runtime, as a name or a full `\\.\pipe\…` path. Lets tests
 /// run their own runtime next to an installed one.
-pub const ENV_RUNTIME_PIPE: &str = "PILOTLIGHT_RUNTIME_PIPE";
+pub const ENV_RUNTIME_PIPE: &str = "EMBERWICK_RUNTIME_PIPE";
 /// Executable clients start when the runtime is not running, before the registry.
-pub const ENV_RUNTIME_EXE: &str = "PILOTLIGHT_RUNTIME_EXE";
+pub const ENV_RUNTIME_EXE: &str = "EMBERWICK_RUNTIME_EXE";
 
 const PIPE_PREFIX: &str = r"\\.\pipe\";
 
-/// `\\.\pipe\Pilotlight.Runtime.<SID>`, or what `PILOTLIGHT_RUNTIME_PIPE` says.
+/// `\\.\pipe\Emberwick.Runtime.<SID>`, or what `EMBERWICK_RUNTIME_PIPE` says.
 pub fn runtime_pipe() -> String {
     match std::env::var(ENV_RUNTIME_PIPE) {
         Ok(v) if !v.trim().is_empty() => pipe_path(v.trim()),
@@ -69,7 +69,7 @@ pub fn pipe_path(name: &str) -> String {
     }
 }
 
-/// `%APPDATA%\Pilotlight`.
+/// `%APPDATA%\Emberwick`.
 pub fn config_dir() -> PathBuf {
     env_path(ENV_CONFIG_DIR)
         .unwrap_or_else(|| known_folder(&FOLDERID_RoamingAppData, "APPDATA").join(APP_ID))
@@ -79,7 +79,7 @@ pub fn config_file() -> PathBuf {
     config_dir().join("config.toml")
 }
 
-/// `%LOCALAPPDATA%\Pilotlight`.
+/// `%LOCALAPPDATA%\Emberwick`.
 pub fn data_dir() -> PathBuf {
     env_path(ENV_DATA_DIR)
         .unwrap_or_else(|| known_folder(&FOLDERID_LocalAppData, "LOCALAPPDATA").join(APP_ID))
@@ -148,7 +148,7 @@ pub fn exe_dir() -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// `pilotlight-app.exe` next to the running executable.
+/// `emberwick-app.exe` next to the running executable.
 pub fn client_exe() -> PathBuf {
     exe_dir()
         .unwrap_or_default()
@@ -218,17 +218,17 @@ mod tests {
 
     #[test]
     fn worktree_suffix_is_stripped() {
-        let wt = Path::new(r"C:\src\pilotlight\.claude\worktrees\agent-1");
-        assert_eq!(strip_worktree(wt), PathBuf::from(r"C:\src\pilotlight"));
-        let plain = Path::new(r"C:\src\pilotlight");
+        let wt = Path::new(r"C:\src\emberwick\.claude\worktrees\agent-1");
+        assert_eq!(strip_worktree(wt), PathBuf::from(r"C:\src\emberwick"));
+        let plain = Path::new(r"C:\src\emberwick");
         assert_eq!(strip_worktree(plain), plain.to_path_buf());
     }
 
     #[test]
     fn pipe_names_get_the_pipe_prefix_once() {
         assert_eq!(
-            pipe_path("Pilotlight.Runtime"),
-            r"\\.\pipe\Pilotlight.Runtime"
+            pipe_path("Emberwick.Runtime"),
+            r"\\.\pipe\Emberwick.Runtime"
         );
         assert_eq!(pipe_path(r"\\.\pipe\x"), r"\\.\pipe\x");
         assert_eq!(pipe_path(r"\\.\PIPE\x"), r"\\.\PIPE\x");
@@ -239,9 +239,9 @@ mod tests {
     fn the_runtime_pipe_belongs_to_the_user() {
         assert_eq!(
             user_runtime_pipe(Some("S-1-5-21-1-2-3-1001")),
-            r"\\.\pipe\Pilotlight.Runtime.S-1-5-21-1-2-3-1001"
+            r"\\.\pipe\Emberwick.Runtime.S-1-5-21-1-2-3-1001"
         );
-        assert_eq!(user_runtime_pipe(None), r"\\.\pipe\Pilotlight.Runtime");
+        assert_eq!(user_runtime_pipe(None), r"\\.\pipe\Emberwick.Runtime");
         if std::env::var_os(ENV_RUNTIME_PIPE).is_none() {
             let sid = crate::user::current_sid().unwrap();
             assert_eq!(runtime_pipe(), user_runtime_pipe(Some(&sid)));

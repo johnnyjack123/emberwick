@@ -1,7 +1,7 @@
 //! Secrets in the Windows Credential Manager (generic credentials), encrypted with
 //! the user's logon credentials by Windows and never written to our files.
 //!
-//! Target names are `Pilotlight:<name>`; they show up under
+//! Target names are `Emberwick:<name>`; they show up under
 //! „Anmeldeinformationsverwaltung › Windows-Anmeldeinformationen › Generische“.
 
 use windows::Win32::Foundation::ERROR_NOT_FOUND;
@@ -12,7 +12,7 @@ use windows::Win32::Security::Credentials::{
 use windows::core::{PCWSTR, PWSTR};
 
 use crate::{Result, StoreError};
-use pilotlight_core::config::AiService;
+use emberwick_core::config::AiService;
 
 /// Name of the OpenRouter API key. It predates the other services and keeps
 /// its name, so a key stored by an older version keeps working.
@@ -46,7 +46,7 @@ pub fn api_key(service: AiService) -> Result<Option<String>> {
 const MAX_BLOB_BYTES: usize = 5 * 512;
 
 fn target(name: &str) -> Vec<u16> {
-    pilotlight_core::wide(format!("{}:{name}", pilotlight_core::app::APP_ID))
+    emberwick_core::wide(format!("{}:{name}", emberwick_core::app::APP_ID))
 }
 
 fn is_not_found(e: &windows::core::Error) -> bool {
@@ -61,7 +61,7 @@ pub fn set(name: &str, value: &str) -> Result<()> {
     let blob_bytes = blob.len() * 2;
     if blob_bytes > MAX_BLOB_BYTES {
         wipe(&mut blob);
-        return Err(StoreError::Invalid(pilotlight_core::tr!(
+        return Err(StoreError::Invalid(emberwick_core::tr!(
             "Der Wert ist zu lang ({n} Bytes, höchstens {max})",
             "The value is too long ({n} bytes, at most {max})",
             n = blob_bytes,
@@ -69,7 +69,7 @@ pub fn set(name: &str, value: &str) -> Result<()> {
         )));
     }
     let mut target = target(name);
-    let mut user = pilotlight_core::wide(pilotlight_core::app::DISPLAY_NAME);
+    let mut user = emberwick_core::wide(emberwick_core::app::DISPLAY_NAME);
     let cred = CREDENTIALW {
         Flags: CRED_FLAGS(0),
         Type: CRED_TYPE_GENERIC,

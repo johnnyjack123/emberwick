@@ -1,5 +1,5 @@
 [package]
-name = "pilotlight-runtime-client"
+name = "emberwick-runtime-client"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +8,7 @@ publish = false
 description = "Protocol and blocking client of the local AI runtime (JSON-RPC over a named pipe)"
 
 [dependencies]
-pilotlight-core = { path = "../core" }
+emberwick-core = { path = "../core" }
 serde_json = "1"
 windows = { version = "0.101", features = [
     "Win32_Foundation",

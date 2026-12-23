@@ -4,18 +4,18 @@
 //! Locally such a test passes with a note when something is missing. CI provides
 //! some of these files and must not pass silently without them:
 //!
-//! - `PILOTLIGHT_TEST_REQUIRE` lists the groups that have to be there (comma-separated,
+//! - `EMBERWICK_TEST_REQUIRE` lists the groups that have to be there (comma-separated,
 //!   `all` for every group). A missing file of such a group fails the test.
-//! - `PILOTLIGHT_TEST_SKIP_LOG` names a file that collects every skip, one line each,
+//! - `EMBERWICK_TEST_SKIP_LOG` names a file that collects every skip, one line each,
 //!   for the job summary.
 
 use std::io::Write;
 use std::path::Path;
 
-pub const ENV_REQUIRE: &str = "PILOTLIGHT_TEST_REQUIRE";
-pub const ENV_SKIP_LOG: &str = "PILOTLIGHT_TEST_SKIP_LOG";
+pub const ENV_REQUIRE: &str = "EMBERWICK_TEST_REQUIRE";
+pub const ENV_SKIP_LOG: &str = "EMBERWICK_TEST_SKIP_LOG";
 
-/// Groups, as named in `PILOTLIGHT_TEST_REQUIRE`.
+/// Groups, as named in `EMBERWICK_TEST_REQUIRE`.
 pub const ORT: &str = "ort";
 pub const OCR_MODELS: &str = "ocr";
 pub const VAD_MODEL: &str = "vad";

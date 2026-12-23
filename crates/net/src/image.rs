@@ -140,7 +140,7 @@ pub fn encode_bgra(
 ) -> Result<EncodedImage> {
     let needed = stride as usize * h.saturating_sub(1) as usize + w as usize * 4;
     if stride < w * 4 || pixels.len() < needed {
-        return Err(crate::Error::InvalidImage(pilotlight_core::tr!(
+        return Err(crate::Error::InvalidImage(emberwick_core::tr!(
             "Puffer zu klein für {w}×{h} bei Zeilenabstand {stride}",
             "buffer too small for {w}×{h} with a row pitch of {stride}",
             w = w,

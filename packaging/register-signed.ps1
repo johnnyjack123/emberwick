@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-Installiert pilotlight.exe als signiertes Sparse-Paket "Pilotlight.App" (für die Copilot-Taste).
+Installiert emberwick.exe als signiertes Sparse-Paket "Emberwick.App" (für die Copilot-Taste).
 
 .DESCRIPTION
 Windows bietet nur signierte Pakete als Ziel der Copilot-Taste an. Das Skript
@@ -8,20 +8,20 @@ Windows bietet nur signierte Pakete als Ziel der Copilot-Taste an. Das Skript
      nicht exportierbar) und legt den öffentlichen Teil als .cer-Datei ab,
   2. prüft, ob der Rechner diesem Zertifikat vertraut; falls nicht, nennt es den einen Befehl,
      der als Administrator nötig ist, und bricht ab,
-  3. beendet den laufenden Hintergrundprozess, baut pilotlight.exe und pilotlight-app.exe, packt Manifest,
+  3. beendet den laufenden Hintergrundprozess, baut emberwick.exe und emberwick-app.exe, packt Manifest,
      Logos und Public als MSIX, signiert es und installiert es mit -ExternalLocation (ohne
      Adminrechte). Ist das Paket schon installiert, wird es mit höherer Versionsnummer an Ort und
      Stelle aktualisiert, damit die Auswahl in den Windows-Einstellungen erhalten bleibt,
   4. startet den Hintergrundprozess wieder, falls er vorher lief.
 
 Rückgängig: unregister-dev.ps1 entfernt das Paket. Das Vertrauen entfernt (als Administrator):
-  Get-ChildItem Cert:\LocalMachine\TrustedPeople | Where-Object Subject -eq 'CN=Pilotlight' | Remove-Item
+  Get-ChildItem Cert:\LocalMachine\TrustedPeople | Where-Object Subject -eq 'CN=Emberwick' | Remove-Item
 
 .EXAMPLE
 powershell -ExecutionPolicy Bypass -File packaging\register-signed.ps1
 #>
 param(
-    # Ordner mit pilotlight.exe. Standard: target\release dieses Checkouts.
+    # Ordner mit emberwick.exe. Standard: target\release dieses Checkouts.
     [string]$ExternalLocation,
     # Nicht vorher bauen.
     [switch]$NoBuild
@@ -49,14 +49,14 @@ $cert = Get-ChildItem Cert:\CurrentUser\My |
 if (-not $cert) {
     $cert = New-SelfSignedCertificate -Type Custom -Subject $publisher `
         -KeyUsage DigitalSignature -KeyExportPolicy NonExportable `
-        -FriendlyName 'Pilotlight (Dev)' -NotAfter (Get-Date).AddYears(3) `
+        -FriendlyName 'Emberwick (Dev)' -NotAfter (Get-Date).AddYears(3) `
         -CertStoreLocation 'Cert:\CurrentUser\My' `
         -TextExtension @("2.5.29.37={text}$codeSigning", '2.5.29.19={text}')
     Write-Host "Zertifikat erzeugt: $($cert.Thumbprint)"
 }
-$signingDir = Join-Path $env:LOCALAPPDATA 'Pilotlight\signing'
+$signingDir = Join-Path $env:LOCALAPPDATA 'Emberwick\signing'
 New-Item -ItemType Directory -Force $signingDir | Out-Null
-$cer = Join-Path $signingDir 'Pilotlight.cer'
+$cer = Join-Path $signingDir 'Emberwick.cer'
 Export-Certificate -Cert $cert -FilePath $cer | Out-Null
 
 # 2. Trust. Package deployment only accepts publishers trusted machine-wide.
@@ -72,14 +72,14 @@ if (-not $trusted) {
 }
 
 # 3. Stop, build, pack, sign, install.
-$exe = Join-Path $ExternalLocation 'pilotlight.exe'
-$clientExe = Join-Path $ExternalLocation 'pilotlight-app.exe'
+$exe = Join-Path $ExternalLocation 'emberwick.exe'
+$clientExe = Join-Path $ExternalLocation 'emberwick-app.exe'
 function Get-RunningFrom([string]$path) {
     Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path -ieq $path }
 }
 if (Get-RunningFrom $clientExe) {
     # Closing it for the user could drop unsaved settings.
-    throw 'Die App Pilotlight ist geöffnet. Bitte schließen und das Skript erneut starten.'
+    throw 'Die App Emberwick ist geöffnet. Bitte schließen und das Skript erneut starten.'
 }
 # The running exe cannot be overwritten by the build, and a running daemon keeps the
 # package identity it started with.
@@ -88,16 +88,16 @@ if ($wasRunning) {
     Start-Process -FilePath $exe -ArgumentList '--quit' -Wait
     $deadline = (Get-Date).AddSeconds(10)
     while ((Get-RunningFrom $exe) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
-    if (Get-RunningFrom $exe) { throw 'pilotlight.exe läuft noch (Overlay oder Pille offen?). Bitte schließen und erneut starten.' }
+    if (Get-RunningFrom $exe) { throw 'emberwick.exe läuft noch (Overlay oder Pille offen?). Bitte schließen und erneut starten.' }
 }
 
 if (-not $NoBuild) {
     # cargo reports progress on stderr, which Windows PowerShell 5.1 turns into a
     # terminating error under 'Stop'; let cmd merge the streams instead.
-    cmd /c "cargo build --release -p pilotlight -p pilotlight-app --manifest-path `"$(Join-Path $repo 'Cargo.toml')`" 2>&1"
+    cmd /c "cargo build --release -p emberwick -p emberwick-app --manifest-path `"$(Join-Path $repo 'Cargo.toml')`" 2>&1"
     if ($LASTEXITCODE -ne 0) { throw 'cargo build fehlgeschlagen' }
 }
-if (-not (Test-Path $exe)) { throw "pilotlight.exe nicht gefunden: $exe" }
+if (-not (Test-Path $exe)) { throw "emberwick.exe nicht gefunden: $exe" }
 $ExternalLocation = (Resolve-Path $ExternalLocation).Path
 New-Item -ItemType Directory -Force (Join-Path $ExternalLocation 'Public') | Out-Null
 
@@ -119,8 +119,8 @@ $manifest.Save((Join-Path $stage 'AppxManifest.xml'))
 Copy-Item -Recurse (Join-Path $PSScriptRoot 'Assets') $stage
 Copy-Item -Recurse (Join-Path $PSScriptRoot 'Public') $stage
 
-$msix = Join-Path $repo 'target\Pilotlight.msix'
-# /nv: the semantic check fails for sparse packages because pilotlight.exe is not inside.
+$msix = Join-Path $repo 'target\Emberwick.msix'
+# /nv: the semantic check fails for sparse packages because emberwick.exe is not inside.
 & (Join-Path $sdk 'makeappx.exe') pack /d $stage /p $msix /nv /o | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'makeappx fehlgeschlagen' }
 & (Join-Path $sdk 'signtool.exe') sign /fd SHA256 /sha1 $cert.Thumbprint /s My $msix | Out-Null
@@ -147,5 +147,5 @@ if ($installed) {
     Write-Host "Aktualisiert auf $version."
 } else {
     Write-Host 'Installiert. Jetzt in den Einstellungen unter Personalisierung > Texteingabe >'
-    Write-Host '"Copilot-Taste auf der Tastatur anpassen" die App "Pilotlight" auswählen.'
+    Write-Host '"Copilot-Taste auf der Tastatur anpassen" die App "Emberwick" auswählen.'
 }

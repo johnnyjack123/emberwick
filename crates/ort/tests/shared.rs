@@ -3,10 +3,10 @@
 
 use std::path::PathBuf;
 
-use pilotlight_core::test_assets::{self, ORT};
+use emberwick_core::test_assets::{self, ORT};
 
 fn dll() -> PathBuf {
-    std::env::var_os("PILOTLIGHT_ORT_DLL")
+    std::env::var_os("EMBERWICK_ORT_DLL")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -20,17 +20,17 @@ fn second_request_reuses_the_environment() {
     if !test_assets::available(&[(ORT, &dll)]) {
         return;
     }
-    assert!(pilotlight_ort::current().is_none());
-    let first = pilotlight_ort::environment(&dll).expect("first init");
+    assert!(emberwick_ort::current().is_none());
+    let first = emberwick_ort::environment(&dll).expect("first init");
     let second =
-        pilotlight_ort::environment(&dll).expect("second request must not build a new one");
+        emberwick_ort::environment(&dll).expect("second request must not build a new one");
     assert_eq!(format!("{first:?}"), format!("{second:?}"));
-    assert!(pilotlight_ort::current().is_some());
+    assert!(emberwick_ort::current().is_some());
 }
 
 #[test]
 fn missing_dll_is_reported_in_german() {
-    let err = pilotlight_ort::environment(std::path::Path::new("Z:/gibt/es/nicht/onnxruntime.dll"));
+    let err = emberwick_ort::environment(std::path::Path::new("Z:/gibt/es/nicht/onnxruntime.dll"));
     // Only meaningful while no environment exists yet in this test process.
     if let Err(e) = err {
         assert!(e.to_string().contains("nicht gefunden"));

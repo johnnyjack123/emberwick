@@ -34,7 +34,7 @@ pub fn vad_model() -> PathBuf {
         return PathBuf::from(p);
     }
     let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
-    PathBuf::from(local).join("Pilotlight/models/stt/silero-vad/silero_vad.onnx")
+    PathBuf::from(local).join("Emberwick/models/stt/silero-vad/silero_vad.onnx")
 }
 
 pub struct Args {

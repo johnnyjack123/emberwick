@@ -232,7 +232,7 @@ fn map_err(e: &windows::core::Error) -> SpeechError {
         SpeechError::UnsupportedFormat(format!("{code}"))
     } else if code == AUDCLNT_E_SERVICE_NOT_RUNNING {
         SpeechError::Audio(
-            pilotlight_core::tr!(
+            emberwick_core::tr!(
                 "der Windows-Audiodienst läuft nicht",
                 "the Windows audio service isn't running"
             )

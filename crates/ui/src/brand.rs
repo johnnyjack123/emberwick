@@ -1,6 +1,6 @@
-//! Pilotlight's brand glyph: the line flame of the app icon, drawn with Direct2D.
+//! Emberwick's brand glyph: the line flame of the app icon, drawn with Direct2D.
 //!
-//! Paths and colours are those of `packaging/icon/pilotlight.small.svg`, the icon's
+//! Paths and colours are those of `packaging/icon/emberwick.small.svg`, the icon's
 //! drawing for 16–32 px, which is also the size range of the glyph in the app. Change
 //! both together. Callers build one [`Flame`] per device and draw it every frame.
 

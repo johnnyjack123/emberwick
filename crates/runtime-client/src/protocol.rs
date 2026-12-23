@@ -1,7 +1,7 @@
 //! Wire format of the local AI runtime, shared by the runtime and its clients.
 //!
 //! JSON-RPC 2.0, one UTF-8 JSON object per line (`\n`), over the named pipe from
-//! [`pilotlight_core::paths::runtime_pipe`]. The full description for client authors is
+//! [`emberwick_core::paths::runtime_pipe`]. The full description for client authors is
 //! `docs/runtime-api.md`.
 
 /// Bumped only on incompatible changes. New methods, modules and fields keep it.

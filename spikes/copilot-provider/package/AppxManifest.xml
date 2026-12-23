@@ -12,11 +12,11 @@
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
   IgnorableNamespaces="uap uap3 uap10 rescap">
 
-  <Identity Name="Pilotlight.Dev" Publisher="CN=Pilotlight" Version="0.1.0.0" ProcessorArchitecture="arm64" />
+  <Identity Name="Emberwick.Dev" Publisher="CN=Emberwick" Version="0.1.0.0" ProcessorArchitecture="arm64" />
 
   <Properties>
-    <DisplayName>Pilotlight (Dev)</DisplayName>
-    <PublisherDisplayName>Pilotlight</PublisherDisplayName>
+    <DisplayName>Emberwick (Dev)</DisplayName>
+    <PublisherDisplayName>Emberwick</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
     <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
   </Properties>
@@ -37,27 +37,27 @@
   <Applications>
     <Application Id="App" Executable="copilot-provider.exe" uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
       <uap:VisualElements
-        DisplayName="Pilotlight (Dev)"
+        DisplayName="Emberwick (Dev)"
         Description="KI-Assistent und Bildschirmsuche"
         BackgroundColor="transparent"
         Square150x150Logo="Assets\Square150x150Logo.png"
         Square44x44Logo="Assets\Square44x44Logo.png" />
       <Extensions>
         <uap:Extension Category="windows.protocol">
-          <uap:Protocol Name="pilotlight-copilotkey">
-            <uap:DisplayName>Pilotlight Copilot-Taste</uap:DisplayName>
+          <uap:Protocol Name="emberwick-copilotkey">
+            <uap:DisplayName>Emberwick Copilot-Taste</uap:DisplayName>
           </uap:Protocol>
         </uap:Extension>
         <uap3:Extension Category="windows.appExtension">
           <uap3:AppExtension Name="com.microsoft.windows.copilotkeyprovider"
-            Id="Pilotlight"
-            DisplayName="Pilotlight"
+            Id="Emberwick"
+            DisplayName="Emberwick"
             Description="KI-Assistent und Bildschirmsuche"
             PublicFolder="Public">
             <uap3:Properties>
-              <SingleTap MessageWParam="0">pilotlight-copilotkey://?state=Tap</SingleTap>
-              <PressAndHoldStart MessageWParam="1">pilotlight-copilotkey://?state=Down</PressAndHoldStart>
-              <PressAndHoldStop MessageWParam="2">pilotlight-copilotkey://?state=Up</PressAndHoldStop>
+              <SingleTap MessageWParam="0">emberwick-copilotkey://?state=Tap</SingleTap>
+              <PressAndHoldStart MessageWParam="1">emberwick-copilotkey://?state=Down</PressAndHoldStart>
+              <PressAndHoldStop MessageWParam="2">emberwick-copilotkey://?state=Up</PressAndHoldStop>
             </uap3:Properties>
           </uap3:AppExtension>
         </uap3:Extension>

@@ -84,7 +84,7 @@ fn read_16k_mono<R: std::io::Read>(mut r: hound::WavReader<R>) -> Result<Vec<f32
             }
         }
         (f, b) => {
-            return Err(pilotlight_core::tr!(
+            return Err(emberwick_core::tr!(
                 "{f:?}/{b} bit wird nicht unterstützt",
                 "{f:?}/{b} bit isn't supported",
                 f = f,
@@ -132,7 +132,7 @@ mod tests {
     #[test]
     fn stereo_48k_is_downmixed_and_resampled() {
         let dir =
-            std::env::temp_dir().join(format!("pilotlight-speech-wav48-{}", std::process::id()));
+            std::env::temp_dir().join(format!("emberwick-speech-wav48-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("s.wav");
         let spec = hound::WavSpec {
@@ -165,7 +165,7 @@ mod tests {
     #[test]
     fn save_and_load_round_trip() {
         let dir =
-            std::env::temp_dir().join(format!("pilotlight-speech-wav-{}", std::process::id()));
+            std::env::temp_dir().join(format!("emberwick-speech-wav-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("t.wav");
         let pcm: Vec<f32> = (0..1600).map(|i| ((i as f32) * 0.05).sin() * 0.5).collect();

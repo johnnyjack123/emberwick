@@ -1,27 +1,27 @@
-# Pilotlight Runtime: lokale KI-Laufzeit (Runtime-API)
+# Emberwick Runtime: lokale KI-Laufzeit (Runtime-API)
 
 Andere Programme des Nutzers (eigene Skripte, Apps, später ein Obsidian-Plugin) können lokale Texterkennung
 (PaddleOCR) und Spracherkennung (Parakeet bzw. Whisper) über eine gemeinsame Laufzeit nutzen, statt sie selbst
 einzubauen. Alles läuft auf dem Gerät, nichts geht ins Netz.
 
 Protokollversion: **1**. Alle Namen unten (Pipe, Registry-Schlüssel, Programme) kommen aus Konstanten in
-`pilotlight-core` (`crates/core/src/app.rs`).
+`emberwick-core` (`crates/core/src/app.rs`).
 
 ## Überblick
 
 ```
-Client ──(Named Pipe \\.\pipe\Pilotlight.Runtime.<SID>, JSON-RPC 2.0, eine Zeile pro Nachricht)──► Laufzeit
+Client ──(Named Pipe \\.\pipe\Emberwick.Runtime.<SID>, JSON-RPC 2.0, eine Zeile pro Nachricht)──► Laufzeit
    │                                                                                              ├─ Modul ocr
    └─ startet die Laufzeit, wenn die Pipe fehlt                                                    └─ Modul stt
 ```
 
-- Die Laufzeit ist ein eigenes Produkt und braucht die Apps von Pilotlight (Bildschirmsuche, Assistent) nicht. Sie läuft als
-  `pilotlight-runtime.exe` oder als `pilotlight.exe --runtime`.
+- Die Laufzeit ist ein eigenes Produkt und braucht die Apps von Emberwick (Bildschirmsuche, Assistent) nicht. Sie läuft als
+  `emberwick-runtime.exe` oder als `emberwick.exe --runtime`.
 - **Start bei Bedarf:** Fehlt die Pipe, startet der Client die Laufzeit und verbindet sich, sobald die Pipe da ist
   (Kaltstart bis zur ersten Antwort gemessen ~30 ms).
 - **Ende ohne Bedarf:** Ohne Clients und ohne geladene Modelle beendet sich die Laufzeit nach etwa 10 s. Im Leerlauf
   kostet sie also keinen Arbeitsspeicher.
-- **Eine Instanz:** Eine Sperre (Mutex `Local\Pilotlight.Runtime.<SID>`) sorgt für genau eine Laufzeit pro Benutzer.
+- **Eine Instanz:** Eine Sperre (Mutex `Local\Emberwick.Runtime.<SID>`) sorgt für genau eine Laufzeit pro Benutzer.
   Starten mehrere Clients gleichzeitig eine, beenden sich alle bis auf die erste.
 - Die Laufzeit besteht aus **Modulen** (heute `ocr` und `stt`, geplant `embed`, `index`, `wakeword`). Jedes lädt sein
   Modell beim ersten Aufruf und gibt es nach einer eigenen Leerlaufzeit wieder frei (Standard: OCR 60 s,
@@ -29,7 +29,7 @@ Client ──(Named Pipe \\.\pipe\Pilotlight.Runtime.<SID>, JSON-RPC 2.0, eine Z
 
 ## Starten
 
-Ein Client verbindet sich mit `\\.\pipe\Pilotlight.Runtime.<SID>`. `<SID>` ist die SID des angemeldeten Benutzers
+Ein Client verbindet sich mit `\\.\pipe\Emberwick.Runtime.<SID>`. `<SID>` ist die SID des angemeldeten Benutzers
 (z. B. `S-1-5-21-…-1001`, siehe `whoami /user`), denn Pipe-Namen gelten rechnerweit: So hat
 jeder gleichzeitig angemeldete Benutzer (schneller Benutzerwechsel) seine eigene Laufzeit. Den vollständigen Namen
 trägt der Installer auch in die Registry ein (`Pipe`, unten); Clients ohne einfachen Zugriff auf die SID lesen ihn
@@ -41,14 +41,14 @@ Welches Programm die Laufzeit ist, steht in der Registry des Benutzers:
 
 | | |
 |---|---|
-| Schlüssel | `HKEY_CURRENT_USER\Software\Pilotlight\Runtime` |
+| Schlüssel | `HKEY_CURRENT_USER\Software\Emberwick\Runtime` |
 | Wert | `Path` (REG_SZ): vollständiger Pfad zur Programmdatei |
-| Wert | `Pipe` (REG_SZ): vollständiger Pipe-Name, z. B. `\\.\pipe\Pilotlight.Runtime.S-1-5-21-…-1001` |
+| Wert | `Pipe` (REG_SZ): vollständiger Pipe-Name, z. B. `\\.\pipe\Emberwick.Runtime.S-1-5-21-…-1001` |
 | Aufruf | `"<Path>" --runtime`, ohne Fenster, ohne auf das Ende zu warten |
 
-Der Installer trägt den Wert ein (heute `…\Programs\Pilotlight\pilotlight.exe`) und entfernt ihn beim Deinstallieren.
-Der Rust-Client sucht außerdem `PILOTLIGHT_RUNTIME_EXE` (Umgebungsvariable, für Entwicklung) und `pilotlight-runtime.exe` bzw.
-`pilotlight.exe` neben dem eigenen Programm.
+Der Installer trägt den Wert ein (heute `…\Programs\Emberwick\emberwick.exe`) und entfernt ihn beim Deinstallieren.
+Der Rust-Client sucht außerdem `EMBERWICK_RUNTIME_EXE` (Umgebungsvariable, für Entwicklung) und `emberwick-runtime.exe` bzw.
+`emberwick.exe` neben dem eigenen Programm.
 
 - Den Prozess losgelöst starten (Node: `spawn(path, ["--runtime"], {detached: true, stdio: "ignore"}).unref()`),
   damit er andere Clients weiter bedienen kann, wenn der startende Client endet.
@@ -62,7 +62,7 @@ Der Rust-Client sucht außerdem `PILOTLIGHT_RUNTIME_EXE` (Umgebungsvariable, fü
 
 | | |
 |---|---|
-| Pipe | `\\.\pipe\Pilotlight.Runtime.<SID>` (SID des Benutzers, siehe [Starten](#starten)) |
+| Pipe | `\\.\pipe\Emberwick.Runtime.<SID>` (SID des Benutzers, siehe [Starten](#starten)) |
 | Art | Byte-Stream, Duplex |
 | Kodierung | UTF-8 |
 | Rahmen | eine JSON-Nachricht pro Zeile, abgeschlossen mit `\n` (`\r\n` wird akzeptiert, leere Zeilen ignoriert) |
@@ -91,7 +91,7 @@ Der Rust-Client sucht außerdem `PILOTLIGHT_RUNTIME_EXE` (Umgebungsvariable, fü
   Namen handeln kann.
 - **Dateipfade** liest die Laufzeit mit den Rechten des Benutzers, also genau die Dateien, die der Client selbst lesen
   könnte. Pfade müssen absolut sein.
-- **Keine Inhalte im Log.** Das Log (`%LOCALAPPDATA%\Pilotlight\logs\runtime.log`) enthält Client-Namen, PIDs,
+- **Keine Inhalte im Log.** Das Log (`%LOCALAPPDATA%\Emberwick\logs\runtime.log`) enthält Client-Namen, PIDs,
   Methoden und Zeiten, aber keine erkannten Texte, Bilder oder Audiodaten.
 - Grenzen gegen versehentliche Überlast: 64 MiB pro Nachricht, 40 Megapixel pro Bild, 256 MB pro Bilddatei,
   60 Minuten Audio.
@@ -112,13 +112,13 @@ Ein Modul ist ein Dienst mit eigenem Lebenszyklus:
 - **Abschalten** behält Modelle und Daten. **Sauber deinstallieren** löscht alles, was zum Modul gehört: seine
   Modellpakete und seine Datenordner. Was das ist, steht im Manifest (`runtime.modules`). Eine Oberfläche dafür gibt
   es noch nicht.
-- Das Manifest jedes Moduls (in `pilotlight-models`, `crates/models/src/modules.rs`): `id`, Name und Beschreibung auf
+- Das Manifest jedes Moduls (in `emberwick-models`, `crates/models/src/modules.rs`): `id`, Name und Beschreibung auf
   Deutsch und Englisch, Methoden und Notifications, die Modellpakete, die ihm gehören (und welche davon mit den
-  aktuellen Einstellungen gebraucht werden), seine Datenordner (`%LOCALAPPDATA%\Pilotlight\modules\<id>`) und die
+  aktuellen Einstellungen gebraucht werden), seine Datenordner (`%LOCALAPPDATA%\Emberwick\modules\<id>`) und die
   Standard-Leerlaufzeit. Kein Paket gehört zwei Modulen.
 - Programme prüfen damit, ob die Module, die sie brauchen, installiert und eingeschaltet sind (ein Diktat-Plugin
   braucht `stt`, eine semantische Suche später `embed` und `index`, der Assistent optional `wakeword`).
-- Die Einstellungen (`%APPDATA%\Pilotlight\config.toml`, Abschnitte `[runtime.ocr]`, `[runtime.stt]` mit
+- Die Einstellungen (`%APPDATA%\Emberwick\config.toml`, Abschnitte `[runtime.ocr]`, `[runtime.stt]` mit
   `enabled` und `idle_s`) liest die Laufzeit bei jeder Modell-Anfrage und jedem `runtime.status` neu; Änderungen
   wirken ohne Neustart. Ein abgeschaltetes Modul gibt sein Modell dann sofort frei.
 - Die Schalter gelten für Programme, die die Laufzeit nutzen. Bildschirmsuche und Assistent laden dieselben
@@ -161,7 +161,7 @@ Stellt den Client vor (für das Log) und prüft die Protokollversion. Optional, 
 
 ```json
 {"jsonrpc":"2.0","id":1,"result":{
-  "runtime":"Pilotlight Runtime","version":"0.1.0","protocol":1,
+  "runtime":"Emberwick Runtime","version":"0.1.0","protocol":1,
   "modules":{
     "ocr":{"state":"idle","methods":["ocr.recognize"],"notifications":[]},
     "stt":{"state":"loaded","methods":["stt.transcribe"],"notifications":["stt.segment"]}
@@ -183,7 +183,7 @@ Zustand der Laufzeit und ihrer Module. Lädt nichts.
 
 ```json
 {"jsonrpc":"2.0","id":2,"result":{
-  "runtime":"Pilotlight Runtime","version":"0.1.0","protocol":1,
+  "runtime":"Emberwick Runtime","version":"0.1.0","protocol":1,
   "pid":28540,"uptime_ms":17,"clients":1,
   "memory":{"private_bytes":1851392,"working_set":11091968},
   "modules":{
@@ -192,7 +192,7 @@ Zustand der Laufzeit und ihrer Module. Lädt nichts.
       "engine":"paddle","active_requests":0,"idle_unload_s":60,"last_load_ms":null,
       "packages":[
         {"id":"ocr","name":"Texterkennung (PP-OCRv5 mobile, lateinisch)","required":true,"state":"complete",
-         "size":12876261,"folder":"C:\\Users\\me\\AppData\\Local\\Pilotlight\\models\\ocr","problems":[]}
+         "size":12876261,"folder":"C:\\Users\\me\\AppData\\Local\\Emberwick\\models\\ocr","problems":[]}
       ]
     },
     "stt":{
@@ -250,7 +250,7 @@ Installationswerkzeuge.
     "methods":["stt.transcribe"],"notifications":["stt.segment"],
     "installed":true,"enabled":true,"default_idle_unload_s":120,
     "packages":[ … wie in runtime.status … ],
-    "data":["C:\\Users\\…\\Pilotlight\\modules\\stt"]
+    "data":["C:\\Users\\…\\Emberwick\\modules\\stt"]
   }
 ]}}
 ```
@@ -396,7 +396,7 @@ const net = require("net");
 const readline = require("readline");
 const { execFileSync, spawn } = require("child_process");
 
-const REG_KEY = "HKCU\\Software\\Pilotlight\\Runtime";
+const REG_KEY = "HKCU\\Software\\Emberwick\\Runtime";
 
 // Ein Wert, den der Installer unter REG_KEY eingetragen hat ("Path" oder "Pipe").
 function registryValue(name) {
@@ -419,7 +419,7 @@ function pipePath() {
   // Ohne Installer (Entwicklerstand): SID selbst ermitteln, Ausgabe "domäne\name","S-1-5-…".
   const csv = execFileSync("whoami", ["/user", "/fo", "csv", "/nh"], { encoding: "utf8" });
   const sid = csv.trim().split(",").pop().replace(/"/g, "");
-  return `\\\\.\\pipe\\Pilotlight.Runtime.${sid}`;
+  return `\\\\.\\pipe\\Emberwick.Runtime.${sid}`;
 }
 
 function openPipe() {
@@ -511,11 +511,11 @@ async function connectRuntime() {
 
 ## Rust
 
-Das Crate `pilotlight-runtime-client` (`crates/runtime-client`) ist ein blockierender Client mit `serde_json` und `windows`
+Das Crate `emberwick-runtime-client` (`crates/runtime-client`) ist ein blockierender Client mit `serde_json` und `windows`
 als einzigen Abhängigkeiten. `Client::connect()` startet die Laufzeit bei Bedarf.
 
 ```rust
-use pilotlight_runtime_client::Client;
+use emberwick_runtime_client::Client;
 use serde_json::json;
 
 let mut rt = Client::connect()?; // Error::NotInstalled, wenn keine Laufzeit gefunden wird
@@ -533,9 +533,9 @@ mit eigener Startfunktion.
 ## Befehlszeile
 
 ```powershell
-pilotlight-runtime.exe --rpc runtime.status | Out-String
-pilotlight.exe --rpc ocr.recognize '{\"image\":{\"path\":\"C:\\Users\\me\\bild.png\"}}' | Out-String
-pilotlight.exe --rpc stt.transcribe '@C:\Users\me\anfrage.json' | Out-String
+emberwick-runtime.exe --rpc runtime.status | Out-String
+emberwick.exe --rpc ocr.recognize '{\"image\":{\"path\":\"C:\\Users\\me\\bild.png\"}}' | Out-String
+emberwick.exe --rpc stt.transcribe '@C:\Users\me\anfrage.json' | Out-String
 ```
 
 - Startet die Laufzeit bei Bedarf und gibt das Ergebnis als JSON aus; Notifications gehen zeilenweise auf stderr.
@@ -546,8 +546,8 @@ pilotlight.exe --rpc stt.transcribe '@C:\Users\me\anfrage.json' | Out-String
 
 ## Für Entwickler
 
-- `PILOTLIGHT_RUNTIME_PIPE` überschreibt den Pipe-Namen (Laufzeit, Rust-Client, `--rpc`), `PILOTLIGHT_RUNTIME_EXE` das Programm,
+- `EMBERWICK_RUNTIME_PIPE` überschreibt den Pipe-Namen (Laufzeit, Rust-Client, `--rpc`), `EMBERWICK_RUNTIME_EXE` das Programm,
   das der Rust-Client startet. Damit laufen Tests neben einer installierten Laufzeit, ohne sie zu berühren; die
   Sperre hängt am Pipe-Namen.
-- `PILOTLIGHT_RUNTIME_GRACE_MS` verkürzt die Wartezeit, bevor sich eine leere Laufzeit beendet.
-- Integrationstests: `crates/runtime/tests/runtime.rs` (starten `pilotlight-runtime.exe` auf eigenen Pipes).
+- `EMBERWICK_RUNTIME_GRACE_MS` verkürzt die Wartezeit, bevor sich eine leere Laufzeit beendet.
+- Integrationstests: `crates/runtime/tests/runtime.rs` (starten `emberwick-runtime.exe` auf eigenen Pipes).

@@ -4,11 +4,11 @@
 
 #![allow(dead_code)]
 
-use pilotlight_ui::gfx::{Gfx, Rect, inflate, rect, rrect, snap, v2, xywh};
-use pilotlight_ui::metrics::{FrameStats, MemInfo, summary};
-use pilotlight_ui::text;
-use pilotlight_ui::theme::{AccentPalette, Color, Mode, Theme, rgba, with_alpha};
-use pilotlight_ui::tooltip::{self, Bubble, Tooltip};
+use emberwick_ui::gfx::{Gfx, Rect, inflate, rect, rrect, snap, v2, xywh};
+use emberwick_ui::metrics::{FrameStats, MemInfo, summary};
+use emberwick_ui::text;
+use emberwick_ui::theme::{AccentPalette, Color, Mode, Theme, rgba, with_alpha};
+use emberwick_ui::tooltip::{self, Bubble, Tooltip};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D_RECT_F, D2D1_COMPOSITE_MODE_SOURCE_OVER, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED,
 };

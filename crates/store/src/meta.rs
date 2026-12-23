@@ -4,8 +4,8 @@
 //! The pill and the client app's history both format through
 //! [`describe`], so an answer reads the same in both places.
 
-use pilotlight_core::i18n::{self, Lang};
-use pilotlight_core::tr;
+use emberwick_core::i18n::{self, Lang};
+use emberwick_core::tr;
 
 use crate::history::Usage;
 

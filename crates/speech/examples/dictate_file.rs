@@ -2,7 +2,7 @@
 //! microphone, and prints partials, finals, timings and RAM.
 //!
 //! ```text
-//! cargo run --release -p pilotlight-speech --example dictate_file -- [OPTIONS] [a.wav b.wav ...]
+//! cargo run --release -p emberwick-speech --example dictate_file -- [OPTIONS] [a.wav b.wav ...]
 //!   --engine parakeet|whisper   (whisper needs the `whisper` feature)
 //!   --threads N                 engine threads (Parakeet 4, Whisper 8)
 //!   --fleurs                    add a FLEURS sentence (real speaker) to the default clips
@@ -22,10 +22,10 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use common::{Args, PeakSampler, engine_choice, fmt_mem, median, ort_runtime, stamp};
-use pilotlight_speech::diag::memory_usage;
-use pilotlight_speech::paths::dev;
-use pilotlight_speech::wav::{comfort_noise, load_16k_mono};
-use pilotlight_speech::{
+use emberwick_speech::diag::memory_usage;
+use emberwick_speech::paths::dev;
+use emberwick_speech::wav::{comfort_noise, load_16k_mono};
+use emberwick_speech::{
     AudioInput, Dictation, DictationConfig, DictationEvent, Mode, SAMPLE_RATE,
 };
 

@@ -10,17 +10,17 @@ use windows::Win32::System::Threading::{
 };
 use windows::core::{HSTRING, PCWSTR, PWSTR};
 
-use pilotlight_core::app;
+use emberwick_core::app;
 
 use crate::Error;
 
 /// The program that runs the runtime with `--runtime`, in this order:
-/// `PILOTLIGHT_RUNTIME_EXE`; the installer's registry value
-/// (`HKCU\Software\Pilotlight\Runtime`, `Path`); `pilotlight-runtime.exe` or
-/// `pilotlight.exe` next to the current program (development builds).
+/// `EMBERWICK_RUNTIME_EXE`; the installer's registry value
+/// (`HKCU\Software\Emberwick\Runtime`, `Path`); `emberwick-runtime.exe` or
+/// `emberwick.exe` next to the current program (development builds).
 pub fn runtime_exe() -> Option<PathBuf> {
     if let Some(p) =
-        std::env::var_os(pilotlight_core::paths::ENV_RUNTIME_EXE).filter(|p| !p.is_empty())
+        std::env::var_os(emberwick_core::paths::ENV_RUNTIME_EXE).filter(|p| !p.is_empty())
     {
         return Some(PathBuf::from(p));
     }

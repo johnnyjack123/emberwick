@@ -8,7 +8,7 @@
 //! Streaming a chat answer from a worker:
 //!
 //! ```no_run
-//! use pilotlight_net::{ApiKey, ChatEvent, ChatRequest, ChatSession, Client, ClientConfig, Message};
+//! use emberwick_net::{ApiKey, ChatEvent, ChatRequest, ChatSession, Client, ClientConfig, Message};
 //!
 //! # fn demo(key_from_credential_store: String) {
 //! let key = ApiKey::new(key_from_credential_store).expect("Schlüssel fehlt");

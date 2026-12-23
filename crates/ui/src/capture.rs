@@ -63,15 +63,15 @@ pub enum CaptureError {
 impl std::fmt::Display for CaptureError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            CaptureError::AccessDenied => f.write_str(pilotlight_core::tr!(
+            CaptureError::AccessDenied => f.write_str(emberwick_core::tr!(
                 "Bildschirmaufnahme nicht erlaubt (gesicherter Desktop)",
                 "Screen capture isn't allowed (secure desktop)"
             )),
-            CaptureError::NoOutput => f.write_str(pilotlight_core::tr!(
+            CaptureError::NoOutput => f.write_str(emberwick_core::tr!(
                 "Monitor nicht gefunden",
                 "Display not found"
             )),
-            CaptureError::Other(e) => f.write_str(&pilotlight_core::tr!(
+            CaptureError::Other(e) => f.write_str(&emberwick_core::tr!(
                 "Bildschirmaufnahme fehlgeschlagen: {e}",
                 "Screen capture failed: {e}",
                 e = e

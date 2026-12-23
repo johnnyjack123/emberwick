@@ -4,7 +4,7 @@
 //! A packaged app (here: a sparse package, i.e. "packaged with external location")
 //! declares the `com.microsoft.windows.copilotkeyprovider` app extension. Once the
 //! user picks it in Settings, Windows either launches it via protocol activation
-//! (`pilotlight-copilotkey://?state=...`) or, if it is already running, sends the
+//! (`emberwick-copilotkey://?state=...`) or, if it is already running, sends the
 //! registered window message straight to its window (the "fast path"). The
 //! running daemon is exactly the second case, so the fast path is what we need.
 //!
@@ -97,18 +97,18 @@ fn main() {
     // Only one instance owns the fast-path window. A second start is a protocol
     // activation (app not running, or Windows decided not to use the fast path);
     // the real app would forward it to the running instance.
-    let _mutex = unsafe { CreateMutexW(None, true, w!("Local\\PilotlightCopilotProbe")) };
+    let _mutex = unsafe { CreateMutexW(None, true, w!("Local\\EmberwickCopilotProbe")) };
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         log("Zweite Instanz (Protokoll-Aktivierung), beende mich.");
         return;
     }
-    if let Some(uri) = args.iter().find(|a| a.starts_with("pilotlight-copilotkey:")) {
+    if let Some(uri) = args.iter().find(|a| a.starts_with("emberwick-copilotkey:")) {
         log(&format!("Per Protokoll gestartet: {uri}"));
     }
 
     unsafe {
         let instance = GetModuleHandleW(None).expect("GetModuleHandleW");
-        let class = w!("PilotlightCopilotProbe");
+        let class = w!("EmberwickCopilotProbe");
         let wc = WNDCLASSW {
             lpfnWndProc: Some(wndproc),
             hInstance: instance.into(),
@@ -119,7 +119,7 @@ fn main() {
         let hwnd = CreateWindowExW(
             WS_EX_TOOLWINDOW,
             class,
-            w!("Pilotlight – Copilot-Test"),
+            w!("Emberwick – Copilot-Test"),
             WS_OVERLAPPEDWINDOW,
             CW_USEDEFAULT,
             CW_USEDEFAULT,

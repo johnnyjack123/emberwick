@@ -1,7 +1,7 @@
 //! Hands an image to Google Lens in the default browser.
 //!
 //! ```text
-//! cargo run -p pilotlight-net --example lens -- bild.png [--server] [--dry-run]
+//! cargo run -p emberwick-net --example lens -- bild.png [--server] [--dry-run]
 //! ```
 //!
 //! `--dry-run` only builds the handoff page and prints what would be
@@ -9,9 +9,9 @@
 
 use std::path::Path;
 
-use pilotlight_net::image::encode_file;
-use pilotlight_net::lens::{self, LensMode, LensOptions};
-use pilotlight_net::ImageLimits;
+use emberwick_net::image::encode_file;
+use emberwick_net::lens::{self, LensMode, LensOptions};
+use emberwick_net::ImageLimits;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();

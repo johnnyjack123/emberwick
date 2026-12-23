@@ -27,7 +27,7 @@ use windows::Win32::System::Pipes::{
 use windows::Win32::System::Threading::{CreateEventW, ResetEvent, SetEvent};
 use windows::core::HSTRING;
 
-use pilotlight_core::warn;
+use emberwick_core::warn;
 
 use crate::handle::OwnedHandle;
 
@@ -52,7 +52,7 @@ pub struct UserOnly(PSECURITY_DESCRIPTOR);
 
 impl UserOnly {
     pub fn new() -> windows::core::Result<Self> {
-        let sid = pilotlight_core::user::current_sid()?;
+        let sid = emberwick_core::user::current_sid()?;
         // Protected DACL with a single allow entry: nothing is inherited.
         let sddl = HSTRING::from(format!("D:P(A;;GA;;;{sid})"));
         let mut sd = PSECURITY_DESCRIPTOR::default();

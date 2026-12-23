@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use pilotlight_core::config::{Config, SpeechEngineKind};
+use emberwick_core::config::{Config, SpeechEngineKind};
 
 use crate::{Package, State};
 
@@ -83,12 +83,12 @@ impl Module {
 
     /// Name in the UI language.
     pub fn name(&self) -> &'static str {
-        pilotlight_core::i18n::Text::new(self.name_de, self.name_en).get()
+        emberwick_core::i18n::Text::new(self.name_de, self.name_en).get()
     }
 
     /// Description in the UI language.
     pub fn description(&self) -> &'static str {
-        pilotlight_core::i18n::Text::new(self.description_de, self.description_en).get()
+        emberwick_core::i18n::Text::new(self.description_de, self.description_en).get()
     }
 
     pub fn enabled(&self, cfg: &Config) -> bool {
@@ -190,7 +190,7 @@ mod tests {
     #[test]
     fn an_empty_models_folder_installs_nothing() {
         let dir =
-            std::env::temp_dir().join(format!("pilotlight-modules-empty-{}", std::process::id()));
+            std::env::temp_dir().join(format!("emberwick-modules-empty-{}", std::process::id()));
         let cfg = Config::default();
         for m in MODULES {
             assert!(!m.installed(&cfg, &dir));

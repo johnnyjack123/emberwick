@@ -1,9 +1,9 @@
 //! JSON-RPC 2.0 messages: parsing requests, building replies, reading parameters.
 
-use pilotlight_core::tr;
+use emberwick_core::tr;
 use serde_json::{Map, Value, json};
 
-use pilotlight_runtime_client::protocol::code;
+use emberwick_runtime_client::protocol::code;
 
 /// A request, or a notification if `id` is `None`.
 #[derive(Debug, Clone, PartialEq)]

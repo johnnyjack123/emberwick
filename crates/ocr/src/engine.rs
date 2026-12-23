@@ -173,7 +173,7 @@ fn check_layout(
 ) -> Result<(), OcrError> {
     let row = width as usize * format.bytes_per_pixel();
     if width == 0 || height == 0 {
-        return Err(OcrError::InvalidImage(pilotlight_core::tr!(
+        return Err(OcrError::InvalidImage(emberwick_core::tr!(
             "Bildgröße {width}×{height}",
             "image size {width}×{height}",
             width = width,
@@ -181,7 +181,7 @@ fn check_layout(
         )));
     }
     if stride < row {
-        return Err(OcrError::InvalidImage(pilotlight_core::tr!(
+        return Err(OcrError::InvalidImage(emberwick_core::tr!(
             "Zeilenabstand {stride} kleiner als Zeilenbreite {row}",
             "stride {stride} smaller than row width {row}",
             stride = stride,
@@ -190,7 +190,7 @@ fn check_layout(
     }
     let needed = stride * (height as usize - 1) + row;
     if len < needed {
-        return Err(OcrError::InvalidImage(pilotlight_core::tr!(
+        return Err(OcrError::InvalidImage(emberwick_core::tr!(
             "Puffer hat {len} statt mindestens {needed} Bytes",
             "buffer has {len} instead of at least {needed} bytes",
             len = len,

@@ -8,7 +8,7 @@ edition = "2024"
 rust-version = "1.100"
 license = "MIT OR Apache-2.0"
 
-# Full debug info of Slint and its dependencies overflows the PDB of pilotlight-app
+# Full debug info of Slint and its dependencies overflows the PDB of emberwick-app
 # (LNK1318 "LIMIT"). Workspace crates keep full debug info.
 [profile.dev.package."*"]
 debug = "line-tables-only"

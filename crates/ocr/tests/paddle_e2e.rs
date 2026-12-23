@@ -6,8 +6,8 @@ mod common;
 use std::sync::Arc;
 use std::time::Duration;
 
-use pilotlight_core::test_assets::{self, OCR_MODELS, ORT};
-use pilotlight_ocr::{Frame, ImageView, OcrEngine, OcrEvent, OcrSession, PaddleOcr, PixelFormat, Rect, SessionOptions};
+use emberwick_core::test_assets::{self, OCR_MODELS, ORT};
+use emberwick_ocr::{Frame, ImageView, OcrEngine, OcrEvent, OcrSession, PaddleOcr, PixelFormat, Rect, SessionOptions};
 
 const LINES: [&str; 4] =
     ["Größe: 42 cm, Gewicht 1,5 kg", "Äpfel und Birnen für Müller", "Übermäßig schöne Straße", "Öl, Ärger, Übung und Füße"];

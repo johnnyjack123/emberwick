@@ -131,7 +131,7 @@ mod tests {
     // One test only: the sink is process-global.
     #[test]
     fn writes_and_rotates() {
-        let dir = std::env::temp_dir().join(format!("pilotlight-log-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("emberwick-log-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         init_at(&dir, "test", 300);
         crate::info!("hallo {}", 1);

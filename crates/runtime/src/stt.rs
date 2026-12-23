@@ -3,15 +3,15 @@
 
 use std::path::PathBuf;
 
-use pilotlight_core::tr;
+use emberwick_core::tr;
 use serde_json::{Value, json};
 
-use pilotlight_core::config::{Config, SpeechEngineKind};
-use pilotlight_core::warn;
-use pilotlight_runtime_client::protocol::{base64, code};
-use pilotlight_speech::resample::Resampler;
-use pilotlight_speech::vad::SileroVad;
-use pilotlight_speech::{
+use emberwick_core::config::{Config, SpeechEngineKind};
+use emberwick_core::warn;
+use emberwick_runtime_client::protocol::{base64, code};
+use emberwick_speech::resample::Resampler;
+use emberwick_speech::vad::SileroVad;
+use emberwick_speech::{
     DictationSettings, EngineChoice, EngineKind, ModelPaths, OrtRuntime, RecordingTranscript,
     SAMPLE_RATE, Segment, SpeechEngine, SpeechError,
 };
@@ -52,7 +52,7 @@ pub fn effective(cfg: &Config) -> Config {
 }
 
 fn model_paths() -> ModelPaths {
-    ModelPaths::new(pilotlight_core::paths::models_dir())
+    ModelPaths::new(emberwick_core::paths::models_dir())
 }
 
 fn choice(cfg: &Config) -> EngineChoice {
@@ -78,7 +78,7 @@ fn speech_error(e: SpeechError) -> RpcError {
 }
 
 pub fn load(cfg: &Config) -> Result<Models, RpcError> {
-    let ort = OrtRuntime::Dll(pilotlight_core::paths::ort_dll());
+    let ort = OrtRuntime::Dll(emberwick_core::paths::ort_dll());
     let env = ort.environment().map_err(speech_error)?;
     let vad = SileroVad::load(&env, &model_paths().silero_vad()).map_err(speech_error)?;
     let choice = choice(cfg);
@@ -167,7 +167,7 @@ fn too_long(ms: u64) -> RpcError {
 pub fn decode(source: Source) -> Result<Vec<f32>, RpcError> {
     let pcm = match source {
         Source::Path(path) => {
-            let info = pilotlight_speech::wav::probe(&path).map_err(|e| {
+            let info = emberwick_speech::wav::probe(&path).map_err(|e| {
                 RpcError::invalid_input(tr!(
                     "Keine lesbare WAV-Datei: {e}",
                     "Not a readable WAV file: {e}",
@@ -177,10 +177,10 @@ pub fn decode(source: Source) -> Result<Vec<f32>, RpcError> {
             if info.duration_ms > MAX_AUDIO_MS {
                 return Err(too_long(info.duration_ms));
             }
-            pilotlight_speech::wav::load_16k_mono(&path).map_err(speech_error)?
+            emberwick_speech::wav::load_16k_mono(&path).map_err(speech_error)?
         }
         Source::Wav(bytes) => {
-            pilotlight_speech::wav::decode_16k_mono(&bytes).map_err(speech_error)?
+            emberwick_speech::wav::decode_16k_mono(&bytes).map_err(speech_error)?
         }
         Source::Pcm16 {
             bytes,
@@ -225,7 +225,7 @@ pub fn transcribe(
     on_segment: &mut dyn FnMut(&Segment),
     keep_going: &dyn Fn() -> bool,
 ) -> Result<RecordingTranscript, RpcError> {
-    pilotlight_speech::transcribe_recording(
+    emberwick_speech::transcribe_recording(
         models.engine.as_mut(),
         &mut models.vad,
         pcm,
@@ -318,7 +318,7 @@ mod tests {
 
     #[test]
     fn unreadable_audio_is_an_input_error() {
-        let missing = Source::Path(std::env::temp_dir().join("pilotlight-gibt-es-nicht.wav"));
+        let missing = Source::Path(std::env::temp_dir().join("emberwick-gibt-es-nicht.wav"));
         assert_eq!(decode(missing).err().unwrap().code, code::INVALID_INPUT);
         assert_eq!(
             decode(Source::Wav(b"RIFF kaputt".to_vec()))

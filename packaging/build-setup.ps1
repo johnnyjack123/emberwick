@@ -1,23 +1,23 @@
 ﻿<#
 .SYNOPSIS
-Baut pilotlight-setup.exe: Programme, ONNX Runtime, signiertes Sparse-Paket und Zertifikat in einer Datei.
+Baut emberwick-setup.exe: Programme, ONNX Runtime, signiertes Sparse-Paket und Zertifikat in einer Datei.
 
 .DESCRIPTION
-  1. baut pilotlight.exe, pilotlight-app.exe und pilotlight-setup.exe (Release) für die gewählte Architektur und
-     pilotlight-pack.exe für diesen Rechner,
+  1. baut emberwick.exe, emberwick-app.exe und emberwick-setup.exe (Release) für die gewählte Architektur und
+     emberwick-pack.exe für diesen Rechner,
   2. stempelt das Paketmanifest mit Architektur und Build-Version (Datum und Uhrzeit, damit jedes
      Setup das installierte Paket an Ort und Stelle aktualisieren kann),
   3. packt Manifest, Logos und Public mit makeappx und signiert mit dem Zertifikat aus dem
      Benutzerspeicher (wie register-signed.ps1; der private Schlüssel verlässt den Speicher nicht),
-  4. exportiert den öffentlichen Teil nach out\setup\Pilotlight.cer,
-  5. hängt alles komprimiert an pilotlight-setup.exe an.
+  4. exportiert den öffentlichen Teil nach out\setup\Emberwick.cer,
+  5. hängt alles komprimiert an emberwick-setup.exe an.
 
 Für die CI: -Pfx signiert mit dem Zertifikat aus einer PFX-Datei (Passwort in der Umgebungsvariable
-PILOTLIGHT_SIGNING_PFX_PASSWORD), das dafür nur während des Signierens im Benutzerspeicher liegt.
+EMBERWICK_SIGNING_PFX_PASSWORD), das dafür nur während des Signierens im Benutzerspeicher liegt.
 -Unsigned lässt die Schritte 2 bis 4 weg: Das Setup enthält dann weder Paket noch Zertifikat und
 richtet statt der Copilot-Taste ein Tastenkürzel ein.
 
-Ergebnis: out\setup\pilotlight-setup.exe (arm64) bzw. out\setup\pilotlight-setup-x64.exe, unsigniert mit der Endung
+Ergebnis: out\setup\emberwick-setup.exe (arm64) bzw. out\setup\emberwick-setup-x64.exe, unsigniert mit der Endung
 -unsigned. Zwischenstände liegen unter target\setup\<Architektur>\. Am System ändert das Skript nichts
 außer, beim allerersten Lauf ohne -Pfx und -Unsigned, dem Zertifikat im Benutzerspeicher.
 
@@ -38,7 +38,7 @@ param(
     [switch]$NoBuild,
     # Ohne Paket und Zertifikat: nichts signieren, keine Copilot-Taste.
     [switch]$Unsigned,
-    # Mit dem Zertifikat aus dieser PFX-Datei signieren, Passwort in PILOTLIGHT_SIGNING_PFX_PASSWORD.
+    # Mit dem Zertifikat aus dieser PFX-Datei signieren, Passwort in EMBERWICK_SIGNING_PFX_PASSWORD.
     [string]$Pfx
 )
 $ErrorActionPreference = 'Stop'
@@ -53,7 +53,7 @@ if (-not $Unsigned) {
     }
 }
 if ($Pfx -and -not (Test-Path $Pfx)) { throw "PFX-Datei nicht gefunden: $Pfx" }
-if ($Pfx -and -not $env:PILOTLIGHT_SIGNING_PFX_PASSWORD) { throw 'PILOTLIGHT_SIGNING_PFX_PASSWORD ist nicht gesetzt' }
+if ($Pfx -and -not $env:EMBERWICK_SIGNING_PFX_PASSWORD) { throw 'EMBERWICK_SIGNING_PFX_PASSWORD ist nicht gesetzt' }
 if (-not $OnnxRuntime) {
     $OnnxRuntime = Join-Path $repo "third_party\onnxruntime-win-$Arch-1.32.0\lib\onnxruntime.dll"
 }
@@ -72,21 +72,21 @@ $hostRelease = Join-Path $repo 'target\release'
 $release = if ($Arch -eq $hostArch) { $hostRelease } else { Join-Path $repo "target\$triple\release" }
 if (-not $NoBuild) {
     $targetArg = if ($Arch -eq $hostArch) { '' } else { "--target $triple" }
-    Invoke-Cargo "build --release -p pilotlight -p pilotlight-app -p pilotlight-setup --bin pilotlight --bin pilotlight-app --bin pilotlight-setup $targetArg"
-    Invoke-Cargo 'build --release -p pilotlight-setup --bin pilotlight-pack'
+    Invoke-Cargo "build --release -p emberwick -p emberwick-app -p emberwick-setup --bin emberwick --bin emberwick-app --bin emberwick-setup $targetArg"
+    Invoke-Cargo 'build --release -p emberwick-setup --bin emberwick-pack'
 }
-$pack = Join-Path $hostRelease 'pilotlight-pack.exe'
-foreach ($exe in (Join-Path $release 'pilotlight.exe'), (Join-Path $release 'pilotlight-app.exe'), (Join-Path $release 'pilotlight-setup.exe'), $pack) {
+$pack = Join-Path $hostRelease 'emberwick-pack.exe'
+foreach ($exe in (Join-Path $release 'emberwick.exe'), (Join-Path $release 'emberwick-app.exe'), (Join-Path $release 'emberwick-setup.exe'), $pack) {
     if (-not (Test-Path $exe)) { throw "nicht gefunden: $exe" }
 }
 
 $out = Join-Path $repo 'out\setup'
 New-Item -ItemType Directory -Force $out | Out-Null
-$name = if ($Arch -eq 'arm64') { 'pilotlight-setup' } else { "pilotlight-setup-$Arch" }
-# The Public folder must also exist next to pilotlight.exe.
+$name = if ($Arch -eq 'arm64') { 'emberwick-setup' } else { "emberwick-setup-$Arch" }
+# The Public folder must also exist next to emberwick.exe.
 $payload = @(
-    "app/pilotlight.exe=$(Join-Path $release 'pilotlight.exe')",
-    "app/pilotlight-app.exe=$(Join-Path $release 'pilotlight-app.exe')",
+    "app/emberwick.exe=$(Join-Path $release 'emberwick.exe')",
+    "app/emberwick-app.exe=$(Join-Path $release 'emberwick-app.exe')",
     "app/onnxruntime.dll=$OnnxRuntime",
     "app/Public/README.txt=$(Join-Path $PSScriptRoot 'Public\README.txt')"
 )
@@ -102,7 +102,7 @@ if ($Unsigned) {
     $codeSigning = '1.3.6.1.5.5.7.3.3'
     $imported = @()
     if ($Pfx) {
-        $password = ConvertTo-SecureString $env:PILOTLIGHT_SIGNING_PFX_PASSWORD -AsPlainText -Force
+        $password = ConvertTo-SecureString $env:EMBERWICK_SIGNING_PFX_PASSWORD -AsPlainText -Force
         $imported = @(Import-PfxCertificate -FilePath $Pfx -CertStoreLocation 'Cert:\CurrentUser\My' -Password $password)
         $cert = $imported | Where-Object { $_.HasPrivateKey } | Select-Object -First 1
         $usable = $cert -and $cert.Subject -eq $publisher -and $cert.NotAfter -gt (Get-Date) -and
@@ -120,7 +120,7 @@ if ($Unsigned) {
             # Non-exportable: signtool signs straight from the store, so no PFX file exists.
             $cert = New-SelfSignedCertificate -Type Custom -Subject $publisher `
                 -KeyUsage DigitalSignature -KeyExportPolicy NonExportable `
-                -FriendlyName 'Pilotlight (Dev)' -NotAfter (Get-Date).AddYears(3) `
+                -FriendlyName 'Emberwick (Dev)' -NotAfter (Get-Date).AddYears(3) `
                 -CertStoreLocation 'Cert:\CurrentUser\My' `
                 -TextExtension @("2.5.29.37={text}$codeSigning", '2.5.29.19={text}')
             Write-Host "Zertifikat erzeugt: $($cert.Thumbprint)"
@@ -137,27 +137,27 @@ if ($Unsigned) {
         if ($LASTEXITCODE -ne 0) { throw 'Manifest nicht gestempelt' }
         Copy-Item -Recurse (Join-Path $PSScriptRoot 'Assets') $stage
         Copy-Item -Recurse (Join-Path $PSScriptRoot 'Public') $stage
-        $msix = Join-Path $work 'Pilotlight.msix'
-        # /nv: the semantic check fails for sparse packages because pilotlight.exe is not inside.
+        $msix = Join-Path $work 'Emberwick.msix'
+        # /nv: the semantic check fails for sparse packages because emberwick.exe is not inside.
         & (Join-Path $sdk 'makeappx.exe') pack /d $stage /p $msix /nv /o | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'makeappx fehlgeschlagen' }
         & (Join-Path $sdk 'signtool.exe') sign /fd SHA256 /sha1 $cert.Thumbprint /s My $msix | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'signtool fehlgeschlagen' }
 
         # 4. Public certificate for the setup (and for anyone who wants to check the package).
-        $cer = Join-Path $out 'Pilotlight.cer'
+        $cer = Join-Path $out 'Emberwick.cer'
         Export-Certificate -Cert $cert -FilePath $cer | Out-Null
     } finally {
         # A certificate from -Pfx only stays in the store for signing.
         $imported | ForEach-Object { Remove-Item "Cert:\CurrentUser\My\$($_.Thumbprint)" -DeleteKey }
     }
-    $payload += "setup/Pilotlight.msix=$msix", "setup/Pilotlight.cer=$cer"
+    $payload += "setup/Emberwick.msix=$msix", "setup/Emberwick.cer=$cer"
     $packageArgs = '--package-version', $version
 }
 
 # 5. Setup: stub plus payload.
 $setup = Join-Path $out "$name.exe"
-& $pack setup --stub (Join-Path $release 'pilotlight-setup.exe') --out $setup --arch $Arch `
+& $pack setup --stub (Join-Path $release 'emberwick-setup.exe') --out $setup --arch $Arch `
     --quality $Quality @packageArgs @payload
-if ($LASTEXITCODE -ne 0) { throw 'pilotlight-pack setup fehlgeschlagen' }
+if ($LASTEXITCODE -ne 0) { throw 'emberwick-pack setup fehlgeschlagen' }
 Write-Host "Paketversion $version, $([math]::Round((Get-Item $setup).Length / 1MB, 1)) MB: $setup"

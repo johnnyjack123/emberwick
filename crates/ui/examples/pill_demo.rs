@@ -1,9 +1,9 @@
 //! The assistant pill: a text field and a streamed Markdown answer.
 //!
 //! ```text
-//! cargo run -p pilotlight-ui --release --example pill_demo                    live, closes itself after 5 s
-//! cargo run -p pilotlight-ui --release --example pill_demo -- --snapshot out/pill.png --at 3 --theme dark
-//! cargo run -p pilotlight-ui --release --example pill_demo -- --bench         re-layout cost per token
+//! cargo run -p emberwick-ui --release --example pill_demo                    live, closes itself after 5 s
+//! cargo run -p emberwick-ui --release --example pill_demo -- --snapshot out/pill.png --at 3 --theme dark
+//! cargo run -p emberwick-ui --release --example pill_demo -- --bench         re-layout cost per token
 //! ```
 //!
 //! The live run is scripted (typing, submit, streaming) and never takes
@@ -12,20 +12,20 @@
 mod common;
 
 use common::*;
-use pilotlight_ui::anim::{FLUENT_DECELERATE, Follower, Spring, clamp01, lerp, progress};
-use pilotlight_ui::clipboard;
-use pilotlight_ui::gfx::{Gfx, rect, v2, xywh};
-use pilotlight_ui::host::{
+use emberwick_ui::anim::{FLUENT_DECELERATE, Follower, Spring, clamp01, lerp, progress};
+use emberwick_ui::clipboard;
+use emberwick_ui::gfx::{Gfx, rect, v2, xywh};
+use emberwick_ui::host::{
     Anchor, Host, Presence, RunOptions, Scene, WindowSpec, render_offscreen,
 };
-use pilotlight_ui::metrics::{gpu_mem, mem_info, now_s};
-use pilotlight_ui::text::{self, icon};
-use pilotlight_ui::theme::{Theme, with_alpha};
-use pilotlight_ui::widget::{Action, Cx, DrawCx, Input, Router, Widget, WidgetId};
-use pilotlight_ui::widgets::{
+use emberwick_ui::metrics::{gpu_mem, mem_info, now_s};
+use emberwick_ui::text::{self, icon};
+use emberwick_ui::theme::{Theme, with_alpha};
+use emberwick_ui::widget::{Action, Cx, DrawCx, Input, Router, Widget, WidgetId};
+use emberwick_ui::widgets::{
     Button, ButtonStyle, MarkdownView, ScrollContent, ScrollView, TextField, TextFieldStyle,
 };
-use pilotlight_ui::window;
+use emberwick_ui::window;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::DirectWrite::*;
@@ -134,7 +134,7 @@ struct Pill {
     copied_at: Option<f64>,
     /// 0..1: something is in flight (thinking or streaming).
     busy: Follower,
-    flame: Option<pilotlight_ui::brand::Flame>,
+    flame: Option<emberwick_ui::brand::Flame>,
     ring: Option<ID2D1LinearGradientBrush>,
     thinking: Option<text::Label>,
     m: Measurements,
@@ -290,12 +290,12 @@ impl Pill {
     /// The brand flame in the input row; it flickers while an answer is in flight.
     fn draw_flame(&mut self, dc: &DrawCx) -> Result<()> {
         if self.flame.is_none() {
-            self.flame = Some(pilotlight_ui::brand::Flame::new(dc.gfx)?);
+            self.flame = Some(emberwick_ui::brand::Flame::new(dc.gfx)?);
         }
         if let Some(f) = &self.flame {
             let c = v2(28.0, self.h - INPUT_H / 2.0);
             // Without animation effects the flame stays still, like every other motion.
-            let busy = if pilotlight_ui::anim::animations_enabled() {
+            let busy = if emberwick_ui::anim::animations_enabled() {
                 self.busy.value
             } else {
                 0.0
@@ -324,7 +324,7 @@ impl Pill {
             brush.SetOpacity(v * if dc.theme.is_dark() { 0.9 } else { 0.8 });
             let r = rect(0.75, 0.75, w - 0.75, h - 0.75);
             gfx.dc
-                .DrawRoundedRectangle(&pilotlight_ui::gfx::rrect(r, 7.25), brush, 1.5, None);
+                .DrawRoundedRectangle(&emberwick_ui::gfx::rrect(r, 7.25), brush, 1.5, None);
         }
         Ok(())
     }

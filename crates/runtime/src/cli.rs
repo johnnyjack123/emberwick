@@ -1,4 +1,4 @@
-//! `--rpc <method> [params]` (of `pilotlight.exe` and `pilotlight-runtime.exe`): calls the local
+//! `--rpc <method> [params]` (of `emberwick.exe` and `emberwick-runtime.exe`): calls the local
 //! runtime, starting it if needed, and prints the result as JSON, for scripts and
 //! manual tests.
 //!
@@ -8,7 +8,7 @@
 //! 2 wrong usage, 3 runtime not reachable.
 //!
 //! Both are GUI programs, so the shell does not wait for them: pipe the output
-//! (`pilotlight.exe --rpc runtime.status | Out-String`) to see the result in PowerShell.
+//! (`emberwick.exe --rpc runtime.status | Out-String`) to see the result in PowerShell.
 
 use serde_json::{Value, json};
 use windows::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, HANDLE};
@@ -21,18 +21,18 @@ use windows::Win32::System::Console::{
 };
 use windows::core::w;
 
-use pilotlight_runtime_client::{Client, Error};
+use emberwick_runtime_client::{Client, Error};
 
-const USAGE: pilotlight_core::i18n::Text = pilotlight_core::i18n::Text::new(
-    "Aufruf: pilotlight.exe --rpc <Methode> [JSON-Parameter | @Datei]\n\
-    Beispiel: pilotlight.exe --rpc ocr.recognize \"{\\\"image\\\":{\\\"path\\\":\\\"C:\\\\\\\\bild.png\\\"}}\"",
-    "Usage: pilotlight.exe --rpc <method> [JSON parameters | @file]\n\
-    Example: pilotlight.exe --rpc ocr.recognize \"{\\\"image\\\":{\\\"path\\\":\\\"C:\\\\\\\\image.png\\\"}}\"",
+const USAGE: emberwick_core::i18n::Text = emberwick_core::i18n::Text::new(
+    "Aufruf: emberwick.exe --rpc <Methode> [JSON-Parameter | @Datei]\n\
+    Beispiel: emberwick.exe --rpc ocr.recognize \"{\\\"image\\\":{\\\"path\\\":\\\"C:\\\\\\\\bild.png\\\"}}\"",
+    "Usage: emberwick.exe --rpc <method> [JSON parameters | @file]\n\
+    Example: emberwick.exe --rpc ocr.recognize \"{\\\"image\\\":{\\\"path\\\":\\\"C:\\\\\\\\image.png\\\"}}\"",
 );
 
 pub fn run(args: &[String]) -> i32 {
     attach_console();
-    pilotlight_core::i18n::init(&pilotlight_core::config::Config::load().config);
+    emberwick_core::i18n::init(&emberwick_core::config::Config::load().config);
     let Some(method) = args.first() else {
         eprintln!("{USAGE}");
         return 2;
@@ -46,7 +46,7 @@ pub fn run(args: &[String]) -> i32 {
                     Err(e) => {
                         eprintln!(
                             "{}",
-                            pilotlight_core::tr!(
+                            emberwick_core::tr!(
                                 "Parameterdatei {path} nicht lesbar: {e}",
                                 "Can't read the parameter file {path}: {e}",
                                 path = path,
@@ -64,7 +64,7 @@ pub fn run(args: &[String]) -> i32 {
                 Err(e) => {
                     eprintln!(
                         "{}\n{USAGE}",
-                        pilotlight_core::tr!(
+                        emberwick_core::tr!(
                             "Parameter sind kein gültiges JSON: {e}",
                             "The parameters aren't valid JSON: {e}",
                             e = e
@@ -82,8 +82,8 @@ pub fn run(args: &[String]) -> i32 {
             return 3;
         }
     };
-    if method != pilotlight_runtime_client::protocol::method::HELLO
-        && let Err(e) = client.hello(&format!("{} --rpc", pilotlight_core::app::EXE_NAME))
+    if method != emberwick_runtime_client::protocol::method::HELLO
+        && let Err(e) = client.hello(&format!("{} --rpc", emberwick_core::app::EXE_NAME))
     {
         eprintln!("{e}");
         return 3;

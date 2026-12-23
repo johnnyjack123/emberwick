@@ -1,10 +1,10 @@
 //! Staged OCR of an image file, timed like the screen search worker.
 //!
 //! ```text
-//! cargo run --release -p pilotlight-ocr --example staged -- <image.png> [--rect x,y,w,h] [--dpi 1.5] [--print]
+//! cargo run --release -p emberwick-ocr --example staged -- <image.png> [--rect x,y,w,h] [--dpi 1.5] [--print]
 //! ```
 //!
-//! Model and ONNX Runtime paths come from `PILOTLIGHT_MODELS_DIR` / `PILOTLIGHT_ORT_DLL`
+//! Model and ONNX Runtime paths come from `EMBERWICK_MODELS_DIR` / `EMBERWICK_ORT_DLL`
 //! or the main checkout.
 
 #[path = "../tests/common/mod.rs"]
@@ -13,7 +13,7 @@ mod common;
 use std::sync::Arc;
 use std::time::Instant;
 
-use pilotlight_ocr::{Frame, OcrEngine, OcrEvent, OcrSession, PaddleOcr, PixelFormat, Rect, SessionOptions};
+use emberwick_ocr::{Frame, OcrEngine, OcrEvent, OcrSession, PaddleOcr, PixelFormat, Rect, SessionOptions};
 
 fn main() {
     let t0 = Instant::now();
@@ -24,7 +24,7 @@ fn main() {
         std::process::exit(2);
     };
     let Some(cfg) = common::paddle_config() else {
-        eprintln!("Modelle oder onnxruntime.dll nicht gefunden (PILOTLIGHT_MODELS_DIR / PILOTLIGHT_ORT_DLL setzen).");
+        eprintln!("Modelle oder onnxruntime.dll nicht gefunden (EMBERWICK_MODELS_DIR / EMBERWICK_ORT_DLL setzen).");
         std::process::exit(1);
     };
     let rect = opt("--rect").map(|r| {
@@ -41,7 +41,7 @@ fn main() {
     let frame = Frame::new(Arc::new(img.into_raw()), w, h, w as usize * 3, PixelFormat::Rgb8).unwrap().with_dpi_scale(dpi);
     println!("Bild {w}×{h}, DPI-Skalierung {dpi}, dekodiert nach {} ms", t0.elapsed().as_millis());
 
-    pilotlight_ocr::power::opt_out_of_power_throttling();
+    emberwick_ocr::power::opt_out_of_power_throttling();
     let t0 = Instant::now();
     let ms = || t0.elapsed().as_secs_f64() * 1e3;
     let session =

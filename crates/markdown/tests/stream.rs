@@ -1,7 +1,7 @@
 mod common;
 
 use common::*;
-use pilotlight_markdown::{Block, BlockId, CodeBlock, Inline, StreamingDocument, Table, parse};
+use emberwick_markdown::{Block, BlockId, CodeBlock, Inline, StreamingDocument, Table, parse};
 
 fn text(s: &str) -> Inline {
     Inline::Text(s.to_owned())
@@ -248,7 +248,7 @@ fn partial_table_header_shows_table() {
     assert_eq!(
         last_block(&doc),
         &Block::Table(Table {
-            alignments: vec![pilotlight_markdown::Alignment::None; 2],
+            alignments: vec![emberwick_markdown::Alignment::None; 2],
             header: vec![vec![text("A")], vec![text("B")]],
             rows: vec![]
         })
@@ -274,7 +274,7 @@ fn partial_markup_lines_show_nothing() {
             let mut doc = StreamingDocument::new();
             doc.push(prefix);
             let before = doc.blocks().to_vec();
-            let mut u = pilotlight_markdown::Update::default();
+            let mut u = emberwick_markdown::Update::default();
             for c in chunks_of(marker, 1) {
                 u = doc.push(c);
             }

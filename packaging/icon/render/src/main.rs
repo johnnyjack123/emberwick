@@ -1,7 +1,7 @@
-//! Renders the Pilotlight icon from the SVG sources in `packaging/icon/`:
+//! Renders the Emberwick icon from the SVG sources in `packaging/icon/`:
 //!
-//! - `out/pilotlight.ico` and the package logos from `pilotlight.svg`, and from
-//!   `pilotlight.small.svg` for the frames up to 32 px,
+//! - `out/emberwick.ico` and the package logos from `emberwick.svg`, and from
+//!   `emberwick.small.svg` for the frames up to 32 px,
 //! - `out/preview.png`: the icon at every size on the light and dark taskbar and
 //!   acrylic of Windows 11,
 //! - `variants/preview.png`: such a sheet (taskbars only) for the chosen icon and every
@@ -292,11 +292,11 @@ fn main() -> Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .ok_or("render/ has no parent")?;
-    let master = root.join("pilotlight.svg");
+    let master = root.join("emberwick.svg");
     let out = root.join("out");
     std::fs::create_dir_all(&out)?;
     let icon = Icon::load(&master)?;
-    write_ico(&icon, &out.join("pilotlight.ico"))?;
+    write_ico(&icon, &out.join("emberwick.ico"))?;
     for (name, size, fill, small) in LOGOS {
         icon.render_with(size, fill, small)?
             .save_png(out.join(name))?;

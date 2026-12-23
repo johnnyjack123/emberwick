@@ -4,20 +4,20 @@
 
 use std::path::{Path, PathBuf};
 
-use pilotlight_ocr::PaddleConfig;
+use emberwick_ocr::PaddleConfig;
 
 const ORT_DLL: &str = "third_party/onnxruntime-win-arm64-1.32.0/lib/onnxruntime.dll";
 
-/// Models and ONNX Runtime are not in the repo. `PILOTLIGHT_MODELS_DIR` and
-/// `PILOTLIGHT_ORT_DLL` point at them; otherwise the first ancestor of this crate
+/// Models and ONNX Runtime are not in the repo. `EMBERWICK_MODELS_DIR` and
+/// `EMBERWICK_ORT_DLL` point at them; otherwise the first ancestor of this crate
 /// that has them is used, which finds the main checkout from a worktree too.
 /// Models fall back to where the app keeps them (`%LOCALAPPDATA%`).
 /// The files need not exist; see [`paddle_config`].
 pub fn paddle_paths() -> PaddleConfig {
-    let models = env_path("PILOTLIGHT_MODELS_DIR")
+    let models = env_path("EMBERWICK_MODELS_DIR")
         .or_else(|| find_up("models/ocr").and_then(|p| p.parent().map(Path::to_path_buf)))
-        .unwrap_or_else(pilotlight_core::paths::models_dir);
-    let ort = env_path("PILOTLIGHT_ORT_DLL").or_else(|| find_up(ORT_DLL)).unwrap_or_else(|| PathBuf::from(ORT_DLL));
+        .unwrap_or_else(emberwick_core::paths::models_dir);
+    let ort = env_path("EMBERWICK_ORT_DLL").or_else(|| find_up(ORT_DLL)).unwrap_or_else(|| PathBuf::from(ORT_DLL));
     PaddleConfig::from_models_dir(ort, models)
 }
 

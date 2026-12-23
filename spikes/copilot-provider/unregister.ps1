@@ -1,3 +1,3 @@
 # Removes the sparse package registered by register.ps1.
-Get-AppxPackage -Name 'Pilotlight.Dev' | Remove-AppxPackage
-Write-Host 'Pilotlight.Dev entfernt.'
+Get-AppxPackage -Name 'Emberwick.Dev' | Remove-AppxPackage
+Write-Host 'Emberwick.Dev entfernt.'

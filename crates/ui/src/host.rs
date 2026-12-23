@@ -341,13 +341,13 @@ impl Waker {
         }
     }
 
-    /// For APIs that take `Box<dyn Fn() + Send + Sync>` (pilotlight-ocr, pilotlight-net).
+    /// For APIs that take `Box<dyn Fn() + Send + Sync>` (emberwick-ocr, emberwick-net).
     pub fn boxed(&self) -> Box<dyn Fn() + Send + Sync> {
         let w = self.clone();
         Box::new(move || w.wake())
     }
 
-    /// For APIs that take `Arc<dyn Fn() + Send + Sync>` (pilotlight-speech).
+    /// For APIs that take `Arc<dyn Fn() + Send + Sync>` (emberwick-speech).
     pub fn shared(&self) -> Arc<dyn Fn() + Send + Sync> {
         let w = self.clone();
         Arc::new(move || w.wake())

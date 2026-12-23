@@ -64,7 +64,7 @@ pub struct Attribution {
 }
 
 impl Attribution {
-    pub const DEFAULT_TITLE: &str = pilotlight_core::app::DISPLAY_NAME;
+    pub const DEFAULT_TITLE: &str = emberwick_core::app::DISPLAY_NAME;
 
     /// Attribution for an app called `title`, hidden from public rankings.
     pub fn new(title: impl Into<String>) -> Self {
@@ -110,7 +110,7 @@ impl Default for ClientConfig {
             base_url: BASE_URL.into(),
             api_key: None,
             attribution: Some(Attribution::default()),
-            user_agent: pilotlight_core::app::user_agent(),
+            user_agent: emberwick_core::app::user_agent(),
             connect_timeout: Duration::from_secs(15),
             response_timeout: Duration::from_secs(90),
             idle_timeout: Duration::from_secs(90),
@@ -515,10 +515,10 @@ mod tests {
         assert!(req.starts_with("POST /api/v1/chat/completions "));
         assert!(lower.contains("authorization: bearer test-key"));
         assert!(lower.contains("accept: text/event-stream"));
-        assert!(lower.contains("http-referer: http://localhost/pilotlight"));
-        assert!(lower.contains("x-openrouter-title: pilotlight"));
-        assert!(lower.contains("x-title: pilotlight"));
-        assert!(lower.contains("user-agent: pilotlight/"));
+        assert!(lower.contains("http-referer: http://localhost/emberwick"));
+        assert!(lower.contains("x-openrouter-title: emberwick"));
+        assert!(lower.contains("x-title: emberwick"));
+        assert!(lower.contains("user-agent: emberwick/"));
         assert!(lower.contains("x-openrouter-app-visibility: hidden"));
         assert!(req.contains(r#""provider":{"data_collection":"deny"}"#));
         assert!(req.contains("Wie groß?"));

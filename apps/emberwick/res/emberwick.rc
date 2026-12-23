@@ -1,0 +1,31 @@
+// Icon and version info of emberwick.exe. APP_VERSION_BIN and APP_VERSION_STR come from build.rs.
+#pragma code_page(65001)
+
+1 ICON "emberwick.ico"
+
+1 VERSIONINFO
+FILEVERSION APP_VERSION_BIN
+PRODUCTVERSION APP_VERSION_BIN
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0x0L
+FILEOS 0x40004L
+FILETYPE 0x1L
+FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040704b0"
+        BEGIN
+            VALUE "FileDescription", "Emberwick"
+            VALUE "ProductName", "Emberwick"
+            VALUE "FileVersion", APP_VERSION_STR
+            VALUE "ProductVersion", APP_VERSION_STR
+            VALUE "InternalName", "emberwick"
+            VALUE "OriginalFilename", "emberwick.exe"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0407, 1200
+    END
+END

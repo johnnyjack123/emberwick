@@ -1,4 +1,4 @@
-//! Message contract between `pilotlight.exe` (resident), its workers and `pilotlight-app.exe`.
+//! Message contract between `emberwick.exe` (resident), its workers and `emberwick-app.exe`.
 //!
 //! Commands travel as `WM_COPYDATA` to a window found by class name. That needs no
 //! pipe server, no thread and no extra memory in the idle daemon, and the receiver
@@ -24,7 +24,7 @@ pub const PROTOCOL_VERSION: u8 = 1;
 /// How long a sender waits for the receiver before giving up.
 pub const SEND_TIMEOUT_MS: u32 = 2000;
 
-/// A worker mode of `pilotlight.exe`.
+/// A worker mode of `emberwick.exe`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum WorkerMode {
     Circle,
@@ -147,7 +147,7 @@ impl Command {
     }
 }
 
-/// Parses a protocol activation such as `pilotlight-copilotkey://?state=Tap`.
+/// Parses a protocol activation such as `emberwick-copilotkey://?state=Tap`.
 pub fn command_from_uri(uri: &str) -> Option<Command> {
     let uri = uri.trim().trim_matches('"');
     let (scheme, rest) = uri.split_once(':')?;
@@ -308,23 +308,23 @@ mod tests {
     #[test]
     fn copilot_uris_parse() {
         assert_eq!(
-            command_from_uri("pilotlight-copilotkey://?state=Tap"),
+            command_from_uri("emberwick-copilotkey://?state=Tap"),
             Some(Command::CopilotTap)
         );
         assert_eq!(
-            command_from_uri("PILOTLIGHT-COPILOTKEY://?state=down"),
+            command_from_uri("EMBERWICK-COPILOTKEY://?state=down"),
             Some(Command::CopilotHoldStart)
         );
         assert_eq!(
-            command_from_uri("\"pilotlight-copilotkey://?state=Up/\""),
+            command_from_uri("\"emberwick-copilotkey://?state=Up/\""),
             Some(Command::CopilotHoldStop)
         );
         assert_eq!(
-            command_from_uri("pilotlight-copilotkey:?foo=1&state=Tap"),
+            command_from_uri("emberwick-copilotkey:?foo=1&state=Tap"),
             Some(Command::CopilotTap)
         );
         assert_eq!(
-            command_from_uri("pilotlight-copilotkey://?state=Sideways"),
+            command_from_uri("emberwick-copilotkey://?state=Sideways"),
             None
         );
         assert_eq!(command_from_uri("https://example.com/?state=Tap"), None);
@@ -368,7 +368,7 @@ mod tests {
 
     #[test]
     fn send_reaches_a_window_found_by_class() {
-        let class = w!("Pilotlight.Test.IpcReceiver");
+        let class = w!("Emberwick.Test.IpcReceiver");
         unsafe {
             let instance = GetModuleHandleW(None).unwrap();
             let wc = WNDCLASSW {

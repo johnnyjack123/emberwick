@@ -117,7 +117,7 @@ impl PaddleConfig {
 /// ORT allows one environment per process, and the assist worker also runs
 /// speech recognition, so the environment comes from the shared crate.
 fn environment(dylib: &Path) -> Result<Environment, OcrError> {
-    pilotlight_ort::environment(dylib).map_err(|e| OcrError::Runtime { path: e.path, detail: e.detail })
+    emberwick_ort::environment(dylib).map_err(|e| OcrError::Runtime { path: e.path, detail: e.detail })
 }
 
 pub struct PaddleOcr {

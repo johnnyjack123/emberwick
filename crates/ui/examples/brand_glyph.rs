@@ -1,9 +1,9 @@
-//! The brand glyph (`pilotlight_ui::brand::Flame`) rendered offscreen, at the sizes the
+//! The brand glyph (`emberwick_ui::brand::Flame`) rendered offscreen, at the sizes the
 //! overlay (r = 8 DIP) and the pill (r = 9 DIP) use, on light and dark acrylic.
 //!
 //! ```text
-//! cargo run -p pilotlight-ui --release --example brand_glyph                  writes out/brand_glyph.png
-//! cargo run -p pilotlight-ui --release --example brand_glyph -- out/x.png
+//! cargo run -p emberwick-ui --release --example brand_glyph                  writes out/brand_glyph.png
+//! cargo run -p emberwick-ui --release --example brand_glyph -- out/x.png
 //! ```
 //!
 //! One band per theme, top to bottom:
@@ -14,9 +14,9 @@
 //! 3. the same at the overlay size at 100 %;
 //! 4. larger, while busy eases in from 0 to 1 and t runs on (0.16 s per frame).
 
-use pilotlight_ui::brand::Flame;
-use pilotlight_ui::gfx::{Gfx, rect, v2};
-use pilotlight_ui::theme::{AccentPalette, Color, Mode, Theme};
+use emberwick_ui::brand::Flame;
+use emberwick_ui::gfx::{Gfx, rect, v2};
+use emberwick_ui::theme::{AccentPalette, Color, Mode, Theme};
 use windows::Win32::Graphics::Direct2D::D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::core::Result;
