@@ -1,0 +1,17 @@
+[package]
+name = "pilotlight-icon"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+description = "Renders the Pilotlight icon (.ico, package logos, preview sheets) from its SVG sources"
+
+# Own workspace: a build tool for the maintainer, not part of the app.
+[workspace]
+
+[dependencies]
+# Without text and raster images the icon needs no font database and no image decoders.
+resvg = { version = "0.49", default-features = false }
+
+[profile.release]
+opt-level = 3

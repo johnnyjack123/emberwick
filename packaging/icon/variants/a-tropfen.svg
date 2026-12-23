@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <!-- Verworfen: Tropfen mit kühlem Kern. Liest sich als Wassertropfen (und als generische Tropfen-Flamme). -->
+  <defs>
+    <linearGradient id="flame" x1="0" y1="2" x2="0" y2="29" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#4CC2FF"/>
+      <stop offset="1" stop-color="#1F55E0"/>
+    </linearGradient>
+    <linearGradient id="core" x1="0" y1="12.5" x2="0" y2="27" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#C8F1FF"/>
+      <stop offset="1" stop-color="#FFFFFF"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#flame)" d="M16 2C17.2 6.4 20.8 9.2 23.3 12.4C25.5 15.2 26.6 17.9 26.6 20.9C26.6 25.6 23.4 29 19 29H13C8.6 29 5.4 25.6 5.4 20.9C5.4 17.9 6.5 15.2 8.7 12.4C11.2 9.2 14.8 6.4 16 2Z"/>
+  <path fill="url(#core)" d="M16 12.5C16.9 15.6 20.6 18.4 20.6 22.6C20.6 25.4 18.6 26.8 16 26.8C13.4 26.8 11.4 25.4 11.4 22.6C11.4 18.4 15.1 15.6 16 12.5Z"/>
+</svg>
