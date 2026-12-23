@@ -28,6 +28,7 @@ pub struct Config {
     pub ocr: Ocr,
     pub circle: Circle,
     pub history: History,
+    pub runtime: Runtime,
     pub ui: Ui,
     pub general: General,
 }
@@ -42,6 +43,7 @@ impl Default for Config {
             ocr: Ocr::default(),
             circle: Circle::default(),
             history: History::default(),
+            runtime: Runtime::default(),
             ui: Ui::default(),
             general: General::default(),
         }
@@ -366,6 +368,60 @@ impl Default for History {
     }
 }
 
+/// Lokale KI-Laufzeit: Module, die andere Programme nutzen können.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Runtime {
+    /// Modul Texterkennung.
+    pub ocr: RuntimeOcr,
+    /// Modul Spracherkennung.
+    pub stt: RuntimeStt,
+}
+
+// One table per module (`[runtime.ocr]`, `[runtime.stt]`), so modules switch
+// on and off independently and later modules (embeddings, wake word) add a table
+// of their own. Separate types because the defaults differ per module.
+/// Modul Texterkennung.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RuntimeOcr {
+    /// Andere Programme dürfen die Texterkennung nutzen.
+    pub enabled: bool,
+    /// Das Modell wird nach so vielen Sekunden ohne Anfrage aus dem Arbeitsspeicher entfernt.
+    pub idle_s: u32,
+}
+
+/// Modul Spracherkennung.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RuntimeStt {
+    /// Andere Programme dürfen die Spracherkennung nutzen.
+    pub enabled: bool,
+    /// Das Modell wird nach so vielen Sekunden ohne Anfrage aus dem Arbeitsspeicher entfernt.
+    pub idle_s: u32,
+}
+
+impl Default for RuntimeOcr {
+    fn default() -> Self {
+        // Loads in ~0.2 s, so it may go soon.
+        Self {
+            enabled: true,
+            idle_s: 60,
+        }
+    }
+}
+
+impl Default for RuntimeStt {
+    fn default() -> Self {
+        // Parakeet takes 1-1.5 s and ~0.8 GB; a dictation app tends to call again
+        // within minutes.
+        Self {
+            enabled: true,
+            idle_s: 120,
+        }
+    }
+}
+
 /// Darstellung.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -623,6 +679,7 @@ impl Config {
             ocr: section(&table, "ocr", &mut problems),
             circle: section(&table, "circle", &mut problems),
             history: section(&table, "history", &mut problems),
+            runtime: section(&table, "runtime", &mut problems),
             ui: section(&table, "ui", &mut problems),
             general: section(&table, "general", &mut problems),
         };
@@ -745,6 +802,8 @@ mod tests {
         assert!(c.history.enabled && !c.history.store_screenshots);
         assert_eq!(c.ui.theme, Theme::System);
         assert!(!c.general.autostart);
+        assert!(c.runtime.ocr.enabled && c.runtime.stt.enabled);
+        assert_eq!((c.runtime.ocr.idle_s, c.runtime.stt.idle_s), (60, 120));
     }
 
     #[test]
@@ -775,6 +834,8 @@ mod tests {
             "[assistant.openai]",
             "[assistant.anthropic.prices]",
             "[speech]",
+            "[runtime.ocr]",
+            "[runtime.stt]",
             "[general]",
         ] {
             assert!(text.contains(header), "{header} missing");
@@ -789,6 +850,14 @@ mod tests {
         assert_eq!(c.speech.silence_ms, 800);
         assert_eq!(c.speech.send_after_ms, 1200);
         assert_eq!(c.assistant, Assistant::default());
+    }
+
+    #[test]
+    fn runtime_modules_keep_their_own_defaults() {
+        let (c, problems) = Config::from_toml("[runtime.stt]\nenabled = false\n");
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(c.runtime.ocr.enabled && !c.runtime.stt.enabled);
+        assert_eq!((c.runtime.ocr.idle_s, c.runtime.stt.idle_s), (60, 120));
     }
 
     #[test]

@@ -71,3 +71,26 @@ pub const ARG_CIRCLE: &str = "--circle";
 pub const ARG_ASSIST: &str = "--assist";
 /// How a worker was triggered (`tap`, `hold`, `menu`, `hotkey`, `ipc`).
 pub const ARG_VIA: &str = "--via";
+/// Runs the local AI runtime (in `cts.exe` and in its own `cts-runtime.exe`).
+pub const ARG_RUNTIME: &str = "--runtime";
+/// Calls a runtime method and prints the result (`cts.exe --rpc <method> [params]`).
+pub const ARG_RPC: &str = "--rpc";
+
+// The local AI runtime is a product of its own: clients start it on demand and it
+// exits when idle; the daemon above has nothing to do with it.
+
+/// Named pipe of the local AI runtime, `\\.\pipe\` + this name. Other programs connect
+/// to it, so a rename breaks them; see `docs/runtime-api.md`.
+pub const RUNTIME_PIPE_NAME: &str = "CircleToSearch.Runtime";
+
+/// Prefix of the runtime's single-instance mutex; the pipe name follows, so a test
+/// runtime on another pipe does not collide with the real one. Per session.
+pub const RUNTIME_MUTEX_PREFIX: &str = "Local\\";
+
+/// Executable of the runtime on its own.
+pub const RUNTIME_EXE_NAME: &str = "cts-runtime.exe";
+
+/// Per-user registry key (under HKCU) where the installer records how to start the
+/// runtime: value [`RUNTIME_REG_PATH`] is the executable, started with [`ARG_RUNTIME`].
+pub const RUNTIME_REG_KEY: &str = "Software\\CircleToSearch\\Runtime";
+pub const RUNTIME_REG_PATH: &str = "Path";

@@ -106,6 +106,20 @@ pub fn section(path: &str) -> Option<(&'static str, &'static str)> {
         "ocr" => ("Texterkennung", "Läuft lokal auf diesem Gerät."),
         "circle" => ("Circle to Search", ""),
         "history" => ("Verlauf", ""),
+        "runtime" => (
+            "Lokale KI-Laufzeit",
+            "Andere Programme, etwa eigene Skripte oder ein Obsidian-Plugin, können die \
+             Module dieser App mitbenutzen. Nur dein Benutzerkonto hat Zugriff, und alles \
+             läuft auf diesem Gerät.",
+        ),
+        "runtime.ocr" => (
+            "Modul Texterkennung",
+            "Abschalten behält die Modelle; sie bleiben für Circle to Search installiert.",
+        ),
+        "runtime.stt" => (
+            "Modul Spracherkennung",
+            "Abschalten behält die Modelle; sie bleiben für den Assistenten installiert.",
+        ),
         "ui" => ("Darstellung", ""),
         "general" => ("Allgemein", ""),
         _ => return None,
@@ -399,6 +413,38 @@ pub fn field(path: &str) -> FieldOverride {
                 min: 0,
                 max: 3650,
                 unit: "Tage",
+            }),
+            ..o()
+        },
+        "runtime.ocr.enabled" => FieldOverride {
+            label: Some("Für andere Programme freigeben"),
+            glyph: TEXT,
+            ..o()
+        },
+        "runtime.stt.enabled" => FieldOverride {
+            label: Some("Für andere Programme freigeben"),
+            glyph: MIC,
+            ..o()
+        },
+        "runtime.ocr.idle_s" => FieldOverride {
+            label: Some("Entladen nach"),
+            help: Some("So lange ohne Anfrage bleibt das Modell im Arbeitsspeicher (rund 150 MB)."),
+            glyph: CLOCK,
+            control: Some(Control::Number {
+                min: 5,
+                max: 3600,
+                unit: "s",
+            }),
+            ..o()
+        },
+        "runtime.stt.idle_s" => FieldOverride {
+            label: Some("Entladen nach"),
+            help: Some("So lange ohne Anfrage bleibt das Modell im Arbeitsspeicher (rund 750 MB)."),
+            glyph: CLOCK,
+            control: Some(Control::Number {
+                min: 5,
+                max: 3600,
+                unit: "s",
             }),
             ..o()
         },
