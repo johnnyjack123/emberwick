@@ -42,7 +42,11 @@ jobs:
   build:
     name: ${{ matrix.part }} ${{ matrix.arch }}
     # Pull requests other than Renovate's do not run (and never see the signing secrets).
-    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'renovate/')
+    # Pull requests run only from Renovate's branches in this repository: a fork could name its
+    # branch renovate/... too, and the repository is public.
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'renovate/'))
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     strategy:

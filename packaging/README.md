@@ -202,7 +202,8 @@ weil es die Auswahl in den Einstellungen beeinflussen könnte.
 ## CI (GitHub Actions)
 
 `.github/workflows/build.yml` läuft bei jedem Push auf `main`, auf Knopfdruck und bei Pull Requests von
-Renovate (Branches `renovate/…`, siehe unten „Updates von fsguard“); andere Pull Requests starten ihn nicht:
+Renovate (Branches `renovate/…` in diesem Repo, siehe unten „Updates von fsguard“); andere Pull Requests
+starten ihn nicht, auch keine aus Forks mit einem Branch `renovate/…` (das Repo ist öffentlich):
 
 ```powershell
 gh workflow run build.yml --ref main   # starten
