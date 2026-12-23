@@ -13,6 +13,7 @@ in ihrem Ordner (`-ExternalLocation`). Das `<msix>`-Element im eingebetteten Man
 | `Public/` | Pflichtordner der Erweiterung (`PublicFolder`) |
 | `register-dev.ps1` / `unregister-dev.ps1` | Registrierung im Entwicklermodus, ohne Signatur (entfernt auch die signierte Variante) |
 | `register-signed.ps1` | Signiertes Paket, nötig für die Auswahl in den Einstellungen |
+| `build-setup.ps1` | Baut `cts-setup.exe`, den Installer für Nutzer (siehe unten) |
 
 ## Ablauf der Copilot-Taste
 
@@ -112,6 +113,78 @@ Die Einzelschritte von Hand, falls nötig. Zertifikat und PFX-Datei gehören **n
 
 Hinweis: `makeappx pack /nv` mit diesem Manifest ist geprüft (Schema gültig); Installation und
 Auswahl in den Einstellungen sind es noch nicht.
+
+## Installer (`cts-setup.exe`)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\build-setup.ps1            # → out\setup\cts-setup.exe (arm64)
+powershell -ExecutionPolicy Bypass -File packaging\build-setup.ps1 -Arch x64  # → out\setup\cts-setup-x64.exe
+```
+
+In einem Worktree zusätzlich `-OnnxRuntime <Pfad zur onnxruntime.dll im Haupt-Checkout>` angeben.
+Das Skript baut `cts.exe`, `cts-app.exe` und `cts-setup.exe` (Release), stempelt das Manifest mit
+Architektur und Version (`0.1.<Tage seit 2025-01-01>.<Minute des Tages, UTC>`, damit jedes neue Setup
+das installierte Paket an Ort und Stelle aktualisieren kann), packt und signiert das Paket mit dem
+Zertifikat aus dem Benutzerspeicher (wie `register-signed.ps1`) und hängt Programme, ONNX Runtime,
+Paket und den öffentlichen Teil des Zertifikats an `cts-setup.exe` an (`cts-pack setup`, Brotli,
+SHA-256 je Datei). Zwischenstände liegen in `target\setup\`, Ergebnisse in `out\setup\` (ignoriert).
+`cts-pack list out\setup\cts-setup.exe` zeigt den Inhalt.
+
+### Was das Setup ändert
+
+Alles für den angemeldeten Nutzer und ohne Adminrechte, außer dem Zertifikat (Schritt 4):
+
+1. beendet einen laufenden Hintergrundprozess (`Command::Quit` wie `cts.exe --quit`) und wartet darauf;
+   ist die Client-App offen, bittet es, sie zu schließen (und macht von selbst weiter),
+2. entpackt `cts.exe`, `cts-app.exe`, `onnxruntime.dll` und `Public\` nach
+   `%LOCALAPPDATA%\Programs\CircleToSearch\` und legt sich selbst ohne Nutzlast als `uninstall.exe` dazu,
+3. legt im Startmenü „Circle to Search.lnk“ für die Client-App an,
+4. nur mit Copilot-Taste: vertraut der Rechner dem Zertifikat noch nicht, startet es sich selbst mit
+   `--trust-certificate` per UAC und trägt das Zertifikat aus der eigenen Nutzlast in
+   `LocalMachine\TrustedPeople` ein (kein Pfad als Argument). Dann registriert es das Paket mit
+   `ExternalLocation` = Programmordner, als Aktualisierung an Ort und Stelle, falls es schon da ist,
+5. schreibt `general.autostart`, `hotkeys.copilot_key` und, ohne Copilot-Taste, ein freies
+   Tastenkürzel (`Strg+Alt+Leertaste`, sonst die nächste Alternative aus `DEFAULT_EXTRA_HOTKEYS`;
+   ein vorhandenes bleibt) in `%APPDATA%\CircleToSearch\config.toml`,
+6. setzt den Autostart `HKCU\…\Run\CircleToSearch` (derselbe Wert, den `cts.exe` selbst schreibt) und
+   den Deinstallationseintrag `HKCU\…\Uninstall\CircleToSearch`,
+7. startet den Hintergrundprozess und lädt die gewählten Modelle nach
+   `%LOCALAPPDATA%\CircleToSearch\models\` (vorhandene werden per SHA-256 geprüft, nicht neu geladen).
+
+Ein erneuter Start aktualisiert an Ort und Stelle und fragt nicht noch einmal nach der Copilot-Taste
+(die Wahl steht im Deinstallationseintrag). `uninstall.exe` entfernt Programmordner, Verknüpfung,
+Autostart, Deinstallationseintrag und das Paket (nur, wenn es auf den Programmordner zeigt) und fragt,
+ob Verlauf, Einstellungen, Modelle und API-Schlüssel auch weg sollen. Das Zertifikat bleibt
+vertrauenswürdig (Entfernen bräuchte wieder Adminrechte).
+
+| Aufruf | Wirkung |
+|---|---|
+| `cts-setup.exe` | Installieren oder Aktualisieren mit Dialog |
+| `cts-setup.exe --silent [--copilot-key yes\|no] [--models keine\|ocr\|alle] [--autostart\|--no-autostart]` | ohne Dialog; Exit-Code 0 = gut, 1 = Fehler, 3 = Client-App offen |
+| `cts-setup.exe --dry-run --target <Ordner> [--models-dir <Ordner>] …` | Probelauf (auch mit Dialog): entpackt nur nach `<Ordner>` und protokolliert jede Änderung am System in `<Ordner>\setup.log`, statt sie auszuführen. Modelle werden ohne `--models-dir` nur geprüft |
+| `uninstall.exe [--uninstall] [--silent] [--delete-data]` | Entfernen |
+
+Protokoll: `%LOCALAPPDATA%\CircleToSearch\logs\setup.log`.
+
+### Copilot-Taste: Erkennen und Auswahl in den Einstellungen
+
+Windows bietet keine Abfrage, ob eine Tastatur die Copilot-Taste hat. Das Setup bittet deshalb, sie
+einmal zu drücken: Ein Low-Level-Tastatur-Hook (nur solange die Frage offen ist) sieht F23 aus
+LWin+LShift+F23, schluckt es und schickt eine unbelegte Taste (vkE8) hinterher, damit das Loslassen
+von Win nicht das Startmenü öffnet.
+
+Welche App die Taste öffnet, wählt der Nutzer unter *Einstellungen › Personalisierung › Texteingabe ›
+Copilot-Taste auf der Tastatur anpassen*. Gespeichert wird das unter
+`HKCU\Software\Microsoft\Windows\Shell\BrandedKey` (`BrandedKeyChoiceType` = `App`,
+`AppAumid` = `CircleToSearch.App_k7v6dsx1w8ga2!App`). Microsoft beschreibt diese Werte nur zum
+**Lesen** („Check if your app is the user's target … by querying“) und verlangt, die Wahl des Nutzers
+zu respektieren; Administratoren steuern sie über die Richtlinie `WindowsAI/SetCopilotHardwareKey`.
+Das Setup schreibt dort deshalb nichts: Es liest den Wert und zeigt, falls die Taste noch nicht zur App
+führt, einen Knopf, der die Einstellungsseite öffnet (`ms-settings:personalization-textinput`).
+
+Offen: Das Paket bringt einen eigenen Startmenü-Eintrag „Circle to Search“ mit (startet `cts.exe`),
+neben der Verknüpfung auf die Client-App. Ihn auszublenden (`AppListEntry="none"`) ist ungetestet,
+weil es die Auswahl in den Einstellungen beeinflussen könnte.
 
 ## Namen ändern
 

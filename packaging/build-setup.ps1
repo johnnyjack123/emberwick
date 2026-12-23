@@ -1,0 +1,120 @@
+﻿<#
+.SYNOPSIS
+Baut cts-setup.exe: Programme, ONNX Runtime, signiertes Sparse-Paket und Zertifikat in einer Datei.
+
+.DESCRIPTION
+  1. baut cts.exe, cts-app.exe und cts-setup.exe (Release) für die gewählte Architektur und
+     cts-pack.exe für diesen Rechner,
+  2. stempelt das Paketmanifest mit Architektur und Build-Version (Datum und Uhrzeit, damit jedes
+     Setup das installierte Paket an Ort und Stelle aktualisieren kann),
+  3. packt Manifest, Logos und Public mit makeappx und signiert mit dem Zertifikat aus dem
+     Benutzerspeicher (wie register-signed.ps1; der private Schlüssel verlässt den Speicher nicht),
+  4. exportiert den öffentlichen Teil nach out\setup\CircleToSearch.cer,
+  5. hängt alles komprimiert an cts-setup.exe an.
+
+Ergebnis: out\setup\cts-setup.exe (arm64) bzw. out\setup\cts-setup-x64.exe. Zwischenstände liegen
+unter target\setup\<Architektur>\. Am System ändert das Skript nichts außer, beim allerersten Lauf,
+dem Zertifikat im Benutzerspeicher.
+
+.EXAMPLE
+powershell -ExecutionPolicy Bypass -File packaging\build-setup.ps1
+powershell -ExecutionPolicy Bypass -File packaging\build-setup.ps1 -Arch x64
+#>
+param(
+    [ValidateSet('arm64', 'x64')]
+    [string]$Arch = 'arm64',
+    # onnxruntime.dll für die Architektur. Standard: third_party\onnxruntime-win-<Arch>-1.32.0\lib.
+    [string]$OnnxRuntime,
+    # Brotli-Qualität 0 bis 11: 11 ist am kleinsten, braucht aber etwa eine Minute.
+    [ValidateRange(0, 11)]
+    [int]$Quality = 11,
+    # Nicht bauen, vorhandene Programme verwenden.
+    [switch]$NoBuild
+)
+$ErrorActionPreference = 'Stop'
+$repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$triple = @{ arm64 = 'aarch64-pc-windows-msvc'; x64 = 'x86_64-pc-windows-msvc' }[$Arch]
+$hostArch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
+$sdk = "C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\$hostArch"
+foreach ($tool in 'makeappx.exe', 'signtool.exe') {
+    if (-not (Test-Path (Join-Path $sdk $tool))) { throw "$tool nicht gefunden in $sdk (Windows SDK 10.0.26100)" }
+}
+if (-not $OnnxRuntime) {
+    $OnnxRuntime = Join-Path $repo "third_party\onnxruntime-win-$Arch-1.32.0\lib\onnxruntime.dll"
+}
+if (-not (Test-Path $OnnxRuntime)) {
+    throw "onnxruntime.dll nicht gefunden: $OnnxRuntime (in einem Worktree -OnnxRuntime mit dem Pfad im Haupt-Checkout angeben)"
+}
+
+# 1. Build. cargo reports progress on stderr, which Windows PowerShell 5.1 turns into a
+#    terminating error under 'Stop'; cmd merges the streams instead.
+function Invoke-Cargo([string]$arguments) {
+    cmd /c "cargo $arguments --manifest-path `"$(Join-Path $repo 'Cargo.toml')`" 2>&1"
+    if ($LASTEXITCODE -ne 0) { throw "cargo $arguments fehlgeschlagen" }
+}
+$hostRelease = Join-Path $repo 'target\release'
+# Building for the host goes to target\release, like the other scripts expect.
+$release = if ($Arch -eq $hostArch) { $hostRelease } else { Join-Path $repo "target\$triple\release" }
+if (-not $NoBuild) {
+    $targetArg = if ($Arch -eq $hostArch) { '' } else { "--target $triple" }
+    Invoke-Cargo "build --release -p cts -p cts-app -p cts-setup --bin cts --bin cts-app --bin cts-setup $targetArg"
+    Invoke-Cargo 'build --release -p cts-setup --bin cts-pack'
+}
+$pack = Join-Path $hostRelease 'cts-pack.exe'
+foreach ($exe in (Join-Path $release 'cts.exe'), (Join-Path $release 'cts-app.exe'), (Join-Path $release 'cts-setup.exe'), $pack) {
+    if (-not (Test-Path $exe)) { throw "nicht gefunden: $exe" }
+}
+
+# 2. Certificate, as in register-signed.ps1. The subject must match the manifest's Publisher.
+[xml]$manifest = Get-Content -Raw -Encoding UTF8 (Join-Path $PSScriptRoot 'AppxManifest.xml')
+$publisher = $manifest.Package.Identity.Publisher
+$codeSigning = '1.3.6.1.5.5.7.3.3'
+$cert = Get-ChildItem Cert:\CurrentUser\My |
+    Where-Object { $_.Subject -eq $publisher -and $_.HasPrivateKey -and $_.NotAfter -gt (Get-Date).AddDays(7) -and
+        ($_.EnhancedKeyUsageList | Where-Object ObjectId -eq $codeSigning) } |
+    Sort-Object NotAfter -Descending | Select-Object -First 1
+if (-not $cert) {
+    # Non-exportable: signtool signs straight from the store, so no PFX file exists.
+    $cert = New-SelfSignedCertificate -Type Custom -Subject $publisher `
+        -KeyUsage DigitalSignature -KeyExportPolicy NonExportable `
+        -FriendlyName 'Circle to Search (Dev)' -NotAfter (Get-Date).AddYears(3) `
+        -CertStoreLocation 'Cert:\CurrentUser\My' `
+        -TextExtension @("2.5.29.37={text}$codeSigning", '2.5.29.19={text}')
+    Write-Host "Zertifikat erzeugt: $($cert.Thumbprint)"
+}
+
+# 3. Package: stamped manifest, logos, Public; packed and signed.
+$work = Join-Path $repo "target\setup\$Arch"
+$stage = Join-Path $work 'package'
+if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+New-Item -ItemType Directory -Force $stage | Out-Null
+$version = & $pack manifest --arch $Arch --in (Join-Path $PSScriptRoot 'AppxManifest.xml') --out (Join-Path $stage 'AppxManifest.xml')
+if ($LASTEXITCODE -ne 0) { throw 'Manifest nicht gestempelt' }
+Copy-Item -Recurse (Join-Path $PSScriptRoot 'Assets') $stage
+Copy-Item -Recurse (Join-Path $PSScriptRoot 'Public') $stage
+$msix = Join-Path $work 'CircleToSearch.msix'
+# /nv: the semantic check fails for sparse packages because cts.exe is not inside.
+& (Join-Path $sdk 'makeappx.exe') pack /d $stage /p $msix /nv /o | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'makeappx fehlgeschlagen' }
+& (Join-Path $sdk 'signtool.exe') sign /fd SHA256 /sha1 $cert.Thumbprint /s My $msix | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'signtool fehlgeschlagen' }
+
+# 4. Public certificate for the setup (and for anyone who wants to check the package).
+$out = Join-Path $repo 'out\setup'
+New-Item -ItemType Directory -Force $out | Out-Null
+$cer = Join-Path $out 'CircleToSearch.cer'
+Export-Certificate -Cert $cert -FilePath $cer | Out-Null
+
+# 5. Setup: stub plus payload. The Public folder must also exist next to cts.exe.
+$name = if ($Arch -eq 'arm64') { 'cts-setup.exe' } else { "cts-setup-$Arch.exe" }
+$setup = Join-Path $out $name
+& $pack setup --stub (Join-Path $release 'cts-setup.exe') --out $setup --arch $Arch `
+    --package-version $version --quality $Quality `
+    "app/cts.exe=$(Join-Path $release 'cts.exe')" `
+    "app/cts-app.exe=$(Join-Path $release 'cts-app.exe')" `
+    "app/onnxruntime.dll=$OnnxRuntime" `
+    "app/Public/README.txt=$(Join-Path $PSScriptRoot 'Public\README.txt')" `
+    "setup/CircleToSearch.msix=$msix" `
+    "setup/CircleToSearch.cer=$cer"
+if ($LASTEXITCODE -ne 0) { throw 'cts-pack setup fehlgeschlagen' }
+Write-Host "Paketversion $version, $([math]::Round((Get-Item $setup).Length / 1MB, 1)) MB: $setup"
