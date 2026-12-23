@@ -125,6 +125,11 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
 
   Start bis zur ersten Antwort ~30 ms. OCR 900×300: kalt 0,9 s (davon Laden 0,2 s), warm 0,6 s; Bildschirm 150 %
   (134 Zeilen) 3,6 s. Spracherkennung 5 s Audio: kalt 1,6 s (Laden 1,3 s), warm 0,19 s für 2,9 s Audio.
+- **Verwaltung:** Die Laufzeit selbst bleibt ohne Oberfläche, damit andere Programme sie ohne UI-Code nutzen.
+  Dazu kommt ein eigenes kleines Programm „Pilotlight Runtime“ mit Startmenü-Eintrag (Slint, startet nur bei Bedarf,
+  spricht dasselbe JSON-RPC): Module mit Größe, Zustand und den Apps, die sie nutzen; installieren, abschalten,
+  sauber deinstallieren; Modellwahl (Gemma oder e5); freigegebene Ordner je App mit Widerruf; Indexstand; Weckwort.
+  Die Freigabe-Abfrage für Ordner kommt ebenfalls von diesem Programm.
 - **Offen:** Installer liefert noch kein eigenes `pilotlight-runtime.exe` und trägt `pilotlight.exe` ein; Updates warten, solange
   eine Laufzeit läuft (der Installer wartet 5 s auf Prozesse im Installationsordner); ~~bei mehreren angemeldeten
   Benutzern gehört die Pipe dem ersten~~ (erledigt: Pipe je Benutzer); Whisper ist in `pilotlight` nicht einkompiliert (Laufzeit
@@ -145,8 +150,18 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
     Eine Datenbank je Ordner unter `%LOCALAPPDATA%\Pilotlight\index\`, FTS5 für den Stichwortmodus.
   - Methoden: `embed.texts`, `index.add_folder`, `index.sync`, `index.search` (`semantic` | `hybrid` |
     `keyword`), `index.status`/`list`/`remove`, Notification `index.progress`; Präfixe setzt die Laufzeit.
-  - Kein Dateiwächter: Das Plugin meldet Änderungen, die Suche gleicht vorher per stat ab. Erstaufbau nur am
-    Netzteil, EcoQoS, 2 Threads, fortsetzbar (2.000 Notizen ≈ 25–35 min mit Gemma, ≈ 5 min mit e5).
+  - Abgleich ohne dauerhaften Dateiwächter und nie vor einer Suche (bei vielen Notizen würde jede Suche warten):
+    Solange ein Ordner angemeldet ist, startet eine Aufgabe der Windows-Aufgabenplanung die Laufzeit alle 15 min
+    kurz. Sie liest nur die Verzeichniseinträge der angemeldeten Ordner (Änderungszeit und Größe, ~0,1 s für
+    10.000 Dateien) und merkt sich Änderungen. Gelöschte und umbenannte Dateien verschwinden sofort aus dem Index;
+    Neues und Geändertes wird gebündelt eingebettet, nur am Netzteil (Bedingung der Aufgabe und Prüfung in der
+    Laufzeit), EcoQoS, 2 Threads, fortsetzbar. Zwischen den Läufen kostet das 0 MB, und Änderungen bei
+    ausgeschaltetem Rechner fallen beim nächsten Lauf auf. Apps brauchen keinen eigenen Wächter; `index.sync` stößt
+    einen Lauf sofort an. Die Suche nimmt den aktuellen Index und nennt dessen Stand. Erstaufbau: 2.000 Notizen
+    ≈ 25–35 min mit Gemma, ≈ 5 min mit e5.
+  - Explorer: Ins Suchfeld des Explorers kann sich kein Programm einklinken (keine offizielle Schnittstelle).
+    Stattdessen ein Kontextmenü-Eintrag an Ordnern („Mit Pilotlight durchsuchen“, `IExplorerCommand` über das
+    vorhandene Paket), der den Launcher auf diesen Ordner eingegrenzt öffnet.
 - **Weckwort („Hey …“):** Die Sprachaktivierung von Windows (`ConversationalAgent`) ist ein „Limited Access
   Feature“. Sie braucht einen Freischalt-Token und ein Schlüsselwortmodell von Microsoft, ist für uns also nicht
   nutzbar. Stattdessen ein eigenes, optionales Modul (Spike `spikes/wakeword`, Prototyp 6):
@@ -154,8 +169,10 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
     2–5 % eines Kerns); der Hintergrundprozess bleibt unter 5 MB. Alles lokal; Windows zeigt dabei dauerhaft das
     Mikrofon-Symbol.
   - Hört nur in der entsperrten Sitzung bei eingeschaltetem Bildschirm, pausiert bei Anrufen/fremder Aufnahme und
-    während der eigenen Pille, optional nur am Netzteil. Bei Auslösung geht der Audiopuffer an die Pille (der Befehl
-    folgt meist direkt auf das Wort).
+    während der eigenen Pille, optional nur am Netzteil. Bei Auslösung bekommt die anmeldende App nur eine
+    Notification (Wort, Zeit, Sicherheit); das Mikrofon öffnet sie danach selbst. Weil der Befehl oft ohne Pause
+    folgt, kann sie die Sekunden seit dem Wortende einmalig abholen (`wakeword.take_audio`, nur kurz nach der
+    Auslösung, danach verworfen); die Pille nutzt das, damit der Satzanfang nicht fehlt.
   - Wort: vortrainierte openWakeWord-Wörter sind CC BY-NC-SA und englisch auszusprechen. Ein eigenes Produktwort mit
     der vollen openWakeWord-Pipeline auf einer GPU trainieren und mit `wakeword eval` prüfen; ein Mini-Training auf
     der CPU reicht nicht.
