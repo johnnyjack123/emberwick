@@ -1,0 +1,27 @@
+# dir	repo	revision	file	(dest name = basename unless given)
+e5-small	intfloat/multilingual-e5-small	614241f622f53c4eeff9890bdc4f31cfecc418b3	onnx/model.onnx	model_fp32.onnx
+e5-small	Xenova/multilingual-e5-small	761b726dd34fb83930e26aab4e9ac3899aa1fa78	onnx/model_int8.onnx
+e5-small	Xenova/multilingual-e5-small	761b726dd34fb83930e26aab4e9ac3899aa1fa78	onnx/model_quantized.onnx
+e5-small	intfloat/multilingual-e5-small	614241f622f53c4eeff9890bdc4f31cfecc418b3	tokenizer.json
+e5-small	intfloat/multilingual-e5-small	614241f622f53c4eeff9890bdc4f31cfecc418b3	sentencepiece.bpe.model
+minilm-l12	sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2	e8f8c211226b894fcb81acc59f3b34ba3efd5f42	onnx/model_qint8_arm64.onnx
+minilm-l12	sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2	e8f8c211226b894fcb81acc59f3b34ba3efd5f42	tokenizer.json
+granite-97m-r2	onnx-community/granite-embedding-97m-multilingual-r2-ONNX	536a9f241cb3f02a9c5995a1e708c784bd274859	onnx/model_int8.onnx
+granite-97m-r2	ibm-granite/granite-embedding-97m-multilingual-r2	d0638e6c9b1f30388df3fd3187951b547c422883	onnx/model_quint8_avx2.onnx
+granite-97m-r2	ibm-granite/granite-embedding-97m-multilingual-r2	d0638e6c9b1f30388df3fd3187951b547c422883	tokenizer.json
+embeddinggemma-300m	onnx-community/embeddinggemma-300m-ONNX	5090578d9565bb06545b4552f76e6bc2c93e4a66	onnx/model_quantized.onnx
+embeddinggemma-300m	onnx-community/embeddinggemma-300m-ONNX	5090578d9565bb06545b4552f76e6bc2c93e4a66	onnx/model_quantized.onnx_data
+embeddinggemma-300m	onnx-community/embeddinggemma-300m-ONNX	5090578d9565bb06545b4552f76e6bc2c93e4a66	tokenizer.json
+embeddinggemma-2	onnx-community/embeddinggemma-2-ONNX	daa72c51243991dfcaf9f9137d2c573d8f7790c0	onnx/model_quantized.onnx
+embeddinggemma-2	onnx-community/embeddinggemma-2-ONNX	daa72c51243991dfcaf9f9137d2c573d8f7790c0	onnx/model_quantized.onnx_data
+embeddinggemma-2	onnx-community/embeddinggemma-2-ONNX	daa72c51243991dfcaf9f9137d2c573d8f7790c0	tokenizer.json
+gte-ml-base	onnx-community/gte-multilingual-base	2edbf5e672aab465f9ed4c154a8b61791c082c69	onnx/model_int8.onnx
+gte-ml-base	Alibaba-NLP/gte-multilingual-base	6dde5e2ebcac02a5459a3cf310346901fa1dc8ff	tokenizer.json
+bge-m3	Xenova/bge-m3	4de13258303883538bd53b696b452bf8099f0858	onnx/model_int8.onnx
+bge-m3	BAAI/bge-m3	5617a9f61b028005a4858fdac845db406aefb181	tokenizer.json
+embeddinggemma-2	google/embeddinggemma-2	f9972ac22e696a105c482202646979e33e4b5a1e	tokenizer.model
+granite-97m-r2	ibm-granite/granite-embedding-97m-multilingual-r2	d0638e6c9b1f30388df3fd3187951b547c422883	onnx/model.onnx	model_fp32.onnx
+embeddinggemma-2	onnx-community/embeddinggemma-2-ONNX	daa72c51243991dfcaf9f9137d2c573d8f7790c0	onnx/model_q4.onnx
+embeddinggemma-2	onnx-community/embeddinggemma-2-ONNX	daa72c51243991dfcaf9f9137d2c573d8f7790c0	onnx/model_q4.onnx_data
+embeddinggemma-300m	onnx-community/embeddinggemma-300m-ONNX	5090578d9565bb06545b4552f76e6bc2c93e4a66	onnx/model_q4.onnx
+embeddinggemma-300m	onnx-community/embeddinggemma-300m-ONNX	5090578d9565bb06545b4552f76e6bc2c93e4a66	onnx/model_q4.onnx_data

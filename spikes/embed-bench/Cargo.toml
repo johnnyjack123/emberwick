@@ -1,0 +1,31 @@
+[package]
+name = "embed-bench"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Standalone spike: not part of any parent workspace, own target dir.
+[workspace]
+
+[features]
+# Alternative tokenizer implementations, only for the `tok` comparison.
+tk022-onig = ["dep:tokenizers022", "tokenizers022/onig"]
+tk022-fancy = ["dep:tokenizers022", "tokenizers022/fancy-regex"]
+kitoken = ["dep:kitoken"]
+
+[dependencies]
+# Same pin and features as crates/ort: onnxruntime.dll is loaded from an explicit path.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-31"] }
+tokenizers = { version = "=1.0.0", features = ["regex"] }
+tokenizers022 = { package = "tokenizers", version = "=0.22.2", default-features = false, optional = true }
+kitoken = { version = "0.11", optional = true }
+# Same as crates/store: SQLite compiled with MSVC's cl.exe, FTS5 included.
+rusqlite = { version = "0.40", default-features = false, features = ["bundled"] }
+sha2 = "0.11"
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+windows-sys = { version = "0.61", features = ["Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_Foundation", "Win32_System_Power"] }
+
+[profile.release]
+debug = "line-tables-only"
