@@ -3,7 +3,7 @@ name = "overlay-ui"
 version = "0.1.0"
 edition = "2024"
 publish = false
-description = "Spike: Circle-to-Search overlay and assistant pill drawn with D2D/DWrite/DComp"
+description = "Spike: screen-search overlay and assistant pill drawn with D2D/DWrite/DComp"
 
 # Standalone package: other spikes build in parallel with their own target dirs.
 [workspace]

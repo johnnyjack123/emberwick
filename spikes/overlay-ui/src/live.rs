@@ -75,7 +75,7 @@ fn mean_luma(px: &(u32, u32, u32, Vec<u8>)) -> f64 {
 }
 
 // =====================================================================
-// Circle to Search overlay
+// Screen search overlay
 // =====================================================================
 
 pub fn overlay_snapshot(args: &Args) -> Result<()> {

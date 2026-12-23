@@ -103,7 +103,7 @@ pub fn create_window(class: PCWSTR, ex_style: WINDOW_EX_STYLE, style: WINDOW_STY
         CreateWindowExW(
             ex_style,
             class,
-            w!("Circle to Search spike"),
+            w!("Overlay-Spike"),
             style,
             r.left,
             r.top,

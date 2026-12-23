@@ -1,4 +1,4 @@
-//! Circle to Search overlay: frozen screenshot, glow sweep, lasso, selection
+//! Screen search overlay: frozen screenshot, glow sweep, lasso, selection
 //! frame and floating action bar.
 
 use windows::Win32::Graphics::Direct2D::Common::*;

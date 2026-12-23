@@ -1,4 +1,4 @@
-//! Spike: Circle-to-Search overlay and assistant pill, drawn by hand with
+//! Spike: screen-search overlay and assistant pill, drawn by hand with
 //! Direct2D / DirectWrite / DirectComposition. See RESULTS.md.
 
 #![windows_subsystem = "console"]

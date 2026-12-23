@@ -1,6 +1,6 @@
 # Spike overlay-ui: Ergebnisse
 
-Circle-to-Search-Overlay und Assistenten-Pille, komplett von Hand mit
+Overlay der Bildschirmsuche und Assistenten-Pille, komplett von Hand mit
 D3D11 + DirectComposition + Direct2D + DirectWrite (windows-rs 0.101), ohne
 UI-Framework. Ziel: Optik, Startzeit, Frame-Pacing und RAM auf dem
 Zielgerät messen.
@@ -15,7 +15,7 @@ Zielgerät messen.
 | Theme | Dark (AppsUseLightTheme = 0), Transparenz an |
 | OS | Windows 11 ARM64 Build 26300 |
 
-## Zahlen: Circle-to-Search-Overlay
+## Zahlen: Overlay der Bildschirmsuche
 
 Gemessen mit `overlay --demo` (Live, simulierte Eingabe, Ende nach ca. 4,4 s).
 Werte aus mehreren Läufen (`out/overlay_live_run*.txt`; Lauf 1 war vor den

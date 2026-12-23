@@ -322,7 +322,7 @@ Antworttext unter den ersten k Chunks ist (die richtige Stelle finden).
 
 ## Index in SQLite
 
-`index`-Befehl (`src/index.rs`), rusqlite 0.40 mit `bundled` wie `cts-store` (FTS5 ist enthalten):
+`index`-Befehl (`src/index.rs`), rusqlite 0.40 mit `bundled` wie `pilotlight-store` (FTS5 ist enthalten):
 
 - Tabellen `meta` (Modell, Format, Chunk-Parameter; ändert sich etwas davon, muss neu eingebettet werden),
   `files` (Pfad, mtime, Größe, SHA-256 des Inhalts, Titel), `chunks` (Datei, Reihenfolge, Zeile, Überschrift,
@@ -406,7 +406,7 @@ bei 4 Threads ist das Starten der Threads je Anfrage eingerechnet.
   - Preis: 5–7-mal so viel CPU je Chunk wie e5-small, Anfrage 20–35 ms, Laden ~1,5 s.
   - Präfixe: Anfrage `task: search result | query: {Frage}`, Dokument
     `title: {Titel} | text: {Überschriftenpfad}\n{Text}` (Titel `none`, wenn keiner da ist).
-  - Lizenz: Gemma Terms of Use. Beim Herunterladen (`cts-models`) anzeigen und verlinken.
+  - Lizenz: Gemma Terms of Use. Beim Herunterladen (`pilotlight-models`) anzeigen und verlinken.
 - **Kleine Alternative: multilingual-e5-small, `onnx/model_quantized.onnx`** (Xenova, MIT, 113 + 16 MB).
   - 5–7-mal weniger CPU, Anfrage ~4 ms; Qualität ~0,045 MRR schlechter, sprachübergreifend ~0,09.
   - ~400 MiB RAM, davon 275 MiB für den XLM-R-Tokenizer (mit kitoken ~200 MiB weniger).
@@ -422,7 +422,7 @@ bei 4 Threads ist das Starten der Threads je Anfrage eingerechnet.
 - **Chunks**: ~256 Modell-Tokens einschließlich Überschriftenpfad, keine Überlappung, Abschnitte unter
   48 Tokens zusammenlegen, Titel im Dokumentformat des Modells, Frontmatter nicht einbetten (Tags und Aliase
   als Filter), Links bereinigen.
-- **Index**: eine SQLite-Datei je Ordner unter `%LOCALAPPDATA%\CircleToSearch\index\` (nicht im Tresor, damit
+- **Index**: eine SQLite-Datei je Ordner unter `%LOCALAPPDATA%\Pilotlight\index\` (nicht im Tresor, damit
   Sync-Dienste und Obsidian sie nicht sehen), Schema wie im Prototyp. `meta` hält Modell, Revision und
   Chunk-Parameter; ändern sie sich, wird neu eingebettet. FTS5 mitführen: Der Stichwortmodus geht sofort nach
   dem Einlesen, noch bevor alles eingebettet ist, und braucht kein Modell.
@@ -483,12 +483,12 @@ JSON-RPC wie die übrigen Dienste (Phase 7 in `PLAN.md`). Das Modell bleibt hint
 Nach dem Prototyp liegen nur noch die beiden empfohlenen Modelle auf dem Rechner, jeweils mit `SHA256SUMS`
 (Prüfsumme, Datei, Quell-URL mit Revision):
 
-- `%LOCALAPPDATA%\CircleToSearch\models\embed\embeddinggemma-300m\`: `model_q4.onnx`, `model_q4.onnx_data`,
+- `%LOCALAPPDATA%\Pilotlight\models\embed\embeddinggemma-300m\`: `model_q4.onnx`, `model_q4.onnx_data`,
   `tokenizer.json` (208 MB). Die beiden ONNX-Dateien müssen ihre Namen behalten (externe Daten).
-- `%LOCALAPPDATA%\CircleToSearch\models\embed\multilingual-e5-small\`: `model_quantized.onnx`, `tokenizer.json`
+- `%LOCALAPPDATA%\Pilotlight\models\embed\multilingual-e5-small\`: `model_quantized.onnx`, `tokenizer.json`
   (130 MB).
 
-Alle anderen Modelle, das venv, die Einbettungs-Caches und der Build sind gelöscht. Hinweis: `cts-models` kennt
+Alle anderen Modelle, das venv, die Einbettungs-Caches und der Build sind gelöscht. Hinweis: `pilotlight-models` kennt
 `embed\` noch nicht; die Modellseite der Client-App listet die Dateien deshalb als Dateien ohne Paket
 (`extra_files()`), bis der Katalog sie aufnimmt.
 

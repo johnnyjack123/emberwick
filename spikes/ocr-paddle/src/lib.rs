@@ -1,4 +1,4 @@
-//! PaddleOCR PP-OCRv5 pipeline for the Circle-to-Search overlay (spike).
+//! PaddleOCR PP-OCRv5 pipeline for the screen-search overlay (spike).
 //!
 //! Reusable engine code: `engine` (types + trait), `paddle` (ORT sessions),
 //! `det`, `rec`, `dict`, `geom`, `imgops`. None of these depend on the `image`

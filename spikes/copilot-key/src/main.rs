@@ -235,7 +235,7 @@ fn on_timer(id: usize) {
             if let State::CopilotDown { hold_fired, .. } = &mut hook.state {
                 *hold_fired = true;
                 log(format!(
-                    "  >>> HOLD erkannt nach {} ms  →  würde Circle to Search öffnen",
+                    "  >>> HOLD erkannt nach {} ms  →  würde die Bildschirmsuche öffnen",
                     hook.hold_ms
                 ));
             }

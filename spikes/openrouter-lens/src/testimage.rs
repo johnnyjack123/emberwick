@@ -62,7 +62,7 @@ pub fn render(width: u32, height: u32) -> Result<Vec<u8>> {
         let lines: [(&str, i32, i32); 3] = [
             ("Testbild: Apfel", h / 9, 600),
             ("Größe: 42 cm – Äpfel & Übermaß", h / 16, 400),
-            ("Circle to Search · Lens-Probe", h / 20, 400),
+            ("Bildschirmsuche · Lens-Probe", h / 20, 400),
         ];
         let mut y = h / 4;
         for (text, size, weight) in lines {
