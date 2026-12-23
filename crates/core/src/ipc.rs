@@ -74,6 +74,10 @@ pub enum Command {
     Quit,
     /// Worker → daemon: my IPC window (the `wParam` of the message) is ready.
     WorkerReady(WorkerMode),
+    /// Worker → daemon: my window is gone, I only finish background work
+    /// (an answer still streaming into the history). The next request needs
+    /// a new worker.
+    WorkerLeaving(WorkerMode),
     /// Circle worker → daemon: open the assistant with the selection the
     /// circle worker left in [`crate::paths::handoff_dir`]. The payload does
     /// not fit the three-byte wire format, hence the files.
@@ -94,6 +98,8 @@ impl Command {
             Command::WorkerReady(WorkerMode::Circle) => (9, 1),
             Command::WorkerReady(WorkerMode::Assist) => (9, 2),
             Command::AskAbout => (10, 0),
+            Command::WorkerLeaving(WorkerMode::Circle) => (11, 1),
+            Command::WorkerLeaving(WorkerMode::Assist) => (11, 2),
         };
         [PROTOCOL_VERSION, code, arg]
     }
@@ -121,6 +127,11 @@ impl Command {
                 _ => return None,
             },
             10 => Command::AskAbout,
+            11 => match arg {
+                1 => Command::WorkerLeaving(WorkerMode::Circle),
+                2 => Command::WorkerLeaving(WorkerMode::Assist),
+                _ => return None,
+            },
             _ => return None,
         })
     }
@@ -260,7 +271,7 @@ mod tests {
     };
     use windows::core::w;
 
-    const ALL: [Command; 11] = [
+    const ALL: [Command; 13] = [
         Command::AskAbout,
         Command::OpenCircle,
         Command::OpenAssist,
@@ -272,6 +283,8 @@ mod tests {
         Command::Quit,
         Command::WorkerReady(WorkerMode::Circle),
         Command::WorkerReady(WorkerMode::Assist),
+        Command::WorkerLeaving(WorkerMode::Circle),
+        Command::WorkerLeaving(WorkerMode::Assist),
     ];
 
     #[test]

@@ -31,7 +31,7 @@ use windows::core::Result;
 use windows_numerics::Matrix3x2;
 
 use cts_core::config::{Config, ScreenContext};
-use cts_core::ipc::Command;
+use cts_core::ipc::{Command, WorkerMode};
 use cts_core::{info, warn};
 use cts_net::{ChatEvent, ChatSession, EncodedImage, Message, StreamEnd};
 use cts_speech::Mode;
@@ -74,6 +74,8 @@ const ICON_INFO: &str = "\u{E946}";
 const ICON_TEXT: &str = "\u{E8D2}";
 
 const PLACEHOLDER: &str = "Frag mich etwas …";
+/// An answer finishing without its window gets at most this long.
+const HEADLESS_LIMIT: std::time::Duration = std::time::Duration::from_secs(180);
 const PLACEHOLDER_FOLLOW_UP: &str = "Rückfrage stellen …";
 const PLACEHOLDER_LISTENING: &str = "Ich höre zu …";
 
@@ -321,6 +323,9 @@ pub struct Pill<'a> {
     sims: Vec<(f64, Command)>,
     auto: Auto,
     closing: bool,
+    /// Closed by a click elsewhere while an answer streamed: finish it
+    /// without the window.
+    finish_after_close: bool,
 
     router: Router,
     pub field: TextField,
@@ -413,6 +418,7 @@ impl<'a> Pill<'a> {
             sims,
             auto: Auto::default(),
             closing: false,
+            finish_after_close: false,
             router: Router::default(),
             field: TextField::new(PLACEHOLDER).with_style(TextFieldStyle::Embedded),
             screen_btn: Button::icon(icon::SCREEN),
@@ -483,16 +489,6 @@ impl<'a> Pill<'a> {
     }
 
     /// Nothing the user would lose by a close.
-    fn is_blank(&self) -> bool {
-        self.voice.is_none()
-            && self.stream.is_none()
-            && self.turns.is_empty()
-            && self.attachment.is_none()
-            && !self.choosing
-            && self.pending_submit.is_none()
-            && self.field.text().trim().is_empty()
-    }
-
     fn close(&mut self, cx: &mut Cx, why: &str) {
         if !self.closing {
             info!("Pille schließt: {why}");
@@ -1099,7 +1095,10 @@ impl<'a> Pill<'a> {
                 self.config = loaded.config;
                 info!("Einstellungen neu geladen");
             }
-            Command::OpenCircle | Command::ShowApp | Command::WorkerReady(_) => {}
+            Command::OpenCircle
+            | Command::ShowApp
+            | Command::WorkerReady(_)
+            | Command::WorkerLeaving(_) => {}
         }
     }
 
@@ -1802,8 +1801,11 @@ impl Scene for Pill<'_> {
             }
         }
         self.handle_actions(cx);
-        if self.had_focus && !self.focused && self.is_blank() && !self.demo {
-            self.close(cx, "Fokus verloren, nichts offen");
+        // A click next to the pill dismisses it, like a flyout. An answer still
+        // streaming is finished without the window (see `shutdown`).
+        if self.had_focus && !self.focused && !self.demo && !self.closing {
+            self.finish_after_close = self.streaming();
+            self.close(cx, "Fokus verloren");
         }
 
         // Controls follow the state.
@@ -1977,11 +1979,30 @@ impl Pill<'_> {
     /// Ends what is still running and returns the history writer, so the
     /// caller can let it finish writing before the process exits.
     pub fn shutdown(&mut self) -> Option<Writer> {
+        self.voice = None;
+        if self.stream.is_some() && self.finish_after_close {
+            self.finish_headless();
+        }
         if self.stream.is_some() {
             self.finish_stream(MessageStatus::Cancelled);
         }
-        self.voice = None;
         self.history.take()
+    }
+
+    /// The window is gone but an answer is still streaming: let it complete
+    /// into the history. The daemon starts a new pill meanwhile if asked.
+    fn finish_headless(&mut self) {
+        if let Some(ipc) = self.ipc
+            && let Err(e) = ipc.send_to_daemon(Command::WorkerLeaving(WorkerMode::Assist))
+        {
+            warn!("Abmeldung beim Hintergrundprozess fehlgeschlagen: {e}");
+        }
+        info!("Antwort läuft ohne Fenster weiter");
+        let deadline = std::time::Instant::now() + HEADLESS_LIMIT;
+        while self.stream.is_some() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            self.poll_stream();
+        }
     }
 }
 

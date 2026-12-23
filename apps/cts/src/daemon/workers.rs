@@ -36,6 +36,9 @@ struct Worker {
     hwnd: Option<HWND>,
     /// Commands that arrived before the worker was ready.
     pending: Vec<Command>,
+    /// Window closed, still finishing background work: takes no more
+    /// commands, and a new request starts a fresh worker next to it.
+    leaving: bool,
 }
 
 impl Worker {
@@ -65,7 +68,7 @@ impl Workers {
 
     /// Starts the worker for `mode`, or forwards `cmd` to it if it already runs.
     pub fn trigger(&mut self, mode: WorkerMode, cmd: Command, via: Via, daemon: HWND) {
-        if let Some(worker) = self.running.iter_mut().find(|w| w.mode == mode) {
+        if let Some(worker) = self.active(mode) {
             worker.deliver(cmd, daemon);
             return;
         }
@@ -88,15 +91,46 @@ impl Workers {
 
     /// Sends `cmd` to the running worker of `mode`, if any.
     pub fn forward(&mut self, mode: WorkerMode, cmd: Command, daemon: HWND) {
-        match self.running.iter_mut().find(|w| w.mode == mode) {
+        match self.active(mode) {
             Some(worker) => worker.deliver(cmd, daemon),
             None => info!("{cmd:?} verworfen, Worker {} läuft nicht mehr", mode.name()),
         }
     }
 
     pub fn forward_all(&mut self, cmd: Command, daemon: HWND) {
-        for worker in &mut self.running {
+        for worker in self.running.iter_mut().filter(|w| !w.leaving) {
             worker.deliver(cmd, daemon);
+        }
+    }
+
+    /// The worker of `mode` that still takes commands.
+    fn active(&mut self, mode: WorkerMode) -> Option<&mut Worker> {
+        self.running
+            .iter_mut()
+            .find(|w| w.mode == mode && !w.leaving)
+    }
+
+    /// A worker closed its window and only finishes background work.
+    pub fn leaving(&mut self, mode: WorkerMode, hwnd: HWND) {
+        let mut pid = 0u32;
+        // SAFETY: plain query; an invalid window yields pid 0.
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        match self
+            .running
+            .iter_mut()
+            .find(|w| w.mode == mode && w.pid == pid)
+        {
+            Some(worker) => {
+                worker.leaving = true;
+                info!(
+                    "Worker {} (PID {pid}) arbeitet ohne Fenster zu Ende",
+                    mode.name()
+                );
+            }
+            None => warn!(
+                "Abmeldung eines unbekannten Workers ({}, PID {pid}) ignoriert",
+                mode.name()
+            ),
         }
     }
 
@@ -184,6 +218,7 @@ impl Workers {
             pid: pi.dwProcessId,
             hwnd: None,
             pending: Vec::new(),
+            leaving: false,
         })
     }
 }

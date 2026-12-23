@@ -359,6 +359,10 @@ impl Daemon {
             Command::ConfigChanged => self.reload_config(),
             Command::ShowApp => workers::launch_client(),
             Command::Quit => self.quit(),
+            Command::WorkerLeaving(mode) => match sender {
+                Some(hwnd) => self.workers.leaving(mode, hwnd),
+                None => warn!("Abmeldung ohne Absenderfenster ignoriert"),
+            },
             Command::WorkerReady(mode) => match sender {
                 Some(hwnd) => self.workers.on_ready(mode, hwnd, self.hwnd),
                 None => warn!("Anmeldung ohne Absenderfenster ignoriert"),
