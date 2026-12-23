@@ -68,7 +68,14 @@ pub struct Voice {
     stopping: bool,
     /// When the last final segment's speech ended, for the send latency.
     pub speech_end: Option<Instant>,
+    started: Instant,
+    /// The VAD has heard speech at least once.
+    speech_seen: bool,
 }
+
+/// A push-to-talk key let go sooner than this, before anything was said,
+/// was a press to open the pill rather than to talk.
+const SHORT_HOLD_MS: u128 = 1000;
 
 impl Voice {
     /// Starts recording at once; the engine loads in parallel.
@@ -121,6 +128,8 @@ impl Voice {
             listening: false,
             stopping: false,
             speech_end: None,
+            started: Instant::now(),
+            speech_seen: false,
         })
     }
 
@@ -135,7 +144,8 @@ impl Voice {
                 DictationEvent::EngineReady { engine, load_ms } => {
                     info!("Spracherkennung {engine} geladen in {load_ms} ms");
                 }
-                DictationEvent::Level(_) | DictationEvent::SpeechStarted => {}
+                DictationEvent::SpeechStarted => self.speech_seen = true,
+                DictationEvent::Level(_) => {}
                 DictationEvent::Partial { text, .. } => {
                     self.partial = text;
                     out.push(VoiceEvent::Transcript);
@@ -174,6 +184,20 @@ impl Voice {
             self.stopping = true;
             self.dictation.stop();
         }
+    }
+
+    /// Push-to-talk key released: transcribe and send, or, after a short
+    /// press without speech, keep listening until a pause instead of ending
+    /// with nothing. Returns true in the second case.
+    pub fn release(&mut self) -> bool {
+        let short = self.started.elapsed().as_millis() < SHORT_HOLD_MS;
+        if self.mode == Mode::PushToTalk && short && !self.speech_seen && !self.stopping {
+            self.mode = Mode::Continuous;
+            self.dictation.continue_hands_free();
+            return true;
+        }
+        self.stop();
+        false
     }
 
     /// Smoothed input level, 0..=1.

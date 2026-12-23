@@ -1079,8 +1079,9 @@ impl<'a> Pill<'a> {
             Command::CopilotHoldStop => {
                 if let Some(v) = self.voice.as_mut()
                     && v.mode == Mode::PushToTalk
+                    && v.release()
                 {
-                    v.stop();
+                    info!("Kurz gehalten, nichts gesagt: höre weiter zu bis zur Pause");
                 }
             }
             Command::AskAbout => {
