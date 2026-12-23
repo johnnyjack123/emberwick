@@ -23,13 +23,18 @@ env:
   CARGO_NET_RETRY: 5
 
 jobs:
+  # Tests and setup run as separate jobs, so a run takes as long as the slower
+  # of the two, not both: they share no build output anyway (the setup's fat
+  # LTO is wasted on test binaries, see the `ci` profile in Cargo.toml).
   build:
-    name: ${{ matrix.arch }}
+    name: ${{ matrix.part }} ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
+        arch: [x64, arm64]
+        part: [tests, setup]
         include:
           - arch: x64
             runner: windows-latest
@@ -58,7 +63,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: ${{ matrix.arch }}
+          key: ${{ matrix.part }}-${{ matrix.arch }}
 
       - name: ONNX Runtime from cache
         id: ort-cache
@@ -97,9 +102,11 @@ jobs:
           "$env:CTS_ORT_DLL, $($sig.SignerCertificate.Subject)"
 
       - name: Clippy
+        if: matrix.part == 'tests'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Test models from cache
+        if: matrix.part == 'tests'
         id: models-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -108,19 +115,20 @@ jobs:
 
       # URLs, sizes and SHA-256 come from the catalog in crates/models.
       - name: Test models download
-        if: steps.models-cache.outputs.cache-hit != 'true'
-        run: cargo run --release --locked -p cts-models --example fetch -- models ocr vad
+        if: matrix.part == 'tests' && steps.models-cache.outputs.cache-hit != 'true'
+        run: cargo run --profile ci --locked -p cts-models --example fetch -- models ocr vad
 
       - name: Tests
+        if: matrix.part == 'tests'
         shell: bash
         env:
           CTS_TEST_SKIP_LOG: ${{ runner.temp }}\skipped-tests.txt
         run: |
           set -o pipefail
-          cargo test --workspace --release --locked -- --test-threads=1 2>&1 | tee "${RUNNER_TEMP//\\//}/tests.log"
+          cargo test --workspace --profile ci --locked -- --test-threads=1 2>&1 | tee "${RUNNER_TEMP//\\//}/tests.log"
 
       - name: Test summary
-        if: always()
+        if: always() && matrix.part == 'tests'
         shell: pwsh
         env:
           ARCH: ${{ matrix.arch }}
@@ -164,7 +172,7 @@ jobs:
           $md -join "`n"
 
       - name: Installer (signed)
-        if: env.SIGNING == 'true'
+        if: matrix.part == 'setup' && env.SIGNING == 'true'
         shell: powershell
         env:
           SIGNING_PFX_BASE64: ${{ secrets.SIGNING_PFX_BASE64 }}
@@ -179,11 +187,12 @@ jobs:
           }
 
       - name: Installer (unsigned)
-        if: env.SIGNING != 'true'
+        if: matrix.part == 'setup' && env.SIGNING != 'true'
         shell: powershell
         run: '& .\packaging\build-setup.ps1 -Arch ${{ matrix.arch }} -Unsigned'
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.part == 'setup'
         with:
           name: cts-setup-${{ matrix.arch }}
           path: out/setup/cts-setup*.exe
@@ -193,7 +202,7 @@ jobs:
           compression-level: 0
 
       - name: Upload test log
-        if: failure()
+        if: failure() && matrix.part == 'tests'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-log-${{ matrix.arch }}
