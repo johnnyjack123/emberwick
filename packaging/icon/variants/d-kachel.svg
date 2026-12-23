@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <!-- Alternative: dieselbe Strich-Flamme weiß mit bernsteinfarbener Zündflamme auf einer blauen
+       Kachel (Windows-11-Rundung). Bei 16 px am kräftigsten, aber ein anderes Bild als die Glyphe
+       in der App, und Kacheln sind unter Windows 11 eher die Ausnahme. -->
+  <defs>
+    <linearGradient id="tile" x1="3" y1="1" x2="29" y2="31" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3A9BFF"/>
+      <stop offset="1" stop-color="#1A47CF"/>
+    </linearGradient>
+    <linearGradient id="pilot" x1="16" y1="24.5" x2="16" y2="13" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFA634"/>
+      <stop offset="1" stop-color="#FFD166"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="30" height="30" rx="7.5" fill="url(#tile)"/>
+  <g transform="translate(16 16.4) scale(0.7) translate(-16 -15.4)" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <path stroke="#FFFFFF" d="M20.4 2.4C19 5.6 19.8 8 21.8 10.8C24 13.8 25.4 16.6 25.4 20C25.4 24.9 21.4 28.4 16 28.4C10.6 28.4 6.6 24.9 6.6 20.2C6.6 15.4 9.6 12.6 12.6 10.2C16 7.6 19 6 20.4 2.4Z"/>
+    <path stroke="url(#pilot)" d="M17.4 13.8C17.1 16.4 19.8 18 19.8 21C19.8 22.9 18.2 24 16.1 24C14 24 12.4 22.9 12.4 21C12.4 18 16 16.6 17.4 13.8Z"/>
+  </g>
+</svg>
