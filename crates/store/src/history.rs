@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 
+use crate::meta::{AnswerMeta, CostSource, Tariff, TariffSource};
 use crate::{Result, StoreError};
 use cts_core::time::{LocalTime, now_ms};
 
@@ -130,14 +131,21 @@ pub struct ConversationSummary {
     pub preview: String,
 }
 
-/// Token counts and price of one answer, as reported by OpenRouter.
+/// Token counts and price of one answer.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Usage {
+    /// All input tokens, including those read from or written to a cache.
     pub prompt_tokens: Option<u32>,
+    /// All output tokens, including reasoning.
     pub completion_tokens: Option<u32>,
     pub reasoning_tokens: Option<u32>,
+    pub cached_tokens: Option<u32>,
+    pub cache_write_tokens: Option<u32>,
     /// US dollars.
     pub cost: Option<f64>,
+    /// `None` for answers stored before sources were recorded; those costs
+    /// were all reported by OpenRouter.
+    pub cost_source: Option<CostSource>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -149,6 +157,7 @@ pub struct Message {
     pub reasoning: Option<String>,
     pub model: Option<String>,
     pub usage: Usage,
+    pub meta: AnswerMeta,
     pub status: MessageStatus,
     pub created_at: i64,
     pub updated_at: i64,
@@ -162,6 +171,7 @@ pub struct NewMessage<'a> {
     pub reasoning: Option<&'a str>,
     pub model: Option<&'a str>,
     pub usage: Usage,
+    pub meta: AnswerMeta,
     pub status: MessageStatus,
 }
 
@@ -174,6 +184,7 @@ impl<'a> NewMessage<'a> {
             reasoning: None,
             model: None,
             usage: Usage::default(),
+            meta: AnswerMeta::default(),
             status: MessageStatus::Done,
         }
     }
@@ -193,7 +204,10 @@ impl<'a> NewMessage<'a> {
 pub struct MessageUpdate<'a> {
     pub content: Option<&'a str>,
     pub reasoning: Option<&'a str>,
+    /// The model that actually answered, if it differs from the request.
+    pub model: Option<&'a str>,
     pub usage: Option<Usage>,
+    pub meta: Option<&'a AnswerMeta>,
     pub status: Option<MessageStatus>,
 }
 
@@ -241,7 +255,7 @@ type Migration = fn(&rusqlite::Transaction) -> rusqlite::Result<()>;
 
 /// Applied in order; `PRAGMA user_version` holds how many have run. Never edit a
 /// shipped step, append a new one.
-const MIGRATIONS: &[Migration] = &[migration_1_tables, migration_2_fts];
+const MIGRATIONS: &[Migration] = &[migration_1_tables, migration_2_fts, migration_3_answer_meta];
 
 fn migration_1_tables(tx: &rusqlite::Transaction) -> rusqlite::Result<()> {
     tx.execute_batch(
@@ -314,6 +328,22 @@ fn migration_2_fts(tx: &rusqlite::Transaction) -> rusqlite::Result<()> {
     )
 }
 
+/// Service, provider, tariff and the finer token counts of each answer.
+/// Older rows keep NULL there and show what they have.
+fn migration_3_answer_meta(tx: &rusqlite::Transaction) -> rusqlite::Result<()> {
+    tx.execute_batch(
+        "ALTER TABLE messages ADD COLUMN cached_tokens INTEGER;
+        ALTER TABLE messages ADD COLUMN cache_write_tokens INTEGER;
+        ALTER TABLE messages ADD COLUMN cost_source TEXT CHECK (cost_source IN ('reported', 'estimated'));
+        ALTER TABLE messages ADD COLUMN service TEXT;
+        ALTER TABLE messages ADD COLUMN provider TEXT;
+        ALTER TABLE messages ADD COLUMN price_input REAL;
+        ALTER TABLE messages ADD COLUMN price_output REAL;
+        ALTER TABLE messages ADD COLUMN price_cached REAL;
+        ALTER TABLE messages ADD COLUMN price_source TEXT CHECK (price_source IN ('catalog', 'user'));",
+    )
+}
+
 fn fts5_compiled(conn: &Connection) -> rusqlite::Result<bool> {
     conn.query_row("SELECT sqlite_compileoption_used('ENABLE_FTS5')", [], |r| {
         r.get(0)
@@ -332,7 +362,8 @@ pub struct History {
 
 const CONVERSATION_COLUMNS: &str = "c.id, c.title, c.source, c.model, c.created_at, c.updated_at";
 const MESSAGE_COLUMNS: &str = "id, conversation_id, role, content, reasoning, model, prompt_tokens, \
-     completion_tokens, reasoning_tokens, cost, status, created_at, updated_at";
+     completion_tokens, reasoning_tokens, cost, status, created_at, updated_at, cached_tokens, \
+     cache_write_tokens, cost_source, service, provider, price_input, price_output, price_cached, price_source";
 const ATTACHMENT_COLUMNS: &str =
     "id, conversation_id, message_id, kind, path, mime, size, created_at";
 
@@ -497,8 +528,11 @@ impl History {
         let tx = self.conn.unchecked_transaction()?;
         tx.execute(
             "INSERT INTO messages (conversation_id, role, content, reasoning, model, prompt_tokens,
-                completion_tokens, reasoning_tokens, cost, status, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)",
+                completion_tokens, reasoning_tokens, cost, status, created_at, updated_at,
+                cached_tokens, cache_write_tokens, cost_source, service, provider,
+                price_input, price_output, price_cached, price_source)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11,
+                ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
             params![
                 conversation_id,
                 msg.role,
@@ -510,7 +544,16 @@ impl History {
                 msg.usage.reasoning_tokens,
                 msg.usage.cost,
                 msg.status,
-                now
+                now,
+                msg.usage.cached_tokens,
+                msg.usage.cache_write_tokens,
+                msg.usage.cost_source.map(CostSource::as_str),
+                msg.meta.service,
+                msg.meta.provider,
+                msg.meta.tariff.map(|t| t.input),
+                msg.meta.tariff.map(|t| t.output),
+                msg.meta.tariff.and_then(|t| t.cached_input),
+                msg.meta.tariff.map(|t| t.source.as_str()),
             ],
         )?;
         let id = tx.last_insert_rowid();
@@ -524,17 +567,29 @@ impl History {
     pub fn update_message(&self, id: i64, update: &MessageUpdate) -> Result<()> {
         let now = now_ms();
         let usage = update.usage;
+        let meta = update.meta;
+        let tariff = meta.and_then(|m| m.tariff);
         let tx = self.conn.unchecked_transaction()?;
         let changed = tx.execute(
             "UPDATE messages SET
-                content           = COALESCE(?2, content),
-                reasoning         = COALESCE(?3, reasoning),
-                prompt_tokens     = CASE WHEN ?4 THEN ?5 ELSE prompt_tokens END,
-                completion_tokens = CASE WHEN ?4 THEN ?6 ELSE completion_tokens END,
-                reasoning_tokens  = CASE WHEN ?4 THEN ?7 ELSE reasoning_tokens END,
-                cost              = CASE WHEN ?4 THEN ?8 ELSE cost END,
-                status            = COALESCE(?9, status),
-                updated_at        = ?10
+                content            = COALESCE(?2, content),
+                reasoning          = COALESCE(?3, reasoning),
+                prompt_tokens      = CASE WHEN ?4 THEN ?5 ELSE prompt_tokens END,
+                completion_tokens  = CASE WHEN ?4 THEN ?6 ELSE completion_tokens END,
+                reasoning_tokens   = CASE WHEN ?4 THEN ?7 ELSE reasoning_tokens END,
+                cost               = CASE WHEN ?4 THEN ?8 ELSE cost END,
+                status             = COALESCE(?9, status),
+                updated_at         = ?10,
+                model              = COALESCE(?11, model),
+                cached_tokens      = CASE WHEN ?4 THEN ?12 ELSE cached_tokens END,
+                cache_write_tokens = CASE WHEN ?4 THEN ?13 ELSE cache_write_tokens END,
+                cost_source        = CASE WHEN ?4 THEN ?14 ELSE cost_source END,
+                service            = CASE WHEN ?15 THEN ?16 ELSE service END,
+                provider           = CASE WHEN ?15 THEN ?17 ELSE provider END,
+                price_input        = CASE WHEN ?15 THEN ?18 ELSE price_input END,
+                price_output       = CASE WHEN ?15 THEN ?19 ELSE price_output END,
+                price_cached       = CASE WHEN ?15 THEN ?20 ELSE price_cached END,
+                price_source       = CASE WHEN ?15 THEN ?21 ELSE price_source END
              WHERE id = ?1",
             params![
                 id,
@@ -546,7 +601,18 @@ impl History {
                 usage.and_then(|u| u.reasoning_tokens),
                 usage.and_then(|u| u.cost),
                 update.status,
-                now
+                now,
+                update.model,
+                usage.and_then(|u| u.cached_tokens),
+                usage.and_then(|u| u.cache_write_tokens),
+                usage.and_then(|u| u.cost_source).map(CostSource::as_str),
+                meta.is_some(),
+                meta.and_then(|m| m.service.as_deref()),
+                meta.and_then(|m| m.provider.as_deref()),
+                tariff.map(|t| t.input),
+                tariff.map(|t| t.output),
+                tariff.and_then(|t| t.cached_input),
+                tariff.map(|t| t.source.as_str()),
             ],
         )?;
         if changed == 0 {
@@ -890,11 +956,39 @@ fn message_from_row(row: &Row) -> rusqlite::Result<Message> {
             prompt_tokens: row.get(6)?,
             completion_tokens: row.get(7)?,
             reasoning_tokens: row.get(8)?,
+            cached_tokens: row.get(13)?,
+            cache_write_tokens: row.get(14)?,
             cost: row.get(9)?,
+            cost_source: row
+                .get::<_, Option<String>>(15)?
+                .as_deref()
+                .and_then(CostSource::parse),
+        },
+        meta: AnswerMeta {
+            service: row.get(16)?,
+            provider: row.get(17)?,
+            tariff: tariff_from_row(row)?,
         },
         status: row.get(10)?,
         created_at: row.get(11)?,
         updated_at: row.get(12)?,
+    })
+}
+
+fn tariff_from_row(row: &Row) -> rusqlite::Result<Option<Tariff>> {
+    let (input, output): (Option<f64>, Option<f64>) = (row.get(18)?, row.get(19)?);
+    let source = row
+        .get::<_, Option<String>>(21)?
+        .as_deref()
+        .and_then(TariffSource::parse);
+    Ok(match (input, output, source) {
+        (Some(input), Some(output), Some(source)) => Some(Tariff {
+            input,
+            output,
+            cached_input: row.get(20)?,
+            source,
+        }),
+        _ => None,
     })
 }
 
@@ -1064,6 +1158,39 @@ mod tests {
     }
 
     #[test]
+    fn answers_from_schema_2_stay_readable() {
+        let dir = TempDir::new("v2");
+        let path = dir.0.join("history.db");
+        {
+            let mut conn = Connection::open(&path).unwrap();
+            let tx = conn.transaction().unwrap();
+            migration_1_tables(&tx).unwrap();
+            migration_2_fts(&tx).unwrap();
+            tx.pragma_update(None, "user_version", 2).unwrap();
+            tx.execute_batch(
+                "INSERT INTO conversations (title, source, model, created_at, updated_at)
+                    VALUES ('Alt', 'assist', 'x/y', 1, 1);
+                 INSERT INTO messages (conversation_id, role, content, model, prompt_tokens,
+                    completion_tokens, reasoning_tokens, cost, created_at, updated_at)
+                    VALUES (1, 'assistant', 'Alte Antwort', 'x/y', 100, 20, 5, 0.0012, 1, 1);",
+            )
+            .unwrap();
+            tx.commit().unwrap();
+        }
+        let h = dir.open();
+        let m = &h.messages(1).unwrap()[0];
+        assert_eq!(m.content, "Alte Antwort");
+        assert_eq!(m.usage.cost, Some(0.0012));
+        assert_eq!((m.usage.cached_tokens, m.usage.cost_source), (None, None));
+        assert_eq!(m.meta, AnswerMeta::default());
+        assert_eq!(
+            crate::meta::describe(m.model.as_deref(), &m.usage, &m.meta, false),
+            ["x/y · 0,0012 $"]
+        );
+        assert_eq!(h.search("Antwort", 5).unwrap().len(), 1, "index survives");
+    }
+
+    #[test]
     fn newer_schema_is_refused() {
         let dir = TempDir::new("newer");
         dir.open()
@@ -1113,14 +1240,29 @@ mod tests {
             prompt_tokens: Some(12),
             completion_tokens: Some(5),
             reasoning_tokens: None,
+            cached_tokens: Some(8),
+            cache_write_tokens: None,
             cost: Some(0.0001),
+            cost_source: Some(CostSource::Reported),
+        };
+        let meta = AnswerMeta {
+            service: Some("OpenRouter".into()),
+            provider: Some("DeepInfra".into()),
+            tariff: Some(Tariff {
+                input: 0.034,
+                output: 0.6,
+                cached_input: None,
+                source: TariffSource::Catalog,
+            }),
         };
         h.update_message(
             answer,
             &MessageUpdate {
                 content: Some("Es ist 12 Uhr."),
                 reasoning: Some("Uhr ablesen"),
+                model: Some("deepseek/deepseek-v4.1-flash-20261101"),
                 usage: Some(usage),
+                meta: Some(&meta),
                 status: Some(MessageStatus::Done),
             },
         )
@@ -1128,7 +1270,12 @@ mod tests {
         let m = h.message(answer).unwrap().unwrap();
         assert_eq!(m.content, "Es ist 12 Uhr.");
         assert_eq!(m.reasoning.as_deref(), Some("Uhr ablesen"));
+        assert_eq!(
+            m.model.as_deref(),
+            Some("deepseek/deepseek-v4.1-flash-20261101")
+        );
         assert_eq!(m.usage, usage);
+        assert_eq!(m.meta, meta);
         assert_eq!(m.status, MessageStatus::Done);
 
         // A later partial update keeps what it does not mention.
@@ -1142,6 +1289,7 @@ mod tests {
         .unwrap();
         let m = h.message(answer).unwrap().unwrap();
         assert_eq!((m.content.as_str(), m.usage), ("Es ist 12 Uhr.", usage));
+        assert_eq!(m.meta, meta);
 
         let all = h.messages(conv).unwrap();
         assert_eq!(

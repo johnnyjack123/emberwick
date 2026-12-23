@@ -3,6 +3,7 @@
 //! Used by the worker processes and the client app, never by the idle daemon.
 
 pub mod history;
+pub mod meta;
 pub mod secrets;
 
 use std::fmt;
@@ -11,6 +12,7 @@ pub use history::{
     Attachment, AttachmentKind, Conversation, ConversationSummary, Cursor, History, Message,
     MessageStatus, MessageUpdate, NewMessage, Page, Role, SearchHit, Source, Usage,
 };
+pub use meta::{AnswerMeta, CostSource, Tariff, TariffSource};
 
 #[derive(Debug)]
 pub enum StoreError {

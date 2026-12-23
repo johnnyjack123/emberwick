@@ -8,7 +8,8 @@ use std::time::Duration;
 use cts_core::config;
 use cts_core::{info, warn};
 use cts_store::{
-    AttachmentKind, History, MessageStatus, MessageUpdate, NewMessage, Role, Source, Usage,
+    AttachmentKind, CostSource, History, MessageStatus, MessageUpdate, NewMessage, Role, Source,
+    Usage,
 };
 
 /// A file that goes with a question.
@@ -163,6 +164,7 @@ fn apply(
                         reasoning: reasoning.as_deref().filter(|r| !r.is_empty()),
                         usage,
                         status: Some(status),
+                        ..MessageUpdate::default()
                     },
                 )?;
             }
@@ -183,13 +185,28 @@ pub fn title(question: &str) -> String {
     format!("{cut} …")
 }
 
+/// Token counts and the billed cost as the service reported them. With
+/// OpenRouter's BYOK the provider bills the user's own key and `cost` is only
+/// OpenRouter's fee, so the upstream part is added to show what was paid.
 pub fn usage(u: &cts_net::Usage) -> Usage {
     let n = |v: Option<u64>| v.map(|v| v.min(u32::MAX as u64) as u32);
+    let upstream = u
+        .cost_details
+        .as_ref()
+        .and_then(|d| d.upstream_inference_cost)
+        .filter(|_| u.is_byok == Some(true));
+    let cost = match (u.cost, upstream) {
+        (Some(c), Some(up)) => Some(c + up),
+        (c, _) => c,
+    };
     Usage {
         prompt_tokens: n(u.prompt_tokens),
         completion_tokens: n(u.completion_tokens),
         reasoning_tokens: n(u.reasoning_tokens()),
-        cost: u.cost,
+        cached_tokens: n(u.cached_tokens()),
+        cache_write_tokens: n(u.cache_write_tokens()),
+        cost,
+        cost_source: cost.map(|_| CostSource::Reported),
     }
 }
 
