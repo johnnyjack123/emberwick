@@ -57,7 +57,7 @@
           <uap3:AppExtension Name="com.microsoft.windows.copilotkeyprovider"
             Id="CircleToSearch"
             DisplayName="Circle to Search"
-            Description="Tippen: Assistent. Halten: Circle to Search."
+            Description="Assistent und Circle to Search per Copilot-Taste"
             PublicFolder="Public">
             <uap3:Properties>
               <SingleTap MessageWParam="0">cts-copilotkey://?state=Tap</SingleTap>

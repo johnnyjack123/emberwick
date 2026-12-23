@@ -77,8 +77,9 @@ impl Default for Hotkeys {
     fn default() -> Self {
         Self {
             copilot_key: true,
-            tap_action: KeyAction::Assistant,
-            hold_action: KeyAction::Circle,
+            tap_action: KeyAction::Circle,
+            // Holding the key is push-to-talk: the pill sends when the key is released.
+            hold_action: KeyAction::Assistant,
             hook_fallback: false,
             extra_hotkey: String::new(),
             extra_hotkey_action: KeyAction::Circle,
@@ -578,8 +579,8 @@ mod tests {
         let c = Config::default();
         assert_eq!(c.schema_version, SCHEMA_VERSION);
         assert!(c.hotkeys.copilot_key);
-        assert_eq!(c.hotkeys.tap_action, KeyAction::Assistant);
-        assert_eq!(c.hotkeys.hold_action, KeyAction::Circle);
+        assert_eq!(c.hotkeys.tap_action, KeyAction::Circle);
+        assert_eq!(c.hotkeys.hold_action, KeyAction::Assistant);
         assert!(!c.hotkeys.hook_fallback);
         assert_eq!(c.assistant.model, "deepseek/deepseek-v4.1-flash");
         assert_eq!(c.assistant.reasoning_effort, ReasoningEffort::Low);
@@ -621,7 +622,7 @@ mod tests {
         ] {
             assert!(text.contains(header), "{header} missing");
         }
-        assert!(text.contains("tap_action = \"assistant\""));
+        assert!(text.contains("tap_action = \"circle\""));
     }
 
     #[test]
@@ -644,11 +645,11 @@ mod tests {
 
     #[test]
     fn a_bad_value_only_resets_itself() {
-        let text = "[hotkeys]\ntap_action = \"explode\"\nhold_action = \"assistant\"\nhook_fallback = true\n\
+        let text = "[hotkeys]\ntap_action = \"explode\"\nhold_action = \"none\"\nhook_fallback = true\n\
                     [speech]\nsilence_ms = \"lang\"\nsend_after_ms = 2000\n";
         let (c, problems) = Config::from_toml(text);
-        assert_eq!(c.hotkeys.tap_action, KeyAction::Assistant);
-        assert_eq!(c.hotkeys.hold_action, KeyAction::Assistant);
+        assert_eq!(c.hotkeys.tap_action, KeyAction::Circle);
+        assert_eq!(c.hotkeys.hold_action, KeyAction::None);
         assert!(c.hotkeys.hook_fallback);
         assert_eq!(c.speech.silence_ms, 600);
         assert_eq!(c.speech.send_after_ms, 2000);

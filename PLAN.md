@@ -16,7 +16,7 @@ Zielgerät: Snapdragon X Elite (X1E80100), 16 GB RAM, Windows 11 ARM64.
 | Overlay + Pille | eigenes UI mit Direct2D / DirectWrite / DirectComposition, kein UI-Framework |
 | Markdown | Parser `pulldown-cmark`, eigenes Layout (DirectWrite) für die Pille |
 | Client-App | Slint (Fluent-Stil) mit dem Software-Renderer (gemessen, siehe Erkenntnisse); kein Mica, weil der Software-Renderer eine undurchsichtige Fläche zeigt, stattdessen der helle bzw. dunkle Fluent-Hintergrund mit passend gefärbter Titelleiste. Markdown dort über Slint-Elemente bzw. `StyledText` |
-| Auslöser | Copilot-Taste, bevorzugt über die offizielle Schnittstelle „Copilot hardware key provider“ (Sparse-Paket, Tippen / Halten-Start / Halten-Ende als Fenstermeldung an den laufenden Hintergrundprozess); Rückfallebene: Low-Level-Hook auf LWin+LShift+F23. Tippen = Assistent, Halten = Circle to Search |
+| Auslöser | Copilot-Taste, bevorzugt über die offizielle Schnittstelle „Copilot hardware key provider“ (Sparse-Paket, Tippen / Halten-Start / Halten-Ende als Fenstermeldung an den laufenden Hintergrundprozess); Rückfallebene: Low-Level-Hook auf LWin+LShift+F23. Standard: Tippen = Circle to Search, Halten = Assistent mit Push-to-Talk (schickt beim Loslassen ab); in den Einstellungen tauschbar |
 | OCR | PaddleOCR PP-OCRv5 (Erkennung + Latin-Modell für Deutsch) über ONNX Runtime auf der CPU; austauschbar (`OcrEngine`) |
 | OCR-Ablauf | einmal den ganzen Screenshot erkennen, danach markiert man Text direkt im Screenshot (Wortauswahl) |
 | Handschrift | nicht lokal; Aktion „Mit KI lesen“ schickt den Ausschnitt an ein Bildmodell (DeepSeek V4.1 Flash, vom Nutzer getestet: stark) |
