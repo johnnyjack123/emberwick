@@ -1,9 +1,11 @@
 //! End-to-end tests with the real models and the spike's test audio. They
 //! skip (and pass) when models, ONNX Runtime or test data are not on this
-//! machine; see `paths::dev` for where they are looked up.
+//! machine; see `paths::dev` for where they are looked up and
+//! `cts_core::test_assets` for how CI reports skips.
 
 use std::path::PathBuf;
 
+use cts_core::test_assets::{self, ORT, PARAKEET_MODEL, TEST_AUDIO, VAD_MODEL};
 use cts_speech::paths::dev;
 use cts_speech::vad::{SileroVad, VoiceDetector};
 use cts_speech::wav::{comfort_noise, load_16k_mono};
@@ -18,20 +20,36 @@ fn hedda(n: u32) -> PathBuf {
         .join(format!("hedda_{n:02}.wav"))
 }
 
-/// Everything the tests need, or `None` with a note why they skip.
-fn setup() -> Option<OrtRuntime> {
+/// What a test needs besides ONNX Runtime.
+#[derive(Clone, Copy)]
+enum Needs {
+    Runtime,
+    Vad,
+    VadAndAudio,
+    ParakeetAndAudio,
+    Everything,
+}
+
+/// The runtime if this machine has what `needs` names, else `None` (the test
+/// then skips, see `cts_core::test_assets`).
+#[track_caller]
+fn setup(needs: Needs) -> Option<OrtRuntime> {
     let models = dev::model_paths();
-    let needed = [
-        dev::ort_dll(),
-        models.silero_vad(),
-        models.parakeet_dir().join("encoder-model.int8.onnx"),
-        hedda(1),
-    ];
-    if let Some(missing) = needed.iter().find(|p| !p.exists()) {
-        eprintln!("übersprungen, fehlt: {}", missing.display());
-        return None;
+    let ort = dev::ort_dll();
+    let vad = models.silero_vad();
+    let parakeet = models.parakeet_dir().join("encoder-model.int8.onnx");
+    let audio = hedda(1);
+    let mut check = vec![(ORT, ort.as_path())];
+    if matches!(needs, Needs::Vad | Needs::VadAndAudio | Needs::Everything) {
+        check.push((VAD_MODEL, &vad));
     }
-    Some(OrtRuntime::Dll(dev::ort_dll()))
+    if matches!(needs, Needs::ParakeetAndAudio | Needs::Everything) {
+        check.push((PARAKEET_MODEL, &parakeet));
+    }
+    if !matches!(needs, Needs::Runtime | Needs::Vad) {
+        check.push((TEST_AUDIO, &audio));
+    }
+    test_assets::available(&check).then(|| OrtRuntime::Dll(ort.clone()))
 }
 
 fn parakeet() -> EngineChoice {
@@ -40,7 +58,9 @@ fn parakeet() -> EngineChoice {
 
 #[test]
 fn parakeet_transcribes_german() {
-    let Some(ort) = setup() else { return };
+    let Some(ort) = setup(Needs::ParakeetAndAudio) else {
+        return;
+    };
     let mut engine = parakeet().load(&ort).unwrap();
     let text = engine
         .transcribe(&load_16k_mono(&hedda(1)).unwrap())
@@ -52,7 +72,9 @@ fn parakeet_transcribes_german() {
 
 #[test]
 fn environment_is_created_once_and_reused() {
-    let Some(ort) = setup() else { return };
+    let Some(ort) = setup(Needs::Runtime) else {
+        return;
+    };
     let first = format!("{:?}", ort.environment().unwrap());
     let again = format!(
         "{:?}",
@@ -68,20 +90,34 @@ fn environment_is_created_once_and_reused() {
     );
 }
 
-#[test]
-fn silero_separates_speech_from_noise() {
-    let Some(ort) = setup() else { return };
-    let mut vad = SileroVad::load(
+fn silero(ort: &OrtRuntime) -> SileroVad {
+    SileroVad::load(
         &ort.environment().unwrap(),
         &dev::model_paths().silero_vad(),
     )
-    .unwrap();
+    .unwrap()
+}
+
+// Split from the speech half so CI, which has the model but not the audio,
+// still runs the model.
+#[test]
+fn silero_ignores_noise() {
+    let Some(ort) = setup(Needs::Vad) else { return };
     let mut probs = Vec::new();
-    vad.push(&comfort_noise(SAMPLE_RATE, &mut 1), &mut probs)
+    silero(&ort)
+        .push(&comfort_noise(SAMPLE_RATE, &mut 1), &mut probs)
         .unwrap();
     assert!(probs.iter().all(|&(_, p)| p < 0.35), "{probs:?}");
-    probs.clear();
-    vad.push(&load_16k_mono(&hedda(1)).unwrap(), &mut probs)
+}
+
+#[test]
+fn silero_hears_speech() {
+    let Some(ort) = setup(Needs::VadAndAudio) else {
+        return;
+    };
+    let mut probs = Vec::new();
+    silero(&ort)
+        .push(&load_16k_mono(&hedda(1)).unwrap(), &mut probs)
         .unwrap();
     assert!(probs.iter().filter(|&&(_, p)| p > 0.5).count() > 20);
 }
@@ -107,7 +143,9 @@ fn speech_with_pauses(clips: &[u32], pause_ms: usize, tail_ms: usize) -> Vec<f32
 
 #[test]
 fn continuous_dictation_ends_with_ready_to_send() {
-    let Some(ort) = setup() else { return };
+    let Some(ort) = setup(Needs::Everything) else {
+        return;
+    };
     let mut cfg = DictationConfig::new(parakeet(), dev::model_paths().silero_vad(), ort);
     // Hedda clips end with ~0.8 s of quiet: enough to close a segment, too
     // little to send.
@@ -147,7 +185,9 @@ fn continuous_dictation_ends_with_ready_to_send() {
 
 #[test]
 fn push_to_talk_transcribes_everything_at_the_end() {
-    let Some(ort) = setup() else { return };
+    let Some(ort) = setup(Needs::Everything) else {
+        return;
+    };
     let mut cfg = DictationConfig::new(parakeet(), dev::model_paths().silero_vad(), ort);
     // 1.5 s pauses would end a continuous dictation; push-to-talk keeps going.
     cfg.input = AudioInput::Samples {
@@ -218,7 +258,7 @@ fn interrupt_after_first_partial(
 
 #[test]
 fn stop_transcribes_what_was_said_so_far() {
-    if setup().is_none() {
+    if setup(Needs::Everything).is_none() {
         return;
     }
     let (events, took) = interrupt_after_first_partial(|d| d.stop());
@@ -241,7 +281,7 @@ fn stop_transcribes_what_was_said_so_far() {
 
 #[test]
 fn cancel_discards_everything() {
-    if setup().is_none() {
+    if setup(Needs::Everything).is_none() {
         return;
     }
     let (events, took) = interrupt_after_first_partial(|d| d.cancel());

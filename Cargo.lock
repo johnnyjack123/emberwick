@@ -1082,6 +1082,7 @@ dependencies = [
 name = "cts-ort"
 version = "0.1.0"
 dependencies = [
+ "cts-core",
  "ort",
 ]
 

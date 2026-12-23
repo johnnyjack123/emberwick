@@ -3,20 +3,23 @@
 
 use std::path::PathBuf;
 
-fn dll() -> Option<PathBuf> {
-    let path = std::env::var_os("CTS_ORT_DLL").map(PathBuf::from).unwrap_or_else(|| {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../third_party/onnxruntime-win-arm64-1.32.0/lib/onnxruntime.dll")
-    });
-    path.is_file().then_some(path)
+use cts_core::test_assets::{self, ORT};
+
+fn dll() -> PathBuf {
+    std::env::var_os("CTS_ORT_DLL")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../third_party/onnxruntime-win-arm64-1.32.0/lib/onnxruntime.dll")
+        })
 }
 
 #[test]
 fn second_request_reuses_the_environment() {
-    let Some(dll) = dll() else {
-        eprintln!("onnxruntime.dll fehlt, Test übersprungen");
+    let dll = dll();
+    if !test_assets::available(&[(ORT, &dll)]) {
         return;
-    };
+    }
     assert!(cts_ort::current().is_none());
     let first = cts_ort::environment(&dll).expect("first init");
     let second = cts_ort::environment(&dll).expect("second request must not build a new one");

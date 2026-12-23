@@ -1,0 +1,97 @@
+//! For tests that need files which are not in the repo: ONNX Runtime, models and
+//! test audio.
+//!
+//! Locally such a test passes with a note when something is missing. CI provides
+//! some of these files and must not pass silently without them:
+//!
+//! - `CTS_TEST_REQUIRE` lists the groups that have to be there (comma-separated,
+//!   `all` for every group). A missing file of such a group fails the test.
+//! - `CTS_TEST_SKIP_LOG` names a file that collects every skip, one line each,
+//!   for the job summary.
+
+use std::io::Write;
+use std::path::Path;
+
+pub const ENV_REQUIRE: &str = "CTS_TEST_REQUIRE";
+pub const ENV_SKIP_LOG: &str = "CTS_TEST_SKIP_LOG";
+
+/// Groups, as named in `CTS_TEST_REQUIRE`.
+pub const ORT: &str = "ort";
+pub const OCR_MODELS: &str = "ocr";
+pub const VAD_MODEL: &str = "vad";
+pub const PARAKEET_MODEL: &str = "parakeet";
+/// The spike's synthesized German clips (`spikes/stt-bench/testdata`).
+pub const TEST_AUDIO: &str = "testaudio";
+
+/// Whether every `(group, path)` of `needs` exists. If not, the calling test
+/// should return early; the skip is reported, or the test panics if a missing
+/// file belongs to a required group.
+#[track_caller]
+pub fn available(needs: &[(&str, &Path)]) -> bool {
+    let missing: Vec<(&str, &Path)> = needs.iter().copied().filter(|(_, p)| !p.exists()).collect();
+    if missing.is_empty() {
+        return true;
+    }
+    let list = missing
+        .iter()
+        .map(|(g, p)| format!("{g}: {}", p.display()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let test = test_name(std::panic::Location::caller().file());
+    let require = std::env::var(ENV_REQUIRE).unwrap_or_default();
+    if let Some((group, _)) = missing.iter().find(|(g, _)| is_required(&require, g)) {
+        panic!("{test}: fehlt, obwohl {ENV_REQUIRE} „{group}“ verlangt: {list}");
+    }
+    eprintln!("übersprungen: {test}, fehlt {list}");
+    if let Some(log) = std::env::var_os(ENV_SKIP_LOG).filter(|v| !v.is_empty()) {
+        let line = format!("{test}\t{list}\n");
+        let _ = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log)
+            .and_then(|mut f| f.write_all(line.as_bytes()));
+    }
+    false
+}
+
+fn is_required(require: &str, group: &str) -> bool {
+    require
+        .split(',')
+        .map(str::trim)
+        .any(|g| g == group || g == "all")
+}
+
+/// libtest runs every test on a thread named after the test; the caller's file
+/// tells which test binary it is.
+fn test_name(file: &str) -> String {
+    let file = file.replace('\\', "/");
+    match std::thread::current().name() {
+        Some(name) if name != "main" => format!("{file}: {name}"),
+        _ => file,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn required_groups_come_from_a_list() {
+        assert!(is_required("ort, ocr", "ocr"));
+        assert!(is_required("all", "parakeet"));
+        assert!(!is_required("ort,ocr", "vad"));
+        assert!(!is_required("", "ort"));
+    }
+
+    #[test]
+    fn present_files_need_no_skip() {
+        let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+        assert!(available(&[(ORT, here)]));
+    }
+
+    #[test]
+    fn skip_names_the_test() {
+        let name = test_name(r"crates\core\src\test_assets.rs");
+        assert!(name.starts_with("crates/core/src/test_assets.rs"), "{name}");
+    }
+}

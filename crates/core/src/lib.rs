@@ -9,6 +9,7 @@ pub mod hotkey;
 pub mod ipc;
 pub mod log;
 pub mod paths;
+pub mod test_assets;
 pub mod time;
 
 use std::ffi::OsStr;

@@ -6,6 +6,7 @@ mod common;
 use std::sync::Arc;
 use std::time::Duration;
 
+use cts_core::test_assets::{self, OCR_MODELS, ORT};
 use cts_ocr::{Frame, ImageView, OcrEngine, OcrEvent, OcrSession, PaddleOcr, PixelFormat, Rect, SessionOptions};
 
 const LINES: [&str; 4] =
@@ -16,10 +17,16 @@ const UMLAUT_WORDS: [&str; 11] =
 
 #[test]
 fn reads_german_text_with_umlauts() {
-    let Some(cfg) = common::paddle_config() else {
-        eprintln!("skipped: OCR models or onnxruntime.dll not found (set CTS_MODELS_DIR / CTS_ORT_DLL)");
+    let cfg = common::paddle_paths();
+    let needs = [
+        (ORT, cfg.ort_dylib.as_path()),
+        (OCR_MODELS, &cfg.det_model),
+        (OCR_MODELS, &cfg.rec_model),
+        (OCR_MODELS, &cfg.rec_dict),
+    ];
+    if !test_assets::available(&needs) {
         return;
-    };
+    }
     // 22 px Segoe UI is regular UI text at 150 % scaling.
     let (pixels, w, h, tops) = common::render_text(&LINES, 22);
     let stride = w as usize * 4;
