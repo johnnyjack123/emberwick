@@ -36,10 +36,23 @@ pub const ENV_RUNTIME_EXE: &str = "PILOTLIGHT_RUNTIME_EXE";
 
 const PIPE_PREFIX: &str = r"\\.\pipe\";
 
-/// `\\.\pipe\CircleToSearch.Runtime`, or what `PILOTLIGHT_RUNTIME_PIPE` says.
+/// `\\.\pipe\Pilotlight.Runtime.<SID>`, or what `PILOTLIGHT_RUNTIME_PIPE` says.
 pub fn runtime_pipe() -> String {
     match std::env::var(ENV_RUNTIME_PIPE) {
         Ok(v) if !v.trim().is_empty() => pipe_path(v.trim()),
+        _ => user_runtime_pipe(crate::user::current_sid().ok().as_deref()),
+    }
+}
+
+/// The runtime pipe of the user with `sid`. Pipe names are machine-wide; with the
+/// SID in it, a second signed-in user starts their own runtime instead of finding
+/// the first user's pipe and being refused. Without a SID (never seen) the bare
+/// name still works for a single user.
+pub fn user_runtime_pipe(sid: Option<&str>) -> String {
+    match sid {
+        Some(sid) if !sid.is_empty() => {
+            pipe_path(&format!("{}.{sid}", crate::app::RUNTIME_PIPE_NAME))
+        }
         _ => pipe_path(crate::app::RUNTIME_PIPE_NAME),
     }
 }
@@ -214,12 +227,25 @@ mod tests {
     #[test]
     fn pipe_names_get_the_pipe_prefix_once() {
         assert_eq!(
-            pipe_path("CircleToSearch.Runtime"),
-            r"\\.\pipe\CircleToSearch.Runtime"
+            pipe_path("Pilotlight.Runtime"),
+            r"\\.\pipe\Pilotlight.Runtime"
         );
         assert_eq!(pipe_path(r"\\.\pipe\x"), r"\\.\pipe\x");
         assert_eq!(pipe_path(r"\\.\PIPE\x"), r"\\.\PIPE\x");
         assert_eq!(pipe_path("Überall"), r"\\.\pipe\Überall");
+    }
+
+    #[test]
+    fn the_runtime_pipe_belongs_to_the_user() {
+        assert_eq!(
+            user_runtime_pipe(Some("S-1-5-21-1-2-3-1001")),
+            r"\\.\pipe\Pilotlight.Runtime.S-1-5-21-1-2-3-1001"
+        );
+        assert_eq!(user_runtime_pipe(None), r"\\.\pipe\Pilotlight.Runtime");
+        if std::env::var_os(ENV_RUNTIME_PIPE).is_none() {
+            let sid = crate::user::current_sid().unwrap();
+            assert_eq!(runtime_pipe(), user_runtime_pipe(Some(&sid)));
+        }
     }
 
     #[test]

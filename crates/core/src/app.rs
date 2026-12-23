@@ -87,9 +87,10 @@ pub const ARG_RPC: &str = "--rpc";
 // The local AI runtime is a product of its own: clients start it on demand and it
 // exits when idle; the daemon above has nothing to do with it.
 
-/// Named pipe of the local AI runtime, `\\.\pipe\` + this name. Other programs connect
-/// to it, so a rename breaks them; see `docs/runtime-api.md`.
-pub const RUNTIME_PIPE_NAME: &str = "CircleToSearch.Runtime";
+/// Named pipe of the local AI runtime: `\\.\pipe\` + this name + `.` + the user's SID
+/// ([`crate::paths::runtime_pipe`]), so every signed-in user has their own runtime.
+/// Other programs connect to it, so a rename breaks them; see `docs/runtime-api.md`.
+pub const RUNTIME_PIPE_NAME: &str = "Pilotlight.Runtime";
 
 /// Prefix of the runtime's single-instance mutex; the pipe name follows, so a test
 /// runtime on another pipe does not collide with the real one. Per session.
@@ -102,3 +103,5 @@ pub const RUNTIME_EXE_NAME: &str = "pilotlight-runtime.exe";
 /// runtime: value [`RUNTIME_REG_PATH`] is the executable, started with [`ARG_RUNTIME`].
 pub const RUNTIME_REG_KEY: &str = "Software\\Pilotlight\\Runtime";
 pub const RUNTIME_REG_PATH: &str = "Path";
+/// Value with the full pipe path, for clients that cannot look up the SID.
+pub const RUNTIME_REG_PIPE: &str = "Pipe";

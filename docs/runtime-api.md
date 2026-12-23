@@ -10,9 +10,9 @@ Arbeitsnamen; sie kommen aus Konstanten in `pilotlight-core` (`crates/core/src/a
 ## Überblick
 
 ```
-Client ──(Named Pipe \\.\pipe\CircleToSearch.Runtime, JSON-RPC 2.0, eine Zeile pro Nachricht)──► Laufzeit
-   │                                                                                            ├─ Modul ocr
-   └─ startet die Laufzeit, wenn die Pipe fehlt                                                  └─ Modul stt
+Client ──(Named Pipe \\.\pipe\Pilotlight.Runtime.<SID>, JSON-RPC 2.0, eine Zeile pro Nachricht)──► Laufzeit
+   │                                                                                              ├─ Modul ocr
+   └─ startet die Laufzeit, wenn die Pipe fehlt                                                    └─ Modul stt
 ```
 
 - Die Laufzeit ist ein eigenes Produkt und braucht die Apps (Circle to Search, Assistent) nicht. Sie läuft als
@@ -21,7 +21,7 @@ Client ──(Named Pipe \\.\pipe\CircleToSearch.Runtime, JSON-RPC 2.0, eine Zei
   (Kaltstart bis zur ersten Antwort gemessen ~30 ms).
 - **Ende ohne Bedarf:** Ohne Clients und ohne geladene Modelle beendet sich die Laufzeit nach etwa 10 s. Im Leerlauf
   kostet sie also keinen Arbeitsspeicher.
-- **Eine Instanz:** Eine Sperre (Mutex `Local\CircleToSearch.Runtime`) sorgt für genau eine Laufzeit pro Sitzung.
+- **Eine Instanz:** Eine Sperre (Mutex `Local\Pilotlight.Runtime.<SID>`) sorgt für genau eine Laufzeit pro Benutzer.
   Starten mehrere Clients gleichzeitig eine, beenden sich alle bis auf die erste.
 - Die Laufzeit besteht aus **Modulen** (heute `ocr` und `stt`, geplant `embed`, `index`, `wakeword`). Jedes lädt sein
   Modell beim ersten Aufruf und gibt es nach einer eigenen Leerlaufzeit wieder frei (Standard: OCR 60 s,
@@ -29,7 +29,11 @@ Client ──(Named Pipe \\.\pipe\CircleToSearch.Runtime, JSON-RPC 2.0, eine Zei
 
 ## Starten
 
-Ein Client verbindet sich mit `\\.\pipe\CircleToSearch.Runtime`. Schlägt das mit „nicht gefunden“ fehl
+Ein Client verbindet sich mit `\\.\pipe\Pilotlight.Runtime.<SID>`. `<SID>` ist die SID des angemeldeten Benutzers
+(z. B. `S-1-5-21-…-1001`, siehe `whoami /user`), denn Pipe-Namen gelten rechnerweit: So hat
+jeder gleichzeitig angemeldete Benutzer (schneller Benutzerwechsel) seine eigene Laufzeit. Den vollständigen Namen
+trägt der Installer auch in die Registry ein (`Pipe`, unten); Clients ohne einfachen Zugriff auf die SID lesen ihn
+dort. Schlägt das Verbinden mit „nicht gefunden“ fehl
 (`ERROR_FILE_NOT_FOUND`, in Node `ENOENT`), startet er die Laufzeit und versucht es alle 25–50 ms erneut, bis etwa
 15 s vergangen sind.
 
@@ -39,6 +43,7 @@ Welches Programm die Laufzeit ist, steht in der Registry des Benutzers:
 |---|---|
 | Schlüssel | `HKEY_CURRENT_USER\Software\Pilotlight\Runtime` |
 | Wert | `Path` (REG_SZ): vollständiger Pfad zur Programmdatei |
+| Wert | `Pipe` (REG_SZ): vollständiger Pipe-Name, z. B. `\\.\pipe\Pilotlight.Runtime.S-1-5-21-…-1001` |
 | Aufruf | `"<Path>" --runtime`, ohne Fenster, ohne auf das Ende zu warten |
 
 Der Installer trägt den Wert ein (heute `…\Programs\Pilotlight\pilotlight.exe`) und entfernt ihn beim Deinstallieren.
@@ -57,7 +62,7 @@ Der Rust-Client sucht außerdem `PILOTLIGHT_RUNTIME_EXE` (Umgebungsvariable, fü
 
 | | |
 |---|---|
-| Pipe | `\\.\pipe\CircleToSearch.Runtime` |
+| Pipe | `\\.\pipe\Pilotlight.Runtime.<SID>` (SID des Benutzers, siehe [Starten](#starten)) |
 | Art | Byte-Stream, Duplex |
 | Kodierung | UTF-8 |
 | Rahmen | eine JSON-Nachricht pro Zeile, abgeschlossen mit `\n` (`\r\n` wird akzeptiert, leere Zeilen ignoriert) |
@@ -91,8 +96,8 @@ Der Rust-Client sucht außerdem `PILOTLIGHT_RUNTIME_EXE` (Umgebungsvariable, fü
 - Grenzen gegen versehentliche Überlast: 64 MiB pro Nachricht, 40 Megapixel pro Bild, 256 MB pro Bilddatei,
   60 Minuten Audio.
 
-Die Pipe-Namen sind rechnerweit. Bei mehreren gleichzeitig angemeldeten Benutzern (schneller Benutzerwechsel) gehört
-die Pipe dem, dessen Laufzeit zuerst lief; die anderen sehen „Zugriff verweigert“.
+Pipe-Namen sind rechnerweit; deshalb endet der Name auf die SID des Benutzers. Bei mehreren gleichzeitig angemeldeten
+Benutzern hat jeder seine eigene Laufzeit, keiner sieht die Pipe des anderen als „Zugriff verweigert“.
 
 ## Module
 
@@ -391,23 +396,35 @@ const net = require("net");
 const readline = require("readline");
 const { execFileSync, spawn } = require("child_process");
 
-const PIPE = "\\\\.\\pipe\\CircleToSearch.Runtime";
 const REG_KEY = "HKCU\\Software\\Pilotlight\\Runtime";
 
-// Pfad der Laufzeit aus der Registry (vom Installer eingetragen).
-function runtimeExe() {
+// Ein Wert, den der Installer unter REG_KEY eingetragen hat ("Path" oder "Pipe").
+function registryValue(name) {
   try {
-    const out = execFileSync("reg", ["query", REG_KEY, "/v", "Path"], { encoding: "utf8" });
-    const m = out.match(/Path\s+REG_SZ\s+(.+)/);
+    const out = execFileSync("reg", ["query", REG_KEY, "/v", name], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    const m = out.match(new RegExp(`${name}\\s+REG_SZ\\s+(.+)`));
     return m ? m[1].trim() : null;
   } catch {
     return null;
   }
 }
 
+// Die Pipe gehört dem angemeldeten Benutzer: Ihr Name endet auf seine SID.
+function pipePath() {
+  const registered = registryValue("Pipe");
+  if (registered) return registered;
+  // Ohne Installer (Entwicklerstand): SID selbst ermitteln, Ausgabe "domäne\name","S-1-5-…".
+  const csv = execFileSync("whoami", ["/user", "/fo", "csv", "/nh"], { encoding: "utf8" });
+  const sid = csv.trim().split(",").pop().replace(/"/g, "");
+  return `\\\\.\\pipe\\Pilotlight.Runtime.${sid}`;
+}
+
 function openPipe() {
   return new Promise((resolve, reject) => {
-    const socket = net.connect(PIPE);
+    const socket = net.connect(pipePath());
     socket.once("connect", () => resolve(socket));
     socket.once("error", reject);
   });
@@ -423,7 +440,7 @@ async function connectSocket(timeoutMs = 15000) {
     } catch (e) {
       if (e.code !== "ENOENT" || Date.now() > deadline) throw e;
       if (!started) {
-        const exe = runtimeExe();
+        const exe = registryValue("Path");
         if (!exe) throw new Error("Die lokale KI-Laufzeit ist nicht installiert.");
         spawn(exe, ["--runtime"], { detached: true, stdio: "ignore" }).unref();
         started = true;

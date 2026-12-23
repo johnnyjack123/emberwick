@@ -406,8 +406,8 @@ mod tests {
     #[test]
     fn the_mutex_follows_the_pipe_name() {
         assert_eq!(
-            mutex_name(r"\\.\pipe\CircleToSearch.Runtime"),
-            r"Local\CircleToSearch.Runtime"
+            mutex_name(r"\\.\pipe\Pilotlight.Runtime.S-1-5-21-1-2-3-1001"),
+            r"Local\Pilotlight.Runtime.S-1-5-21-1-2-3-1001"
         );
         assert_eq!(mutex_name(r"\\.\pipe\Test.1"), r"Local\Test.1");
     }

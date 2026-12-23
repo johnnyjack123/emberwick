@@ -82,7 +82,9 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
   Oberfläche fehlt noch). `runtime.modules` liefert die Manifeste, damit Apps ihre Pflicht- und optionalen Module
   prüfen können. Spätere Module: `embed`, `index`, `wakeword`.
 - **Schnittstelle:**
-  - JSON-RPC 2.0 als zeilenweises UTF-8-JSON über die Named Pipe `\\.\pipe\CircleToSearch.Runtime`.
+  - JSON-RPC 2.0 als zeilenweises UTF-8-JSON über die Named Pipe `\\.\pipe\Pilotlight.Runtime.<SID>`: Pipe-Namen
+    sind rechnerweit, mit der SID hat jeder angemeldete Benutzer seine eigene Laufzeit. Der Installer trägt den
+    vollständigen Namen zusätzlich unter `HKCU\Software\Pilotlight\Runtime` (`Pipe`) ein.
   - Zugriff nur für den eigenen Benutzer (ACL), keine Verbindungen übers Netz (`PIPE_REJECT_REMOTE_CLIENTS`), erste
     Instanz exklusiv (`FILE_FLAG_FIRST_PIPE_INSTANCE`).
   - Fortschritt und Live-Ergebnisse kommen als Notifications. Bilder und Audio gehen als Dateipfad oder Base64.
@@ -105,8 +107,8 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
   Start bis zur ersten Antwort ~30 ms. OCR 900×300: kalt 0,9 s (davon Laden 0,2 s), warm 0,6 s; Bildschirm 150 %
   (134 Zeilen) 3,6 s. Spracherkennung 5 s Audio: kalt 1,6 s (Laden 1,3 s), warm 0,19 s für 2,9 s Audio.
 - **Offen:** Installer liefert noch kein eigenes `pilotlight-runtime.exe` und trägt `pilotlight.exe` ein; Updates warten, solange
-  eine Laufzeit läuft (der Installer wartet 5 s auf Prozesse im Installationsordner); bei mehreren angemeldeten
-  Benutzern gehört die Pipe dem ersten (rechnerweite Namen); Whisper ist in `pilotlight` nicht einkompiliert (Laufzeit
+  eine Laufzeit läuft (der Installer wartet 5 s auf Prozesse im Installationsordner); ~~bei mehreren angemeldeten
+  Benutzern gehört die Pipe dem ersten~~ (erledigt: Pipe je Benutzer); Whisper ist in `pilotlight` nicht einkompiliert (Laufzeit
   nimmt dann Parakeet); Bilddekodierung (WIC) doppelt sich mit der App; Oberfläche zum Deinstallieren von Modulen.
 - **Reihenfolge:**
   1. Laufzeit-Kern mit OCR und Spracherkennung (Datei), Rust-Client, Befehlszeile zum Testen, API-Doku.

@@ -12,6 +12,7 @@ pub mod log;
 pub mod paths;
 pub mod test_assets;
 pub mod time;
+pub mod user;
 
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;

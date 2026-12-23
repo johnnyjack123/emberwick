@@ -13,12 +13,9 @@ use windows::Win32::Foundation::{
     ERROR_PIPE_CONNECTED, HANDLE, HLOCAL, INVALID_HANDLE_VALUE, LocalFree, WIN32_ERROR,
 };
 use windows::Win32::Security::Authorization::{
-    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
-use windows::Win32::Security::{
-    GetTokenInformation, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
-    TokenUser,
-};
+use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows::Win32::Storage::FileSystem::{
     FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_DUPLEX, ReadFile, WriteFile,
 };
@@ -27,10 +24,8 @@ use windows::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
     PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
 };
-use windows::Win32::System::Threading::{
-    CreateEventW, GetCurrentProcess, OpenProcessToken, ResetEvent, SetEvent,
-};
-use windows::core::{HSTRING, PWSTR};
+use windows::Win32::System::Threading::{CreateEventW, ResetEvent, SetEvent};
+use windows::core::HSTRING;
 
 use pilotlight_core::warn;
 
@@ -57,7 +52,7 @@ pub struct UserOnly(PSECURITY_DESCRIPTOR);
 
 impl UserOnly {
     pub fn new() -> windows::core::Result<Self> {
-        let sid = current_user_sid()?;
+        let sid = pilotlight_core::user::current_sid()?;
         // Protected DACL with a single allow entry: nothing is inherited.
         let sddl = HSTRING::from(format!("D:P(A;;GA;;;{sid})"));
         let mut sd = PSECURITY_DESCRIPTOR::default();
@@ -86,34 +81,6 @@ impl Drop for UserOnly {
     fn drop(&mut self) {
         // SAFETY: allocated by ConvertStringSecurityDescriptorToSecurityDescriptorW.
         unsafe { LocalFree(Some(HLOCAL(self.0.0))) };
-    }
-}
-
-fn current_user_sid() -> windows::core::Result<String> {
-    let mut token = HANDLE::default();
-    // SAFETY: own process; the token handle is closed by `OwnedHandle`.
-    unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token)? };
-    let token = OwnedHandle(token);
-    let mut len = 0u32;
-    // SAFETY: the first call only reports the size.
-    let _ = unsafe { GetTokenInformation(token.0, TokenUser, None, 0, &mut len) };
-    // u64 elements: TOKEN_USER holds pointers and must be aligned.
-    let mut buf = vec![0u64; (len as usize).div_ceil(8)];
-    // SAFETY: `buf` holds `len` bytes.
-    unsafe {
-        GetTokenInformation(
-            token.0,
-            TokenUser,
-            Some(buf.as_mut_ptr().cast()),
-            len,
-            &mut len,
-        )?;
-        let user = &*(buf.as_ptr() as *const TOKEN_USER);
-        let mut text = PWSTR::null();
-        ConvertSidToStringSidW(user.User.Sid, &mut text)?;
-        let sid = text.to_string().unwrap_or_default();
-        LocalFree(Some(HLOCAL(text.0.cast())));
-        Ok(sid)
     }
 }
 

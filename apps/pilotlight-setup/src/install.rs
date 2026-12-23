@@ -8,7 +8,7 @@ use std::time::Duration;
 use windows::Win32::Foundation::HWND;
 
 use pilotlight_core::app::{
-    APP_ID, CLIENT_EXE_NAME, DISPLAY_NAME, RUNTIME_REG_KEY, RUNTIME_REG_PATH,
+    APP_ID, CLIENT_EXE_NAME, DISPLAY_NAME, RUNTIME_REG_KEY, RUNTIME_REG_PATH, RUNTIME_REG_PIPE,
 };
 use pilotlight_core::config::{Config, DEFAULT_EXTRA_HOTKEYS, HotkeyAction};
 use pilotlight_core::hotkey::Chord;
@@ -554,12 +554,20 @@ fn set_autostart(env: &Env, on: bool) -> Result<(), String> {
 }
 
 /// Tells clients of the local AI runtime how to start it (they read this value;
-/// `pilotlight.exe --runtime` until the runtime ships as its own exe).
+/// `pilotlight.exe --runtime` until the runtime ships as its own exe) and where
+/// to connect: the pipe name holds the user's SID, which not every language can
+/// look up easily.
 fn register_runtime(env: &Env) -> Result<(), String> {
     let exe = env.layout.daemon_exe().display().to_string();
     env.change(
         &format!("KI-Laufzeit: HKCU\\{RUNTIME_REG_KEY} {RUNTIME_REG_PATH} = {exe}"),
         || system::set_reg_string(RUNTIME_REG_KEY, RUNTIME_REG_PATH, &exe),
+    )?;
+    let sid = pilotlight_core::user::current_sid().ok();
+    let pipe = pilotlight_core::paths::user_runtime_pipe(sid.as_deref());
+    env.change(
+        &format!("KI-Laufzeit: HKCU\\{RUNTIME_REG_KEY} {RUNTIME_REG_PIPE} = {pipe}"),
+        || system::set_reg_string(RUNTIME_REG_KEY, RUNTIME_REG_PIPE, &pipe),
     )
 }
 
