@@ -20,7 +20,7 @@ use cts_ui::theme::{AccentPalette, Mode, Theme};
 use super::scene::{At, Feed, OcrFeed, Overlay, Step};
 use super::shot::{self, Pixels, Shot};
 use super::text::{Bounds, TextModel};
-use super::{Options, drag_steps, lasso_steps};
+use super::{Options, drag_steps, lasso_steps, wander_steps};
 
 pub fn run(opts: &Options, dir: &Path) -> i32 {
     match render(opts, dir) {
@@ -89,6 +89,11 @@ fn render(opts: &Options, dir: &Path) -> Result<(), Error> {
             },
         )
     };
+    // Starts on the first word of a line a quarter down the reading order.
+    let wander = block_bounds(&model, 0.25, 1)
+        .map(|b| v2(b.l / scale + 10.0, (b.t + b.b) / 2.0 / scale))
+        .map(|start| wander_steps(1.3, 1.2, start))
+        .unwrap_or_default();
     let mut copied = text_drag();
     copied.push((
         2.0,
@@ -115,6 +120,7 @@ fn render(opts: &Options, dir: &Path) -> Result<(), Error> {
                 },
             )],
         ),
+        ("8-text-drag-down", 2.7, wander),
     ];
     for mode in [Mode::Dark, Mode::Light] {
         let theme = Theme::new(mode, AccentPalette::DEFAULT);

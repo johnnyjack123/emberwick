@@ -50,7 +50,13 @@ pub fn is_circling(pts: &[Vector2]) -> bool {
 }
 
 /// (signed sum, absolute sum) of direction changes in radians, measured
-/// over pieces of at least 8 DIPs so pointer jitter does not add up.
+/// over pieces of at least 12 DIPs so pointer jitter does not add up.
+///
+/// In the signed sum one change counts at most one radian: a circle turns
+/// gradually, while a text drag has corners (along the line, then sharply
+/// down and back to the start of the next lines) that would otherwise read
+/// as a third of a circle at once. The absolute sum only counts real changes
+/// of direction (scribbling), not the tremor of a long, slow drag.
 fn turning(pts: &[Vector2]) -> (f32, f32) {
     let mut dirs = Vec::new();
     let mut last = match pts.first() {
@@ -58,7 +64,7 @@ fn turning(pts: &[Vector2]) -> (f32, f32) {
         None => return (0.0, 0.0),
     };
     for p in pts {
-        if dist(last, *p) >= 8.0 {
+        if dist(last, *p) >= 12.0 {
             dirs.push((p.y - last.y).atan2(p.x - last.x));
             last = *p;
         }
@@ -71,8 +77,10 @@ fn turning(pts: &[Vector2]) -> (f32, f32) {
         } else if d < -std::f32::consts::PI {
             d += std::f32::consts::TAU;
         }
-        net += d;
-        total += d.abs();
+        net += d.clamp(-1.0, 1.0);
+        if d.abs() > 0.35 {
+            total += d.abs();
+        }
     }
     (net, total)
 }

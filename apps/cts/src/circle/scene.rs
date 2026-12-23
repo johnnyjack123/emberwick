@@ -53,6 +53,11 @@ const MAX_CRISP_RUNS: usize = 80;
 /// up to about 0.65 MP never triggered the one-time 64 MB reservation.
 const INK_MAX_PIXELS: f32 = 600_000.0;
 const TOAST_SECONDS: f64 = 1.6;
+/// A drag that starts on text may still turn into circling for this long.
+/// After that it is a text selection for good, however it moves: dragging
+/// far down selects line by line instead of falling into the lasso. Circling
+/// shows within the first third of a turn, which takes less than this.
+const TEXT_LOCK_SECONDS: f64 = 0.4;
 const CLOSE_SECONDS: f64 = 0.16;
 
 /// What the user chose; carried out after the window is gone.
@@ -130,7 +135,12 @@ type EdgeSeg = (Vector2, Vector2, f32, f32, usize);
 enum Gesture {
     None,
     Lasso(Vec<Vector2>),
-    Text { anchor: Pos, pts: Vec<Vector2> },
+    Text {
+        anchor: Pos,
+        pts: Vec<Vector2>,
+        /// Until then the drag may still become a lasso.
+        circle_until: f64,
+    },
 }
 
 struct Region {
@@ -469,6 +479,8 @@ impl<'a> Overlay<'a> {
         let word = self.text.as_ref().and_then(|m| m.word_at(px.0, px.1));
         if let Some(p) = word {
             let m = self.text.as_ref().expect("word implies a model");
+            // Shift-click and double-click are text operations from the start.
+            let mut circle_until = now;
             match (clicks, self.sel) {
                 (_, Selection::Range { anchor, .. }) if mods.shift => {
                     self.set_text_selection(anchor, p, now);
@@ -481,6 +493,7 @@ impl<'a> Overlay<'a> {
                 _ => {
                     self.set_text_selection(p, p, now);
                     self.t_sel = now;
+                    circle_until = now + TEXT_LOCK_SECONDS;
                 }
             }
             let anchor = match self.sel {
@@ -490,6 +503,7 @@ impl<'a> Overlay<'a> {
             self.gesture = Gesture::Text {
                 anchor,
                 pts: vec![pos],
+                circle_until,
             };
         } else {
             self.clear_selection();
@@ -507,13 +521,19 @@ impl<'a> Overlay<'a> {
                     pts.push(pos);
                 }
             }
-            Gesture::Text { anchor, pts } => {
-                pts.push(pos);
-                if gesture::is_circling(pts) {
-                    let pts = std::mem::take(pts);
-                    self.clear_selection();
-                    self.gesture = Gesture::Lasso(pts);
-                    return;
+            Gesture::Text {
+                anchor,
+                pts,
+                circle_until,
+            } => {
+                if now < *circle_until {
+                    pts.push(pos);
+                    if gesture::is_circling(pts) {
+                        let pts = std::mem::take(pts);
+                        self.clear_selection();
+                        self.gesture = Gesture::Lasso(pts);
+                        return;
+                    }
                 }
                 let anchor = *anchor;
                 let px = self.px_of(pos);

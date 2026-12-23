@@ -415,13 +415,13 @@ fn carry_out(o: Outcome, gfx: &Gfx, shot: &mut Shot, cfg: &Config, ipc: &Ipc) {
 /// Scripted pointer path around an ellipse, slightly wobbly like a hand,
 /// overshooting the start a little like a real circling motion.
 fn lasso_steps(t0: f64, dur: f64, c: Vector2, rx: f32, ry: f32) -> Vec<(f64, Step)> {
-    let n = 48;
+    let n = 120;
     let mut out = Vec::with_capacity(n + 2);
     let p = |i: usize| {
         let u = i as f32 / n as f32;
         let a = -2.2 + u * std::f32::consts::TAU * 1.08;
         let wob = 1.0 + 0.04 * (u * 17.0).sin();
-        v2(c.x + rx * wob * a.cos(), c.y + ry * wob * a.sin())
+        tremor(i, v2(c.x + rx * wob * a.cos(), c.y + ry * wob * a.sin()))
     };
     out.push((t0, Step::Down(At::Abs(p(0)), 1)));
     for i in 1..=n {
@@ -429,6 +429,41 @@ fn lasso_steps(t0: f64, dur: f64, c: Vector2, rx: f32, ry: f32) -> Vec<(f64, Ste
     }
     out.push((t0 + dur + 0.01, Step::Up(At::Abs(p(n)))));
     out
+}
+
+/// A slow text drag that wanders: along the line, then far down and back to
+/// the left. It has to stay a text selection that grows line by line.
+fn wander_steps(t0: f64, dur: f64, start: Vector2) -> Vec<(f64, Step)> {
+    let n = 90;
+    let mut out = Vec::with_capacity(n + 2);
+    let p = |i: usize| {
+        let u = i as f32 / n as f32;
+        let (dx, dy) = if u < 0.2 {
+            (u / 0.2 * 140.0, 0.0)
+        } else {
+            let v = (u - 0.2) / 0.8;
+            (140.0 - v * 200.0, v * 320.0)
+        };
+        tremor(i, v2(start.x + dx, start.y + dy))
+    };
+    out.push((t0, Step::Down(At::Abs(p(0)), 1)));
+    for i in 1..=n {
+        out.push((t0 + dur * i as f64 / n as f64, Step::Move(At::Abs(p(i)))));
+    }
+    out.push((t0 + dur + 0.01, Step::Up(At::Abs(p(n)))));
+    out
+}
+
+/// Hand tremor of about one DIP (slow wobble plus some faster shake),
+/// rounded to whole pixels at 150 % like real pointer input; deterministic
+/// so snapshots repeat.
+fn tremor(i: usize, p: Vector2) -> Vector2 {
+    let t = i as f32;
+    let q = |v: f32| (v * 1.5).round() / 1.5;
+    v2(
+        q(p.x + 0.8 * (t * 0.7).sin() + 0.5 * (t * 2.9 + 1.0).sin()),
+        q(p.y + 0.8 * (t * 0.9 + 2.0).sin() + 0.5 * (t * 3.7).sin()),
+    )
 }
 
 fn drag_steps(t0: f64, dur: f64, from: At, to: At) -> Vec<(f64, Step)> {
@@ -513,5 +548,31 @@ mod tests {
         let s = demo_script(1600.0, 1000.0, true);
         assert!(s.windows(2).all(|p| p[0].0 <= p[1].0));
         assert!(matches!(s.last(), Some((_, Step::Key { vk: 0x1B, .. }))));
+    }
+
+    fn path(steps: Vec<(f64, Step)>) -> Vec<Vector2> {
+        steps
+            .into_iter()
+            .filter_map(|(_, s)| match s {
+                Step::Down(At::Abs(p), _) | Step::Move(At::Abs(p)) => Some(p),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn scripted_gestures_read_as_what_they_are() {
+        // Along a line, then sharply down and back left: a text drag, despite
+        // its corner and the tremor.
+        let wander = path(wander_steps(0.0, 1.0, v2(300.0, 200.0)));
+        for end in 2..wander.len() {
+            assert!(
+                !gesture::is_circling(&wander[..end]),
+                "circling after {end} points"
+            );
+        }
+        // The tremor does not hide a circle either.
+        let lasso = path(lasso_steps(0.0, 1.0, v2(500.0, 400.0), 140.0, 90.0));
+        assert!(gesture::is_circling(&lasso));
     }
 }
