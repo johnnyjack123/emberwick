@@ -1,0 +1,3 @@
+# Python environment for data preparation and reference checks
+.venv/
+__pycache__/

@@ -1,0 +1,28 @@
+[package]
+name = "wakeword"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Standalone spike: other spikes build in parallel with their own target dirs.
+[workspace]
+
+[dependencies]
+anyhow = "1"
+# Same ort version and features as crates/ort, so results carry over to the app.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-31"] }
+hound = "3.5"
+# Pure Rust FFT for the Kaldi fbank front end (no clang/bindgen).
+rustfft = "6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+windows-sys = { version = "0.61", features = ["Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_Foundation", "Win32_System_SystemInformation"] }
+
+[[bin]]
+name = "wakeword"
+path = "src/bin/wakeword/main.rs"
+
+[profile.release]
+debug = false
+lto = "thin"
+codegen-units = 1
