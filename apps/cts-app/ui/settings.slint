@@ -6,7 +6,9 @@ import { Theme, Glyph } from "theme.slint";
 import { Icon, IconButton, InfoBar, PageTitle, Card, Badge } from "widgets.slint";
 
 // kind: 0 section, 1 switch, 2 choice, 3 text, 4 multi-line text, 5 number,
-// 6 hotkey, 7 model, 8 sub-section, 9 API key card.
+// 6 hotkey, 7 model, 8 sub-section, 9 API key card, 10 price.
+// A key card uses key = service, checked = key stored, text = masked key,
+// help = status line, note = result of the last action.
 export struct SettingRow {
     kind: int,
     key: string,
@@ -24,6 +26,9 @@ export struct SettingRow {
     note-kind: int,
     placeholder: string,
     unit: string,
+    // Key cards: a check is running / can run.
+    busy: bool,
+    can-check: bool,
 }
 
 export struct ModelRow {
@@ -56,16 +61,10 @@ export global SettingsState {
     callback filter-models(string, bool);
     callback refresh-models();
 
-    // API key (never the key itself, only the masked tail).
-    in property <bool> key-stored;
-    in property <string> key-masked;
-    in property <string> key-status;
-    // 0 neutral, 1 valid, 2 problem.
-    in property <int> key-status-kind;
-    in property <bool> key-busy;
-    callback key-save(string);
-    callback key-remove();
-    callback key-check();
+    // API keys, per service (never the key itself, only the masked tail).
+    callback key-save(string, string);
+    callback key-remove(string);
+    callback key-check(string);
 }
 
 component HotkeyField inherits HorizontalLayout {
@@ -266,6 +265,7 @@ component ModelField inherits HorizontalLayout {
 }
 
 component ApiKeyCard inherits Card {
+    in property <SettingRow> entry;
     property <bool> entering;
 
     VerticalLayout {
@@ -281,11 +281,11 @@ component ApiKeyCard inherits Card {
                 spacing: 2px;
                 alignment: center;
                 Text {
-                    text: "OpenRouter-API-Schlüssel";
+                    text: entry.label;
                     color: Theme.text;
                 }
                 Text {
-                    text: SettingsState.key-stored ? "Hinterlegt: " + SettingsState.key-masked : "Kein Schlüssel hinterlegt. Ohne Schlüssel kann der Assistent nicht antworten.";
+                    text: entry.help;
                     font-size: 12px;
                     color: Theme.text-secondary;
                     wrap: word-wrap;
@@ -301,21 +301,21 @@ component ApiKeyCard inherits Card {
                 spacing: 6px;
                 alignment: end;
                 Button {
-                    text: SettingsState.key-stored ? "Ersetzen …" : "Eingeben …";
-                    primary: !SettingsState.key-stored;
+                    text: entry.checked ? "Ersetzen …" : "Eingeben …";
+                    primary: !entry.checked;
                     clicked => { entering = true; }
                 }
                 Button {
                     text: "Prüfen";
-                    enabled: SettingsState.key-stored && !SettingsState.key-busy;
-                    clicked => { SettingsState.key-check(); }
+                    enabled: entry.can-check && !entry.busy;
+                    clicked => { SettingsState.key-check(entry.key); }
                 }
                 IconButton {
                     glyph: Glyph.delete;
                     tooltip: "Schlüssel entfernen";
-                    enabled: SettingsState.key-stored && !SettingsState.key-busy;
+                    enabled: entry.checked && !entry.busy;
                     width: 32px;
-                    clicked => { SettingsState.key-remove(); }
+                    clicked => { SettingsState.key-remove(entry.key); }
                 }
             }
         }
@@ -324,10 +324,10 @@ component ApiKeyCard inherits Card {
             padding-left: 36px;
             key-input := LineEdit {
                 input-type: password;
-                placeholder-text: "sk-or-v1-…";
+                placeholder-text: entry.placeholder;
                 accessible-label: "Neuer API-Schlüssel";
                 accepted(text) => {
-                    SettingsState.key-save(text);
+                    SettingsState.key-save(entry.key, text);
                     self.text = "";
                     entering = false;
                 }
@@ -338,7 +338,7 @@ component ApiKeyCard inherits Card {
                 primary: true;
                 enabled: key-input.text != "";
                 clicked => {
-                    SettingsState.key-save(key-input.text);
+                    SettingsState.key-save(entry.key, key-input.text);
                     key-input.text = "";
                     entering = false;
                 }
@@ -351,22 +351,22 @@ component ApiKeyCard inherits Card {
                 }
             }
         }
-        if SettingsState.key-status != "" || SettingsState.key-busy: HorizontalLayout {
+        if entry.note != "" || entry.busy: HorizontalLayout {
             padding-left: 36px;
             spacing: 8px;
-            if SettingsState.key-busy: Spinner {
+            if entry.busy: Spinner {
                 width: 16px;
                 height: 16px;
                 indeterminate: true;
             }
-            if !SettingsState.key-busy: Icon {
-                glyph: SettingsState.key-status-kind == 1 ? Glyph.check : SettingsState.key-status-kind == 2 ? Glyph.error : Glyph.info;
-                color: SettingsState.key-status-kind == 1 ? Theme.success : SettingsState.key-status-kind == 2 ? Theme.critical : Theme.text-secondary;
+            if !entry.busy: Icon {
+                glyph: entry.note-kind == 1 ? Glyph.check : entry.note-kind == 2 ? Glyph.error : Glyph.info;
+                color: entry.note-kind == 1 ? Theme.success : entry.note-kind == 2 ? Theme.critical : Theme.text-secondary;
                 font-size: 14px;
                 width: 16px;
             }
             Text {
-                text: SettingsState.key-busy ? "Wird bei OpenRouter geprüft …" : SettingsState.key-status;
+                text: entry.busy ? "Wird geprüft …" : entry.note;
                 color: Theme.text;
                 wrap: word-wrap;
                 vertical-alignment: center;
@@ -497,6 +497,29 @@ component SettingCard inherits Card {
                         vertical-alignment: center;
                     }
                 }
+                if entry.kind == 10: HorizontalLayout {
+                    alignment: end;
+                    horizontal-stretch: 0;
+                    spacing: 8px;
+                    VerticalLayout {
+                        alignment: center;
+                        LineEdit {
+                            width: 110px;
+                            text: entry.text;
+                            placeholder-text: entry.placeholder;
+                            horizontal-alignment: right;
+                            edited(text) => { SettingsState.edited(entry.key, text); }
+                            accessible-label: entry.label;
+                        }
+                    }
+                    // Fixed, so a long help text cannot squeeze the unit.
+                    Text {
+                        text: entry.unit;
+                        width: 64px;
+                        color: Theme.text-secondary;
+                        vertical-alignment: center;
+                    }
+                }
                 if entry.kind == 6: VerticalLayout {
                     alignment: center;
                     horizontal-stretch: 0;
@@ -576,7 +599,9 @@ export component SettingsPage inherits VerticalLayout {
                         color: Theme.text-secondary;
                     }
                 }
-                if entry.kind == 9: ApiKeyCard { }
+                if entry.kind == 9: ApiKeyCard {
+                    entry: entry;
+                }
                 if entry.kind != 0 && entry.kind != 8 && entry.kind != 9: SettingCard {
                     entry: entry;
                 }

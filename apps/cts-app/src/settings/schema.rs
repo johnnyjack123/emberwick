@@ -1,6 +1,8 @@
 //! The settings page's field list, derived from the config source (see `build.rs`)
 //! plus the hand-written refinements in [`super::overrides`].
 
+use cts_core::config::AiService;
+
 use super::overrides::{self, Control};
 
 pub struct StructDef {
@@ -39,9 +41,22 @@ pub struct Field {
 #[derive(Clone, Debug)]
 pub enum Item {
     Section { key: String, title: String, help: String },
-    SubSection { title: String },
+    /// `key` is a dotted path like a field's, for [`overrides::shown_for`].
+    SubSection { key: String, title: String },
     Field(Field),
-    ApiKey,
+    ApiKey(AiService),
+}
+
+impl Item {
+    /// The service whose settings this is; shown only while it is active.
+    pub fn service(&self) -> Option<AiService> {
+        match self {
+            Item::Section { .. } => None,
+            Item::SubSection { key, .. } => overrides::shown_for(key),
+            Item::Field(f) => overrides::shown_for(&f.path),
+            Item::ApiKey(service) => Some(*service),
+        }
+    }
 }
 
 pub fn find_struct(name: &str) -> Option<&'static StructDef> {
@@ -71,9 +86,6 @@ pub fn items() -> Vec<Item> {
             title,
             help,
         });
-        if section.name == "assistant" {
-            out.push(Item::ApiKey);
-        }
         push_fields(def, section.name, &mut out);
     }
     out
@@ -82,11 +94,28 @@ pub fn items() -> Vec<Item> {
 fn push_fields(def: &StructDef, prefix: &str, out: &mut Vec<Item>) {
     for f in def.fields {
         let path = format!("{prefix}.{}", f.name);
+        // OpenRouter's fields predate the service choice and sit directly in
+        // `[assistant]`; they get a heading and a key card like the others.
+        if path == "assistant.model" {
+            out.push(Item::SubSection {
+                key: "assistant.openrouter".into(),
+                title: AiService::OpenRouter.label().into(),
+            });
+            out.push(Item::ApiKey(AiService::OpenRouter));
+        }
         if let Some(nested) = find_struct(f.ty) {
             let title = overrides::section(&path)
                 .map(|(t, _)| t.to_string())
                 .unwrap_or_else(|| split_doc(nested.doc).0);
-            out.push(Item::SubSection { title });
+            out.push(Item::SubSection {
+                key: path.clone(),
+                title,
+            });
+            match path.as_str() {
+                "assistant.openai" => out.push(Item::ApiKey(AiService::OpenAi)),
+                "assistant.anthropic" => out.push(Item::ApiKey(AiService::Anthropic)),
+                _ => {}
+            }
             push_fields(nested, &path, out);
             continue;
         }
@@ -220,7 +249,8 @@ mod tests {
                 | Control::Text { .. }
                 | Control::Hotkey
                 | Control::Model { .. }
-                | Control::Language => value.is_str(),
+                | Control::Language
+                | Control::Price => value.is_str(),
             };
             assert!(ok, "{}: control {:?} does not fit {value:?}", f.path, f.control);
             assert!(!f.label.is_empty(), "{} has no label", f.path);
@@ -263,6 +293,7 @@ mod tests {
             assert_eq!(def.options, real.as_slice(), "{name}");
         }
         check("KeyAction", config::KeyAction::ALL, config::KeyAction::as_str, config::KeyAction::label);
+        check("AiService", config::AiService::ALL, config::AiService::as_str, config::AiService::label);
         check("ReasoningEffort", config::ReasoningEffort::ALL, config::ReasoningEffort::as_str, config::ReasoningEffort::label);
         check("ScreenContext", config::ScreenContext::ALL, config::ScreenContext::as_str, config::ScreenContext::label);
         check("DataCollection", config::DataCollection::ALL, config::DataCollection::as_str, config::DataCollection::label);
@@ -308,6 +339,25 @@ choice!(
         assert_eq!(s.choices[0].options[1], ("slow".to_string(), "Langsam (genau)".to_string()));
         let code = parser::to_rust(&s);
         assert!(code.contains("pub static STRUCTS"));
+    }
+
+    #[test]
+    fn every_service_has_a_heading_a_key_card_and_a_model() {
+        let items = items();
+        for service in AiService::ALL {
+            let mine: Vec<&Item> = items.iter().filter(|i| i.service() == Some(*service)).collect();
+            assert!(matches!(mine[0], Item::SubSection { .. }), "{service:?} starts with its heading");
+            assert!(matches!(mine[1], Item::ApiKey(s) if s == service), "{service:?} key card");
+            assert!(
+                mine.iter().any(|i| matches!(i, Item::Field(f) if f.path.ends_with(".model"))),
+                "{service:?} has a model field"
+            );
+        }
+        // Settings for every service stay visible.
+        for path in ["assistant.service", "assistant.reasoning_effort", "assistant.extended_metadata"] {
+            let item = items.iter().find(|i| matches!(i, Item::Field(f) if f.path == path)).unwrap();
+            assert_eq!(item.service(), None, "{path}");
+        }
     }
 
     #[test]

@@ -12,9 +12,29 @@ use windows::Win32::Security::Credentials::{
 use windows::core::{PCWSTR, PWSTR};
 
 use crate::{Result, StoreError};
+use cts_core::config::AiService;
 
-/// Name of the OpenRouter API key.
+/// Name of the OpenRouter API key. It predates the other services and keeps
+/// its name, so a key stored by an older version keeps working.
 pub const OPENROUTER_API_KEY: &str = "openrouter-api-key";
+/// Name of the key for the OpenAI-compatible service.
+pub const OPENAI_COMPATIBLE_API_KEY: &str = "openai-compatible-api-key";
+/// Name of the Anthropic API key.
+pub const ANTHROPIC_API_KEY: &str = "anthropic-api-key";
+
+/// Credential name of a service's API key.
+pub fn api_key_name(service: AiService) -> &'static str {
+    match service {
+        AiService::OpenRouter => OPENROUTER_API_KEY,
+        AiService::OpenAi => OPENAI_COMPATIBLE_API_KEY,
+        AiService::Anthropic => ANTHROPIC_API_KEY,
+    }
+}
+
+/// A service's API key; `None` if none or a blank one is stored.
+pub fn api_key(service: AiService) -> Result<Option<String>> {
+    get(api_key_name(service)).map(|v| v.filter(|k| !k.trim().is_empty()))
+}
 
 /// CRED_MAX_CREDENTIAL_BLOB_SIZE.
 const MAX_BLOB_BYTES: usize = 5 * 512;

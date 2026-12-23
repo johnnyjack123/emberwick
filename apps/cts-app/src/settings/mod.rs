@@ -82,7 +82,12 @@ pub fn init(ui: &AppWindow, loaded: &cts_core::config::Loaded) {
         if key == "ui.theme" {
             preview_theme(&ui);
         }
-        refresh(&ui);
+        if key == "assistant.service" {
+            // Shows the chosen service's settings instead of the previous one's.
+            rebuild(&ui);
+        } else {
+            refresh(&ui);
+        }
     });
     state.on_chord_from_key(|text, ctrl, alt, shift, meta| {
         form::chord_from_key(&text, ctrl, alt, shift, meta).into()
@@ -102,7 +107,7 @@ pub fn init(ui: &AppWindow, loaded: &cts_core::config::Loaded) {
         ui::confirm(
             &w.unwrap(),
             "Alle Einstellungen zurücksetzen?",
-            "Alle Werte werden auf die Standardeinstellungen gesetzt. Gespeichert wird erst mit „Speichern“. Der API-Schlüssel bleibt erhalten.",
+            "Alle Werte werden auf die Standardeinstellungen gesetzt. Gespeichert wird erst mit „Speichern“. Die API-Schlüssel bleiben erhalten.",
             "Zurücksetzen",
             "reset-settings",
         );
@@ -131,6 +136,37 @@ pub fn page_shown(ui: &AppWindow) {
     }
 }
 
+/// The current (possibly unsaved) text of a setting.
+pub fn text_value(path: &str) -> String {
+    with(|c| c.form.str_value(path).to_string()).unwrap_or_default()
+}
+
+/// Updates the API key cards after a key was stored, removed or checked.
+pub fn refresh_keys() {
+    with(|c| {
+        for i in 0..c.rows.row_count() {
+            let Some(mut row) = c.rows.row_data(i) else {
+                continue;
+            };
+            if row.kind != 9 {
+                continue;
+            }
+            let Some(service) = cts_core::config::AiService::ALL
+                .iter()
+                .copied()
+                .find(|s| s.as_str() == row.key.as_str())
+            else {
+                continue;
+            };
+            let before = row.clone();
+            crate::apikey::fill_row(&mut row, service);
+            if row != before {
+                c.rows.set_row_data(i, row);
+            }
+        }
+    });
+}
+
 /// Unsaved changes, to warn before closing.
 pub fn is_dirty() -> bool {
     with(|c| c.form.is_dirty()).unwrap_or(false)
@@ -145,11 +181,11 @@ fn row_for(item: &Item, form: &Form, models: &dyn ModelInfo) -> SettingRow {
             row.label = title.into();
             row.help = help.into();
         }
-        Item::SubSection { title } => {
+        Item::SubSection { title, .. } => {
             row.kind = 8;
             row.label = title.into();
         }
-        Item::ApiKey => row.kind = 9,
+        Item::ApiKey(service) => crate::apikey::fill_row(&mut row, *service),
         Item::Field(field) => {
             row.key = field.path.as_str().into();
             row.label = field.label.as_str().into();
@@ -189,6 +225,11 @@ fn row_for(item: &Item, form: &Form, models: &dyn ModelInfo) -> SettingRow {
                     row.kind = 3;
                     row.placeholder = "leer = automatisch".into();
                 }
+                Control::Price => {
+                    row.kind = 10;
+                    row.unit = "$ / Mio.".into();
+                    row.placeholder = "unbekannt".into();
+                }
             }
             apply(&mut row, &form.row(&field.path, models));
         }
@@ -213,6 +254,7 @@ fn rebuild(ui: &AppWindow) {
             .form
             .items
             .iter()
+            .filter(|item| c.form.is_shown(item))
             .map(|item| row_for(item, &c.form, &c.catalog))
             .collect();
         c.rows.set_vec(rows);
@@ -227,7 +269,7 @@ fn refresh(ui: &AppWindow) {
             let Some(mut row) = c.rows.row_data(i) else {
                 continue;
             };
-            if !matches!(row.kind, 1..=7) {
+            if !matches!(row.kind, 1..=7 | 10) {
                 continue;
             }
             let state = c.form.row(&row.key, &c.catalog);

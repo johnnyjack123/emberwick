@@ -1,23 +1,38 @@
-//! The OpenRouter API key: stored only in the Windows Credential Manager (via
-//! cts-store), shown only as a masked tail, checked against OpenRouter's `/key`
-//! endpoint (which costs nothing).
+//! API keys of the AI services: stored only in the Windows Credential Manager
+//! (via cts-store), one per service, shown only as a masked tail. A check
+//! never costs anything: OpenRouter's `/key` endpoint, or the model list of
+//! the other services.
 //!
-//! The key is read only to mask it or to send it to OpenRouter, and never logged.
+//! A key is read only to mask it or to send it to its service, and never logged.
 
+use std::cell::RefCell;
 use std::time::Duration;
 
+use cts_core::config::AiService;
+use cts_net::{ApiKey, Client, ClientConfig, ProviderKind};
 use cts_store::secrets;
 
-/// Development override of the credential name, so tests never touch the real key.
+/// Development override of the credential names, so tests never touch the
+/// real keys: OpenRouter's key is stored under this name, the others under
+/// `<name>-<service>`.
 pub const ENV_KEY_NAME: &str = "CTS_API_KEY_NAME";
 
 pub const OPENROUTER_API: &str = "https://openrouter.ai/api/v1";
 
-pub fn credential_name() -> String {
-    std::env::var(ENV_KEY_NAME)
-        .ok()
-        .filter(|n| !n.trim().is_empty())
-        .unwrap_or_else(|| secrets::OPENROUTER_API_KEY.to_string())
+pub fn credential_name(service: AiService) -> String {
+    match std::env::var(ENV_KEY_NAME).ok().filter(|n| !n.trim().is_empty()) {
+        Some(name) if service == AiService::OpenRouter => name,
+        Some(name) => format!("{name}-{}", service.as_str()),
+        None => secrets::api_key_name(service).to_string(),
+    }
+}
+
+pub fn provider_kind(service: AiService) -> ProviderKind {
+    match service {
+        AiService::OpenRouter => ProviderKind::OpenRouter,
+        AiService::OpenAi => ProviderKind::OpenAiCompatible,
+        AiService::Anthropic => ProviderKind::Anthropic,
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -34,8 +49,8 @@ pub fn mask(key: &str) -> String {
     format!("••••••••{shown}")
 }
 
-pub fn status() -> Result<KeyStatus, String> {
-    let key = secrets::get(&credential_name()).map_err(|e| e.to_string())?;
+pub fn status(service: AiService) -> Result<KeyStatus, String> {
+    let key = secrets::get(&credential_name(service)).map_err(|e| e.to_string())?;
     Ok(match key.filter(|k| !k.trim().is_empty()) {
         Some(k) => KeyStatus {
             stored: true,
@@ -45,8 +60,8 @@ pub fn status() -> Result<KeyStatus, String> {
     })
 }
 
-/// Stores a key. Returns a hint if it does not look like an OpenRouter key.
-pub fn store(key: &str) -> Result<Option<String>, String> {
+/// Stores a key. Returns a hint if it does not look like a key of the service.
+pub fn store(service: AiService, key: &str) -> Result<Option<String>, String> {
     let key = key.trim();
     if key.is_empty() {
         return Err("Bitte einen Schlüssel eingeben.".into());
@@ -54,13 +69,22 @@ pub fn store(key: &str) -> Result<Option<String>, String> {
     if key.chars().any(char::is_whitespace) {
         return Err("Der Schlüssel darf keine Leerzeichen enthalten.".into());
     }
-    secrets::set(&credential_name(), key).map_err(|e| e.to_string())?;
-    Ok((!key.starts_with("sk-or-"))
-        .then(|| "Gespeichert. OpenRouter-Schlüssel beginnen normalerweise mit „sk-or-“.".to_string()))
+    secrets::set(&credential_name(service), key).map_err(|e| e.to_string())?;
+    let prefix = match service {
+        AiService::OpenRouter => Some("sk-or-"),
+        AiService::Anthropic => Some("sk-ant-"),
+        AiService::OpenAi => None,
+    };
+    Ok(prefix.filter(|p| !key.starts_with(p)).map(|p| {
+        format!(
+            "Gespeichert. Schlüssel von {} beginnen normalerweise mit „{p}“.",
+            service.label()
+        )
+    }))
 }
 
-pub fn remove() -> Result<bool, String> {
-    secrets::delete(&credential_name()).map_err(|e| e.to_string())
+pub fn remove(service: AiService) -> Result<bool, String> {
+    secrets::delete(&credential_name(service)).map_err(|e| e.to_string())
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -70,11 +94,38 @@ pub enum Check {
     Failed(String),
 }
 
-/// Checks the stored key.
-pub fn check_stored() -> Check {
-    match secrets::get(&credential_name()) {
-        Ok(Some(key)) if !key.trim().is_empty() => check_key(&key, OPENROUTER_API),
-        Ok(_) => Check::Failed("Es ist kein Schlüssel hinterlegt.".into()),
+/// Checks the stored key; `base_url` is the compatible service's address.
+pub fn check_stored(service: AiService, base_url: &str) -> Check {
+    let key = match secrets::get(&credential_name(service)) {
+        Ok(k) => k.filter(|k| !k.trim().is_empty()),
+        Err(e) => return Check::Failed(e.to_string()),
+    };
+    match (service, key) {
+        (AiService::OpenRouter, Some(key)) => check_key(&key, OPENROUTER_API),
+        // Local servers need no key, so the address alone can be checked.
+        (AiService::OpenAi, key) => check_by_models(service, base_url, key),
+        (AiService::Anthropic, Some(key)) => check_by_models(service, "", Some(key)),
+        (_, None) => Check::Failed("Es ist kein Schlüssel hinterlegt.".into()),
+    }
+}
+
+/// Lists the service's models: free, and proves address and key.
+pub fn check_by_models(service: AiService, base_url: &str, key: Option<String>) -> Check {
+    let mut cfg = ClientConfig::for_service(provider_kind(service), base_url, key.and_then(ApiKey::new));
+    cfg.response_timeout = Duration::from_secs(20);
+    let client = Client::new(cfg);
+    let name = client.service().name.to_string();
+    match client.list_models() {
+        Ok(models) => Check::Valid(match models.len() {
+            0 => format!("{name} ist erreichbar."),
+            1 => format!("{name} ist erreichbar, 1 Modell verfügbar."),
+            n => format!("{name} ist erreichbar, {n} Modelle verfügbar."),
+        }),
+        Err(cts_net::Error::Api {
+            status: 401 | 403, ..
+        }) => Check::Rejected(format!(
+            "{name} hat den Schlüssel abgelehnt. Er ist ungültig oder wurde gelöscht."
+        )),
         Err(e) => Check::Failed(e.to_string()),
     }
 }
@@ -153,92 +204,170 @@ pub fn check_key(key: &str, base: &str) -> Check {
 // UI
 // ---------------------------------------------------------------------------
 
-use slint::{ComponentHandle, SharedString};
+use slint::ComponentHandle;
 
 use crate::ui::{self, Severity};
-use crate::{AppWindow, SettingsState};
+use crate::{AppWindow, SettingRow, SettingsState};
+
+/// What a key card shows besides the key's status.
+#[derive(Clone, Default)]
+struct Card {
+    status: KeyStatus,
+    message: String,
+    /// 0 neutral, 1 valid, 2 problem.
+    kind: i32,
+    busy: bool,
+}
+
+thread_local! {
+    static CARDS: RefCell<[Card; 3]> = RefCell::new(Default::default());
+}
+
+fn index(service: AiService) -> usize {
+    AiService::ALL.iter().position(|s| *s == service).unwrap_or(0)
+}
+
+fn service_from(key: &str) -> Option<AiService> {
+    AiService::ALL.iter().copied().find(|s| s.as_str() == key)
+}
+
+fn with_card<R>(service: AiService, f: impl FnOnce(&mut Card) -> R) -> R {
+    CARDS.with(|c| f(&mut c.borrow_mut()[index(service)]))
+}
+
+/// Fills a key card row (kind 9) of the settings page.
+pub fn fill_row(row: &mut SettingRow, service: AiService) {
+    let card = with_card(service, |c| c.clone());
+    row.kind = 9;
+    row.key = service.as_str().into();
+    row.label = match service {
+        AiService::OpenRouter => "OpenRouter-API-Schlüssel",
+        AiService::OpenAi => "API-Schlüssel des Dienstes",
+        AiService::Anthropic => "Anthropic-API-Schlüssel",
+    }
+    .into();
+    row.checked = card.status.stored;
+    row.text = card.status.masked.as_str().into();
+    row.help = if card.status.stored {
+        format!("Hinterlegt: {}", card.status.masked)
+    } else if service == AiService::OpenAi {
+        "Kein Schlüssel hinterlegt. Lokale Server wie LM Studio oder Ollama brauchen keinen.".into()
+    } else {
+        "Kein Schlüssel hinterlegt. Ohne Schlüssel kann der Assistent nicht antworten.".into()
+    }
+    .into();
+    row.placeholder = match service {
+        AiService::OpenRouter => "sk-or-v1-…",
+        AiService::OpenAi => "Schlüssel des Dienstes",
+        AiService::Anthropic => "sk-ant-…",
+    }
+    .into();
+    row.note = card.message.as_str().into();
+    row.note_kind = card.kind;
+    row.busy = card.busy;
+    row.can_check = card.status.stored || service == AiService::OpenAi;
+}
 
 pub fn init(ui: &AppWindow) {
-    show_status(ui);
+    for service in AiService::ALL {
+        load_status(*service);
+    }
     let state = ui.global::<SettingsState>();
     let w = ui.as_weak();
-    state.on_key_save(move |text| {
+    state.on_key_save(move |which, text| {
         let ui = w.unwrap();
-        match store(&text) {
+        let Some(service) = service_from(&which) else {
+            return;
+        };
+        match store(service, &text) {
             Ok(hint) => {
-                show_status(&ui);
-                set_message(&ui, "", 0);
+                load_status(service);
+                set_message(service, "", 0);
                 match hint {
                     Some(h) => ui::toast(&ui, &h, Severity::Warning),
                     None => ui::toast(&ui, "API-Schlüssel gespeichert.", Severity::Success),
                 }
             }
-            Err(e) => set_message(&ui, &e, 2),
+            Err(e) => set_message(service, &e, 2),
         }
     });
     let w = ui.as_weak();
-    state.on_key_remove(move || {
+    state.on_key_remove(move |which| {
+        let Some(service) = service_from(&which) else {
+            return;
+        };
         ui::confirm(
             &w.unwrap(),
             "API-Schlüssel entfernen?",
-            "Der Schlüssel wird aus der Windows-Anmeldeinformationsverwaltung gelöscht. Ohne Schlüssel kann der Assistent nicht antworten.",
+            &format!(
+                "Der Schlüssel für {} wird aus der Windows-Anmeldeinformationsverwaltung gelöscht.",
+                service.label()
+            ),
             "Entfernen",
-            "remove-key",
+            &format!("remove-key:{}", service.as_str()),
         );
     });
     let w = ui.as_weak();
-    state.on_key_check(move || {
+    state.on_key_check(move |which| {
         let ui = w.unwrap();
-        let state = ui.global::<SettingsState>();
-        if state.get_key_busy() {
+        let Some(service) = service_from(&which) else {
+            return;
+        };
+        if with_card(service, |c| std::mem::replace(&mut c.busy, true)) {
             return;
         }
-        state.set_key_busy(true);
+        crate::settings::refresh_keys();
+        let base_url = crate::settings::text_value("assistant.openai.base_url");
         let weak = ui.as_weak();
         std::thread::spawn(move || {
-            let result = check_stored();
-            let _ = weak.upgrade_in_event_loop(move |ui| {
-                ui.global::<SettingsState>().set_key_busy(false);
+            let result = check_stored(service, &base_url);
+            let _ = weak.upgrade_in_event_loop(move |_| {
+                with_card(service, |c| c.busy = false);
                 match result {
-                    Check::Valid(t) => set_message(&ui, &t, 1),
-                    Check::Rejected(t) | Check::Failed(t) => set_message(&ui, &t, 2),
+                    Check::Valid(t) => set_message(service, &t, 1),
+                    Check::Rejected(t) | Check::Failed(t) => set_message(service, &t, 2),
                 }
             });
         });
     });
 }
 
-/// Called after the user confirmed the remove dialog.
-pub fn remove_confirmed(ui: &AppWindow) {
-    match remove() {
+/// Called after the user confirmed the remove dialog; `which` is the
+/// service's TOML name.
+pub fn remove_confirmed(ui: &AppWindow, which: &str) {
+    let Some(service) = service_from(which) else {
+        return;
+    };
+    match remove(service) {
         Ok(_) => {
-            show_status(ui);
-            set_message(ui, "", 0);
+            load_status(service);
+            set_message(service, "", 0);
             ui::toast(ui, "API-Schlüssel entfernt.", Severity::Info);
         }
-        Err(e) => set_message(ui, &e, 2),
+        Err(e) => set_message(service, &e, 2),
     }
 }
 
-fn show_status(ui: &AppWindow) {
-    let state = ui.global::<SettingsState>();
-    match status() {
-        Ok(s) => {
-            state.set_key_stored(s.stored);
-            state.set_key_masked(s.masked.into());
+fn load_status(service: AiService) {
+    let (status, problem) = match status(service) {
+        Ok(s) => (s, None),
+        Err(e) => (KeyStatus::default(), Some(format!("Anmeldeinformationen nicht lesbar: {e}"))),
+    };
+    with_card(service, |c| {
+        c.status = status;
+        if let Some(p) = problem {
+            c.message = p;
+            c.kind = 2;
         }
-        Err(e) => {
-            state.set_key_stored(false);
-            state.set_key_masked(SharedString::new());
-            set_message(ui, &format!("Anmeldeinformationen nicht lesbar: {e}"), 2);
-        }
-    }
+    });
 }
 
-fn set_message(ui: &AppWindow, text: &str, kind: i32) {
-    let state = ui.global::<SettingsState>();
-    state.set_key_status(text.into());
-    state.set_key_status_kind(kind);
+fn set_message(service: AiService, text: &str, kind: i32) {
+    with_card(service, |c| {
+        c.message = text.to_string();
+        c.kind = kind;
+    });
+    crate::settings::refresh_keys();
 }
 
 #[cfg(test)]
@@ -298,6 +427,38 @@ mod tests {
     #[test]
     fn unreachable_server_is_a_failure_not_a_rejection() {
         assert!(matches!(check_key("k", "http://127.0.0.1:9/api/v1"), Check::Failed(_)));
+    }
+
+    #[test]
+    fn other_services_are_checked_by_their_model_list() {
+        let (base, req) = serve(
+            "200 OK",
+            r#"{"object":"list","data":[{"id":"qwen3-8b"},{"id":"qwen3-vl"}]}"#,
+        );
+        match check_by_models(AiService::OpenAi, &base, None) {
+            Check::Valid(text) => assert!(text.ends_with("2 Modelle verfügbar."), "{text}"),
+            other => panic!("{other:?}"),
+        }
+        let req = req.join().unwrap();
+        assert!(req.starts_with("GET /api/v1/models "));
+        assert!(!req.to_ascii_lowercase().contains("authorization"));
+
+        let (base, _) = serve("401 Unauthorized", r#"{"error":{"message":"bad key"}}"#);
+        assert!(matches!(
+            check_by_models(AiService::OpenAi, &base, Some("sk-x".into())),
+            Check::Rejected(_)
+        ));
+    }
+
+    #[test]
+    fn credential_names_per_service() {
+        // Without the override the names come from cts-store; OpenRouter's is
+        // the one older versions used.
+        if std::env::var(ENV_KEY_NAME).is_err() {
+            assert_eq!(credential_name(AiService::OpenRouter), "openrouter-api-key");
+            assert_eq!(credential_name(AiService::Anthropic), "anthropic-api-key");
+            assert_eq!(credential_name(AiService::OpenAi), "openai-compatible-api-key");
+        }
     }
 
     #[test]

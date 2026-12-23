@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use cts_core::config::Config;
+use cts_core::config::{AiService, Config};
 use cts_core::hotkey::Chord;
 
 use super::overrides::Control;
@@ -178,8 +178,32 @@ impl Form {
         }
     }
 
+    /// The service chosen in the working copy.
+    pub fn service(&self) -> AiService {
+        let chosen = self.str_value("assistant.service");
+        AiService::ALL
+            .iter()
+            .copied()
+            .find(|s| s.as_str() == chosen)
+            .unwrap_or(AiService::OpenRouter)
+    }
+
+    /// Settings of the other services are hidden.
+    pub fn is_shown(&self, item: &Item) -> bool {
+        item.service().is_none_or(|s| s == self.service())
+    }
+
+    /// Only shown fields count: the user cannot fix what they cannot see.
     pub fn has_errors(&self, models: &dyn ModelInfo) -> bool {
-        let paths: Vec<String> = self.fields().map(|f| f.path.clone()).collect();
+        let paths: Vec<String> = self
+            .items
+            .iter()
+            .filter(|i| self.is_shown(i))
+            .filter_map(|i| match i {
+                Item::Field(f) => Some(f.path.clone()),
+                _ => None,
+            })
+            .collect();
         paths.iter().any(|p| !self.row(p, models).error.is_empty())
     }
 
@@ -224,6 +248,11 @@ impl Form {
     /// Rules that involve more than one field.
     fn cross_check(&self, path: &str) -> Option<String> {
         match path {
+            "assistant.openai.model" | "assistant.anthropic.model" => self
+                .str_value(path)
+                .trim()
+                .is_empty()
+                .then(|| "Bitte ein Modell angeben.".to_string()),
             "speech.send_after_ms" => {
                 let silence = self.value("speech.silence_ms")?.as_integer()?;
                 let send = self.value(path)?.as_integer()?;
@@ -315,6 +344,18 @@ fn text_error(path: &str, control: &Control, text: &str) -> Option<String> {
         Control::Language => {
             let ok = t.is_empty() || ((2..=3).contains(&t.len()) && t.chars().all(|c| c.is_ascii_lowercase()));
             (!ok).then(|| "Bitte einen Sprachcode wie „de“ oder „en“ eingeben oder leer lassen.".to_string())
+        }
+        Control::Price => (!t.is_empty() && cts_core::config::parse_price(t).is_none())
+            .then(|| "Bitte einen Preis wie „0,25“ eingeben oder leer lassen.".to_string()),
+        Control::Text { .. } if path == "assistant.openai.base_url" => {
+            let host = t
+                .strip_prefix("https://")
+                .or_else(|| t.strip_prefix("http://"))
+                .map(|rest| rest.split('/').next().unwrap_or(""));
+            match host {
+                Some(h) if !h.is_empty() && !t.chars().any(char::is_whitespace) => None,
+                _ => Some("Bitte eine Adresse wie „https://api.openai.com/v1“ eingeben.".to_string()),
+            }
         }
         Control::Text { .. } if path == "assistant.system_prompt" => None,
         _ => None,
@@ -449,6 +490,44 @@ mod tests {
         form.set_text("assistant.vision_model", "x/unbekannt");
         assert!(form.row("assistant.vision_model", &Fake).note.contains("Nicht in der Modellliste"));
         assert_eq!(form.row("assistant.model", &NoCatalog).note, "");
+    }
+
+    #[test]
+    fn only_the_chosen_service_is_shown_and_checked() {
+        let mut form = Form::new(&Config::default());
+        let shown = |form: &Form, path: &str| {
+            form.items
+                .iter()
+                .any(|i| matches!(i, Item::Field(f) if f.path == path) && form.is_shown(i))
+        };
+        assert!(shown(&form, "assistant.model"));
+        assert!(!shown(&form, "assistant.anthropic.model"));
+        assert!(shown(&form, "assistant.system_prompt"));
+
+        // A broken value of a hidden service does not block saving.
+        form.set_text("assistant.openai.base_url", "localhost");
+        assert!(!form.row("assistant.openai.base_url", &NoCatalog).error.is_empty());
+        assert!(!form.has_errors(&NoCatalog));
+
+        let openai = AiService::ALL.iter().position(|s| *s == AiService::OpenAi).unwrap();
+        form.set_choice("assistant.service", openai);
+        assert_eq!(form.service(), AiService::OpenAi);
+        assert!(shown(&form, "assistant.openai.model") && !shown(&form, "assistant.model"));
+        assert!(form.has_errors(&NoCatalog), "bad address and no model");
+        form.set_text("assistant.openai.base_url", "http://localhost:1234/v1");
+        assert_eq!(form.row("assistant.openai.model", &NoCatalog).error, "Bitte ein Modell angeben.");
+        form.set_text("assistant.openai.model", "qwen3-8b");
+        assert!(!form.has_errors(&NoCatalog));
+
+        form.set_text("assistant.openai.prices.input", "0,5 €");
+        assert!(form.has_errors(&NoCatalog));
+        form.set_text("assistant.openai.prices.input", "0,5");
+        form.set_text("assistant.openai.prices.output", "1.5");
+        assert!(!form.has_errors(&NoCatalog));
+        let c = form.config().unwrap();
+        assert_eq!(c.assistant.service, AiService::OpenAi);
+        assert_eq!(c.assistant.openai.prices.parsed(), Some((0.5, 1.5, None)));
+        assert_eq!(c.assistant.model, cts_core::config::DEFAULT_MODEL, "OpenRouter's model stays");
     }
 
     #[test]

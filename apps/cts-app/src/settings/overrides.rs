@@ -5,6 +5,8 @@
 //! type (bool → switch, choice → dropdown, number → number field, text → text field).
 //! Add an entry only for a shorter label, limits, a unit or a special control.
 
+use cts_core::config::AiService;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Control {
     Switch,
@@ -27,6 +29,8 @@ pub enum Control {
     },
     /// ISO language code or empty.
     Language,
+    /// US dollars per million tokens, or empty for "unknown".
+    Price,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -55,6 +59,32 @@ const GLOBE: &str = "\u{E774}";
 const LIGHTBULB: &str = "\u{EA80}";
 const DOCUMENT: &str = "\u{E8A5}";
 const SEND: &str = "\u{E724}";
+const CLOUD: &str = "\u{E753}";
+const LINK: &str = "\u{E71B}";
+const TAG: &str = "\u{E8EC}";
+const INFO: &str = "\u{E946}";
+
+/// The service a setting belongs to, by its dotted path; such settings are
+/// shown only while that service is chosen.
+pub fn shown_for(path: &str) -> Option<AiService> {
+    let under = |prefix: &str| path == prefix || path.starts_with(&format!("{prefix}."));
+    if under("assistant.openrouter")
+        || under("assistant.model")
+        || under("assistant.vision_model")
+        || under("assistant.provider")
+    {
+        Some(AiService::OpenRouter)
+    } else if under("assistant.openai") {
+        Some(AiService::OpenAi)
+    } else if under("assistant.anthropic") {
+        Some(AiService::Anthropic)
+    } else {
+        None
+    }
+}
+
+const PRICE_HELP: &str = "US-Dollar je 1 Mio. Tokens, aus der Preisliste des Dienstes. \
+    Damit werden die Kosten unter den Antworten geschätzt; leer = keine Kostenangabe.";
 
 /// Title and help of a section (or sub-section, by dotted path).
 pub fn section(path: &str) -> Option<(&'static str, &'static str)> {
@@ -62,9 +92,13 @@ pub fn section(path: &str) -> Option<(&'static str, &'static str)> {
         "hotkeys" => ("Tastenkürzel", "Womit Assistent und Circle to Search starten."),
         "assistant" => (
             "Assistent",
-            "Antworten kommen von einem Sprachmodell bei OpenRouter.",
+            "Antworten kommen von einem Sprachmodell, über OpenRouter, einen Dienst mit \
+             OpenAI-kompatibler Schnittstelle oder direkt bei Anthropic.",
         ),
         "assistant.provider" => ("Datenschutz bei den Anbietern", ""),
+        "assistant.openai" => ("OpenAI-kompatibler Dienst", ""),
+        "assistant.anthropic" => ("Anthropic", ""),
+        "assistant.openai.prices" | "assistant.anthropic.prices" => ("Eigene Preisangaben", ""),
         "speech" => ("Spracherkennung", "Läuft lokal auf diesem Gerät."),
         "ocr" => ("Texterkennung", "Läuft lokal auf diesem Gerät."),
         "circle" => ("Circle to Search", ""),
@@ -121,6 +155,105 @@ pub fn field(path: &str) -> FieldOverride {
             glyph: KEYBOARD,
             ..o()
         },
+        "assistant.service" => FieldOverride {
+            label: Some("KI-Dienst"),
+            help: Some(
+                "Wohin deine Fragen gehen. Jeder Dienst hat seinen eigenen API-Schlüssel \
+                 und sein eigenes Modell.",
+            ),
+            glyph: CLOUD,
+            ..o()
+        },
+        "assistant.openai.base_url" => FieldOverride {
+            label: Some("Adresse der Schnittstelle"),
+            help: Some(
+                "Zum Beispiel https://api.openai.com/v1, https://api.mistral.ai/v1, \
+                 https://api.groq.com/openai/v1 oder \
+                 https://generativelanguage.googleapis.com/v1beta/openai. Lokal: \
+                 http://localhost:1234/v1 (LM Studio) oder http://localhost:11434/v1 (Ollama).",
+            ),
+            glyph: LINK,
+            control: Some(Control::Text {
+                placeholder: "https://…/v1",
+                multiline: false,
+            }),
+            ..o()
+        },
+        "assistant.openai.model" => FieldOverride {
+            label: Some("Sprachmodell"),
+            help: Some("Modell-ID, wie der Dienst sie nennt, z. B. „mistral-small-latest“."),
+            glyph: ROBOT,
+            control: Some(Control::Text {
+                placeholder: "Modell-ID",
+                multiline: false,
+            }),
+            ..o()
+        },
+        "assistant.openai.vision_model" => FieldOverride {
+            label: Some("Modell für Bildschirmfotos"),
+            help: Some(
+                "Wird verwendet, wenn ein Bild mitgeschickt wird. Leer = das Sprachmodell. \
+                 Ob ein Modell Bilder versteht, weiß nur der Dienst.",
+            ),
+            glyph: IMAGE,
+            control: Some(Control::Text {
+                placeholder: "leer = Sprachmodell",
+                multiline: false,
+            }),
+            ..o()
+        },
+        "assistant.anthropic.model" => FieldOverride {
+            label: Some("Sprachmodell"),
+            help: Some("Modell-ID bei Anthropic, z. B. „claude-opus-5-6“."),
+            glyph: ROBOT,
+            control: Some(Control::Text {
+                placeholder: "Modell-ID",
+                multiline: false,
+            }),
+            ..o()
+        },
+        "assistant.anthropic.vision_model" => FieldOverride {
+            label: Some("Modell für Bildschirmfotos"),
+            help: Some("Leer = das Sprachmodell; Claude-Modelle verstehen Bilder."),
+            glyph: IMAGE,
+            control: Some(Control::Text {
+                placeholder: "leer = Sprachmodell",
+                multiline: false,
+            }),
+            ..o()
+        },
+        "assistant.openai.prices.input" | "assistant.anthropic.prices.input" => FieldOverride {
+            label: Some("Preis für Eingabe"),
+            help: Some(PRICE_HELP),
+            glyph: TAG,
+            control: Some(Control::Price),
+            ..o()
+        },
+        "assistant.openai.prices.output" | "assistant.anthropic.prices.output" => FieldOverride {
+            label: Some("Preis für Ausgabe"),
+            help: Some("US-Dollar je 1 Mio. Tokens, einschließlich Denken."),
+            glyph: TAG,
+            control: Some(Control::Price),
+            ..o()
+        },
+        "assistant.openai.prices.cached_input" | "assistant.anthropic.prices.cached_input" => {
+            FieldOverride {
+                label: Some("Preis für Eingabe aus dem Cache"),
+                help: Some("US-Dollar je 1 Mio. Tokens. Leer = wie Eingabe."),
+                glyph: TAG,
+                control: Some(Control::Price),
+                ..o()
+            }
+        }
+        "assistant.extended_metadata" => FieldOverride {
+            label: Some("Erweiterte Metadaten"),
+            help: Some(
+                "Unter jeder Antwort, auch im Verlauf, neben Modell und Kosten auch den \
+                 Anbieter, den Tarif und alle Token-Zahlen zeigen.",
+            ),
+            glyph: INFO,
+            ..o()
+        },
         "assistant.model" => FieldOverride {
             label: Some("Sprachmodell"),
             help: Some("Modell bei OpenRouter, das deine Fragen beantwortet."),
@@ -140,6 +273,11 @@ pub fn field(path: &str) -> FieldOverride {
         },
         "assistant.reasoning_effort" => FieldOverride {
             label: Some("Denkaufwand"),
+            help: Some(
+                "Wie lange das Modell nachdenkt. Niedrig antwortet schneller und günstiger. \
+                 Ältere Claude-Modelle brauchen „Aus“; an OpenAI-kompatible Dienste wird \
+                 der Wert nicht geschickt.",
+            ),
             glyph: LIGHTBULB,
             ..o()
         },

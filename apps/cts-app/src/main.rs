@@ -230,7 +230,7 @@ fn wire_app_state(ui: &AppWindow) {
             "delete-conversation" => history::delete_confirmed(&ui),
             "clear-history" => history::clear_confirmed(&ui),
             "reset-settings" => settings::reset_to_defaults(&ui),
-            "remove-key" => apikey::remove_confirmed(&ui),
+            a if a.starts_with("remove-key:") => apikey::remove_confirmed(&ui, &a["remove-key:".len()..]),
             "close" => {
                 let _ = slint::quit_event_loop();
             }

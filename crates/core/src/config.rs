@@ -87,25 +87,36 @@ impl Default for Hotkeys {
     }
 }
 
+// The OpenRouter fields stay at the top level of `[assistant]` where older
+// files have them; the other services get their own tables.
 /// Assistent (Pille).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Assistant {
+    /// KI-Dienst, der die Fragen beantwortet.
+    pub service: AiService,
     /// Sprachmodell bei OpenRouter.
     pub model: String,
     /// Modell für Anfragen mit Bildschirmfoto. Leer = das obige Modell, sofern es Bilder versteht.
     pub vision_model: String,
+    /// Datenschutz-Vorgaben für die Anbieter hinter OpenRouter.
+    pub provider: ProviderPrivacy,
+    /// Ein Dienst mit OpenAI-kompatibler Schnittstelle.
+    pub openai: OpenAiCompatible,
+    /// Anthropic (Claude).
+    pub anthropic: Anthropic,
     /// Wie lange das Modell nachdenkt. Niedrig antwortet schneller und günstiger.
     pub reasoning_effort: ReasoningEffort,
     /// Anweisung, die jeder Unterhaltung vorangestellt wird.
     pub system_prompt: String,
     /// Wie der Bildschirm standardmäßig mitgeschickt wird. Jede Freigabe wird trotzdem bestätigt.
     pub screen_context: ScreenContext,
-    /// Datenschutz-Vorgaben für die Anbieter hinter OpenRouter.
-    pub provider: ProviderPrivacy,
+    /// Erweiterte Metadaten. Unter jeder Antwort auch Anbieter, Tarif und alle Token-Zahlen zeigen.
+    pub extended_metadata: bool,
 }
 
 pub const DEFAULT_MODEL: &str = "deepseek/deepseek-v4.1-flash";
+pub const DEFAULT_ANTHROPIC_MODEL: &str = "claude-opus-5-6";
 
 pub const DEFAULT_SYSTEM_PROMPT: &str = "Du bist ein hilfreicher Assistent auf einem Windows-PC. \
 Antworte knapp und auf Deutsch, außer der Nutzer schreibt in einer anderen Sprache. \
@@ -114,25 +125,135 @@ Nutze Markdown, wenn es die Antwort übersichtlicher macht.";
 impl Default for Assistant {
     fn default() -> Self {
         Self {
+            service: AiService::OpenRouter,
             model: DEFAULT_MODEL.into(),
             vision_model: String::new(),
+            provider: ProviderPrivacy::default(),
+            openai: OpenAiCompatible::default(),
+            anthropic: Anthropic::default(),
             reasoning_effort: ReasoningEffort::Low,
             system_prompt: DEFAULT_SYSTEM_PROMPT.into(),
             screen_context: ScreenContext::Text,
-            provider: ProviderPrivacy::default(),
+            extended_metadata: false,
         }
     }
 }
 
 impl Assistant {
-    /// Model for requests that carry an image.
-    pub fn effective_vision_model(&self) -> &str {
-        if self.vision_model.trim().is_empty() {
-            &self.model
-        } else {
-            &self.vision_model
+    /// Model of the active service.
+    pub fn chat_model(&self) -> &str {
+        match self.service {
+            AiService::OpenRouter => self.model.trim(),
+            AiService::OpenAi => self.openai.model.trim(),
+            AiService::Anthropic => self.anthropic.model.trim(),
         }
     }
+
+    /// Image model of the active service as entered; empty = the chat model.
+    pub fn vision_model(&self) -> &str {
+        match self.service {
+            AiService::OpenRouter => self.vision_model.trim(),
+            AiService::OpenAi => self.openai.vision_model.trim(),
+            AiService::Anthropic => self.anthropic.vision_model.trim(),
+        }
+    }
+
+    /// Model for requests that carry an image.
+    pub fn effective_vision_model(&self) -> &str {
+        match self.vision_model() {
+            "" => self.chat_model(),
+            vision => vision,
+        }
+    }
+
+    /// Prices the user entered for the active service; OpenRouter reports
+    /// its own.
+    pub fn user_prices(&self) -> Option<&Prices> {
+        match self.service {
+            AiService::OpenRouter => None,
+            AiService::OpenAi => Some(&self.openai.prices),
+            AiService::Anthropic => Some(&self.anthropic.prices),
+        }
+    }
+}
+
+/// Ein Dienst mit OpenAI-kompatibler Schnittstelle (OpenAI, Mistral, Groq, Gemini, LM Studio, Ollama …).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OpenAiCompatible {
+    /// Adresse der Schnittstelle.
+    pub base_url: String,
+    /// Sprachmodell beim Dienst.
+    pub model: String,
+    /// Modell für Anfragen mit Bildschirmfoto. Leer = das obige Modell.
+    pub vision_model: String,
+    /// Eigene Preisangaben, um Kosten zu schätzen.
+    pub prices: Prices,
+}
+
+impl Default for OpenAiCompatible {
+    fn default() -> Self {
+        Self {
+            base_url: "https://api.openai.com/v1".into(),
+            model: String::new(),
+            vision_model: String::new(),
+            prices: Prices::default(),
+        }
+    }
+}
+
+/// Anthropic (Claude).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Anthropic {
+    /// Sprachmodell bei Anthropic.
+    pub model: String,
+    /// Modell für Anfragen mit Bildschirmfoto. Leer = das obige Modell.
+    pub vision_model: String,
+    /// Eigene Preisangaben, um Kosten zu schätzen.
+    pub prices: Prices,
+}
+
+impl Default for Anthropic {
+    fn default() -> Self {
+        Self {
+            model: DEFAULT_ANTHROPIC_MODEL.into(),
+            vision_model: String::new(),
+            prices: Prices::default(),
+        }
+    }
+}
+
+// Text rather than numbers: empty means "unknown", and both "0,27" and
+// "0.27" are accepted. Never pre-filled, so no price goes stale unnoticed.
+/// Eigene Preisangaben in US-Dollar je 1 Mio. Tokens. Leer = unbekannt.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Prices {
+    /// Preis für Eingabe-Tokens.
+    pub input: String,
+    /// Preis für Ausgabe-Tokens.
+    pub output: String,
+    /// Preis für Eingabe-Tokens aus dem Cache. Leer = wie Eingabe.
+    pub cached_input: String,
+}
+
+impl Prices {
+    /// Input, output and cached-input price; `None` unless input and output
+    /// are both given.
+    pub fn parsed(&self) -> Option<(f64, f64, Option<f64>)> {
+        Some((
+            parse_price(&self.input)?,
+            parse_price(&self.output)?,
+            parse_price(&self.cached_input),
+        ))
+    }
+}
+
+/// A non-negative decimal with comma or point, e.g. "0,27".
+pub fn parse_price(text: &str) -> Option<f64> {
+    let v: f64 = text.trim().replace(',', ".").parse().ok()?;
+    (v.is_finite() && v >= 0.0).then_some(v)
 }
 
 /// Datenschutz-Vorgaben für OpenRouter.
@@ -302,6 +423,15 @@ choice!(
         Assistant = "assistant" / "Assistent",
         Circle = "circle" / "Circle to Search",
         None = "none" / "Nichts",
+    }
+);
+
+choice!(
+    /// KI-Dienst des Assistenten.
+    AiService {
+        OpenRouter = "openrouter" / "OpenRouter",
+        OpenAi = "openai" / "OpenAI-kompatibel",
+        Anthropic = "anthropic" / "Anthropic",
     }
 );
 
@@ -601,6 +731,10 @@ mod tests {
         let mut c = Config::default();
         c.hotkeys.extra_hotkey = "Strg+Alt+Leertaste".into();
         c.assistant.vision_model = "some/vision".into();
+        c.assistant.service = AiService::OpenAi;
+        c.assistant.openai.base_url = "http://localhost:1234/v1".into();
+        c.assistant.openai.prices.input = "0,5".into();
+        c.assistant.extended_metadata = true;
         c.assistant.system_prompt = "Zeile 1\n\"Zitat\" und Umlaute äöü".into();
         c.speech.engine = SpeechEngineKind::Whisper;
         c.ui.theme = Theme::Dark;
@@ -617,6 +751,8 @@ mod tests {
             "[hotkeys]",
             "[assistant]",
             "[assistant.provider]",
+            "[assistant.openai]",
+            "[assistant.anthropic.prices]",
             "[speech]",
             "[general]",
         ] {
@@ -704,6 +840,45 @@ mod tests {
         assert_eq!(a.effective_vision_model(), DEFAULT_MODEL);
         a.vision_model = "x/y".into();
         assert_eq!(a.effective_vision_model(), "x/y");
+        a.service = AiService::Anthropic;
+        assert_eq!(a.chat_model(), DEFAULT_ANTHROPIC_MODEL);
+        assert_eq!(a.effective_vision_model(), DEFAULT_ANTHROPIC_MODEL);
+        a.service = AiService::OpenAi;
+        a.openai.model = " gpt-x ".into();
+        assert_eq!(
+            (a.chat_model(), a.effective_vision_model()),
+            ("gpt-x", "gpt-x")
+        );
+    }
+
+    #[test]
+    fn files_from_before_the_service_choice_stay_on_openrouter() {
+        let text = "[assistant]\nmodel = \"x/y\"\nreasoning_effort = \"high\"\n\
+                    [assistant.provider]\nzdr = true\n";
+        let (c, problems) = Config::from_toml(text);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(c.assistant.service, AiService::OpenRouter);
+        assert_eq!(c.assistant.chat_model(), "x/y");
+        assert!(c.assistant.provider.zdr);
+        assert_eq!(c.assistant.anthropic, Anthropic::default());
+        assert!(!c.assistant.extended_metadata);
+    }
+
+    #[test]
+    fn user_prices_take_comma_or_point() {
+        let mut p = Prices::default();
+        assert_eq!(p.parsed(), None);
+        p.input = "0,27".into();
+        p.output = " 1.1 ".into();
+        assert_eq!(p.parsed(), Some((0.27, 1.1, None)));
+        p.cached_input = "0,07".into();
+        assert_eq!(p.parsed(), Some((0.27, 1.1, Some(0.07))));
+        assert_eq!(parse_price("-1"), None);
+        assert_eq!(parse_price("abc"), None);
+        let mut a = Assistant::default();
+        assert!(a.user_prices().is_none(), "OpenRouter reports its prices");
+        a.service = AiService::Anthropic;
+        assert_eq!(a.user_prices(), Some(&Prices::default()));
     }
 
     #[test]
