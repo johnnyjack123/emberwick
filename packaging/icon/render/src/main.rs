@@ -53,6 +53,7 @@ const PREVIEW_ZOOM: [(u32, u32); 3] = [(16, 6), (24, 4), (32, 3)];
 const GAP: u32 = 16;
 
 fn parse(path: &Path) -> Result<usvg::Tree> {
+    // fsguard: allow(maintainer tool in its own workspace, not shipped: reads the SVG sources and writes packaging/icon/out or the paths given to it)
     let data = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(usvg::Tree::from_data(&data, &usvg::Options::default())
         .map_err(|e| format!("{}: {e}", path.display()))?)
@@ -73,6 +74,7 @@ impl Icon {
         let small = path.with_extension("small.svg");
         Ok(Icon {
             large: parse(path)?,
+            // fsguard: allow(maintainer tool in its own workspace, not shipped: reads the SVG sources and writes packaging/icon/out or the paths given to it)
             small: small.exists().then(|| parse(&small)).transpose()?,
         })
     }
@@ -158,6 +160,7 @@ fn write_ico(icon: &Icon, path: &Path) -> Result<()> {
     for f in &frames {
         out.extend_from_slice(f);
     }
+    // fsguard: allow(maintainer tool in its own workspace, not shipped: reads the SVG sources and writes packaging/icon/out or the paths given to it)
     std::fs::write(path, out)?;
     Ok(())
 }
@@ -259,6 +262,7 @@ fn write_gallery(icons: &[Icon], size: u32, path: &Path) -> Result<()> {
 
 /// The drawings in `dir` (each with its small companion), sorted by name.
 fn variants(dir: &Path) -> Result<Vec<Icon>> {
+    // fsguard: allow(maintainer tool in its own workspace, not shipped: reads the SVG sources and writes packaging/icon/out or the paths given to it)
     let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)?
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| p.extension().is_some_and(|e| e == "svg") && !is_small_drawing(p))
@@ -294,6 +298,7 @@ fn main() -> Result<()> {
         .ok_or("render/ has no parent")?;
     let master = root.join("emberwick.svg");
     let out = root.join("out");
+    // fsguard: allow(maintainer tool in its own workspace, not shipped: reads the SVG sources and writes packaging/icon/out or the paths given to it)
     std::fs::create_dir_all(&out)?;
     let icon = Icon::load(&master)?;
     write_ico(&icon, &out.join("emberwick.ico"))?;

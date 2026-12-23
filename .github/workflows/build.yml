@@ -109,9 +109,26 @@ jobs:
           }
           "$env:EMBERWICK_ORT_DLL, $($sig.SignerCertificate.Subject)"
 
+      # clippy.toml forbids direct file access; every access goes through
+      # emberwick_core::files (fsguard), see docs/files.md.
       - name: Clippy
         if: matrix.part == 'tests'
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings -D clippy::disallowed_methods -D clippy::disallowed_types
+
+      # The same rule for code clippy does not see (build tools in their own
+      # workspaces, `#[cfg]`-gated code). The result does not depend on the
+      # architecture, so one runner is enough.
+      - name: fsguard bypass scan
+        if: matrix.part == 'tests' && matrix.arch == 'x64'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FSGUARD_TAG: v0.1.0 # Renovate keeps it in step with Cargo.toml
+        run: |
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github.raw" \
+            "https://api.github.com/repos/johnnyjack123/fsguard/contents/tools/bypass_scan.py?ref=$FSGUARD_TAG" \
+            -o "$RUNNER_TEMP/bypass_scan.py"
+          python -I "$RUNNER_TEMP/bypass_scan.py" . --format github
 
       - name: Test models from cache
         if: matrix.part == 'tests'
