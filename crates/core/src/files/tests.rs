@@ -319,6 +319,7 @@ fn the_setup_creates_folders_only_while_installing() {
     let setup = |installing: bool, models_read_only: bool| SetupPaths {
         install_dir: dir.join("Programs").join("Emberwick"),
         start_menu_link: dir.join("Startmenü").join("Emberwick.lnk"),
+        runtime_menu_link: dir.join("Startmenü").join("Emberwick Runtime.lnk"),
         config_dir: dir.join("config"),
         config_source: dir.join("config").join("config.toml"),
         data_dir: dir.join("data"),

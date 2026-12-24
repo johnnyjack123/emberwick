@@ -176,6 +176,7 @@ fn setup_paths(env: &Env, me: &Path, installing: bool) -> SetupPaths {
     SetupPaths {
         install_dir: l.install_dir.clone(),
         start_menu_link: l.start_menu_link.clone(),
+        runtime_menu_link: l.runtime_menu_link.clone(),
         config_dir: l.config_dir.clone(),
         config_source: env.config_source.clone(),
         data_dir: l.data_dir.clone(),

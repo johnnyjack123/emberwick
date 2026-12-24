@@ -322,6 +322,8 @@ pub struct SetupPaths {
     /// `%LOCALAPPDATA%\Programs\Emberwick`.
     pub install_dir: PathBuf,
     pub start_menu_link: PathBuf,
+    /// The runtime manager's entry next to it.
+    pub runtime_menu_link: PathBuf,
     pub config_dir: PathBuf,
     /// The user's settings, read also in a dry run (then outside `config_dir`).
     pub config_source: PathBuf,
@@ -514,6 +516,12 @@ fn setup_policy(s: &SetupPaths) -> Vec<RootSpec> {
         spec(
             "shortcut",
             s.start_menu_link.clone(),
+            perms(&[r, m, d]),
+            false,
+        ),
+        spec(
+            "runtime-shortcut",
+            s.runtime_menu_link.clone(),
             perms(&[r, m, d]),
             false,
         ),

@@ -9,7 +9,8 @@ use windows::Win32::Foundation::HWND;
 
 use emberwick_core::files;
 use emberwick_core::app::{
-    APP_ID, CLIENT_EXE_NAME, DISPLAY_NAME, RUNTIME_REG_KEY, RUNTIME_REG_PATH, RUNTIME_REG_PIPE,
+    APP_ID, CLIENT_EXE_NAME, DISPLAY_NAME, MANAGER_EXE_NAME, RUNTIME_REG_KEY, RUNTIME_REG_MANAGER,
+    RUNTIME_REG_PATH, RUNTIME_REG_PIPE,
 };
 use emberwick_core::config::{Config, DEFAULT_EXTRA_HOTKEYS, HotkeyAction};
 use emberwick_core::hotkey::Chord;
@@ -113,13 +114,14 @@ pub fn previous() -> Option<Previous> {
     })
 }
 
-/// Whether the client app runs from the install folder (its files are locked
-/// then, and closing it for the user could lose unsaved settings).
+/// Whether the client app or the runtime manager runs from the install folder (its
+/// files are locked then, and closing it for the user could lose unsaved settings or
+/// a download).
 pub fn client_open(layout: &Layout) -> bool {
     system::processes_in(&layout.install_dir).iter().any(|p| {
-        p.path
-            .file_name()
-            .is_some_and(|n| n.eq_ignore_ascii_case(CLIENT_EXE_NAME))
+        p.path.file_name().is_some_and(|n| {
+            n.eq_ignore_ascii_case(CLIENT_EXE_NAME) || n.eq_ignore_ascii_case(MANAGER_EXE_NAME)
+        })
     })
 }
 
@@ -193,6 +195,15 @@ fn steps(
         ),
     )?;
     info!("Verknüpfung: {}", l.start_menu_link.display());
+    system::create_shortcut(
+        &l.runtime_menu_link,
+        &l.manager_exe(),
+        tr!(
+            "Module, Modelle und Freigaben der KI-Laufzeit",
+            "Modules, models and access of the AI runtime"
+        ),
+    )?;
+    info!("Verknüpfung: {}", l.runtime_menu_link.display());
 
     if req.copilot_key {
         progress.step(tr!(
@@ -578,6 +589,12 @@ fn register_runtime(env: &Env) -> Result<(), String> {
     env.change(
         &format!("KI-Laufzeit: HKCU\\{RUNTIME_REG_KEY} {RUNTIME_REG_PIPE} = {pipe}"),
         || system::set_reg_string(RUNTIME_REG_KEY, RUNTIME_REG_PIPE, &pipe),
+    )?;
+    // The program the runtime starts to ask the user, and the only one it lets answer.
+    let manager = env.layout.manager_exe().display().to_string();
+    env.change(
+        &format!("KI-Laufzeit: HKCU\\{RUNTIME_REG_KEY} {RUNTIME_REG_MANAGER} = {manager}"),
+        || system::set_reg_string(RUNTIME_REG_KEY, RUNTIME_REG_MANAGER, &manager),
     )
 }
 

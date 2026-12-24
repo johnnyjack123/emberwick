@@ -122,7 +122,8 @@ powershell -ExecutionPolicy Bypass -File packaging\build-setup.ps1 -Arch x64  # 
 ```
 
 In einem Worktree zusätzlich `-OnnxRuntime <Pfad zur onnxruntime.dll im Haupt-Checkout>` angeben.
-Das Skript baut `emberwick.exe`, `emberwick-app.exe` und `emberwick-setup.exe` (Release), stempelt das Manifest mit
+Das Skript baut `emberwick.exe`, `emberwick-app.exe`, `emberwick-runtime-manager.exe` und `emberwick-setup.exe`
+(Release), stempelt das Manifest mit
 Architektur und Version (`0.1.<Tage seit 2025-01-01>.<Minute des Tages, UTC>`, damit jedes neue Setup
 das installierte Paket an Ort und Stelle aktualisieren kann), packt und signiert das Paket mit dem
 Zertifikat aus dem Benutzerspeicher (wie `register-signed.ps1`) und hängt Programme, ONNX Runtime,
@@ -146,10 +147,10 @@ Für die CI (siehe unten) gibt es zwei weitere Arten:
 Alles für den angemeldeten Nutzer und ohne Adminrechte, außer dem Zertifikat (Schritt 4):
 
 1. beendet einen laufenden Hintergrundprozess (`Command::Quit` wie `emberwick.exe --quit`) und wartet darauf;
-   ist die Client-App offen, bittet es, sie zu schließen (und macht von selbst weiter),
-2. entpackt `emberwick.exe`, `emberwick-app.exe`, `onnxruntime.dll` und `Public\` nach
+   ist die Client-App oder die Laufzeit-Verwaltung offen, bittet es, sie zu schließen (und macht von selbst weiter),
+2. entpackt `emberwick.exe`, `emberwick-app.exe`, `emberwick-runtime-manager.exe`, `onnxruntime.dll` und `Public\` nach
    `%LOCALAPPDATA%\Programs\Emberwick\` und legt sich selbst ohne Nutzlast als `uninstall.exe` dazu,
-3. legt im Startmenü „Emberwick.lnk“ für die Client-App an,
+3. legt im Startmenü „Emberwick.lnk“ für die Client-App und „Emberwick Runtime.lnk“ für die Laufzeit-Verwaltung an,
 4. nur mit Copilot-Taste: vertraut der Rechner dem Zertifikat noch nicht, startet es sich selbst mit
    `--trust-certificate` per UAC und trägt das Zertifikat aus der eigenen Nutzlast in
    `LocalMachine\TrustedPeople` ein (kein Pfad als Argument). Dann registriert es das Paket mit
@@ -157,14 +158,16 @@ Alles für den angemeldeten Nutzer und ohne Adminrechte, außer dem Zertifikat (
 5. schreibt `general.autostart`, `hotkeys.copilot_key` und, ohne Copilot-Taste, ein freies
    Tastenkürzel (`Strg+Alt+Leertaste`, sonst die nächste Alternative aus `DEFAULT_EXTRA_HOTKEYS`;
    ein vorhandenes bleibt) in `%APPDATA%\Emberwick\config.toml`,
-6. setzt den Autostart `HKCU\…\Run\Emberwick` (derselbe Wert, den `emberwick.exe` selbst schreibt) und
-   den Deinstallationseintrag `HKCU\…\Uninstall\Emberwick`,
+6. setzt den Autostart `HKCU\…\Run\Emberwick` (derselbe Wert, den `emberwick.exe` selbst schreibt), trägt die
+   KI-Laufzeit unter `HKCU\Software\Emberwick\Runtime` ein (`Path` = `emberwick.exe`, `Pipe`, `Manager` =
+   `emberwick-runtime-manager.exe`, die einzige Verwaltung, die Freigaben erteilen darf) und schreibt den
+   Deinstallationseintrag `HKCU\…\Uninstall\Emberwick`,
 7. startet den Hintergrundprozess und lädt die gewählten Modelle nach
    `%LOCALAPPDATA%\Emberwick\models\` (vorhandene werden per SHA-256 geprüft, nicht neu geladen).
 
 Ein erneuter Start aktualisiert an Ort und Stelle und fragt nicht noch einmal nach der Copilot-Taste
-(die Wahl steht im Deinstallationseintrag). `uninstall.exe` entfernt Programmordner, Verknüpfung,
-Autostart, Deinstallationseintrag, die geplante Aufgabe für den Suchindex (`\Emberwick\Index Sync <SID>`, legt
+(die Wahl steht im Deinstallationseintrag). `uninstall.exe` entfernt Programmordner, beide Verknüpfungen,
+Autostart, den Eintrag der Laufzeit, Deinstallationseintrag, die geplante Aufgabe für den Suchindex (`\Emberwick\Index Sync <SID>`, legt
 die Laufzeit mit dem ersten freigegebenen Ordner an) und das Paket (nur, wenn es auf den Programmordner zeigt) und fragt,
 ob Verlauf, Einstellungen, Modelle und API-Schlüssel auch weg sollen. Das Zertifikat bleibt
 vertrauenswürdig (Entfernen bräuchte wieder Adminrechte).

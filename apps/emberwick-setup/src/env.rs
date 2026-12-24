@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use windows::Win32::UI::Shell::{FOLDERID_Programs, FOLDERID_UserProgramFiles};
 
-use emberwick_core::app::{APP_ID, DISPLAY_NAME};
+use emberwick_core::app::{APP_ID, DISPLAY_NAME, RUNTIME_DISPLAY_NAME};
 use emberwick_core::info;
 
 use crate::system;
@@ -25,6 +25,8 @@ pub struct Layout {
     /// `%LOCALAPPDATA%\Programs\Emberwick`.
     pub install_dir: PathBuf,
     pub start_menu_link: PathBuf,
+    /// The runtime manager's entry, "Emberwick Runtime".
+    pub runtime_menu_link: PathBuf,
     /// `%APPDATA%\Emberwick`.
     pub config_dir: PathBuf,
     /// `%LOCALAPPDATA%\Emberwick`.
@@ -48,6 +50,7 @@ impl Layout {
         Layout {
             install_dir: programs.join(APP_ID),
             start_menu_link: start_menu.join(format!("{DISPLAY_NAME}.lnk")),
+            runtime_menu_link: start_menu.join(format!("{RUNTIME_DISPLAY_NAME}.lnk")),
             config_dir: emberwick_core::paths::config_dir(),
             // Not paths::models_dir(): that falls back to a dev checkout.
             models_dir: data_dir.join(emberwick_core::paths::MODELS),
@@ -63,6 +66,9 @@ impl Layout {
         Layout {
             install_dir: target.join("Programs").join(APP_ID),
             start_menu_link: target.join("Startmenü").join(format!("{DISPLAY_NAME}.lnk")),
+            runtime_menu_link: target
+                .join("Startmenü")
+                .join(format!("{RUNTIME_DISPLAY_NAME}.lnk")),
             config_dir: target.join("config"),
             data_dir: target.join("data"),
             models_dir: models_dir.map_or_else(|| real.models_dir.clone(), Path::to_path_buf),
@@ -81,6 +87,10 @@ impl Layout {
 
     pub fn client_exe(&self) -> PathBuf {
         self.install_dir.join(emberwick_core::app::CLIENT_EXE_NAME)
+    }
+
+    pub fn manager_exe(&self) -> PathBuf {
+        self.install_dir.join(emberwick_core::app::MANAGER_EXE_NAME)
     }
 }
 
@@ -142,6 +152,9 @@ mod tests {
             l.install_dir
         );
         assert!(l.start_menu_link.ends_with("Emberwick.lnk"));
+        assert!(l.runtime_menu_link.ends_with("Emberwick Runtime.lnk"));
+        assert_eq!(l.runtime_menu_link.parent(), l.start_menu_link.parent());
+        assert!(l.manager_exe().ends_with("emberwick-runtime-manager.exe"));
         assert_eq!(l.config_file(), emberwick_core::paths::config_file());
         assert!(l.models_dir.starts_with(&l.data_dir));
         assert!(l.daemon_exe().ends_with("emberwick.exe"));
@@ -155,6 +168,7 @@ mod tests {
         for p in [
             &l.install_dir,
             &l.start_menu_link,
+            &l.runtime_menu_link,
             &l.config_dir,
             &l.data_dir,
             &l.logs_dir,

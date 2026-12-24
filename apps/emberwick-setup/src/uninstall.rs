@@ -6,7 +6,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use emberwick_core::app::{APP_ID, RUNTIME_REG_KEY, RUNTIME_REG_PATH};
+use emberwick_core::app::{APP_ID, RUNTIME_REG_KEY, RUNTIME_REG_MANAGER, RUNTIME_REG_PATH};
 use emberwick_core::files::{self, Kind, TreeOptions};
 use emberwick_core::ipc::{self, Command, IpcError};
 use emberwick_core::{info, tr, warn};
@@ -82,6 +82,14 @@ pub fn run(env: &Env, delete_data: bool, progress: &Progress) -> Result<(), Stri
             &format!("KI-Laufzeit abmelden: HKCU\\{RUNTIME_REG_KEY}"),
             || system::delete_reg_key(RUNTIME_REG_KEY),
         )?;
+    } else if system::reg_string(RUNTIME_REG_KEY, RUNTIME_REG_MANAGER)
+        .is_some_and(|v| system::is_inside(Path::new(v.trim_matches('"')), &l.install_dir))
+    {
+        // Another runtime stays registered, but this manager goes with the folder.
+        env.change(
+            &format!("Laufzeit-Verwaltung abmelden: HKCU\\{RUNTIME_REG_KEY} {RUNTIME_REG_MANAGER}"),
+            || system::delete_reg_value(RUNTIME_REG_KEY, RUNTIME_REG_MANAGER),
+        )?;
     }
     // The runtime goes with the program folder; the task that wakes it for the
     // search indexes would only fail from now on.
@@ -94,11 +102,12 @@ pub fn run(env: &Env, delete_data: bool, progress: &Progress) -> Result<(), Stri
     {
         warn!("Aufgabe für den Indexabgleich bleibt: {e}");
     }
-    // A single-file root of the setup; registered only if it was there at the start.
-    if files::probe(&l.start_menu_link).is_some() {
-        files::delete_file(&l.start_menu_link)
-            .map_err(|e| format!("{}: {e}", l.start_menu_link.display()))?;
-        info!("Verknüpfung entfernt: {}", l.start_menu_link.display());
+    // Single-file roots of the setup; registered only if they were there at the start.
+    for link in [&l.start_menu_link, &l.runtime_menu_link] {
+        if files::probe(link).is_some() {
+            files::delete_file(link).map_err(|e| format!("{}: {e}", link.display()))?;
+            info!("Verknüpfung entfernt: {}", link.display());
+        }
     }
     env.change(
         &format!("Deinstallationseintrag HKCU\\{UNINSTALL_KEY} entfernen"),

@@ -114,7 +114,11 @@ fn setup(args: &[String]) -> Result<(), String> {
         })
         .collect::<Result<_, String>>()?;
     let has = |name: &str| sources.iter().any(|s| s.name == name);
-    if let Some(needed) = ["app/emberwick.exe", "app/emberwick-app.exe"]
+    if let Some(needed) = [
+        "app/emberwick.exe",
+        "app/emberwick-app.exe",
+        "app/emberwick-runtime-manager.exe",
+    ]
         .into_iter()
         .find(|n| !has(n))
     {

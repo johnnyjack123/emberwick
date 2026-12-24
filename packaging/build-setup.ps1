@@ -3,7 +3,7 @@
 Baut emberwick-setup.exe: Programme, ONNX Runtime, signiertes Sparse-Paket und Zertifikat in einer Datei.
 
 .DESCRIPTION
-  1. baut emberwick.exe, emberwick-app.exe und emberwick-setup.exe (Release) für die gewählte Architektur und
+  1. baut emberwick.exe, emberwick-app.exe, emberwick-runtime-manager.exe und emberwick-setup.exe (Release) für die gewählte Architektur und
      emberwick-pack.exe für diesen Rechner,
   2. stempelt das Paketmanifest mit Architektur und Build-Version (Datum und Uhrzeit, damit jedes
      Setup das installierte Paket an Ort und Stelle aktualisieren kann),
@@ -72,11 +72,11 @@ $hostRelease = Join-Path $repo 'target\release'
 $release = if ($Arch -eq $hostArch) { $hostRelease } else { Join-Path $repo "target\$triple\release" }
 if (-not $NoBuild) {
     $targetArg = if ($Arch -eq $hostArch) { '' } else { "--target $triple" }
-    Invoke-Cargo "build --release -p emberwick -p emberwick-app -p emberwick-setup --bin emberwick --bin emberwick-app --bin emberwick-setup $targetArg"
+    Invoke-Cargo "build --release -p emberwick -p emberwick-app -p emberwick-runtime-manager -p emberwick-setup --bin emberwick --bin emberwick-app --bin emberwick-runtime-manager --bin emberwick-setup $targetArg"
     Invoke-Cargo 'build --release -p emberwick-setup --bin emberwick-pack'
 }
 $pack = Join-Path $hostRelease 'emberwick-pack.exe'
-foreach ($exe in (Join-Path $release 'emberwick.exe'), (Join-Path $release 'emberwick-app.exe'), (Join-Path $release 'emberwick-setup.exe'), $pack) {
+foreach ($exe in (Join-Path $release 'emberwick.exe'), (Join-Path $release 'emberwick-app.exe'), (Join-Path $release 'emberwick-runtime-manager.exe'), (Join-Path $release 'emberwick-setup.exe'), $pack) {
     if (-not (Test-Path $exe)) { throw "nicht gefunden: $exe" }
 }
 
@@ -87,6 +87,7 @@ $name = if ($Arch -eq 'arm64') { 'emberwick-setup' } else { "emberwick-setup-$Ar
 $payload = @(
     "app/emberwick.exe=$(Join-Path $release 'emberwick.exe')",
     "app/emberwick-app.exe=$(Join-Path $release 'emberwick-app.exe')",
+    "app/emberwick-runtime-manager.exe=$(Join-Path $release 'emberwick-runtime-manager.exe')",
     "app/onnxruntime.dll=$OnnxRuntime",
     "app/Public/README.txt=$(Join-Path $PSScriptRoot 'Public\README.txt')"
 )
