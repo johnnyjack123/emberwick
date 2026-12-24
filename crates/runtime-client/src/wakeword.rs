@@ -80,18 +80,25 @@ pub fn length_note(phrase: &str) -> Option<&'static str> {
 }
 
 /// `text` without the wake phrase at its start, if the first words sound close
-/// enough to it ("Hey Pille, wie spät ist es?" → "Wie spät ist es?"). The speech
-/// recognizer may spell a made-up name differently, so the comparison is by letters
-/// with an edit distance; anything that does not match stays.
+/// enough to it ("Hey Pille, wie spät ist es?" → "Wie spät ist es?"). A safety net:
+/// the runtime hands out the audio from the end of the phrase on, but a phrase that
+/// ended later than the detector thought still reaches the transcript. The speech
+/// recognizer may spell a made-up name differently, split or join its words and put
+/// punctuation anywhere, so the comparison is by letters with an edit distance;
+/// anything that does not match stays.
 pub fn strip_phrase(text: &str, phrase: &str) -> String {
     let target = letters(phrase);
     let want = phrase.split_whitespace().count();
     if target.is_empty() || want == 0 {
         return text.to_string();
     }
-    let words: Vec<(usize, &str)> = word_spans(text);
+    // Words with letters; dashes, ellipses and quotes on their own do not count.
+    let words: Vec<(usize, &str)> = word_spans(text)
+        .into_iter()
+        .filter(|(_, w)| !letters(w).is_empty())
+        .collect();
     let mut best: Option<(f32, usize)> = None;
-    for k in [want, want + 1, want.saturating_sub(1)] {
+    for k in [want, want + 1, want.saturating_sub(1), want + 2] {
         if k == 0 || k > words.len() {
             continue;
         }
@@ -108,8 +115,9 @@ pub fn strip_phrase(text: &str, phrase: &str) -> String {
         return text.to_string();
     }
     let (start, word) = words[k - 1];
-    let rest = text[start + word.len()..]
-        .trim_start_matches(|c: char| c.is_whitespace() || ",.;:!?-–—…".contains(c));
+    let rest = text[start + word.len()..].trim_start_matches(|c: char| {
+        c.is_whitespace() || ",.;:!?-–—…\"'„“”‚‘’»«()".contains(c)
+    });
     let mut chars = rest.chars();
     match chars.next() {
         Some(first) => first.to_uppercase().chain(chars).collect(),
@@ -205,5 +213,31 @@ mod tests {
         );
         assert_eq!(strip_phrase("Hey Pille.", "Hey Pille"), "");
         assert_eq!(strip_phrase("", "Hey Pille"), "");
+    }
+
+    #[test]
+    fn punctuation_case_and_small_misspellings_do_not_hide_the_phrase() {
+        let jarvis = |t: &str| strip_phrase(t, "Hey Jarvis");
+        assert_eq!(jarvis("hey jarvis! wie spät ist es?"), "Wie spät ist es?");
+        assert_eq!(jarvis("HEY JARVIS wie spät ist es"), "Wie spät ist es");
+        assert_eq!(jarvis("Hey, Javis — mach das Licht an."), "Mach das Licht an.");
+        assert_eq!(jarvis("Hej Charvis: wie spät?"), "Wie spät?");
+        // Joined or split by the recognizer.
+        assert_eq!(jarvis("Hejarvis, wie spät?"), "Wie spät?");
+        assert_eq!(jarvis("Hey Jar vis, wie spät?"), "Wie spät?");
+        assert_eq!(jarvis("Hey, Jar-Vis. Wie spät?"), "Wie spät?");
+        // Punctuation and quotes around it.
+        assert_eq!(jarvis("… Hey Jarvis, wie spät?"), "Wie spät?");
+        assert_eq!(jarvis("„Hey Jarvis“ – wie spät?"), "Wie spät?");
+        // Only its second word got through.
+        assert_eq!(jarvis("Jarvis, wie spät ist es?"), "Wie spät ist es?");
+        // Questions that only start alike stay whole.
+        assert_eq!(jarvis("Hey, wie spät ist es?"), "Hey, wie spät ist es?");
+        assert_eq!(jarvis("Hast du Zeit?"), "Hast du Zeit?");
+        assert_eq!(jarvis("Wie war das Spiel von Jarvis?"), "Wie war das Spiel von Jarvis?");
+        assert_eq!(
+            strip_phrase("Okay Lumo, stell einen Timer", "okay lumo"),
+            "Stell einen Timer"
+        );
     }
 }
