@@ -219,6 +219,17 @@ pub fn section(path: &str) -> Option<(Text, Text)> {
                 "Reads text aloud with the Windows voices; there is nothing to download.",
             ),
         ),
+        "runtime.wakeword" => (
+            t("Modul Weckwort", "Wake word module"),
+            t(
+                "Hört auf ein Weckwort, das du für ein Programm aufgenommen hast, lokal auf diesem \
+                 Gerät; das Mikrofon ist nur offen, solange ein Programm zuhört. Die Aufnahmen \
+                 stehen auf der Seite „Weckwort“.",
+                "Listens for a wake word you recorded for a program, locally on this device; the \
+                 microphone is only open while a program listens. The recordings are on the Wake \
+                 word page.",
+            ),
+        ),
         "tts" => (
             t("Sprachausgabe", "Speech output"),
             t(
@@ -812,6 +823,25 @@ pub fn field(path: &str) -> FieldOverride {
             help: Some(t(
                 "So lange nach dem Vorlesen bleibt die Sprachausgabe im Arbeitsspeicher (rund 20 MB).",
                 "How long speech output stays in memory after reading aloud (about 20 MB).",
+            )),
+            glyph: CLOCK,
+            control: Some(Control::Number {
+                min: 5,
+                max: 3600,
+                unit: SECONDS,
+            }),
+            ..o()
+        },
+        "runtime.wakeword.enabled" => FieldOverride {
+            label: Some(SHARE_WITH_PROGRAMS),
+            glyph: MIC,
+            ..o()
+        },
+        "runtime.wakeword.idle_s" => FieldOverride {
+            label: Some(UNLOAD_AFTER),
+            help: Some(t(
+                "So lange, nachdem das letzte Programm aufgehört hat zuzuhören, bleiben die Modelle im Arbeitsspeicher (rund 5 MB).",
+                "How long the models stay in memory after the last program stopped listening (about 5 MB).",
             )),
             glyph: CLOCK,
             control: Some(Control::Number {
