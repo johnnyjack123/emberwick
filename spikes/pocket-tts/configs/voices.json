@@ -1,0 +1,6 @@
+{
+ "george": {"name": "George", "gender": "male"},
+ "vera": {"name": "Vera", "gender": "female"},
+ "caro_davy": {"name": "Caro Davy", "gender": "unknown"},
+ "bill_boerst": {"name": "Bill Boerst", "gender": "male"}
+}

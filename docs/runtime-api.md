@@ -421,12 +421,29 @@ multilingual-e5-small, 384 Dimensionen, schneller). Die Präfixe, die das Modell
 
 ## Sprachausgabe (`tts`)
 
-Liest Markdown oder Text mit den Stimmen von Windows vor (OneCore: z. B. Katja, Hedda, Stefan, Zira, David), über
-den Standard-Lautsprecher oder in eine WAV-Datei. Nichts wird heruntergeladen; das Modul braucht keine
-Modellpakete und ist immer installiert. Die Laufzeit zerlegt den Text in Sätze, Listenpunkte und Tabellenzeilen,
+Liest Markdown oder Text vor, über den Standard-Lautsprecher oder in eine WAV-Datei. Es gibt zwei Arten von
+Stimmen:
+
+- **Eigene Stimmen** (Pocket TTS von Kyutai, lokal mit ONNX Runtime): george, vera, caro_davy und bill_boerst, je
+  Sprache ein Paket (`tts-pocket-de`, `tts-pocket-en`) und dazu der gemeinsame Audio-Decoder (`tts-pocket-mimi`).
+  Ids `pocket:de-DE:george`, `pocket:en-US:george`. Sie sind die Standardstimmen, sobald ihre Pakete da sind.
+  Welche Sprachen geladen werden sollen, steht in `[runtime] languages` (Laufzeit-Verwaltung › Modelle ›
+  Sprachen). Geladen wird eine Sprache, sobald ein Satz in ihr kommt: rund 250 MB für eine, rund 400 MB für
+  beide; nach `idle_s` ist der Speicher wieder frei. Abspielen und WAV-Dateien teilen sich die geladenen
+  Stimmen; eine Datei wird zwischen zwei Sätzen der laufenden Ausgabe berechnet.
+- **Stimmen von Windows** (OneCore: z. B. Katja, Hedda, Stefan, Zira, David): immer da, ohne Download. Sie
+  sprechen, wenn keine eigene Stimme installiert oder gewählt ist.
+
+Das Modul braucht deshalb keine Modellpakete und ist immer installiert. Die Laufzeit zerlegt den Text in Sätze, Listenpunkte und Tabellenzeilen,
 macht Zahlen, Daten, Einheiten, Abkürzungen und Adressen sprechbar („am 3. Oktober“, „21,5 °C“, „z. B.“,
 `https://example.com/x` → „example punkt com“), lässt Emoji weg und sagt statt eines Codeblocks „Das Codebeispiel
 steht im Text.“ Von Tabellen liest sie die ersten fünf Zeilen.
+
+**Sprache je Satz:** Ohne `lang` und `voice` erkennt die Laufzeit die Sprache jedes Satzes (deutsch oder
+englisch, an häufigen Wörtern und Buchstabenfolgen). Kurze Sätze, die das nicht verraten („OK.“, „Emberwick
+Runtime installieren.“), behalten die Sprache davor. Wechselt eine Antwort die Sprache, liest jeder Satz die Stimme
+seiner Sprache, bei eigenen Stimmen dieselbe (george bleibt george). Fehlt für eine Sprache jede Stimme, liest die
+der anderen Sprache. `lang` oder `voice` legen die Sprache für die ganze Ausgabe fest.
 
 Es spricht immer nur eine Stimme: Ausgaben aller Clients stellen sich hintereinander an. Eine Ausgabe
 („Utterance“, Id `u<Zahl>`) gehört der Verbindung, die sie gestartet hat. Nur diese bekommt ihre Notifications und
@@ -440,15 +457,16 @@ darf sie ergänzen oder stoppen; schließt die Verbindung, endet die Ausgabe.
 
 ```json
 {"jsonrpc":"2.0","id":5,"result":{
-  "voices":[{"id":"onecore:de-DE:Katja","name":"Katja","language":"de-DE","gender":"female","engine":"onecore"}, …],
-  "defaults":{"de":"onecore:de-DE:Katja","en":"onecore:en-US:Zira"}
+  "voices":[{"id":"pocket:de-DE:george","name":"George","language":"de-DE","gender":"male","engine":"pocket"},
+            {"id":"onecore:de-DE:Katja","name":"Katja","language":"de-DE","gender":"female","engine":"onecore"}, …],
+  "defaults":{"de":"pocket:de-DE:george","en":"pocket:en-US:george"}
 }}
 ```
 
 `defaults` ist die Stimme, die ohne `voice` spricht: die in den Einstellungen gewählte (`[tts] voice_de`,
-`voice_en`), sonst die Standardstimme von Windows für diese Sprache, sonst eine bevorzugte (Katja, Zira). `null`,
-wenn für die Sprache keine Stimme installiert ist (Windows-Einstellungen › Zeit und Sprache › Sprache: Sprachpaket
-mit „Sprachausgabe“).
+`voice_en`), sonst george, wenn das Paket der Sprache installiert ist, sonst die Standardstimme von Windows für
+diese Sprache, sonst eine bevorzugte (Katja, Zira). `null`, wenn für die Sprache keine Stimme installiert ist
+(Windows-Einstellungen › Zeit und Sprache › Sprache: Sprachpaket mit „Sprachausgabe“).
 
 ### `tts.speak`
 
@@ -458,7 +476,7 @@ mit „Sprachausgabe“).
 | `format` | `"markdown"`/`"text"`, optional | `text`: keine Markdown-Auszeichnung, nur Absätze und Sätze |
 | `lang` | `"auto"`/`"de"`/`"en"`, optional | Standard `auto`: am Text erkannt, sonst die Sprache der App |
 | `voice` | Text, optional | Stimmen-Id aus `tts.voices`; legt auch die Sprache fest |
-| `rate` | Zahl 0,5–2, optional | Sprechtempo; Standard aus den Einstellungen (`[tts] rate`, Prozent) |
+| `rate` | Zahl 0,5–2, optional | Sprechtempo; Standard aus den Einstellungen (`[tts] rate`, Prozent). Eigene Stimmen werden zeitgestreckt (WSOLA), die Tonhöhe bleibt |
 | `volume` | Zahl 0–1, optional | Standard 1 (die Systemlautstärke gilt zusätzlich) |
 | `final` | true/false, optional | Standard `true`. `false`: weiterer Text folgt mit `tts.append` |
 | `queue` | true/false, optional | Standard `false`: ersetzt laufende Ausgaben dieser Verbindung (sie enden mit `replaced`). `true`: stellt sich an |
@@ -475,18 +493,38 @@ Abspielen antwortet sofort mit der Id; das Vorlesen läuft danach und meldet sic
 ```
 
 - `tts.segment` kommt, wenn ein Abschnitt zu klingen beginnt. `text` ist, was gesprochen wird (nach der
-  Aufbereitung), `start_ms` die Position in der Ausgabe, `duration_ms` seine Länge samt Pause danach. Wer
-  mitliest, kann damit den Satz hervorheben.
+  Aufbereitung), `lang` und `voice` sagen, wer ihn spricht, `start_ms` die Position in der Ausgabe, `duration_ms`
+  seine Länge samt Pause danach. Wer mitliest, kann damit den Satz hervorheben. Eigene Stimmen beginnen zu
+  sprechen, bevor der Satz fertig berechnet ist (Blöcke zu 80 ms); dann ist `duration_ms` `null`.
 - `tts.done` kommt genau einmal je Ausgabe. `reason`: `end` (fertig), `stopped` (`tts.stop` oder Verbindung zu),
   `replaced` (eine neue Ausgabe ohne `queue`), `error` (dann mit `error`, z. B. keine Stimme für die Sprache).
 - Gestreamt (`final: false`) beginnt das Vorlesen mit dem ersten vollständigen Satz, während der Rest noch
-  entsteht. Die Sprache wird beim ersten Satz festgelegt.
+  entsteht. Ohne `lang` wird die Sprache Satz für Satz erkannt.
 - In eine Datei antwortet `tts.speak` erst, wenn sie geschrieben ist:
 
 ```json
-{"jsonrpc":"2.0","id":7,"result":{"path":"C:\\Users\\me\\antwort.wav","duration_ms":4210,"sample_rate":22050,
- "lang":"de","voice":"onecore:de-DE:Katja","segments":[{"text":"…","start_ms":0,"duration_ms":1830}, …]}}
+{"jsonrpc":"2.0","id":7,"result":{"path":"C:\\Users\\me\\antwort.wav","duration_ms":4210,"sample_rate":24000,
+ "lang":"de","voice":"pocket:de-DE:george","segments":[{"text":"…","lang":"de","voice":"pocket:de-DE:george",
+ "start_ms":0,"duration_ms":1830}, …]}}
 ```
+
+`lang` und `voice` des Ergebnisses sind die des ersten Abschnitts. Sprechen Abschnitte mit verschiedenen
+Abtastraten (eigene Stimmen 24 kHz, Windows 22,05 kHz), wird auf die des ersten umgerechnet.
+
+**Herkunft und Nutzung der eigenen Stimmen.** Pocket TTS stammt von Kyutai (Manu Orsini, Simon Rouard, Gabriel
+De Marmiesse, Václav Volhejn, Neil Zeghidour, Alexandre Défossez) und steht unter CC BY 4.0
+(`kyutai/pocket-tts-without-voice-cloning`); die Stimmen george und vera kommen aus VCTK (CC BY 4.0), caro_davy
+und bill_boerst aus Voice-Zero/LibriVox (CC0). Die Pakete enthalten die umgewandelten Modelle mit `NOTICE.md`
+(was geändert wurde) und dem Lizenztext.
+
+Zur Information: Die Modellkarte von Kyutai
+([huggingface.co/kyutai/pocket-tts-without-voice-cloning](https://huggingface.co/kyutai/pocket-tts-without-voice-cloning),
+Abschnitt „Prohibited use“) verlangt, dass die Nutzung alle geltenden Gesetze einhält, und nennt als untersagt
+unter anderem: Stimmen ohne ausdrückliche und rechtmäßige Einwilligung nachzuahmen oder zu klonen; Falsch- und
+Desinformation oder Täuschung (etwa Fake News, betrügerische Anrufe); rechtswidrige, schädliche, verleumderische,
+beleidigende, belästigende, diskriminierende, hasserfüllte oder die Privatsphäre verletzende Inhalte. Kyutai lehnt
+jede Haftung für Nutzung ab, die dem nicht entspricht. Die Laufzeit klont keine Stimmen; sie spricht nur mit den
+mitgelieferten.
 
 ### `tts.append`, `tts.stop`, `tts.pause`, `tts.resume`
 
