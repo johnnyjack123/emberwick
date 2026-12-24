@@ -240,23 +240,29 @@ fn resolve(reg: &Registry, app: &App, p: &Params) -> Result<Vec<(Folder, Option<
     Ok(reg.for_app(app).into_iter().map(|f| (f.clone(), None)).collect())
 }
 
-/// As [`resolve`], and for a search also a `folder` that holds approved folders: it
-/// searches those (Explorer's "Search with …" on a parent folder of a vault). Only for
-/// searching; `index.remove` must never pick one of several.
+/// As [`resolve`], but a `folder` reaches every approved folder around it (with a path
+/// filter) and inside it: a photo folder inside a notes folder, or a parent folder of a
+/// vault (Explorer's "Search with …"). Only for searching; `index.remove` must never
+/// pick one of several.
 fn resolve_search(reg: &Registry, app: &App, p: &Params) -> Result<Vec<(Folder, Option<String>)>, RpcError> {
-    match resolve(reg, app, p) {
-        Err(e) if e.code == code::NOT_APPROVED && p.has("folder") && !p.has("index") => {
-            let path = crate::absolute_path(p.str("folder")?.unwrap_or_default(), "folder")?;
-            let inner: Vec<_> = reg
-                .for_app(app)
-                .into_iter()
-                .filter(|f| registry::is_within(&f.path, &path))
-                .map(|f| (f.clone(), None))
-                .collect();
-            if inner.is_empty() { Err(e) } else { Ok(inner) }
-        }
-        other => other,
+    if p.has("index") || !p.has("folder") {
+        return resolve(reg, app, p);
     }
+    let path = crate::absolute_path(p.str("folder")?.unwrap_or_default(), "folder")?;
+    let targets: Vec<_> = reg
+        .for_app(app)
+        .into_iter()
+        .filter_map(|f| {
+            if registry::is_within(&path, &f.path) {
+                Some((f.clone(), relative(&path, &f.path)))
+            } else if registry::is_within(&f.path, &path) {
+                Some((f.clone(), None))
+            } else {
+                None
+            }
+        })
+        .collect();
+    if targets.is_empty() { Err(not_approved()) } else { Ok(targets) }
 }
 
 /// `inner` relative to `outer`, `/`-separated; `None` if they are the same folder.
@@ -1350,4 +1356,51 @@ pub fn approvals_revoke(state: &State, conn: &Conn, params: &Map<String, Value>)
     info!("Verwaltung: {} Freigabe(n) von Index {id} entzogen", revoked.approvals);
     after_revoke(state, id, revoked.folder_removed);
     Ok(json!({ "index": id, "revoked": revoked.approvals, "index_deleted": revoked.folder_removed }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use emberwick_core::files::TestDir;
+
+    #[test]
+    fn a_folder_search_reaches_shared_folders_around_and_inside_it() {
+        let dir = TestDir::new("index-resolve");
+        let docs = dir.join("Dokumente");
+        let photos = docs.join("Bilder");
+        let other = dir.join("Anderes");
+        for d in [&photos, &other] {
+            files::create_dirs(d).unwrap();
+        }
+        let app = App {
+            name: "Emberwick".into(),
+            exe: r"C:\Programme\Emberwick\emberwick.exe".into(),
+        };
+        let mut reg = Registry::load(dir.path());
+        reg.approve_content(&docs, &app, registry::VIA_CONSENT, 1, Content::Notes);
+        reg.approve_content(&photos, &app, registry::VIA_CONSENT, 1, Content::Photos);
+        let params = |folder: &Path| json!({ "folder": folder }).as_object().unwrap().clone();
+        let search = |folder: &Path| {
+            let map = params(folder);
+            resolve_search(&reg, &app, &Params::new(&map))
+                .map(|t| t.into_iter().map(|(f, prefix)| (f.path, prefix)).collect::<Vec<_>>())
+        };
+        // Inside the photo folder: both folders around it, each below the path only.
+        let trip = photos.join("Urlaub");
+        assert_eq!(
+            search(&trip).unwrap(),
+            [
+                (docs.clone(), Some("bilder/urlaub".to_string())),
+                (photos.clone(), Some("urlaub".to_string()))
+            ]
+        );
+        // The notes folder: all of it, and the photo folder inside it.
+        assert_eq!(search(&docs).unwrap(), [(docs.clone(), None), (photos.clone(), None)]);
+        // Their parent holds both; a folder beside them reaches none.
+        assert_eq!(search(dir.path()).unwrap().len(), 2);
+        assert_eq!(search(&other).unwrap_err().code, code::NOT_APPROVED);
+        // Everything else still names exactly one folder.
+        let map = params(&trip);
+        assert_eq!(resolve(&reg, &app, &Params::new(&map)).unwrap().len(), 1);
+    }
 }

@@ -808,7 +808,7 @@ Während des Abgleichs bekommt jede Verbindung, deren Programm den Ordner nutzen
 | `mode` | Text, optional | `semantic` (Standard, nach Bedeutung), `hybrid` (Bedeutung und Wörter), `keyword` (nur Wörter, BM25; braucht kein Modell) |
 | `k` | Zahl, optional | höchstens so viele Ergebnisse, 1–100, Standard 10 |
 | `index` | Text, optional | nur dieser Ordner |
-| `folder` | Text, optional | absoluter Pfad: ein freigegebener Ordner oder ein Unterordner davon (z. B. ein Ordner im Tresor); ein Ordner, der freigegebene Ordner enthält, durchsucht diese (nur bei `index.search`) |
+| `folder` | Text, optional | absoluter Pfad: ein freigegebener Ordner oder ein Unterordner davon (z. B. ein Ordner im Tresor). Bei `index.search` zählen alle freigegebenen Ordner, die ihn enthalten (nur darunter) oder in ihm liegen (ganz), etwa ein Fotoordner in einem Notizordner |
 | `path_prefix` | Text, optional | Unterordner relativ zum Ordner, `/`-getrennt (`Projekte/2026`) |
 | `kind` | Text oder Liste, optional | `note` (Standard), `photo` oder `["note","photo"]` |
 | `min_score` | Zahl, optional | nur `semantic`: Ergebnisse unter dieser Kosinus-Ähnlichkeit fallen weg |

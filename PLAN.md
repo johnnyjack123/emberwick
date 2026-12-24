@@ -242,8 +242,8 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
       anzeigen“), nie beides. Details in `packaging/README.md` („Explorer-Kontextmenü“).
     - Der Launcher zeigt den Ordner als Chip im Suchfeld. Liegt er außerhalb der freigegebenen Ordner (oder enthält
       er nur welche), bietet er „Ordner für die Suche hinzufügen“ an und bleibt offen, während die
-      Laufzeit-Verwaltung fragt. `index.search` mit `folder` durchsucht jetzt auch die freigegebenen Ordner, die in
-      einem nicht freigegebenen liegen.
+      Laufzeit-Verwaltung fragt. `index.search` mit `folder` durchsucht alle freigegebenen Ordner, die ihn enthalten
+      oder in ihm liegen (auch einen Fotoordner in einem Notizordner); auch die Fotoleiste bleibt im Ordner.
 - **Fotosuche und Schlagwörter** (Ergebnis von `spikes/photo-search`, Prototyp 8): eigenes Modul in der Laufzeit.
   - Modell: SigLIP 2 B/16 (224 px, Apache-2.0), beide Türme 4 Bit (MatMulNBits), die 256k-Tokentabelle des
     Textturms als int8 (selbst erzeugt, ~350 MB Download). Nie die dynamischen int8-Exporte (R@1 fällt von 0,69
