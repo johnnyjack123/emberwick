@@ -13,6 +13,7 @@ mod instance;
 mod markdown;
 mod models_page;
 mod script;
+mod search_page;
 mod settings;
 mod ui;
 mod win;
@@ -59,6 +60,8 @@ struct Options {
     renderer: Option<String>,
     /// Places the window outside the visible desktop (for snapshots and benchmarks).
     offscreen: bool,
+    /// The Suche page shows synthetic folders and never asks the runtime.
+    search_demo: bool,
 }
 
 fn parse_options() -> Options {
@@ -73,6 +76,7 @@ fn parse_options() -> Options {
                     "einstellungen" | "1" => Some(1),
                     "modelle" | "2" => Some(2),
                     "info" | "3" => Some(3),
+                    "suche" | "search" | "4" => Some(search_page::PAGE),
                     _ => None,
                 })
             }
@@ -98,6 +102,7 @@ fn parse_options() -> Options {
             "--bench" => o.bench = args.next().map(PathBuf::from),
             "--renderer" => o.renderer = args.next(),
             "--offscreen" => o.offscreen = true,
+            "--search-demo" => o.search_demo = true,
             // Read by `emberwick_core::i18n::init`.
             emberwick_core::i18n::ARG_LANG => {
                 args.next();
@@ -119,7 +124,7 @@ fn main() {
 
     let Some(_instance) = instance::acquire() else {
         let to_front = !options.offscreen;
-        if instance::activate_existing(to_front) {
+        if instance::activate_existing(to_front, options.page) {
             emberwick_core::info!(
                 "Zweite Instanz: laufendes Fenster gefunden{}",
                 if to_front {
@@ -176,6 +181,7 @@ fn main() {
         config.assistant.extended_metadata,
     );
     models_page::init(&ui, &config);
+    search_page::init(&ui, options.search_demo);
     info::init(&ui, &renderer);
     wire_app_state(&ui);
 
@@ -192,6 +198,9 @@ fn main() {
             .set_position(slint::PhysicalPosition::new(OFFSCREEN, OFFSCREEN));
     }
     let frames = options.bench.as_ref().map(|_| watch_frames(&ui, started));
+    if frames.is_none() {
+        follow_page_requests(&ui);
+    }
     if let Err(e) = ui.show() {
         emberwick_core::error!("Fenster konnte nicht angezeigt werden: {e}");
         return;
@@ -250,6 +259,9 @@ fn wire_app_state(ui: &AppWindow) {
             a if a.starts_with("remove-key:") => {
                 apikey::remove_confirmed(&ui, &a["remove-key:".len()..])
             }
+            a if a.starts_with(search_page::REMOVE_ACTION) => {
+                search_page::remove_confirmed(&ui, &a[search_page::REMOVE_ACTION.len()..])
+            }
             "close" => {
                 let _ = slint::quit_event_loop();
             }
@@ -285,11 +297,15 @@ fn wire_app_state(ui: &AppWindow) {
     });
 }
 
-fn page_changed(ui: &AppWindow, page: i32) {
+pub(crate) fn page_changed(ui: &AppWindow, page: i32) {
+    if page != search_page::PAGE {
+        search_page::page_hidden();
+    }
     match page {
         1 => settings::page_shown(ui),
         2 => models_page::rescan(ui),
         3 => info::refresh(ui),
+        search_page::PAGE => search_page::page_shown(ui),
         _ => {}
     }
 }
@@ -318,6 +334,24 @@ fn style_title_bar(ui: &AppWindow) {
     if let Some(hwnd) = win::hwnd(ui.window()) {
         win::style_title_bar(hwnd, dark);
     }
+}
+
+/// A second start with `--page` (the launcher opening the Suche page) leaves the page
+/// on our window; it is taken when the window gets the focus.
+fn follow_page_requests(ui: &AppWindow) {
+    use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
+    let weak = ui.as_weak();
+    ui.window().on_winit_window_event(move |_, event| {
+        if matches!(event, winit::event::WindowEvent::Focused(true))
+            && let Some(ui) = weak.upgrade()
+            && let Some(page) = win::hwnd(ui.window()).and_then(instance::take_requested_page)
+            && (0..=search_page::PAGE).contains(&page)
+        {
+            ui.global::<AppState>().set_page(page);
+            page_changed(&ui, page);
+        }
+        EventResult::Propagate
+    });
 }
 
 /// Ends the event loop after `secs`; if that does not happen, ends the process.

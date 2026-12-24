@@ -25,6 +25,7 @@ emberwick-store = { path = "../../crates/store" }
 emberwick-tts = { path = "../../crates/tts" }
 emberwick-markdown = { path = "../../crates/markdown" }
 emberwick-models = { path = "../../crates/models" }
+emberwick-runtime-client = { path = "../../crates/runtime-client" }
 emberwick-net = { path = "../../crates/net", features = ["gzip"] }
 emberwick-ui = { path = "../../crates/ui" }
 slint = { version = "1.19.1", default-features = false, features = [

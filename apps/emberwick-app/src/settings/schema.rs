@@ -471,7 +471,7 @@ mod tests {
             }
         }
         // Names that read the same in both languages.
-        same.retain(|s| !["Anthropic", "OpenRouter"].contains(&s.as_str()));
+        same.retain(|s| !["Anthropic", "OpenRouter", "Launcher", "Apps"].contains(&s.as_str()));
         assert!(same.is_empty(), "untranslated: {same:?}");
         let field = |items: &[Item], path: &str| {
             items.iter().find_map(|i| match i {

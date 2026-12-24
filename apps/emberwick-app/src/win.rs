@@ -1,5 +1,5 @@
 //! Win32 pieces Slint does not cover: window handle, icon, title bar colours,
-//! the save dialog, opening folders and process memory.
+//! the save and folder dialogs, opening folders and process memory.
 
 use std::path::{Path, PathBuf};
 
@@ -19,8 +19,9 @@ use windows::Win32::System::ProcessStatus::{
 use windows::Win32::System::Threading::GetCurrentProcess;
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
-    FOS_OVERWRITEPROMPT, FOS_STRICTFILETYPES, FileSaveDialog, IFileSaveDialog, SIGDN_FILESYSPATH,
-    ShellExecuteW,
+    FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS,
+    FOS_STRICTFILETYPES, FileOpenDialog, FileSaveDialog, IFileOpenDialog, IFileSaveDialog,
+    SIGDN_FILESYSPATH, ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetSystemMetrics, ICON_BIG, ICON_SMALL, IMAGE_ICON, IsWindowVisible, LR_DEFAULTCOLOR,
@@ -161,6 +162,35 @@ pub fn save_markdown_dialog(owner: Option<HWND>, suggested: &str) -> Option<Path
         )));
         if let Ok(options) = dialog.GetOptions() {
             let _ = dialog.SetOptions(options | FOS_OVERWRITEPROMPT | FOS_STRICTFILETYPES);
+        }
+        dialog.Show(owner).ok()?;
+        let item = dialog.GetResult().ok()?;
+        let name = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path = emberwick_core::from_wide_ptr(name.0);
+        CoTaskMemFree(Some(name.0 as *const _));
+        (!path.is_empty()).then(|| PathBuf::from(path))
+    }
+}
+
+/// "Ordner auswählen" for the notes search. `None` if the user cancelled.
+pub fn pick_folder_dialog(owner: Option<HWND>) -> Option<PathBuf> {
+    // SAFETY: COM calls on the UI thread; every pointer argument is valid for the
+    // duration of its call, and the returned path is freed with CoTaskMemFree.
+    unsafe {
+        let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        if hr.is_err() && hr != RPC_E_CHANGED_MODE {
+            return None;
+        }
+        let dialog: IFileOpenDialog =
+            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let _ = dialog.SetTitle(&HSTRING::from(emberwick_core::tr!(
+            "Ordner für die Notizsuche auswählen",
+            "Choose a folder for the notes search"
+        )));
+        if let Ok(options) = dialog.GetOptions() {
+            // Only real folders: the runtime reads them itself.
+            let _ = dialog
+                .SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
         }
         dialog.Show(owner).ok()?;
         let item = dialog.GetResult().ok()?;

@@ -1,0 +1,330 @@
+// Suche: the launcher's settings and the folders its notes search may read.
+
+import { ScrollView, Button, Spinner, ProgressIndicator } from "std-widgets.slint";
+import { Theme, Glyph } from "@fluent/theme.slint";
+import { Icon, IconButton, InfoBar, PageTitle, Card } from "@fluent/widgets.slint";
+import { SettingCard, SaveBar, SettingsState, SettingRow } from "settings.slint";
+
+// tone: 0 up to date, 1 sync queued or running, 2 waiting (power, model).
+export struct FolderRow {
+    index: string,
+    name: string,
+    path: string,
+    status: string,
+    detail: string,
+    tone: int,
+    busy: bool,
+    // 0…1, or negative while the runtime does not know how far it is.
+    progress: float,
+}
+
+export global SearchState {
+    // The launcher's rows of the settings form.
+    in property <[SettingRow]> rows;
+    in property <[FolderRow]> folders;
+    in property <bool> loading;
+    // A folder is being added: the runtime waits for the user's consent.
+    in property <bool> adding;
+    // Result of the last action or why the list is missing; 2 warning, 3 error.
+    in property <string> status;
+    in property <int> status-kind;
+    in property <string> hotkey-warning;
+    in property <string> model-name;
+    in property <string> model-status;
+    // 0 ready, 1 missing or incomplete, 2 switched off.
+    in property <int> model-state;
+
+    callback add-folder();
+    callback remove-folder(string);
+    callback sync-folder(string);
+    callback sync-all();
+    callback open-folder(string);
+    callback open-models();
+    callback reload();
+}
+
+component FolderCard inherits Card {
+    in property <FolderRow> folder;
+
+    VerticalLayout {
+        padding: 16px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 16px;
+            Icon {
+                min-height: 40px;
+                glyph: Glyph.folder;
+                width: 20px;
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                alignment: center;
+                Text {
+                    text: folder.name;
+                    color: Theme.text;
+                    overflow: elide;
+                }
+                // Paths have few spaces; see the models folder on the Modelle page.
+                Text {
+                    text: folder.path;
+                    font-size: 12px;
+                    color: Theme.text-secondary;
+                    wrap: char-wrap;
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    Icon {
+                        glyph: folder.tone == 0 ? Glyph.check : folder.tone == 1 ? Glyph.refresh : Glyph.warning;
+                        font-size: 12px;
+                        width: 14px;
+                        color: folder.tone == 0 ? Theme.success : folder.tone == 1 ? Theme.text-secondary : Theme.caution;
+                    }
+                    Text {
+                        text: folder.status;
+                        font-size: 12px;
+                        color: Theme.text-secondary;
+                        wrap: word-wrap;
+                        accessible-role: text;
+                    }
+                }
+                Text {
+                    text: folder.detail;
+                    font-size: 12px;
+                    color: Theme.text-tertiary;
+                    wrap: word-wrap;
+                }
+            }
+            HorizontalLayout {
+                horizontal-stretch: 0;
+                alignment: end;
+                spacing: 4px;
+                IconButton {
+                    glyph: Glyph.refresh;
+                    tooltip: @tr("Jetzt abgleichen");
+                    enabled: !folder.busy;
+                    width: 32px;
+                    clicked => { SearchState.sync-folder(folder.index); }
+                }
+                IconButton {
+                    glyph: Glyph.open;
+                    tooltip: @tr("Im Explorer öffnen");
+                    width: 32px;
+                    clicked => { SearchState.open-folder(folder.path); }
+                }
+                IconButton {
+                    glyph: Glyph.delete;
+                    tooltip: @tr("Aus der Notizsuche entfernen");
+                    width: 32px;
+                    clicked => { SearchState.remove-folder(folder.index); }
+                }
+            }
+        }
+        if folder.busy: HorizontalLayout {
+            padding-left: 36px;
+            ProgressIndicator {
+                height: 4px;
+                progress: max(folder.progress, 0);
+                indeterminate: folder.progress < 0;
+            }
+        }
+    }
+}
+
+component ModelCard inherits Card {
+    VerticalLayout {
+        padding: 16px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        HorizontalLayout {
+            spacing: 16px;
+            Icon {
+                min-height: 40px;
+                glyph: Glyph.package;
+                width: 20px;
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                alignment: center;
+                Text {
+                    text: SearchState.model-name != "" ? SearchState.model-name : @tr("Einbettungsmodell");
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    Icon {
+                        glyph: SearchState.model-state == 0 ? Glyph.check : Glyph.warning;
+                        font-size: 12px;
+                        width: 14px;
+                        color: SearchState.model-state == 0 ? Theme.success : Theme.caution;
+                    }
+                    Text {
+                        text: SearchState.model-status;
+                        font-size: 12px;
+                        color: Theme.text-secondary;
+                        wrap: word-wrap;
+                        accessible-role: text;
+                    }
+                }
+            }
+            if SearchState.model-state == 1: VerticalLayout {
+                horizontal-stretch: 0;
+                alignment: center;
+                Button {
+                    text: @tr("Zu den Modellen");
+                    primary: true;
+                    clicked => { SearchState.open-models(); }
+                }
+            }
+        }
+    }
+}
+
+component Heading inherits VerticalLayout {
+    in property <string> title;
+    in property <string> help;
+    padding-top: 24px;
+    padding-bottom: 6px;
+    spacing: 2px;
+    Text {
+        text: root.title;
+        font-size: 14px;
+        font-weight: 600;
+        color: Theme.text;
+        accessible-role: text;
+    }
+    if root.help != "": VerticalLayout {
+        Text {
+            text: root.help;
+            font-size: 12px;
+            color: Theme.text-secondary;
+            wrap: word-wrap;
+        }
+    }
+}
+
+export component SearchPage inherits VerticalLayout {
+    ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding: 32px;
+            padding-top: 24px;
+            padding-bottom: 24px;
+            spacing: 4px;
+            alignment: start;
+            PageTitle {
+                text: @tr("Suche");
+            }
+            Text {
+                text: @tr("Der Launcher findet Apps, Dateien und Notizen von überall: Tastenkürzel drücken, tippen, mit der Eingabetaste öffnen.");
+                color: Theme.text-secondary;
+                wrap: word-wrap;
+            }
+            if SearchState.hotkey-warning != "": VerticalLayout {
+                padding-top: 12px;
+                InfoBar {
+                    severity: 2;
+                    title: @tr("Tastenkürzel belegt");
+                    message: SearchState.hotkey-warning;
+                }
+            }
+            Heading {
+                title: @tr("Ordner für die Notizsuche");
+                help: @tr("Notizen in diesen Ordnern findet der Launcher nach ihrer Bedeutung, nicht nur nach Wörtern. Sie werden auf diesem Gerät indexiert und alle 15 Minuten abgeglichen; neue Notizen nur am Netzteil.");
+            }
+            ModelCard { }
+            if SearchState.status != "": VerticalLayout {
+                padding-top: 4px;
+                padding-bottom: 4px;
+                InfoBar {
+                    severity: SearchState.status-kind;
+                    message: SearchState.status;
+                }
+            }
+            if SearchState.loading: HorizontalLayout {
+                padding: 12px;
+                spacing: 8px;
+                alignment: start;
+                Spinner {
+                    width: 16px;
+                    height: 16px;
+                    indeterminate: true;
+                }
+                Text {
+                    text: @tr("Ordner werden geladen …");
+                    color: Theme.text-secondary;
+                    vertical-alignment: center;
+                }
+            }
+            if !SearchState.loading && SearchState.folders.length == 0 && SearchState.status == "": Card {
+                VerticalLayout {
+                    padding: 16px;
+                    Text {
+                        text: @tr("Noch keine Ordner. Füge zum Beispiel den Ordner deines Obsidian-Tresors hinzu.");
+                        color: Theme.text-secondary;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+            for f in SearchState.folders: VerticalLayout {
+                padding-bottom: 4px;
+                FolderCard {
+                    folder: f;
+                }
+            }
+            if SearchState.adding: Card {
+                HorizontalLayout {
+                    padding: 16px;
+                    spacing: 12px;
+                    Spinner {
+                        width: 20px;
+                        height: 20px;
+                        indeterminate: true;
+                    }
+                    Text {
+                        text: @tr("Warte auf deine Zustimmung … Ein Fenster der Laufzeit-Verwaltung fragt, ob der Ordner durchsucht werden darf.");
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+            HorizontalLayout {
+                padding-top: 12px;
+                spacing: 8px;
+                alignment: start;
+                Button {
+                    text: @tr("Ordner hinzufügen …");
+                    primary: true;
+                    enabled: !SearchState.adding;
+                    clicked => { SearchState.add-folder(); }
+                }
+                if SearchState.folders.length > 1: Button {
+                    text: @tr("Alle abgleichen");
+                    clicked => { SearchState.sync-all(); }
+                }
+                IconButton {
+                    glyph: Glyph.refresh;
+                    text: @tr("Neu laden");
+                    height: 32px;
+                    clicked => { SearchState.reload(); }
+                }
+            }
+
+            Heading {
+                title: @tr("Launcher");
+            }
+            for entry in SearchState.rows: SettingCard {
+                entry: entry;
+            }
+        }
+    }
+
+    if SettingsState.dirty || SettingsState.save-error != "": SaveBar { }
+}

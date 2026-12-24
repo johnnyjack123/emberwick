@@ -1,4 +1,5 @@
-//! Single instance: a second start brings the running window to the front.
+//! Single instance: a second start brings the running window to the front, on the
+//! page it was asked for (`--page`).
 //!
 //! A named mutex decides who runs; the running instance tags its window with a
 //! window property, which a second instance finds with `EnumWindows`. Slint's
@@ -11,7 +12,8 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetPropW, IsIconic, SW_RESTORE, SetForegroundWindow, SetPropW, ShowWindow,
+    EnumWindows, GetPropW, IsIconic, RemovePropW, SW_RESTORE, SetForegroundWindow, SetPropW,
+    ShowWindow,
 };
 use windows::core::{BOOL, HSTRING};
 
@@ -68,6 +70,33 @@ fn acquire_named(name: &HSTRING) -> Option<Instance> {
     Some(Instance(handle))
 }
 
+/// The page a second start asks for, stored on the running window as page + 1.
+fn page_property() -> HSTRING {
+    HSTRING::from(format!("{}.App.Page{}", emberwick_core::app::APP_ID, suffix()))
+}
+
+/// The page a second start asked for, once; checked when the window gets the focus.
+pub fn take_requested_page(hwnd: HWND) -> Option<i32> {
+    let name = page_property();
+    // SAFETY: our own window; the property is a number, not a handle.
+    unsafe {
+        let value = GetPropW(hwnd, &name);
+        if value.is_invalid() {
+            return None;
+        }
+        let _ = RemovePropW(hwnd, &name);
+        Some(value.0 as usize as i32 - 1)
+    }
+}
+
+fn request_page(hwnd: HWND, page: i32) {
+    // SAFETY: a window of the running instance; the value is a number.
+    unsafe {
+        let value = HANDLE(std::ptr::without_provenance_mut(page as usize + 1));
+        let _ = SetPropW(hwnd, &page_property(), Some(value));
+    }
+}
+
 /// Tags our window so a second instance can find it.
 pub fn mark(hwnd: HWND) {
     // SAFETY: valid window; the property value is a non-zero marker, not a handle.
@@ -78,7 +107,7 @@ pub fn mark(hwnd: HWND) {
 
 /// Finds the window of the running instance and, with `to_front`, brings it to the
 /// front. Development runs pass `false`: they must not take the user's focus.
-pub fn activate_existing(to_front: bool) -> bool {
+pub fn activate_existing(to_front: bool, page: Option<i32>) -> bool {
     struct Search {
         name: HSTRING,
         found: Option<HWND>,
@@ -104,6 +133,9 @@ pub fn activate_existing(to_front: bool) -> bool {
     let Some(hwnd) = search.found else {
         return false;
     };
+    if let Some(page) = page.filter(|p| *p >= 0) {
+        request_page(hwnd, page);
+    }
     if !to_front {
         return true;
     }
@@ -122,6 +154,42 @@ pub fn activate_existing(to_front: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_requested_page_is_taken_once() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, HWND_MESSAGE, WINDOW_EX_STYLE, WINDOW_STYLE,
+        };
+        use windows::core::w;
+        // SAFETY: a message-only window of this test, destroyed at the end.
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("STATIC"),
+                w!(""),
+                WINDOW_STYLE(0),
+                0,
+                0,
+                0,
+                0,
+                Some(HWND_MESSAGE),
+                None,
+                None,
+                None,
+            )
+        }
+        .unwrap();
+        assert_eq!(take_requested_page(hwnd), None);
+        request_page(hwnd, 4);
+        assert_eq!(take_requested_page(hwnd), Some(4));
+        assert_eq!(take_requested_page(hwnd), None);
+        request_page(hwnd, 0);
+        assert_eq!(take_requested_page(hwnd), Some(0));
+        // SAFETY: our window.
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
 
     #[test]
     fn second_acquire_fails_while_the_first_lives() {

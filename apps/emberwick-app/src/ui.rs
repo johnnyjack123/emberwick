@@ -32,6 +32,7 @@ pub fn set_language(ui: &AppWindow, lang: Lang) {
     crate::history::relabel(ui);
     crate::models_page::rescan(ui);
     crate::info::refresh(ui);
+    crate::search_page::relabel(ui);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

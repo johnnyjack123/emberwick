@@ -379,7 +379,7 @@ component ApiKeyCard inherits Card {
     }
 }
 
-component SettingCard inherits Card {
+export component SettingCard inherits Card {
     in property <SettingRow> entry;
     border-color: entry.error != "" ? Theme.critical.with-alpha(0.6) : Theme.card-stroke;
 
@@ -575,6 +575,40 @@ component SettingCard inherits Card {
     }
 }
 
+// Save bar; shown while there are unsaved changes, on every page with settings.
+export component SaveBar inherits Rectangle {
+    background: Theme.dark ? #2b2b2b : #ffffff;
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: Theme.divider;
+    }
+    HorizontalLayout {
+        padding: 12px;
+        padding-left: 32px;
+        padding-right: 32px;
+        spacing: 8px;
+        Text {
+            text: SettingsState.save-error != "" ? SettingsState.save-error : SettingsState.has-errors ? @tr("Bitte zuerst die markierten Eingaben korrigieren.") : @tr("Es gibt ungespeicherte Änderungen.");
+            color: SettingsState.save-error != "" || SettingsState.has-errors ? Theme.critical : Theme.text-secondary;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            accessible-role: text;
+        }
+        Button {
+            text: @tr("Speichern");
+            primary: true;
+            enabled: SettingsState.dirty && !SettingsState.has-errors;
+            clicked => { SettingsState.save(); }
+        }
+        Button {
+            text: @tr("Verwerfen");
+            enabled: SettingsState.dirty;
+            clicked => { SettingsState.discard(); }
+        }
+    }
+}
+
 export component SettingsPage inherits VerticalLayout {
     ScrollView {
         vertical-stretch: 1;
@@ -642,37 +676,5 @@ export component SettingsPage inherits VerticalLayout {
         }
     }
 
-    // Save bar; appears while there are unsaved changes.
-    if SettingsState.dirty || SettingsState.save-error != "": Rectangle {
-        background: Theme.dark ? #2b2b2b : #ffffff;
-        Rectangle {
-            y: 0;
-            height: 1px;
-            background: Theme.divider;
-        }
-        HorizontalLayout {
-            padding: 12px;
-            padding-left: 32px;
-            padding-right: 32px;
-            spacing: 8px;
-            Text {
-                text: SettingsState.save-error != "" ? SettingsState.save-error : SettingsState.has-errors ? @tr("Bitte zuerst die markierten Eingaben korrigieren.") : @tr("Es gibt ungespeicherte Änderungen.");
-                color: SettingsState.save-error != "" || SettingsState.has-errors ? Theme.critical : Theme.text-secondary;
-                vertical-alignment: center;
-                wrap: word-wrap;
-                accessible-role: text;
-            }
-            Button {
-                text: @tr("Speichern");
-                primary: true;
-                enabled: SettingsState.dirty && !SettingsState.has-errors;
-                clicked => { SettingsState.save(); }
-            }
-            Button {
-                text: @tr("Verwerfen");
-                enabled: SettingsState.dirty;
-                clicked => { SettingsState.discard(); }
-            }
-        }
-    }
+    if SettingsState.dirty || SettingsState.save-error != "": SaveBar { }
 }

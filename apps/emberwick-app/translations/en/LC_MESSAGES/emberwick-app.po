@@ -19,6 +19,9 @@ msgstr "Models"
 msgid "Info"
 msgstr "About"
 
+msgid "Suche"
+msgstr "Search"
+
 # history.slint
 msgid "Nachricht kopieren"
 msgstr "Copy message"
@@ -201,3 +204,52 @@ msgstr "Discard"
 # widgets.slint
 msgid "Schließen"
 msgstr "Close"
+
+# search.slint
+msgid "Jetzt abgleichen"
+msgstr "Sync now"
+
+msgid "Im Explorer öffnen"
+msgstr "Open in File Explorer"
+
+msgid "Aus der Notizsuche entfernen"
+msgstr "Remove from the notes search"
+
+msgid "Einbettungsmodell"
+msgstr "Embedding model"
+
+msgid "Zu den Modellen"
+msgstr "Go to Models"
+
+msgid "Der Launcher findet Apps, Dateien und Notizen von überall: Tastenkürzel drücken, tippen, mit der Eingabetaste öffnen."
+msgstr "The launcher finds apps, files and notes from anywhere: press the shortcut, type, open with Enter."
+
+msgid "Tastenkürzel belegt"
+msgstr "Shortcut taken"
+
+msgid "Launcher"
+msgstr "Launcher"
+
+msgid "Ordner für die Notizsuche"
+msgstr "Folders for the notes search"
+
+msgid "Notizen in diesen Ordnern findet der Launcher nach ihrer Bedeutung, nicht nur nach Wörtern. Sie werden auf diesem Gerät indexiert und alle 15 Minuten abgeglichen; neue Notizen nur am Netzteil."
+msgstr "The launcher finds notes in these folders by their meaning, not just by their words. They're indexed on this device and synced every 15 minutes; new notes only while plugged in."
+
+msgid "Ordner werden geladen …"
+msgstr "Loading folders…"
+
+msgid "Noch keine Ordner. Füge zum Beispiel den Ordner deines Obsidian-Tresors hinzu."
+msgstr "No folders yet. Add your Obsidian vault's folder, for example."
+
+msgid "Warte auf deine Zustimmung … Ein Fenster der Laufzeit-Verwaltung fragt, ob der Ordner durchsucht werden darf."
+msgstr "Waiting for your permission… A window of the runtime manager asks whether the folder may be searched."
+
+msgid "Ordner hinzufügen …"
+msgstr "Add folder…"
+
+msgid "Alle abgleichen"
+msgstr "Sync all"
+
+msgid "Neu laden"
+msgstr "Reload"

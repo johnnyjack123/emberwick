@@ -77,6 +77,8 @@ const INFO: &str = "\u{E946}";
 const SEARCH: &str = "\u{E721}";
 const SPEAKER: &str = "\u{E767}";
 const SPEED: &str = "\u{EC4A}";
+const APPS: &str = "\u{ECAA}";
+const NOTE: &str = "\u{E70B}";
 
 /// The service a setting belongs to, by its dotted path; such settings are
 /// shown only while that service is chosen.
@@ -124,6 +126,13 @@ pub fn section(path: &str) -> Option<(Text, Text)> {
             t(
                 "Womit Assistent und Bildschirmsuche starten.",
                 "What starts the assistant and screen search.",
+            ),
+        ),
+        "launcher" => (
+            t("Launcher", "Launcher"),
+            t(
+                "Ein Suchfenster für Apps, Dateien und Notizen.",
+                "A search window for apps, files and notes.",
             ),
         ),
         "assistant" => (
@@ -292,6 +301,74 @@ pub fn field(path: &str) -> FieldOverride {
                  listens while the shortcut is held.",
             )),
             glyph: KEYBOARD,
+            ..o()
+        },
+        "launcher.enabled" => FieldOverride {
+            label: Some(t("Launcher verwenden", "Use the launcher")),
+            help: Some(t(
+                "Ein Suchfenster in der Bildschirmmitte: tippen, mit den Pfeiltasten wählen, mit \
+                 der Eingabetaste öffnen. Strg+Eingabe öffnet den Ordner, Esc schließt.",
+                "A search window in the middle of the screen: type, pick with the arrow keys, \
+                 open with Enter. Ctrl+Enter opens the folder, Esc closes it.",
+            )),
+            glyph: SEARCH,
+            ..o()
+        },
+        "launcher.hotkey" => FieldOverride {
+            label: Some(t("Tastenkürzel des Launchers", "Launcher shortcut")),
+            help: Some(t(
+                "Öffnet den Launcher; ein zweiter Druck schließt ihn. Auf „Aufnehmen“ klicken und \
+                 die Tasten drücken, z. B. Alt+Leertaste.",
+                "Opens the launcher; pressing it again closes it. Select \"Record\" and press the \
+                 keys, for example Alt+Space.",
+            )),
+            glyph: KEYBOARD,
+            control: Some(Control::Hotkey),
+            ..o()
+        },
+        "launcher.apps" => FieldOverride {
+            label: Some(t("Apps", "Apps")),
+            help: Some(t(
+                "Alle Programme aus dem Startmenü.",
+                "Every program in the Start menu.",
+            )),
+            glyph: APPS,
+            ..o()
+        },
+        "launcher.files" => FieldOverride {
+            label: Some(t("Dateien", "Files")),
+            help: Some(t(
+                "Dateien und Ordner nach ihrem Namen, über die Windows-Suche.",
+                "Files and folders by name, through Windows Search.",
+            )),
+            glyph: DOCUMENT,
+            ..o()
+        },
+        "launcher.notes" => FieldOverride {
+            label: Some(t("Notizen", "Notes")),
+            help: Some(t(
+                "Notizen nach ihrer Bedeutung, in den Ordnern unten.",
+                "Notes by their meaning, in the folders below.",
+            )),
+            glyph: NOTE,
+            ..o()
+        },
+        "launcher.ask_assistant" => FieldOverride {
+            label: Some(t("„Assistent fragen“ anbieten", "Offer \"Ask the assistant\"")),
+            help: Some(t(
+                "Als letzter Eintrag: öffnet den Assistenten mit dem getippten Text als Frage.",
+                "As the last entry: opens the assistant with the typed text as the question.",
+            )),
+            glyph: ROBOT,
+            ..o()
+        },
+        "launcher.web_search" => FieldOverride {
+            label: Some(t("„Im Web suchen“ anbieten", "Offer \"Search the web\"")),
+            help: Some(t(
+                "Als letzter Eintrag: sucht den getippten Text im Standardbrowser.",
+                "As the last entry: searches for the typed text in the default browser.",
+            )),
+            glyph: GLOBE,
             ..o()
         },
         "assistant.service" => FieldOverride {

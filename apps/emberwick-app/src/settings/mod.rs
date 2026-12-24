@@ -16,7 +16,7 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::catalog::Catalog;
 use crate::ui::{self, Severity};
-use crate::{AppWindow, ModelRow, SettingRow, SettingsState};
+use crate::{AppWindow, ModelRow, SearchState, SettingRow, SettingsState};
 use form::{Form, ModelInfo, Voices};
 use overrides::Control;
 use schema::Item;
@@ -26,6 +26,8 @@ struct Ctl {
     catalog: Catalog,
     catalog_busy: bool,
     rows: Rc<VecModel<SettingRow>>,
+    /// The launcher's settings, shown on the Suche page.
+    search_rows: Rc<VecModel<SettingRow>>,
     /// Theme of the saved config, to undo a live preview.
     saved_theme: Theme,
     /// Query and kind of the model picker's list.
@@ -51,8 +53,11 @@ pub fn init(ui: &AppWindow, loaded: &emberwick_core::config::Loaded) {
     let mut form = Form::new(&loaded.config);
     form.voices = Voices::installed();
     let rows = Rc::new(VecModel::<SettingRow>::default());
+    let search_rows = Rc::new(VecModel::<SettingRow>::default());
     let state = ui.global::<SettingsState>();
     state.set_rows(ModelRc::from(rows.clone()));
+    ui.global::<SearchState>()
+        .set_rows(ModelRc::from(search_rows.clone()));
     if !loaded.problems.is_empty() {
         let list: Vec<String> = loaded.problems.iter().map(|p| p.to_string()).collect();
         state.set_problems(
@@ -70,6 +75,7 @@ pub fn init(ui: &AppWindow, loaded: &emberwick_core::config::Loaded) {
             catalog: Catalog::default(),
             catalog_busy: false,
             rows,
+            search_rows,
             saved_theme: loaded.config.ui.theme,
             picker: (String::new(), false),
         })
@@ -287,18 +293,39 @@ fn apply(row: &mut SettingRow, state: &form::RowState) {
     row.note_kind = state.note_kind;
 }
 
+/// The launcher's settings live on the Suche page, next to its folders; the page
+/// has its own heading, so the section row stays away.
+pub fn on_search_page(item: &Item) -> bool {
+    match item {
+        Item::Section { key, .. } | Item::SubSection { key, .. } => {
+            key == "launcher" || key.starts_with("launcher.")
+        }
+        Item::Field(f) => f.path.starts_with("launcher."),
+        Item::ApiKey(_) => false,
+    }
+}
+
 /// Replaces all rows; used when values change other than by typing, since a
 /// LineEdit no longer follows its binding once the user typed into it.
 fn rebuild(ui: &AppWindow) {
     with(|c| {
-        let rows: Vec<SettingRow> = c
+        let (search, rows): (Vec<&Item>, Vec<&Item>) = c
             .form
             .items
             .iter()
             .filter(|item| c.form.is_shown(item))
+            .partition(|item| on_search_page(item));
+        let rows: Vec<SettingRow> = rows
+            .into_iter()
+            .map(|item| row_for(item, &c.form, &c.catalog))
+            .collect();
+        let search: Vec<SettingRow> = search
+            .into_iter()
+            .filter(|item| matches!(item, Item::Field(_)))
             .map(|item| row_for(item, &c.form, &c.catalog))
             .collect();
         c.rows.set_vec(rows);
+        c.search_rows.set_vec(search);
     });
     update_flags(ui);
 }
@@ -306,20 +333,22 @@ fn rebuild(ui: &AppWindow) {
 /// Updates errors and notes in place, touching only rows that changed.
 fn refresh(ui: &AppWindow) {
     with(|c| {
-        for i in 0..c.rows.row_count() {
-            let Some(mut row) = c.rows.row_data(i) else {
-                continue;
-            };
-            if !matches!(row.kind, 1..=7 | 10 | 11) {
-                continue;
-            }
-            let state = c.form.row(&row.key, &c.catalog);
-            let before = row.clone();
-            // A field the user typed into no longer follows its binding, so this
-            // only matters when the page is built again from the rows.
-            apply(&mut row, &state);
-            if row != before {
-                c.rows.set_row_data(i, row);
+        for rows in [&c.rows, &c.search_rows] {
+            for i in 0..rows.row_count() {
+                let Some(mut row) = rows.row_data(i) else {
+                    continue;
+                };
+                if !matches!(row.kind, 1..=7 | 10 | 11) {
+                    continue;
+                }
+                let state = c.form.row(&row.key, &c.catalog);
+                let before = row.clone();
+                // A field the user typed into no longer follows its binding, so this
+                // only matters when the page is built again from the rows.
+                apply(&mut row, &state);
+                if row != before {
+                    rows.set_row_data(i, row);
+                }
             }
         }
     });
@@ -446,6 +475,7 @@ fn save(ui: &AppWindow) {
             }
             notify_daemon(ui);
             crate::history::set_extended(ui, config.assistant.extended_metadata);
+            crate::search_page::config_saved(ui);
         }
         Some(Err(e)) => state.set_save_error(e.into()),
         None => {}

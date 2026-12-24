@@ -370,6 +370,27 @@ impl Form {
                     )
                 })
             }
+            "launcher.hotkey" | "hotkeys.extra_hotkey" => {
+                // Both registered at once: the second registration would fail.
+                if self.value("launcher.enabled").and_then(toml::Value::as_bool) == Some(false) {
+                    return None;
+                }
+                let other = if path == "launcher.hotkey" {
+                    "hotkeys.extra_hotkey"
+                } else {
+                    "launcher.hotkey"
+                };
+                let mine = Chord::parse(self.str_value(path).trim()).ok()?;
+                let theirs = Chord::parse(self.str_value(other).trim()).ok()?;
+                let label = self.field(other).map(|f| f.label.clone()).unwrap_or_default();
+                (mine == theirs).then(|| {
+                    tr!(
+                        "Dasselbe Kürzel wie „{label}“. Bitte ein anderes wählen.",
+                        "Same shortcut as \"{label}\". Please choose another one.",
+                        label = label
+                    )
+                })
+            }
             _ => None,
         }
     }
@@ -746,6 +767,63 @@ mod tests {
         );
         form.set_text("speech.send_after_ms", "1500");
         assert!(!form.has_errors(&NoCatalog));
+    }
+
+    #[test]
+    fn the_launcher_hotkey_may_not_be_the_additional_one() {
+        let _l = i18n::scoped(Lang::De);
+        let mut form = Form::new(&Config::default());
+        assert!(form.field("launcher.hotkey").is_some_and(|f| f.control == Control::Hotkey));
+        assert_eq!(form.str_value("launcher.hotkey"), "Alt+Leertaste");
+        assert!(!form.has_errors(&NoCatalog));
+        // Typed in another spelling, still the same keys.
+        form.set_text("hotkeys.extra_hotkey", "alt+space");
+        for path in ["launcher.hotkey", "hotkeys.extra_hotkey"] {
+            let error = form.row(path, &NoCatalog).error;
+            assert!(error.starts_with("Dasselbe Kürzel wie „"), "{path}: {error}");
+        }
+        assert!(form.has_errors(&NoCatalog));
+        // A launcher that is off holds no hotkey.
+        form.set_bool("launcher.enabled", false);
+        assert!(!form.has_errors(&NoCatalog));
+        form.set_bool("launcher.enabled", true);
+        form.set_text("launcher.hotkey", "Strg+Leertaste");
+        assert!(!form.has_errors(&NoCatalog));
+        assert_eq!(form.config().unwrap().launcher.hotkey, "Strg+Leertaste");
+    }
+
+    #[test]
+    fn launcher_settings_go_to_the_search_page() {
+        let form = Form::new(&Config::default());
+        let on_search: Vec<&str> = form
+            .items
+            .iter()
+            .filter(|i| crate::settings::on_search_page(i))
+            .filter_map(|i| match i {
+                Item::Field(f) => Some(f.path.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            on_search,
+            [
+                "launcher.enabled",
+                "launcher.hotkey",
+                "launcher.apps",
+                "launcher.files",
+                "launcher.notes",
+                "launcher.ask_assistant",
+                "launcher.web_search"
+            ]
+        );
+        assert!(form.items.iter().any(|i| matches!(i, Item::Section { key, .. } if key == "launcher")));
+        assert!(
+            !form
+                .items
+                .iter()
+                .filter(|i| !crate::settings::on_search_page(i))
+                .any(|i| matches!(i, Item::Field(f) if f.path.starts_with("launcher")))
+        );
     }
 
     #[test]

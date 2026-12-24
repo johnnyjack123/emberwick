@@ -1416,6 +1416,7 @@ dependencies = [
  "emberwick-markdown",
  "emberwick-models",
  "emberwick-net",
+ "emberwick-runtime-client",
  "emberwick-store",
  "emberwick-tts",
  "emberwick-ui",
