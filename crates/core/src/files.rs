@@ -729,7 +729,8 @@ fn long_name(path: &Path) -> Option<PathBuf> {
 pub fn probe(path: impl AsRef<Path>) -> Option<Kind> {
     let path = path.as_ref();
     let g = Guard::new();
-    g.add_root_with(path, single_use_root(path, Perms::READ)).ok()?;
+    let root = single_use_root(path, Perms::READ);
+    g.add_root_with(path, root).ok()?;
     // A link at the root's place is followed when the root is registered; the
     // metadata of the link itself would say `Link`.
     match g.metadata(path) {
@@ -747,7 +748,8 @@ pub fn probe(path: impl AsRef<Path>) -> Option<Kind> {
 pub fn resolved(path: impl AsRef<Path>) -> Option<PathBuf> {
     let path = path.as_ref();
     let g = Guard::new();
-    g.add_root_with(path, single_use_root(path, Perms::READ)).ok()?;
+    let root = single_use_root(path, Perms::READ);
+    g.add_root_with(path, root).ok()?;
     g.roots().into_iter().next().map(|(_, p, _)| p)
 }
 
