@@ -144,6 +144,7 @@ fn attach_console() {
             if std_handle(id).is_some() {
                 continue;
             }
+            // fsguard: allow(the parent's console, CONOUT$, not a file)
             if let Ok(h) = CreateFileW(
                 w!("CONOUT$"),
                 (GENERIC_READ | GENERIC_WRITE).0,

@@ -278,8 +278,11 @@ pub fn run() -> i32 {
     emberwick_core::files::init(emberwick_core::files::Role::Runtime);
     // Started through the link (`emberwick-runtime:`), it inherits the working folder
     // of whatever opened the link; clients start it in its own folder. It must not keep
-    // another program's folder in use.
+    // another program's folder in use. The roots are registered with absolute paths
+    // already, and no other thread runs yet.
     if let Some(dir) = std::env::current_exe().ok().as_deref().and_then(Path::parent) {
+        #[allow(clippy::disallowed_methods)]
+        // fsguard: allow(working folder only, so the runtime does not keep another program's folder in use)
         let _ = std::env::set_current_dir(dir);
     }
     if !ignored.is_empty() {

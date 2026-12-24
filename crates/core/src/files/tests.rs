@@ -211,7 +211,12 @@ fn created_folders_carry_the_marker() {
     let deep = dir.join("a").join("b").join("c");
     create_dirs(&deep).unwrap();
     for d in [dir.join("a"), dir.join("a").join("b"), deep] {
-        assert!(exists(d.join(MARKER)).unwrap(), "{}", d.display());
+        check_owned_dir(&d, TreeOptions::default()).unwrap();
+        // The name is reserved: no operation of the guard names it.
+        assert_eq!(
+            exists(d.join(MARKER)).unwrap_err().code(),
+            Code::DeniedByPattern
+        );
     }
     // The marker stays out of listings.
     assert!(
@@ -354,7 +359,7 @@ fn the_setup_creates_folders_only_while_installing() {
     let s = setup(true, false);
     let g = build(&Role::Setup(Box::new(s.clone())), &l).unwrap();
     for p in [&s.install_dir, &s.config_dir, &s.models_dir] {
-        assert!(probe(p.join(MARKER)).is_some(), "{}", p.display());
+        check_owned_dir(p, TreeOptions::default()).unwrap();
     }
     assert!(probe(&s.scratch).is_none());
     g.write(s.install_dir.join("emberwick.exe"), b"x").unwrap();
@@ -453,6 +458,17 @@ fn locations_compare_through_links_and_case() {
     assert!(same_location(&missing, tmp.join("FEHLT")));
     assert!(!same_location(&missing, &real));
     with_parent(&link, Perms::DELETE, |g| Ok(g.delete_file(&link)?)).unwrap();
+}
+
+#[test]
+fn a_drive_root_serves_as_a_named_folder_or_parent() {
+    // fsguard 1.0 refuses a drive root as a root unless asked; Explorer can hand one to the
+    // launcher, and the user can name a file at the top of a drive. Nothing is written.
+    let drive = paths::temp_dir().ancestors().last().unwrap().to_path_buf();
+    assert_eq!(probe(&drive), Some(Kind::Dir), "{}", drive.display());
+    assert!(resolved(&drive).is_some());
+    assert!(same_location(&drive, &drive));
+    check_new_file(drive.join("emberwick-test-never-written.txt")).unwrap();
 }
 
 #[test]

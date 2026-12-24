@@ -258,13 +258,9 @@ fn clear_program_folder(dir: &Path, me: &Path) -> files::Result<Left> {
         files::remove_owned_dir(dir, TreeOptions::default())?;
         return Ok(Left::default());
     }
-    // The checks of `remove_owned_dir` first, then everything but what must stay.
-    if files::metadata(dir)?.kind != Kind::Dir {
-        return Err(files::FileError::from_code(files::Code::LinkInPath, dir));
-    }
-    if !files::exists(dir.join(files::MARKER))? {
-        return Err(files::FileError::from_code(files::Code::MarkerMissing, dir));
-    }
+    // The checks of `remove_owned_dir` first (marker, no link, limits), then everything
+    // but what must stay.
+    files::check_owned_dir(dir, TreeOptions::default())?;
     let mut left = Left {
         me: inside,
         locked: Vec::new(),
@@ -348,7 +344,7 @@ mod tests {
         let e = clear_program_folder(&dir, &inside).unwrap_err();
         assert!(e.is_denied(), "{e}");
         assert!(kept(&elsewhere));
-        assert!(files::exists(elsewhere.join(files::MARKER)).unwrap());
+        assert!(files::check_owned_dir(&elsewhere, TreeOptions::default()).is_ok());
     }
 
     #[test]
@@ -402,7 +398,7 @@ mod tests {
             assert_eq!(left.locked.len(), 1);
             assert!(is_shell_dll(&left.locked[0]));
             assert!(!files::exists(dir.join("emberwick.exe")).unwrap() && !files::exists(dir.join("sub")).unwrap());
-            assert!(files::exists(dir.join(files::MARKER)).unwrap());
+            assert!(files::check_owned_dir(&dir, TreeOptions::default()).is_ok());
             // SAFETY: loaded above, freed once.
             unsafe { FreeLibrary(m) }.unwrap();
             // Free again: everything goes (from inside, all but the uninstaller).
@@ -452,6 +448,6 @@ mod tests {
             .map(|e| files::long_path(&e.path))
             .collect();
         assert_eq!(left, [files::long_path(&inside)]);
-        assert!(files::exists(dir.join(files::MARKER)).unwrap());
+        assert!(files::check_owned_dir(&dir, TreeOptions::default()).is_ok());
     }
 }

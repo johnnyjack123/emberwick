@@ -218,7 +218,7 @@ pub fn index_dir() -> PathBuf {
 // fsguard's own temp files are not wanted here (the Lens page outlives the process).
 #[allow(clippy::disallowed_methods)]
 pub fn temp_dir() -> PathBuf {
-    std::env::temp_dir().join(APP_ID)
+    std::env::temp_dir().join(APP_ID) // fsguard: allow(only the location of %TEMP%\Emberwick)
 }
 
 /// The Lens page of the screen search; the browser loads it after the worker has exited.

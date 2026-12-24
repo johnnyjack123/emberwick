@@ -682,7 +682,7 @@ fn long_name(path: &Path) -> Option<PathBuf> {
 pub fn probe(path: impl AsRef<Path>) -> Option<Kind> {
     let path = path.as_ref();
     let g = Guard::new();
-    g.add_root(path, Perms::READ).ok()?;
+    g.add_root_with(path, single_use_root(path, Perms::READ)).ok()?;
     // A link at the root's place is followed when the root is registered; the
     // metadata of the link itself would say `Link`.
     match g.metadata(path) {
@@ -698,9 +698,18 @@ pub fn probe(path: impl AsRef<Path>) -> Option<Kind> {
 /// `path` with links, junctions and short names resolved, as fsguard registers a root
 /// there; `None` if it does not exist. Only names are resolved, nothing is read.
 pub fn resolved(path: impl AsRef<Path>) -> Option<PathBuf> {
+    let path = path.as_ref();
     let g = Guard::new();
-    g.add_root(path.as_ref(), Perms::READ).ok()?;
+    g.add_root_with(path, single_use_root(path, Perms::READ)).ok()?;
     g.roots().into_iter().next().map(|(_, p, _)| p)
+}
+
+/// The root of a guard that serves one call on a path the caller names. A drive root
+/// (`D:\`, searched from Explorer, or the folder of a file saved at the top of a drive) is
+/// allowed: fsguard refuses one unless asked, against an empty variable that turns a path
+/// into a drive, but these guards only ever touch the one path they were made for.
+fn single_use_root(path: &Path, perms: Perms) -> RootOptions {
+    RootOptions::new(perms).allow_filesystem_root(path.parent().is_none())
 }
 
 /// Whether `a` and `b` name the same file or folder, whatever links, junctions, short names
@@ -757,7 +766,7 @@ fn with_parent<T>(path: &Path, perms: Perms, f: impl FnOnce(&Guard) -> Result<T>
         .ok_or_else(|| FileError::new(Code::InvalidPath, path))?;
     let g = Guard::new();
     g.add_global_deny(DENY)?;
-    g.add_root_with(parent, RootOptions::new(perms).name("parent"))?;
+    g.add_root_with(parent, single_use_root(parent, perms).name("parent"))?;
     f(&g)
 }
 
@@ -1122,7 +1131,17 @@ pub fn check_new_file(path: impl AsRef<Path>) -> Result<()> {
 /// delete in its parent. Refuses (and deletes nothing) if the folder lacks the
 /// ownership marker, is a link, or exceeds `limits`; a missing folder is fine.
 pub fn remove_owned_dir(dir: impl AsRef<Path>, limits: TreeOptions) -> Result<DeleteStats> {
-    let dir = dir.as_ref();
+    owned_dir(dir.as_ref(), limits, false)
+}
+
+/// The checks of [`remove_owned_dir`] without deleting anything: what it would delete,
+/// or why it would refuse. fsguard reserves the marker's name, so this is how to see that
+/// a folder carries a valid marker.
+pub fn check_owned_dir(dir: impl AsRef<Path>, limits: TreeOptions) -> Result<DeleteStats> {
+    owned_dir(dir.as_ref(), limits, true)
+}
+
+fn owned_dir(dir: &Path, limits: TreeOptions, dry_run: bool) -> Result<DeleteStats> {
     if !exists_unguarded(dir) {
         // A dangling link "exists" for fsguard but not for the probe; treat it alike.
         return with_parent(dir, perms(&[Perms::READ, Perms::DELETE]), |g| {
@@ -1133,6 +1152,7 @@ pub fn remove_owned_dir(dir: impl AsRef<Path>, limits: TreeOptions) -> Result<De
         });
     }
     with_parent(dir, perms(&[Perms::READ, Perms::DELETE]), |g| {
+        g.set_dry_run(dry_run);
         // A junction or symlink at the folder's place would be deleted as a link and
         // leave its target alone, but it is not the folder we created: refuse.
         if g.metadata(dir)?.kind != Kind::Dir {
@@ -1219,6 +1239,7 @@ impl TestDir {
 /// through one.
 #[doc(hidden)]
 pub fn junction_for_tests(target: &Path, link: &Path) -> io::Result<()> {
+    // fsguard: allow(test helper: fsguard creates no links, and these tests need one to escape through)
     let status = std::process::Command::new("cmd")
         .args(["/c", "mklink", "/J"])
         .arg(link)

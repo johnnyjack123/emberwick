@@ -1923,8 +1923,8 @@ checksum = "42703706b716c37f96a77aea830392ad231f44c9e9a67872fa5548707e11b11c"
 
 [[package]]
 name = "fsguard"
-version = "0.1.0"
-source = "git+https://github.com/johnnyjack123/fsguard?tag=v0.1.0#fa0b3d8f64e6ca93a31a24cd3d695e9a3ef9ac39"
+version = "1.0.0"
+source = "git+https://github.com/johnnyjack123/fsguard?rev=e87a538a2387a3b1158b54f274f3964a7fe098e9#e87a538a2387a3b1158b54f274f3964a7fe098e9"
 dependencies = [
  "libc",
  "serde_json",

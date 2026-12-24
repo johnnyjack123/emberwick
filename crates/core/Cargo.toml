@@ -8,7 +8,7 @@ publish = false
 
 [dependencies]
 # Every file access of every Emberwick program goes through `files`, which wraps this.
-fsguard = { git = "https://github.com/johnnyjack123/fsguard", tag = "v0.1.0" }
+fsguard = { git = "https://github.com/johnnyjack123/fsguard", rev = "e87a538a2387a3b1158b54f274f3964a7fe098e9" } # v1.0.0
 serde = { version = "1", features = ["derive"] }
 # The runtime pipe name is a hash of the account (paths::account_hash).
 sha2 = "0.11"
