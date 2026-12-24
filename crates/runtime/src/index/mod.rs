@@ -257,7 +257,10 @@ fn describe(state: &State, f: &Folder) -> Value {
         "path": f.path.display().to_string(),
         "added_ms": f.added_ms,
     });
-    if let Ok(db) = db::Db::open(&state.index.db_path(&f.id))
+    let path = state.index.db_path(&f.id);
+    // Only an index that exists: a listing must not create one.
+    if files::is_file(&path)
+        && let Ok(db) = db::Db::open(&path)
         && let Ok(c) = db.counts()
     {
         v["files"] = json!(c.files);
@@ -474,10 +477,14 @@ fn after_revoke(state: &State, id: &str, folder_removed: bool) {
         }
     }
     state.index.bump(id);
-    let _ = state.index.vectors.run("vectors", || Ok(Cache::new()), |c| {
-        c.remove(id);
-        Ok(())
-    });
+    // The new generation already keeps its vectors from being used; free them too,
+    // without loading the cache only to empty it (that would keep the runtime up).
+    if state.index.vectors.snapshot().state == crate::service::State::Loaded {
+        let _ = state.index.vectors.run("vectors", || Ok(Cache::new()), |c| {
+            c.remove(id);
+            Ok(())
+        });
+    }
     if lock(&state.index.registry).folders.is_empty()
         && let Err(e) = state.index.task.remove()
     {
@@ -833,7 +840,7 @@ pub fn search_request(state: &State, conn: &Conn, params: &Map<String, Value>) -
     let mut indexes: Vec<Value> = Vec::new();
     for (folder, folder_prefix) in &targets {
         let path = state.index.db_path(&folder.id);
-        if files::probe(&path).is_none() {
+        if !files::is_file(&path) {
             indexes.push(json!({ "index": folder.id, "path": folder.path.display().to_string(), "state": "new" }));
             continue;
         }
@@ -880,7 +887,7 @@ pub fn search_request(state: &State, conn: &Conn, params: &Map<String, Value>) -
         let grant = files::grant_index_folder(&folder.path).ok();
         for h in hits {
             let abs = folder.path.join(h.rel.replace('/', "\\"));
-            if grant.is_some() && files::probe(&abs).is_none() {
+            if grant.is_some() && files::metadata(&abs).is_err() {
                 continue;
             }
             results.push(json!({
