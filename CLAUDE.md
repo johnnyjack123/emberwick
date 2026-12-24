@@ -13,7 +13,7 @@ Plan, Entscheidungen und Messergebnisse stehen in `PLAN.md`; die Prototypen und 
 
 ## Aufbau
 
-- `crates/*`: Bibliotheken (`emberwick-core`, `emberwick-store`, `emberwick-ui`, `emberwick-markdown`, `emberwick-ocr`, `emberwick-net`, `emberwick-speech`,
+- `crates/*`: Bibliotheken (`emberwick-core`, `emberwick-store`, `emberwick-ui`, `emberwick-markdown`, `emberwick-ocr`, `emberwick-net`, `emberwick-speech`, `emberwick-tts`,
   `emberwick-models` für Modellkatalog, Downloads und Modul-Manifeste).
 - `crates/runtime` (`emberwick-runtime`, Bibliothek und `emberwick-runtime.exe`) und `crates/runtime-client`
   (`emberwick-runtime-client`): lokale KI-Laufzeit für andere Programme, ein eigenes Produkt ohne UI-Code. Clients starten
