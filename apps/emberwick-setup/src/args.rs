@@ -279,7 +279,10 @@ mod tests {
     fn model_choices_name_catalog_packages() {
         for m in [Models::None, Models::Ocr, Models::Assistant, Models::Search, Models::Photos] {
             for id in m.packages() {
-                assert!(emberwick_models::Package::by_id(id).is_some(), "{id}");
+                let pkg = emberwick_models::Package::by_id(id);
+                assert!(pkg.is_some(), "{id}");
+                // An unpublished package (the local voices) cannot be downloaded yet.
+                assert!(pkg.is_some_and(|p| p.published), "{id}");
             }
         }
         // Only the search choice downloads a model under extra terms.

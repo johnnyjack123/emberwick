@@ -19,6 +19,10 @@ export struct ModelPackage {
     files: string,
     source: string,
     license: string,
+    // "Deutsch", "25 europäische Sprachen" …
+    languages: string,
+    // Not online yet: no download button.
+    published: bool,
     // Terms beyond an open licence (Gemma); shown next to the download button.
     terms: string,
     progress: float,
@@ -87,9 +91,19 @@ component PackageCard inherits Card {
                     if pkg.in-use: Badge {
                         text: @tr("verwendet");
                     }
+                    if !pkg.published && pkg.state != 0: Badge {
+                        text: @tr("noch nicht veröffentlicht");
+                    }
                 }
                 Text {
                     text: pkg.purpose;
+                    font-size: 12px;
+                    color: Theme.text-secondary;
+                    wrap: word-wrap;
+                }
+                // Attribution stays visible: open licences such as CC BY 4.0 ask for it.
+                Text {
+                    text: @tr("Quelle: {} · Lizenz: {} · Sprachen: {}", pkg.source, pkg.license, pkg.languages);
                     font-size: 12px;
                     color: Theme.text-secondary;
                     wrap: word-wrap;
@@ -116,7 +130,7 @@ component PackageCard inherits Card {
                 spacing: 6px;
                 alignment: end;
                 horizontal-stretch: 0;
-                if !busy && pkg.state != 0: VerticalLayout {
+                if !busy && pkg.state != 0 && pkg.published: VerticalLayout {
                     alignment: center;
                     Button {
                         text: pkg.state == 1 ? @tr("Herunterladen ({})", pkg.size) : @tr("Ergänzen");
@@ -206,7 +220,7 @@ component PackageCard inherits Card {
                 spacing: 4px;
                 alignment: start;
                 Text {
-                    text: @tr("Quelle: {} · Lizenz: {}", pkg.source, pkg.license);
+                    text: @tr("Quelle im Browser öffnen");
                     font-size: 12px;
                     color: Theme.text-secondary;
                     vertical-alignment: center;

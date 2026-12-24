@@ -330,6 +330,28 @@ export component GeneralPage inherits VerticalLayout {
             padding-top: 24px;
             padding-bottom: 6px;
             Text {
+                text: @tr("Modelle und Lizenzen");
+                font-size: 14px;
+                font-weight: 600;
+                color: Theme.text;
+                accessible-role: text;
+            }
+        }
+        Card {
+            VerticalLayout {
+                padding: 16px;
+                Text {
+                    text: InfoState.licenses;
+                    font-size: 12px;
+                    color: Theme.text-secondary;
+                    wrap: word-wrap;
+                }
+            }
+        }
+        VerticalLayout {
+            padding-top: 24px;
+            padding-bottom: 6px;
+            Text {
                 text: @tr("Ordner");
                 font-size: 14px;
                 font-weight: 600;

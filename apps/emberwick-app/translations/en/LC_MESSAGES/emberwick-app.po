@@ -128,8 +128,8 @@ msgstr "Show details"
 msgid "Ort: {}"
 msgstr "Location: {}"
 
-msgid "Quelle: {} · Lizenz: {}"
-msgstr "Source: {} · License: {}"
+msgid "Quelle: {} · Lizenz: {} · Sprachen: {}"
+msgstr "Source: {} · License: {} · Languages: {}"
 
 msgid "Quelle im Browser öffnen"
 msgstr "Open source in browser"
@@ -426,3 +426,8 @@ msgstr "Record a wake word"
 msgid "Freigaben in der Verwaltung"
 msgstr "Consents in the manager"
 
+msgid "noch nicht veröffentlicht"
+msgstr "not published yet"
+
+msgid "Modelle und Lizenzen"
+msgstr "Models and licences"

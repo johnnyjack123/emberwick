@@ -33,6 +33,9 @@ pub struct Module {
     pub uses: &'static [&'static str],
     /// The packages it needs with these settings, from `packages` and `uses`.
     pub required: fn(&Config) -> Vec<&'static str>,
+    /// Packages it works without but uses when they are there, with these settings (the
+    /// local voices of speech output, per chosen language; without them Windows speaks).
+    pub optional: fn(&Config) -> Vec<&'static str>,
     /// Folders below the app data folder that belong to it (removed on uninstall).
     pub data: &'static [&'static str],
     enabled: fn(&Config) -> bool,
@@ -52,6 +55,7 @@ pub static MODULES: &[Module] = &[
         packages: &["ocr"],
         uses: &[],
         required: |_| vec!["ocr"],
+        optional: |_| Vec::new(),
         data: &["modules/ocr"],
         enabled: |c| c.runtime.ocr.enabled,
         idle_s: |c| c.runtime.ocr.idle_s,
@@ -71,6 +75,7 @@ pub static MODULES: &[Module] = &[
             SpeechEngineKind::Parakeet => vec!["vad", "parakeet"],
             SpeechEngineKind::Whisper => vec!["vad", "whisper"],
         },
+        optional: |_| Vec::new(),
         data: &["modules/stt"],
         enabled: |c| c.runtime.stt.enabled,
         idle_s: |c| c.runtime.stt.idle_s,
@@ -90,6 +95,7 @@ pub static MODULES: &[Module] = &[
             EmbedModelKind::Gemma => vec!["embed-gemma"],
             EmbedModelKind::E5 => vec!["embed-e5"],
         },
+        optional: |_| Vec::new(),
         data: &["modules/embed"],
         enabled: |c| c.runtime.embed.enabled,
         idle_s: |c| c.runtime.embed.idle_s,
@@ -115,6 +121,7 @@ pub static MODULES: &[Module] = &[
         packages: &[],
         uses: &[],
         required: |_| Vec::new(),
+        optional: |_| Vec::new(),
         data: &["index"],
         enabled: |c| c.runtime.index.enabled,
         idle_s: |c| c.runtime.index.idle_s,
@@ -134,6 +141,7 @@ pub static MODULES: &[Module] = &[
         packages: &["photos"],
         uses: &[],
         required: |_| vec!["photos"],
+        optional: |_| Vec::new(),
         data: &["modules/photos"],
         enabled: |c| c.runtime.photos.enabled,
         idle_s: |c| c.runtime.photos.idle_s,
@@ -143,8 +151,8 @@ pub static MODULES: &[Module] = &[
         id: "tts",
         name_de: "Sprachausgabe",
         name_en: "Speech output",
-        description_de: "Liest Text und Markdown vor, mit den Stimmen von Windows, auch während der Text noch entsteht.",
-        description_en: "Reads text and Markdown aloud with the Windows voices, even while the text is still being written.",
+        description_de: "Liest Text und Markdown vor, auch während der Text noch entsteht: mit eigenen Stimmen (Pocket TTS), die Sprache Satz für Satz erkannt, sonst mit denen von Windows.",
+        description_en: "Reads text and Markdown aloud, even while the text is still being written: with its own voices (Pocket TTS), the language detected sentence by sentence, otherwise with the Windows voices.",
         methods: &[
             "tts.voices",
             "tts.speak",
@@ -154,10 +162,23 @@ pub static MODULES: &[Module] = &[
             "tts.resume",
         ],
         notifications: &["tts.segment", "tts.done"],
-        // Windows brings the voices; nothing to download.
-        packages: &[],
+        // Windows always has voices, so nothing is required; the local voices are optional,
+        // one package per chosen language plus the decoder they share.
+        packages: &["tts-pocket-mimi", "tts-pocket-de", "tts-pocket-en"],
         uses: &[],
         required: |_| Vec::new(),
+        optional: |c| {
+            let mut ids: Vec<&'static str> = crate::TTS_LANGUAGES
+                .iter()
+                .filter(|l| c.runtime.speaks(l))
+                .filter_map(|l| crate::tts_package(l))
+                .map(|p| p.id)
+                .collect();
+            if !ids.is_empty() {
+                ids.insert(0, "tts-pocket-mimi");
+            }
+            ids
+        },
         data: &[],
         enabled: |c| c.runtime.tts.enabled,
         idle_s: |c| c.runtime.tts.idle_s,
@@ -190,6 +211,7 @@ pub static MODULES: &[Module] = &[
         packages: &["wakeword"],
         uses: &["vad"],
         required: |_| vec!["wakeword", "vad"],
+        optional: |_| Vec::new(),
         data: &["modules/wakeword"],
         enabled: |c| c.runtime.wakeword.enabled,
         idle_s: |c| c.runtime.wakeword.idle_s,
@@ -242,6 +264,15 @@ impl Module {
         self.missing(cfg, models_dir).is_empty()
     }
 
+    /// Optional packages for these settings that are not complete in `models_dir`.
+    pub fn offered(&self, cfg: &Config, models_dir: &Path) -> Vec<&'static Package> {
+        (self.optional)(cfg)
+            .into_iter()
+            .filter_map(Package::by_id)
+            .filter(|p| p.scan(models_dir).state != State::Complete)
+            .collect()
+    }
+
     /// The data folders it owns, below `data_dir`.
     pub fn data_dirs(&self, data_dir: &Path) -> Vec<PathBuf> {
         self.data
@@ -267,7 +298,7 @@ mod tests {
                     m.id
                 );
             }
-            for id in (m.required)(&cfg) {
+            for id in (m.required)(&cfg).into_iter().chain((m.optional)(&cfg)) {
                 assert!(
                     m.packages.contains(&id) || m.uses.contains(&id),
                     "{}: requires {id} it neither owns nor uses",
@@ -324,6 +355,16 @@ mod tests {
         assert_eq!((embed.required)(&cfg), ["embed-gemma"]);
         cfg.runtime.embed.model = EmbedModelKind::E5;
         assert_eq!((embed.required)(&cfg), ["embed-e5"]);
+        let tts = Module::by_id("tts").unwrap();
+        assert!((tts.required)(&cfg).is_empty(), "Windows always speaks");
+        assert_eq!(
+            (tts.optional)(&cfg),
+            ["tts-pocket-mimi", "tts-pocket-de", "tts-pocket-en"]
+        );
+        cfg.runtime.languages = vec!["en".into(), "fr".into()];
+        assert_eq!((tts.optional)(&cfg), ["tts-pocket-mimi", "tts-pocket-en"]);
+        cfg.runtime.languages.clear();
+        assert!((tts.optional)(&cfg).is_empty());
     }
 
     #[test]

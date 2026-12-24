@@ -216,8 +216,11 @@ pub fn section(path: &str) -> Option<(Text, Text)> {
         "runtime.tts" => (
             t("Modul Sprachausgabe", "Speech output module"),
             t(
-                "Liest Texte mit den Stimmen von Windows vor; es gibt nichts herunterzuladen.",
-                "Reads text aloud with the Windows voices; there is nothing to download.",
+                "Liest Texte mit den eigenen Stimmen vor, Satz für Satz in ihrer Sprache, sonst mit \
+                 den Stimmen von Windows. Die Stimmen je Sprache stehen unter „Sprachausgabe“.",
+                "Reads text aloud with the own voices, sentence by sentence in its language, \
+                 otherwise with the Windows voices. The voices per language are on the Speech \
+                 output page.",
             ),
         ),
         "runtime.wakeword" => (
@@ -234,11 +237,13 @@ pub fn section(path: &str) -> Option<(Text, Text)> {
         "tts" => (
             t("Sprachausgabe", "Speech output"),
             t(
-                "Der Assistent liest Antworten mit den Stimmen von Windows vor, lokal auf diesem \
-                 Gerät. Weitere Stimmen kommen mit den Sprachpaketen von Windows (Einstellungen › \
-                 Zeit und Sprache › Sprache).",
-                "The assistant reads answers aloud with the Windows voices, locally on this \
-                 device. More voices come with the Windows language packs (Settings › Time & \
+                "Der Assistent liest Antworten lokal auf diesem Gerät vor: mit den eigenen Stimmen \
+                 (Pocket TTS), sobald sie geladen sind, sonst mit denen von Windows. Weitere \
+                 Windows-Stimmen kommen mit den Sprachpaketen von Windows (Einstellungen › Zeit \
+                 und Sprache › Sprache).",
+                "The assistant reads answers aloud locally on this device: with the own voices \
+                 (Pocket TTS) once they are downloaded, otherwise with the Windows ones. More \
+                 Windows voices come with the Windows language packs (Settings › Time & \
                  language › Language).",
             ),
         ),
@@ -627,8 +632,10 @@ pub fn field(path: &str) -> FieldOverride {
         "tts.voice_en" => FieldOverride {
             label: Some(t("Stimme für Englisch", "Voice for English")),
             help: Some(t(
-                "Die Sprache jeder Antwort wird erkannt; die passende Stimme liest sie vor.",
-                "The language of each answer is detected; the matching voice reads it.",
+                "Die Sprache wird Satz für Satz erkannt; die passende Stimme liest ihn vor. Eine \
+                 eigene Stimme spricht beide Sprachen, wenn beide Pakete da sind.",
+                "The language is detected sentence by sentence; the matching voice reads it. An \
+                 own voice speaks both languages when both packages are there.",
             )),
             glyph: SPEAKER,
             control: Some(Control::Voice(Lang::En)),
@@ -636,7 +643,10 @@ pub fn field(path: &str) -> FieldOverride {
         },
         "tts.rate" => FieldOverride {
             label: Some(t("Sprechtempo", "Speaking rate")),
-            help: Some(t("100 % ist normal.", "100% is normal.")),
+            help: Some(t(
+                "100 % ist normal. Bei den eigenen Stimmen ändert sich das Tempo, nicht die Tonhöhe.",
+                "100% is normal. With the own voices the pace changes, not the pitch.",
+            )),
             glyph: SPEED,
             control: Some(Control::Number {
                 min: Tts::MIN_RATE as i64,
@@ -853,11 +863,18 @@ pub fn field(path: &str) -> FieldOverride {
             glyph: SPEAKER,
             ..o()
         },
+        "runtime.languages" => FieldOverride {
+            // A list: chosen in the runtime manager (Models › Languages).
+            hidden: true,
+            ..o()
+        },
         "runtime.tts.idle_s" => FieldOverride {
             label: Some(UNLOAD_AFTER),
             help: Some(t(
-                "So lange nach dem Vorlesen bleibt die Sprachausgabe im Arbeitsspeicher (rund 20 MB).",
-                "How long speech output stays in memory after reading aloud (about 20 MB).",
+                "So lange nach dem Vorlesen bleibt die Sprachausgabe im Arbeitsspeicher (mit den \
+                 eigenen Stimmen rund 300 MB, mit denen von Windows rund 20 MB).",
+                "How long speech output stays in memory after reading aloud (about 300 MB with \
+                 the own voices, about 20 MB with the Windows ones).",
             )),
             glyph: CLOCK,
             control: Some(Control::Number {

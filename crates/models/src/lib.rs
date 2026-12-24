@@ -8,7 +8,8 @@
 //! 2026-12-22. A moved or replaced upstream file therefore fails verification
 //! instead of silently loading something else. Files we made ourselves (the photo search's
 //! text tower) are release assets of this repository, checked by downloading them again
-//! on 2026-12-24.
+//! on 2026-12-24. Packages not uploaded yet ([`Package::published`] false) are built
+//! locally and checked against the same table, but never downloaded.
 
 pub mod download;
 pub mod http;
@@ -57,8 +58,84 @@ pub struct Package {
     /// Terms beyond an open-source licence that the user accepts by downloading; shown
     /// next to every download of the package.
     pub terms: Option<Terms>,
+    /// Which languages it handles, for the runtime's language choice.
+    pub languages: Languages,
+    /// Whether the files are online at their URLs. Self-made packages are listed before
+    /// their release is published; they can be checked and used, not downloaded.
+    pub published: bool,
     pub files: &'static [ModelFile],
     pub in_use: fn(&Config) -> bool,
+}
+
+/// The languages a model handles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Languages {
+    /// Language plays no role (detects or compares sounds, decodes audio).
+    Independent,
+    /// Exactly these (ISO 639-1).
+    Only(&'static [&'static str]),
+    /// About a hundred, German and English among them.
+    Many,
+    /// Text in Latin script (most European languages).
+    Latin,
+}
+
+impl Languages {
+    /// Whether it handles language `code` (ISO 639-1).
+    pub fn covers(self, code: &str) -> bool {
+        match self {
+            Languages::Independent | Languages::Many => true,
+            Languages::Only(list) => list.iter().any(|c| c.eq_ignore_ascii_case(code)),
+            // Only German and English are offered, both in Latin script.
+            Languages::Latin => matches!(code, "de" | "en"),
+        }
+    }
+
+    /// For the user: "Deutsch", "25 europäische Sprachen", "lateinische Schrift" …
+    pub fn describe(self) -> String {
+        match self {
+            Languages::Independent => tr!("unabhängig von der Sprache", "any language").into(),
+            Languages::Many => tr!("etwa 100 Sprachen", "about 100 languages").into(),
+            Languages::Latin => tr!("Text in lateinischer Schrift", "text in Latin script").into(),
+            Languages::Only(list) if list.len() > 3 => tr!(
+                "{n} europäische Sprachen",
+                "{n} European languages",
+                n = list.len()
+            ),
+            Languages::Only(list) => list
+                .iter()
+                .map(|c| language_name(c))
+                .collect::<Vec<_>>()
+                .join(", "),
+        }
+    }
+}
+
+/// The name of a language the app offers, in the UI language.
+pub fn language_name(code: &str) -> String {
+    match code {
+        "de" => tr!("Deutsch", "German").into(),
+        "en" => tr!("Englisch", "English").into(),
+        other => other.to_string(),
+    }
+}
+
+/// The 25 languages of Parakeet TDT 0.6B v3 (model card).
+const PARAKEET_LANGUAGES: &[&str] = &[
+    "bg", "hr", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el", "hu", "it", "lv", "lt",
+    "mt", "pl", "pt", "ro", "sk", "sl", "es", "sv", "ru", "uk",
+];
+
+/// Pocket TTS voices, a package per language, so only the chosen languages are loaded.
+pub const TTS_LANGUAGES: &[&str] = &["de", "en"];
+
+/// The package with the voices for `code`.
+pub fn tts_package(code: &str) -> Option<&'static Package> {
+    match code {
+        "de" => Package::by_id("tts-pocket-de"),
+        "en" => Package::by_id("tts-pocket-en"),
+        _ => None,
+    }
 }
 
 /// A licence the user should read before downloading, with where to read it.
@@ -95,6 +172,17 @@ const HF_SIGLIP: &str = "https://huggingface.co/onnx-community/siglip2-base-patc
 // Self-made (the token table of the upstream 4-bit text tower as int8), so it is hosted as a
 // release asset of this repository; the release notes say how it was made and give its hash.
 const GH_SIGLIP: &str = "https://github.com/johnnyjack123/emberwick/releases/download/models-siglip2-b16-224-v1";
+// Self-made from Kyutai's Pocket TTS (CC BY 4.0): ONNX exports, int8 flow model, voice states
+// in float16; how is in `spikes/pocket-tts/RESULTS.md` and each package's NOTICE.md. One
+// release per package, because the language packages share file names. NOT PUBLISHED YET:
+// the release tags below do not exist until the licence review is done (`published: false`).
+const GH_POCKET_MIMI: &str = "https://github.com/johnnyjack123/emberwick/releases/download/models-pocket-tts-mimi-v1";
+const GH_POCKET_DE: &str = "https://github.com/johnnyjack123/emberwick/releases/download/models-pocket-tts-de-v1";
+const GH_POCKET_EN: &str = "https://github.com/johnnyjack123/emberwick/releases/download/models-pocket-tts-en-v1";
+const POCKET_SOURCE: Text = Text::new(
+    "Kyutai Pocket TTS (ohne Stimmklonen), umgewandelt in ONNX; Stimmen aus VCTK (CC BY 4.0) und Voice-Zero/LibriVox (CC0)",
+    "Kyutai Pocket TTS (without voice cloning), converted to ONNX; voices from VCTK (CC BY 4.0) and Voice-Zero/LibriVox (CC0)",
+);
 
 macro_rules! file {
     ($rel:literal, $size:literal, $sha:literal, $base:expr, $remote:literal) => {
@@ -124,6 +212,8 @@ pub static PACKAGES: &[Package] = &[
         source_url: "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx",
         license: "Apache-2.0",
         terms: None,
+        languages: Languages::Latin,
+        published: true,
         files: &[
             file!("ocr/PP-OCRv5_mobile_det_onnx/inference.onnx", 4_826_518, "a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d", HF_DET, "inference.onnx"),
             file!("ocr/PP-OCRv5_mobile_det_onnx/inference.yml", 903, "98069072e1b6b37d727fd9d9f11725faa46d6ea0de012f2ed26caea011c37699", HF_DET, "inference.yml"),
@@ -145,6 +235,8 @@ pub static PACKAGES: &[Package] = &[
         source_url: "https://github.com/snakers4/silero-vad",
         license: "MIT",
         terms: None,
+        languages: Languages::Independent,
+        published: true,
         files: &[file!("stt/silero-vad/silero_vad.onnx", 2_204_103, "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31", GH_SILERO, "src/silero_vad/data/silero_vad.onnx")],
         in_use: |_| true,
     },
@@ -164,6 +256,8 @@ pub static PACKAGES: &[Package] = &[
         source_url: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx",
         license: "CC-BY-4.0",
         terms: None,
+        languages: Languages::Only(PARAKEET_LANGUAGES),
+        published: true,
         files: &[
             file!("stt/parakeet-tdt-0.6b-v3-int8/nemo128.onnx", 138_778, "52a876971ab68a567d3654ae5790234601146ca2808381204e00fdc5b99a3c07", HF_PARAKEET, "nemo128.onnx"),
             file!("stt/parakeet-tdt-0.6b-v3-int8/encoder-model.int8.onnx", 636_386_400, "e8d4ad9e39f32d3fa75d7b688bd125fb9e4e471f84ef633254d8407982c80642", HF_PARAKEET, "encoder-model.int8.onnx"),
@@ -186,6 +280,8 @@ pub static PACKAGES: &[Package] = &[
         source_url: "https://huggingface.co/ggerganov/whisper.cpp",
         license: "MIT",
         terms: None,
+        languages: Languages::Many,
+        published: true,
         files: &[file!("stt/whisper/ggml-small-q8_0.bin", 264_464_607, "49c8fb02b65e6049d5fa6c04f81f53b867b5ec9540406812c643f177317f779f", HF_WHISPER, "ggml-small-q8_0.bin")],
         in_use: |c| c.speech.engine == SpeechEngineKind::Whisper,
     },
@@ -202,6 +298,8 @@ pub static PACKAGES: &[Package] = &[
         source_url: "https://huggingface.co/onnx-community/embeddinggemma-300m-ONNX",
         license: "Gemma Terms of Use",
         terms: Some(GEMMA_TERMS),
+        languages: Languages::Many,
+        published: true,
         files: &[
             file!("embed/embeddinggemma-300m/model_q4.onnx", 519_322, "ad1dfee81a70f7944b9b9d1cc6e48075b832881cf33fab2f2b248be78f3f0043", HF_GEMMA, "onnx/model_q4.onnx"),
             file!("embed/embeddinggemma-300m/model_q4.onnx_data", 196_725_760, "599962c3143b040de2dd05e5975be3e9091dd067cacc6a8f7186e3203bab9e02", HF_GEMMA, "onnx/model_q4.onnx_data"),
@@ -222,6 +320,8 @@ pub static PACKAGES: &[Package] = &[
         source_url: "https://huggingface.co/intfloat/multilingual-e5-small",
         license: "MIT",
         terms: None,
+        languages: Languages::Many,
+        published: true,
         files: &[
             file!("embed/multilingual-e5-small/model_quantized.onnx", 118_308_185, "f80102d3f2a1229f387d3c81909990d8945513e347b0eab049f7de3c6f98c193", HF_E5_ONNX, "onnx/model_quantized.onnx"),
             file!("embed/multilingual-e5-small/tokenizer.json", 17_082_730, "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39", HF_E5, "tokenizer.json"),
@@ -248,6 +348,8 @@ pub static PACKAGES: &[Package] = &[
         source_url: "https://github.com/dscripka/openWakeWord",
         license: "Apache-2.0",
         terms: None,
+        languages: Languages::Independent,
+        published: true,
         files: &[
             file!("wakeword/openwakeword-0.5.1/melspectrogram.onnx", 1_087_958, "ba2b0e0f8b7b875369a2c89cb13360ff53bac436f2895cced9f479fa65eb176f", GH_OWW, "melspectrogram.onnx"),
             file!("wakeword/openwakeword-0.5.1/embedding_model.onnx", 1_326_578, "70d164290c1d095d1d4ee149bc5e00543250a7316b59f31d056cff7bd3075c1f", GH_OWW, "embedding_model.onnx"),
@@ -270,12 +372,95 @@ pub static PACKAGES: &[Package] = &[
         source_url: "https://github.com/johnnyjack123/emberwick/releases/tag/models-siglip2-b16-224-v1",
         license: "Apache-2.0",
         terms: None,
+        languages: Languages::Many,
+        published: true,
         files: &[
             file!("photos/siglip2-b16-224/vision_model_q4.onnx", 63_267_466, "03e61be280fb24114facd87a1e1e6b2b654aad49845686da2f930c72740914aa", HF_SIGLIP, "onnx/vision_model_q4.onnx"),
             file!("photos/siglip2-b16-224/text_model_q4g8.onnx", 252_856_079, "add9fdb8bb6dc319ee3d06433d7bdb4577fdccb4415518b2a33fa25c2bdc79aa", GH_SIGLIP, "text_model_q4g8.onnx"),
             file!("photos/siglip2-b16-224/tokenizer.json", 34_363_039, "cb9140fae3ac5122c972d37adf83e1248471a38147ad76f8215c8872c6fd8322", HF_SIGLIP, "tokenizer.json"),
         ],
         in_use: |c| c.runtime.photos.enabled,
+    },
+    // Read-aloud voices (Pocket TTS): the audio decoder all languages share, and one package
+    // per language. Licence and changes in each package's NOTICE.md; Kyutai's rules for use
+    // are in `docs/runtime-api.md` (tts).
+    Package {
+        id: "tts-pocket-mimi",
+        name: Text::new("Vorlesen: Pocket TTS, Audio-Decoder", "Read aloud: Pocket TTS audio decoder"),
+        purpose: Text::new(
+            "Macht aus dem, was die Stimmen sprechen, hörbaren Ton. Alle Sprachen der lokalen Stimmen brauchen ihn.",
+            "Turns what the voices say into sound. Every language of the local voices needs it.",
+        ),
+        glyph: "\u{E767}",
+        folder: "tts/pocket-mimi",
+        source: POCKET_SOURCE,
+        source_url: "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning",
+        license: "CC-BY-4.0",
+        terms: None,
+        languages: Languages::Independent,
+        published: false,
+        files: &[
+            file!("tts/pocket-mimi/LICENSE.txt", 18_657, "9ba9550ad48438d0836ddab3da480b3b69ffa0aac7b7878b5a0039e7ab429411", GH_POCKET_MIMI, "LICENSE.txt"),
+            file!("tts/pocket-mimi/mimi_decoder.onnx", 41_272_537, "fcc7475c53becb57869ff75272fecc4cb6fbf4013ca10168e97d3064264bc5d1", GH_POCKET_MIMI, "mimi_decoder.onnx"),
+            file!("tts/pocket-mimi/NOTICE.md", 1_141, "3bc11e2e21f8b47f0282cef4044b1a813efaf384d4006c00cfb32eb6d662466a", GH_POCKET_MIMI, "NOTICE.md"),
+        ],
+        in_use: |c| c.runtime.tts.enabled && c.runtime.languages.iter().any(|l| TTS_LANGUAGES.contains(&l.as_str())),
+    },
+    Package {
+        id: "tts-pocket-de",
+        name: Text::new("Vorlesen: Pocket TTS, Deutsch (int8)", "Read aloud: Pocket TTS, German (int8)"),
+        purpose: Text::new(
+            "Natürlich klingende Stimmen, die auf dem Rechner laufen: George, Vera, Caro Davy und Bill Boerst. Beginnt nach etwa 0,1 s zu sprechen und braucht dabei etwa 300 MB Arbeitsspeicher.",
+            "Natural-sounding voices that run on this PC: George, Vera, Caro Davy and Bill Boerst. Starts speaking after about 0.1 s and uses about 300 MB of memory meanwhile.",
+        ),
+        glyph: "\u{E767}",
+        folder: "tts/pocket-de",
+        source: POCKET_SOURCE,
+        source_url: "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning",
+        license: "CC-BY-4.0",
+        terms: None,
+        languages: Languages::Only(&["de"]),
+        published: false,
+        files: &[
+            file!("tts/pocket-de/config.json", 2_251, "2914603e90b9e6893f33f4d8a017ddca803eea59b36418b598fb1d63e7988daa", GH_POCKET_DE, "config.json"),
+            file!("tts/pocket-de/flow_lm_int8.onnx", 102_150_629, "9a03480080a6ef0e993c1b9108491025e84a9a7175bd6ef6b3c544639c0f8701", GH_POCKET_DE, "flow_lm_int8.onnx"),
+            file!("tts/pocket-de/LICENSE.txt", 18_657, "9ba9550ad48438d0836ddab3da480b3b69ffa0aac7b7878b5a0039e7ab429411", GH_POCKET_DE, "LICENSE.txt"),
+            file!("tts/pocket-de/NOTICE.md", 2_719, "135648458e2650b14095751f9c536679a0ff6baa1296c6b574b11762c6e6caf1", GH_POCKET_DE, "NOTICE.md"),
+            file!("tts/pocket-de/tokenizer.json", 245_966, "2d77849811e3d1b6ae80e5b11b203f57e1847901104d8a0573b34f46f8dddb53", GH_POCKET_DE, "tokenizer.json"),
+            file!("tts/pocket-de/voices/bill_boerst.safetensors", 3_269_664, "8d883ee32c2d8bc6848ce225508473a0e1399190e6b3634b366267aa80629a1b", GH_POCKET_DE, "bill_boerst.safetensors"),
+            file!("tts/pocket-de/voices/caro_davy.safetensors", 2_532_376, "edc39e46b05437c9afd16fb05cfe9afbcf0bf1416ea67f59dd5b944cc3d4efcf", GH_POCKET_DE, "caro_davy.safetensors"),
+            file!("tts/pocket-de/voices/george.safetensors", 2_950_168, "0e201a59392ed6224d603845a789dbcde7e532b37f1114fdad52db7e3b7c1f36", GH_POCKET_DE, "george.safetensors"),
+            file!("tts/pocket-de/voices/vera.safetensors", 3_343_392, "9a0f23ed79354cad33b3f79b57aa4f781a37f78164732104c3bbf19a2192c246", GH_POCKET_DE, "vera.safetensors"),
+        ],
+        in_use: |c| c.runtime.tts.enabled && c.runtime.languages.iter().any(|l| l == "de"),
+    },
+    Package {
+        id: "tts-pocket-en",
+        name: Text::new("Vorlesen: Pocket TTS, Englisch (int8)", "Read aloud: Pocket TTS, English (int8)"),
+        purpose: Text::new(
+            "Dieselben Stimmen auf Englisch. Englische Sätze in einer Antwort liest dann die englische Stimme.",
+            "The same voices in English. English sentences in an answer are then read by the English voice.",
+        ),
+        glyph: "\u{E767}",
+        folder: "tts/pocket-en",
+        source: POCKET_SOURCE,
+        source_url: "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning",
+        license: "CC-BY-4.0",
+        terms: None,
+        languages: Languages::Only(&["en"]),
+        published: false,
+        files: &[
+            file!("tts/pocket-en/config.json", 2_106, "b74c43f7965196d736e07eba539b7d6fb4417482f4d9ab0597bacbc72031a713", GH_POCKET_EN, "config.json"),
+            file!("tts/pocket-en/flow_lm_int8.onnx", 102_150_629, "1a8f71ad95172ea8e410d82b5a81dd73c97ba9924028d3b43eb02042d54035b8", GH_POCKET_EN, "flow_lm_int8.onnx"),
+            file!("tts/pocket-en/LICENSE.txt", 18_657, "9ba9550ad48438d0836ddab3da480b3b69ffa0aac7b7878b5a0039e7ab429411", GH_POCKET_EN, "LICENSE.txt"),
+            file!("tts/pocket-en/NOTICE.md", 2_721, "cca83139f1890f083d6354168979e8af1bd8fd106b10f92f74a62a57e6494616", GH_POCKET_EN, "NOTICE.md"),
+            file!("tts/pocket-en/tokenizer.json", 245_020, "f498428e1eafee50492f7be13dc9bfafcfc12e508cd0eb1b01c92ecd5d8c6687", GH_POCKET_EN, "tokenizer.json"),
+            file!("tts/pocket-en/voices/bill_boerst.safetensors", 3_269_664, "de267fc1882981e4f2ae1a0846eaf7538cec977d59e5ceed0f1f84deca2070bb", GH_POCKET_EN, "bill_boerst.safetensors"),
+            file!("tts/pocket-en/voices/caro_davy.safetensors", 2_532_376, "6482c61e40b9bf99a8aac31437ee23e375ddada471891d9c5723a50685d61180", GH_POCKET_EN, "caro_davy.safetensors"),
+            file!("tts/pocket-en/voices/george.safetensors", 2_950_168, "f39315f6b326a337998ed329e990d66c2bc30a2cd49ee3cd051c48531000c51f", GH_POCKET_EN, "george.safetensors"),
+            file!("tts/pocket-en/voices/vera.safetensors", 3_343_392, "7d9565a2daa02cfa875c4251eb09fa3d55b5782484d7e61a451a22e9214a2d8a", GH_POCKET_EN, "vera.safetensors"),
+        ],
+        in_use: |c| c.runtime.tts.enabled && c.runtime.languages.iter().any(|l| l == "en"),
     },
 ];
 
@@ -470,6 +655,9 @@ pub fn download(
     cancel: &std::sync::atomic::AtomicBool,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<(), String> {
+    if !pkg.published {
+        return Err(not_published());
+    }
     let mut todo = pkg.incomplete_files(dir);
     for f in pkg.files {
         if force.iter().any(|n| n == file_name(f.rel)) && !todo.iter().any(|t| t.rel == f.rel) {
@@ -509,6 +697,15 @@ pub fn download(
         emberwick_core::info!("Modell geladen: {}", f.rel);
     }
     Ok(())
+}
+
+/// Why a package that is not online yet can't be downloaded.
+pub fn not_published() -> String {
+    tr!(
+        "Dieses Paket ist noch nicht veröffentlicht und lässt sich deshalb nicht herunterladen.",
+        "This package isn't published yet, so it can't be downloaded."
+    )
+    .into()
 }
 
 /// Free bytes for the current user on the volume holding `path` (or its nearest
@@ -569,9 +766,44 @@ mod tests {
             "photos/siglip2-b16-224/vision_model_q4.onnx",
             "photos/siglip2-b16-224/text_model_q4g8.onnx",
             "photos/siglip2-b16-224/tokenizer.json",
+            "tts/pocket-mimi/mimi_decoder.onnx",
+            "tts/pocket-de/flow_lm_int8.onnx",
+            "tts/pocket-en/voices/george.safetensors",
         ] {
             assert!(rels.contains(&needed), "{needed}");
         }
+        // Self-made packages carry their licence and attribution (CC BY 4.0 requires it).
+        for p in PACKAGES.iter().filter(|p| p.id.starts_with("tts-")) {
+            for name in ["NOTICE.md", "LICENSE.txt"] {
+                assert!(p.files.iter().any(|f| file_name(f.rel) == name), "{} {name}", p.id);
+            }
+        }
+        for code in TTS_LANGUAGES {
+            let p = tts_package(code).unwrap();
+            assert!(p.languages.covers(code) && !p.languages.covers("fr"), "{code}");
+        }
+    }
+
+    #[test]
+    fn unpublished_packages_are_not_downloaded() {
+        let tmp = files::TestDir::new("models-unpublished");
+        let dir = tmp.join("models");
+        let p = Package::by_id("tts-pocket-mimi").unwrap();
+        assert!(!p.published);
+        let r = download(p, &dir, &[], &std::sync::atomic::AtomicBool::new(false), &mut |_, _| {});
+        assert_eq!(r, Err(not_published()));
+        assert!(!files::is_dir(&dir), "nothing was created");
+    }
+
+    #[test]
+    fn languages_tell_what_a_model_covers() {
+        let parakeet = Package::by_id("parakeet").unwrap().languages;
+        assert!(parakeet.covers("de") && parakeet.covers("EN") && !parakeet.covers("ja"));
+        assert!(Languages::Many.covers("ja"));
+        assert!(Languages::Latin.covers("de"));
+        let _de = emberwick_core::i18n::scoped(emberwick_core::i18n::Lang::De);
+        assert_eq!(parakeet.describe(), "25 europäische Sprachen");
+        assert_eq!(Languages::Only(&["de", "en"]).describe(), "Deutsch, Englisch");
     }
 
     #[test]

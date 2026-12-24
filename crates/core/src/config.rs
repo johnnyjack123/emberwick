@@ -585,9 +585,12 @@ impl Default for History {
 
 /// Lokale KI-Laufzeit: Module, die andere Programme nutzen können.
 /// en: Local AI runtime: modules other programs can use.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Runtime {
+    /// Sprachen, die die Modelle sprechen und verstehen sollen (ISO-Codes wie „de“). Für jede gibt es die passenden Stimmen zum Herunterladen.
+    /// en: Languages the models should speak and understand (ISO codes such as "en"). Each comes with matching voices to download.
+    pub languages: Vec<String>,
     /// Modul Texterkennung.
     /// en: Text recognition module.
     pub ocr: RuntimeOcr,
@@ -609,6 +612,29 @@ pub struct Runtime {
     /// Modul Fotosuche.
     /// en: Photo search module.
     pub photos: RuntimePhotos,
+}
+
+impl Default for Runtime {
+    fn default() -> Self {
+        Self {
+            // Answers switch between the two; each needs its own voices.
+            languages: vec!["de".into(), "en".into()],
+            ocr: RuntimeOcr::default(),
+            stt: RuntimeStt::default(),
+            embed: RuntimeEmbed::default(),
+            index: RuntimeIndex::default(),
+            tts: RuntimeTts::default(),
+            wakeword: RuntimeWakeword::default(),
+            photos: RuntimePhotos::default(),
+        }
+    }
+}
+
+impl Runtime {
+    /// Whether the user chose language `code` (ISO 639-1).
+    pub fn speaks(&self, code: &str) -> bool {
+        self.languages.iter().any(|l| l.trim().eq_ignore_ascii_case(code))
+    }
 }
 
 // One table per module (`[runtime.ocr]`, `[runtime.stt]`), so modules switch

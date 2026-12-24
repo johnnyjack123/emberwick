@@ -107,6 +107,20 @@ pub fn refresh(ui: &AppWindow) {
         )
         .into(),
     );
+    let licenses: Vec<String> = emberwick_models::PACKAGES
+        .iter()
+        .map(|p| {
+            tr!(
+                "{name}: {source}, Lizenz {license}",
+                "{name}: {source}, licence {license}",
+                name = p.name.get(),
+                source = p.source.get(),
+                license = p.license
+            )
+        })
+        .collect();
+    ui.global::<InfoState>()
+        .set_licenses(licenses.join("\n").into());
     let rows: Vec<InfoPath> = folders()
         .into_iter()
         .map(|(id, label, path)| InfoPath {

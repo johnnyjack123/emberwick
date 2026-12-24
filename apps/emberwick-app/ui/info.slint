@@ -11,6 +11,8 @@ export global InfoState {
     in property <string> version;
     in property <string> details;
     in property <[InfoPath]> paths;
+    // One line per model package: name, source and licence (attribution of CC BY models).
+    in property <string> licenses;
     callback open-path(string);
     // Starts the runtime manager, which decides what other programs may do.
     callback open-runtime-manager();

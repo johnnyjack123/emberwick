@@ -55,12 +55,12 @@ const GROUPS: [Group; 6] = [
     Group {
         id: "tts",
         title: Text::new("Sprachausgabe", "Speech output"),
-        help: NO_TEXT,
-        note: Text::new(
-            "Die Sprachausgabe nutzt die Stimmen von Windows; hier gibt es nichts herunterzuladen. Weitere Stimmen kommen mit den Sprachpaketen von Windows (Einstellungen › Zeit und Sprache › Sprache).",
-            "Speech output uses the Windows voices; there is nothing to download here. More voices come with the Windows language packs (Settings › Time & language › Language).",
+        help: Text::new(
+            "Eigene Stimmen, die auf diesem Gerät laufen: ein Paket je Sprache und der Audio-Decoder, den alle brauchen. Welche Sprachen, legst du in der Laufzeit-Verwaltung unter „Modelle“ fest. Ohne sie liest Windows mit seinen Stimmen vor.",
+            "Own voices that run on this device: a package per language and the audio decoder they all need. You choose the languages in the runtime manager under Models. Without them, Windows reads aloud with its voices.",
         ),
-        packages: &[],
+        note: NO_TEXT,
+        packages: &["tts-pocket-mimi", "tts-pocket-de", "tts-pocket-en"],
     },
     Group {
         id: "wakeword",
@@ -314,6 +314,14 @@ fn status_row(
                 size = human_size(scan.present)
             ),
         ),
+        (State::Missing, _) if !p.published => (
+            MISSING,
+            tr!(
+                "Nicht vorhanden. Das Paket wird erst nach der Prüfung der Lizenz veröffentlicht.",
+                "Not installed. The package is published once its licence has been reviewed."
+            )
+            .to_string(),
+        ),
         (State::Missing, _) => (MISSING, tr!("Nicht vorhanden", "Not installed").to_string()),
         (State::Incomplete, _) => (
             INCOMPLETE,
@@ -343,6 +351,8 @@ fn status_row(
         files: p.file_list(dir).into(),
         source: p.source.get().into(),
         license: p.license.into(),
+        languages: p.languages.describe().into(),
+        published: p.published,
         terms: p.terms.as_ref().map(|t| t.note.get()).unwrap_or_default().into(),
         progress: 0.0,
         in_use: (p.in_use)(config),
@@ -591,6 +601,7 @@ mod tests {
             }
             // A group without downloads says why.
             assert_eq!(g.packages.is_empty(), !g.note.de.is_empty(), "{}", g.id);
+            assert_eq!(g.packages.is_empty(), g.help.de.is_empty(), "{}", g.id);
             assert_eq!(g.note.de.is_empty(), g.note.en.is_empty(), "{}", g.id);
             assert_eq!(g.help.de.is_empty(), g.help.en.is_empty(), "{}", g.id);
             assert!(!g.title.de.is_empty() && !g.title.en.is_empty());
