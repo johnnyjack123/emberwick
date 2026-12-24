@@ -102,7 +102,7 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
   installiert → installiert und eingeschaltet → installiert und abgeschaltet (`[runtime.<id>] enabled`, Modelle
   bleiben). Sauberes Deinstallieren löscht Pakete und Datenordner des Moduls (Daten liegen im Manifest, eine
   Oberfläche fehlt noch). `runtime.modules` liefert die Manifeste, damit Apps ihre Pflicht- und optionalen Module
-  prüfen können. Dazu `embed` und `index` (semantische Suche); später `wakeword` und `tts`.
+  prüfen können. Dazu `embed` und `index` (semantische Suche) und `tts` (Sprachausgabe); später `wakeword`.
 - **Schnittstelle:**
   - JSON-RPC 2.0 als zeilenweises UTF-8-JSON über die Named Pipe `\\.\pipe\Emberwick.Runtime.<SID>`: Pipe-Namen
     sind rechnerweit, mit der SID hat jeder angemeldete Benutzer seine eigene Laufzeit. Der Installer trägt den
@@ -257,10 +257,10 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
     mit Kalibrierdaten, Vorlagen, Sprechermodell und Stimmprofil löschen (~3 MB, mit Text-Weg ~80 MB, mit
     Sprecherprüfung +30 MB).
 - **Sprachausgabe** (Ergebnis von `spikes/tts-bench`, Prototyp 9): Modul `tts`, liest Antworten der Pille und
-  anderer Apps vor; optional, standardmäßig aus.
-  - Standard ohne Download: Windows-Stimmen (OneCore) über `Windows.Media.SpeechSynthesis`, Deutsch die
-    Systemstimme (Katja; Hedda, Stefan wählbar), Englisch Zira. ~20 MB, 10–20 ms je Satz, am verständlichsten,
-    klingt aber synthetisch. Die natürlichen Narrator-Stimmen sind für fremde Programme gesperrt.
+  anderer Apps vor. ✅ Branch `feat/tts`: Crate `emberwick-tts`, Pille, Einstellungen der App und Laufzeit-Modul.
+  - Standard ohne Download: Windows-Stimmen (OneCore) über `Windows.Media.SpeechSynthesis`, je Sprache die
+    Systemstimme, sonst Katja, Hedda, Stefan bzw. Zira, Aria, Jenny, David, Mark. ~20 MB, 10–20 ms je Satz, am
+    verständlichsten, klingt aber synthetisch. Die natürlichen Narrator-Stimmen sind für fremde Programme gesperrt.
   - Optionales Paket „Natürliche Stimmen“: Kitten TTS 2 nano (Apache-2.0), eigene Rust-Ausführung mit `ort`.
     17 MB je Sprache + Stimmen, RTF ~0,09, erster Ton ~0,3–0,5 s nach dem ersten fertigen Satz, ~55–70 MB
     geladen, Spitze ~170 MB. Deutsch Mia/Anna, Englisch Eleanor. Lautschrift ohne espeak-ng (GPL): Deutsch über
@@ -268,11 +268,46 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
     werden), Englisch über Kittens Lexikon und BART-G2P (Apache-2.0).
   - Nicht nehmen: Piper (Deutsch schwächer, espeak-ng), Supertonic 3 (400 MB, ~1,5 s, OpenRAIL-M), Kokoro
     (5× langsamer), Chatterbox (RTF 4–5 auf der CPU, 1,5 GB, halluziniert).
-  - Ablauf: Markdown → Sätze im Token-Strom (Abkürzungen, Ordinalzahlen, Listen, Tabellen zeilenweise, Code
-    nur angesagt) → Normalisierung (Zahlen, Daten, Einheiten, URLs, Emoji) → Synthese 1–2 Sätze voraus → WASAPI
-    (`AudioCategory_Speech`). Stopp per Esc/neuer Frage mit kurzem Ausblenden; Unterbrechen durch Sprechen nur
-    mit Echounterdrückung. Methoden `tts.voices`, `tts.speak` (auch offen für Streaming mit `tts.append`),
-    `tts.stop`, `tts.pause`/`resume`; Vorschlag in `spikes/tts-bench/RESULTS.md`.
+  - Ablauf (`crates/tts`): Markdown → Sätze im Token-Strom (Abkürzungen, Ordinalzahlen, Listen, Tabellen
+    zeilenweise und ab sechs Zeilen gekürzt, Code nur angesagt) → Normalisierung de/en (Zahlen, Daten, Einheiten,
+    URLs, Emoji) → Synthese bis zwei Sätze voraus → WASAPI (`AudioCategory_Speech`, 15 ms Ausblenden beim Stopp).
+    Engine und Ausgabe hinter Traits (`Engine`, `Sink`); Tests nutzen eine Ausgabe ins Leere und spielen nie hörbar.
+    Die Sprache wird je Vorlesen beim ersten Satz erkannt (Stoppwörter), sonst die der Frage bzw. der Oberfläche.
+  - Pille: Lautsprecher-Knopf im Kopf („Vorlesen“/„Vorlesen beenden“), Strg+Umschalt+U. Einstellung
+    `assistant.read_aloud = "off" | "voice" | "always"`, Standard `"voice"` (vorlesen, wenn die Frage diktiert
+    war). Das Vorlesen beginnt mit dem ersten fertigen Satz; die Stimmen lädt die Pille schon beim Absenden.
+    Es endet mit Esc, Tippen, neuer Frage, Diktat und beim Schließen der Pille. `--read-aloud <modus>` und
+    `--tts-silent` (Ausgabe ins Leere) für Messungen.
+  - Einstellungen: Abschnitt `[tts]` mit `voice_de`, `voice_en` (Auswahl aus den installierten Stimmen, leer =
+    Standard), `rate` (50–200 %); in der App mit „Probe hören“. Laufzeit: `[runtime.tts]` (`enabled`, `idle_s`
+    30 s nach dem Vorlesen), Methoden `tts.voices`, `tts.speak` (Wiedergabe oder WAV-Datei), `tts.append`,
+    `tts.stop`, `tts.pause`/`resume`, Notifications `tts.segment`, `tts.done`; siehe `docs/runtime-api.md`.
+  - Messwerte (Profil `ci`, Test-Server, Ausgabe ins Leere, also nichts hörbar):
+
+    | | privat | Working Set |
+    |---|---|---|
+    | Pille, Antwort ohne Vorlesen (Spitze) | 19,8 MB | 42,8 MB |
+    | Pille, Antwort mit Vorlesen (Spitze) | 26,4–26,7 MB | 69 MB |
+    | Hintergrundprozess | unverändert | |
+
+    Stimmen laden 270 ms beim ersten Lauf (kalt), danach ~40 ms, parallel zum Warten auf das erste Token. Erster fertiger Satz → erster Puffer an der Ausgabe: 7–8 ms (Synthese 7 ms für 18 Zeichen); ohne
+    Vorladen waren es 281 ms. Der Hintergrundprozess lädt nichts davon: kein Aufruf auf seinem Weg, keine neue
+    DLL in `emberwick.exe` (`dumpbin /imports`: `avrt` und WinRT kamen schon mit Diktat und Oberfläche). Gestartet
+    wurde er dafür nicht, weil ein Entwicklungs-Hintergrundprozess den Autostart-Eintrag umschreibt.
+    Beobachtung: Die Pille holt den Antwortstrom pro Bild ab. In den nächtlichen Läufen (`--no-activate`)
+    zeichnete sie auch ohne Vorlesen nur alle 0,26–0,76 s, dann beginnt das Vorlesen entsprechend später; bei
+    eingeschaltetem Bildschirm noch prüfen.
+  - Offen: Unterbrechen durch Sprechen nur mit Echounterdrückung (bis dahin beendet erst das Diktat das
+    Vorlesen); kein Mitmarkieren des gelesenen Satzes; kein SSML und kein Audio-Streaming über die Laufzeit;
+    `tts.pause` gilt für alles, was die Laufzeit gerade vorliest; echte Wiedergabe über Lautsprecher nur im
+    `#[ignore]`-Test (`wasapi_plays_a_tone`), von Hand prüfen.
+  - Nächste Schritte Kitten TTS 2 nano: Ausführung aus `spikes/tts-bench/src/kitten.rs` als zweite `Engine`
+    (`kitten:<sprache>:<stimme>`) nach `crates/tts` holen; deutsches Aussprachelexikon ohne espeak-ng aus
+    Wiktionary (CC BY-SA, als eigene Datei mit Lizenzhinweis), ß und Flexionsformen ergänzen und kompakt
+    speichern (FST, Ziel 10–20 MB); G2P für unbekannte Wörter (Regeln oder kleines Modell); Englisch über
+    Kittens/misaki-Lexikon und BART-G2P als ONNX; int4-Variante auf Klang und Tempo prüfen; Modellpaket im
+    Manifest des Moduls `tts` (dann greift auch die ONNX-Runtime-Prüfung) und im Setup; Einstellung für die
+    Engine und gemeinsame Stimmenliste in `tts.voices` und der App.
 
 ## Phase 0: Prototypen (`spikes/`)
 
