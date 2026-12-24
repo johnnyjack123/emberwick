@@ -12,6 +12,8 @@ pub enum Section {
     Apps,
     Files,
     Notes,
+    /// One strip of thumbnails.
+    Photos,
     /// "Ask the assistant", "Search the web": always last, without a heading.
     Actions,
 }
@@ -22,6 +24,7 @@ impl Section {
             Section::Apps => tr!("Apps", "Apps"),
             Section::Files => tr!("Dateien", "Files"),
             Section::Notes => tr!("Notizen", "Notes"),
+            Section::Photos => tr!("Fotos", "Photos"),
             Section::Actions => "",
         }
     }
@@ -34,6 +37,7 @@ pub enum Target {
     App { id: String },
     File { path: PathBuf, dir: bool },
     Note { path: PathBuf, vault: Option<PathBuf> },
+    Photo { path: PathBuf },
     Ask(String),
     Web(String),
     /// Opens the app's page where folders for the notes search are added.
@@ -46,6 +50,7 @@ pub enum Icon {
     Folder,
     File,
     Note,
+    Photo,
     Assistant,
     Web,
     Add,
@@ -110,6 +115,16 @@ pub struct NoteHit {
     pub vault: Option<PathBuf>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct PhotoHit {
+    pub path: PathBuf,
+    pub title: String,
+    /// When it was taken (`2024-08-12T14:03:00`); may be empty.
+    pub taken: String,
+    /// Its tags in the user's language, best first.
+    pub tags: Vec<String>,
+}
+
 /// Everything besides the hits that shapes the list.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Extras {
@@ -132,8 +147,17 @@ pub fn limit_for(sections: usize) -> usize {
 }
 
 const MIN_APP_SCORE: f32 = 0.3;
+/// Thumbnails in the photo strip.
+pub const PHOTO_TILES: usize = 6;
 
-pub fn merge(query: &str, apps: &[AppEntry], files: &[FileHit], notes: &[NoteHit], x: Extras) -> Vec<Group> {
+pub fn merge(
+    query: &str,
+    apps: &[AppEntry],
+    files: &[FileHit],
+    notes: &[NoteHit],
+    photos: &[PhotoHit],
+    x: Extras,
+) -> Vec<Group> {
     let text = query.trim();
     let q = Query::new(text);
     let mut groups = Vec::new();
@@ -151,10 +175,15 @@ pub fn merge(query: &str, apps: &[AppEntry], files: &[FileHit], notes: &[NoteHit
             section: Section::Notes,
             rows: note_rows,
         });
+        groups.push(Group {
+            section: Section::Photos,
+            rows: photo_rows(photos),
+        });
         groups.retain(|g| !g.rows.is_empty());
         let limit = limit_for(groups.len());
         for g in &mut groups {
-            g.rows.truncate(limit);
+            // The strip is one line, however many photos it holds.
+            g.rows.truncate(if g.section == Section::Photos { PHOTO_TILES } else { limit });
         }
         // Stable: equal sections keep the order apps, files, notes.
         groups.sort_by(|a, b| best(b).total_cmp(&best(a)));
@@ -307,6 +336,47 @@ fn note_rows(q: &Query, notes: &[NoteHit], now_ms: i64) -> Vec<Row> {
     rows
 }
 
+fn photo_rows(photos: &[PhotoHit]) -> Vec<Row> {
+    photos
+        .iter()
+        .enumerate()
+        .map(|(rank, p)| {
+            let mut detail = taken_date(&p.taken);
+            let tags = p.tags.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+            if !tags.is_empty() {
+                if !detail.is_empty() {
+                    detail.push_str(" · ");
+                }
+                detail.push_str(&tags);
+            }
+            Row {
+                section: Section::Photos,
+                icon: Icon::Photo,
+                title: p.title.clone(),
+                detail,
+                meta: String::new(),
+                target: Target::Photo { path: p.path.clone() },
+                // Photos show what the words mean, never the words themselves: after an
+                // app or note that matches, before files that only share a few letters.
+                score: (0.55 - 0.02 * rank as f32).max(0.4),
+            }
+        })
+        .collect()
+}
+
+/// `2024-08-12T14:03:00` as the user reads a date.
+pub fn taken_date(iso: &str) -> String {
+    let b = iso.as_bytes();
+    if b.len() < 10 || b[4] != b'-' || b[7] != b'-' {
+        return String::new();
+    }
+    let (y, m, d) = (&iso[0..4], &iso[5..7], &iso[8..10]);
+    match emberwick_core::i18n::lang() {
+        emberwick_core::i18n::Lang::De => format!("{d}.{m}.{y}"),
+        emberwick_core::i18n::Lang::En => format!("{y}-{m}-{d}"),
+    }
+}
+
 fn same_path(a: &std::path::Path, b: &std::path::Path) -> bool {
     a.as_os_str().eq_ignore_ascii_case(b.as_os_str())
 }
@@ -443,14 +513,14 @@ mod tests {
     #[test]
     fn apps_rank_by_match_and_duplicates_go() {
         let _l = emberwick_core::i18n::scoped(emberwick_core::i18n::Lang::De);
-        let g = merge("word", &apps(), &[], &[], Extras::default());
+        let g = merge("word", &apps(), &[], &[], &[], Extras::default());
         assert_eq!(
             titles(&g),
             [(Section::Apps, vec!["Microsoft Word".to_string(), "WordPad".into()])]
         );
-        let g = merge("grosse", &apps(), &[], &[], Extras::default());
+        let g = merge("grosse", &apps(), &[], &[], &[], Extras::default());
         assert_eq!(g[0].rows[0].title, "Größenrechner");
-        let g = merge("vsc", &apps(), &[], &[], Extras::default());
+        let g = merge("vsc", &apps(), &[], &[], &[], Extras::default());
         assert_eq!(g[0].rows[0].target, Target::App { id: "vscode".into() });
     }
 
@@ -463,7 +533,7 @@ mod tests {
             note(r"C:\Tresor\Brot.md", "Brot"),
             note(r"C:\Daten\Brot 3.txt", "Brot 3"),
         ];
-        let g = merge("brot", &apps(), &files, &notes, x());
+        let g = merge("brot", &apps(), &files, &notes, &[], x());
         let order: Vec<Section> = g.iter().map(|g| g.section).collect();
         // The exact note title beats files that only start with the word; no app matches.
         assert_eq!(order, [Section::Notes, Section::Files, Section::Actions]);
@@ -478,7 +548,7 @@ mod tests {
         // An exact app wins over everything; three sections share eight rows.
         let notes = vec![note(r"C:\Tresor\Rechnen.md", "Rechnen lernen")];
         let files = vec![file(r"C:\Daten\Rechner.xlsx")];
-        let g = merge("rechner", &apps(), &files, &notes, x());
+        let g = merge("rechner", &apps(), &files, &notes, &[], x());
         let order: Vec<Section> = g.iter().map(|g| g.section).collect();
         assert_eq!(order, [Section::Apps, Section::Files, Section::Notes, Section::Actions]);
         assert_eq!(limit_for(3), 4);
@@ -487,7 +557,7 @@ mod tests {
     #[test]
     fn actions_come_last_and_carry_the_query() {
         let _l = emberwick_core::i18n::scoped(emberwick_core::i18n::Lang::En);
-        let g = merge("  wie spät ist es  ", &[], &[], &[], x());
+        let g = merge("  wie spät ist es  ", &[], &[], &[], &[], x());
         assert_eq!(g.len(), 1);
         assert_eq!(g[0].section, Section::Actions);
         assert_eq!(g[0].rows[0].target, Target::Ask("wie spät ist es".into()));
@@ -498,16 +568,16 @@ mod tests {
             web: false,
             ..x()
         };
-        assert!(merge("abc", &[], &[], &[], off).is_empty());
+        assert!(merge("abc", &[], &[], &[], &[], off).is_empty());
         // An empty query shows nothing but the hint to add folders.
-        assert!(merge("  ", &apps(), &[], &[], x()).is_empty());
+        assert!(merge("  ", &apps(), &[], &[], &[], x()).is_empty());
         let hint = Extras {
             add_folders_hint: true,
             ..x()
         };
-        let g = merge("", &apps(), &[], &[], hint);
+        let g = merge("", &apps(), &[], &[], &[], hint);
         assert_eq!(g[0].rows[0].target, Target::AddFolders);
-        assert!(merge("word", &apps(), &[], &[], hint).iter().all(|g| g.rows.iter().all(|r| r.target != Target::AddFolders)));
+        assert!(merge("word", &apps(), &[], &[], &[], hint).iter().all(|g| g.rows.iter().all(|r| r.target != Target::AddFolders)));
     }
 
     #[test]
@@ -517,9 +587,37 @@ mod tests {
             note(r"C:\T\b.md", "Packliste"),
             note(r"C:\T\c.md", "Norwegen"),
         ];
-        let g = merge("norwegen", &[], &[], &notes, Extras::default());
+        let g = merge("norwegen", &[], &[], &notes, &[], Extras::default());
         let t: Vec<&str> = g[0].rows.iter().map(|r| r.title.as_str()).collect();
         assert_eq!(t, ["Norwegen", "Urlaubsplanung", "Packliste"]);
+    }
+
+    #[test]
+    fn photos_form_one_strip_after_strong_matches() {
+        let _l = emberwick_core::i18n::scoped(emberwick_core::i18n::Lang::De);
+        let photos: Vec<PhotoHit> = (0..9)
+            .map(|i| PhotoHit {
+                path: format!(r"C:\Bilder\IMG_{i}.jpg").into(),
+                title: format!("IMG_{i}.jpg"),
+                taken: if i == 0 { "2024-08-12T14:03:00".into() } else { String::new() },
+                tags: vec!["Katze".into(), "Haustier".into(), "Tier".into(), "Sofa".into()],
+            })
+            .collect();
+        let notes = vec![note(r"C:\T\Katze.md", "Katze")];
+        let g = merge("katze", &apps(), &[], &notes, &photos, x());
+        let order: Vec<Section> = g.iter().map(|g| g.section).collect();
+        assert_eq!(order, [Section::Notes, Section::Photos, Section::Actions]);
+        // Six tiles, though two sections otherwise share the space five rows each.
+        assert_eq!(g[1].rows.len(), PHOTO_TILES);
+        assert_eq!(g[1].rows[0].target, Target::Photo { path: r"C:\Bilder\IMG_0.jpg".into() });
+        assert_eq!(g[1].rows[0].detail, "12.08.2024 · Katze, Haustier, Tier");
+        assert_eq!(g[1].rows[1].detail, "Katze, Haustier, Tier");
+        // Photos alone lead.
+        let g = merge("katze", &[], &[], &[], &photos, x());
+        assert_eq!(g[0].section, Section::Photos);
+        let _l = emberwick_core::i18n::scoped(emberwick_core::i18n::Lang::En);
+        assert_eq!(taken_date("2024-08-12T14:03:00"), "2024-08-12");
+        assert_eq!(taken_date(""), "");
     }
 
     #[test]
@@ -536,7 +634,7 @@ mod tests {
 
     #[test]
     fn the_selection_moves_and_stays_on_the_chosen_row() {
-        let a = merge("e", &apps(), &[], &[], x());
+        let a = merge("e", &apps(), &[], &[], &[], x());
         let rows = flat(&a);
         let mut sel = Selection::default();
         sel.up(&rows);

@@ -29,7 +29,9 @@ pub enum How {
 pub fn open(target: &Target, how: How) -> Result<(), String> {
     match target {
         Target::App { id } => shell(&format!("shell:AppsFolder\\{id}"), None),
-        Target::File { path, .. } | Target::Note { path, .. } if how == How::Folder => show_in_folder(path),
+        Target::File { path, .. } | Target::Note { path, .. } | Target::Photo { path } if how == How::Folder => {
+            show_in_folder(path)
+        }
         Target::Note {
             path,
             vault: Some(_),
@@ -37,7 +39,7 @@ pub fn open(target: &Target, how: How) -> Result<(), String> {
             warn!("Obsidian nicht erreichbar ({e}), öffne mit dem Standardprogramm");
             open_path(path)
         }),
-        Target::File { path, .. } | Target::Note { path, .. } => open_path(path),
+        Target::File { path, .. } | Target::Note { path, .. } | Target::Photo { path } => open_path(path),
         Target::Web(text) => match crate::circle::text_search_url(text) {
             Some(url) => shell(&url, None),
             None => Ok(()),

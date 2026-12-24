@@ -1,19 +1,23 @@
 //! The launcher window: a search box, the results in sections below it, and a
 //! status line. Grows downwards from a fixed top edge as results arrive.
 
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 
-use windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_NONE;
+use windows::Win32::Graphics::Direct2D::{
+    D2D1_BITMAP_OPTIONS_NONE, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, ID2D1Bitmap1,
+};
 use windows::Win32::Graphics::DirectWrite::{IDWriteTextFormat, IDWriteTextLayout};
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_ESCAPE, VK_RETURN, VK_UP};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_UP};
 use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 use windows::core::Result;
 
 use emberwick_core::config::Launcher as Settings;
 use emberwick_core::ipc::Command;
 use emberwick_core::{info, tr, warn};
-use emberwick_ui::gfx::{Gfx, Rect, RectExt, rect, v2};
+use emberwick_ui::gfx::{Gfx, Rect, RectExt, inflate, rect, v2};
 use emberwick_ui::host::{Presence, Scene};
 use emberwick_ui::text::{self, icon};
 use emberwick_ui::theme::{Color, Theme};
@@ -22,7 +26,10 @@ use emberwick_ui::widgets::{TextField, TextFieldStyle};
 
 use super::notes::{Event as NotesEvent, Folder, Notes};
 use super::open::{self, How};
-use super::results::{self, AppEntry, Extras, FileHit, Group, Icon, NoteHit, Row, Section, Selection, Target};
+use super::photos::{Event as PhotosEvent, Photos, Thumb};
+use super::results::{
+    self, AppEntry, Extras, FileHit, Group, Icon, NoteHit, PhotoHit, Row, Section, Selection, Target,
+};
 use crate::worker::Ipc;
 
 pub const WIDTH: f32 = 680.0;
@@ -35,6 +42,15 @@ const LIST_PAD: f32 = 6.0;
 const PAD_X: f32 = 8.0;
 /// Files and notes are searched from this many characters on.
 const MIN_SEARCH_CHARS: usize = 2;
+/// Photos from this many: two letters mean nothing to the photo model.
+const MIN_PHOTO_CHARS: usize = 3;
+/// The photo strip: square thumbnails, then a caption for the selected one.
+const TILE: f32 = 100.0;
+const TILE_GAP: f32 = 8.0;
+const TILE_RADIUS: f32 = 6.0;
+const STRIP_H: f32 = TILE + 8.0 + 30.0;
+/// Thumbnails kept per launcher; each is a small GPU bitmap.
+const MAX_THUMBS: usize = 36;
 /// Enter before the apps or files have answered waits this long for them.
 const ENTER_WAIT_S: f64 = 0.8;
 
@@ -42,6 +58,7 @@ const ICON_APP: &str = "\u{E71D}";
 const ICON_FILE: &str = "\u{E8A5}";
 const ICON_FOLDER: &str = "\u{E8B7}";
 const ICON_NOTE: &str = "\u{E70B}";
+const ICON_PHOTO: &str = "\u{E91B}";
 const ICON_ASSISTANT: &str = "\u{E8BD}";
 const ICON_WEB: &str = "\u{E774}";
 const ICON_ADD: &str = "\u{E710}";
@@ -60,6 +77,17 @@ pub struct Sources {
     pub apps: Option<Receiver<Vec<AppEntry>>>,
     pub files: Option<FilesChannel>,
     pub notes: Option<Notes>,
+    pub photos: Option<Photos>,
+}
+
+/// A photo's thumbnail on its way to the screen.
+pub enum Thumbnail {
+    Waiting,
+    /// Pixels from the thumbnail thread; a bitmap at the next frame.
+    Pixels(Thumb),
+    Ready(ID2D1Bitmap1, f32, f32),
+    /// The shell has none: a glyph instead.
+    Missing,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -101,6 +129,11 @@ pub struct Launcher<'a> {
     pub notes_meaning: (u64, Vec<NoteHit>),
     pub folders: Option<std::result::Result<Vec<Folder>, String>>,
     pub meaning: Meaning,
+    pub photos: (u64, Vec<PhotoHit>),
+    pub photo_folders: Option<std::result::Result<usize, String>>,
+    pub photo_meaning: Meaning,
+    pub thumbs: HashMap<PathBuf, Thumbnail>,
+    scale: f32,
     // What is shown.
     query: String,
     generation: u64,
@@ -127,6 +160,7 @@ pub struct Launcher<'a> {
     pub first_apps_ms: Option<f64>,
     pub first_files_ms: Option<f64>,
     pub first_meaning_ms: Option<f64>,
+    pub first_photos_ms: Option<f64>,
 }
 
 impl<'a> Launcher<'a> {
@@ -161,6 +195,11 @@ impl<'a> Launcher<'a> {
             notes_meaning: (0, Vec::new()),
             folders: None,
             meaning: Meaning::Loading,
+            photos: (0, Vec::new()),
+            photo_folders: None,
+            photo_meaning: Meaning::Loading,
+            thumbs: HashMap::new(),
+            scale: 1.0,
             query: String::new(),
             generation: 0,
             groups: Vec::new(),
@@ -183,6 +222,7 @@ impl<'a> Launcher<'a> {
             first_apps_ms: None,
             first_files_ms: None,
             first_meaning_ms: None,
+            first_photos_ms: None,
         }
     }
 
@@ -289,6 +329,32 @@ impl<'a> Launcher<'a> {
                 }
             }
         }
+        if let Some(photos) = &self.sources.photos {
+            while let Ok(e) = photos.events.try_recv() {
+                changed = true;
+                match e {
+                    PhotosEvent::Folders(f) => {
+                        if !matches!(f, Ok(n) if n > 0) {
+                            self.photo_meaning = Meaning::Off(String::new());
+                        }
+                        self.photo_folders = Some(f);
+                    }
+                    PhotosEvent::Hits { generation, hits } if generation >= self.photos.0 => {
+                        if self.first_photos_ms.is_none() && !hits.is_empty() {
+                            self.first_photos_ms = Some(Self::now_ms());
+                        }
+                        self.photos = (generation, hits);
+                    }
+                    PhotosEvent::Hits { .. } => {}
+                    PhotosEvent::Warm => self.photo_meaning = Meaning::Warm,
+                    PhotosEvent::MeaningOff(why) => self.photo_meaning = Meaning::Off(why),
+                    PhotosEvent::Thumb(t) => {
+                        let slot = if t.bgra.is_empty() { Thumbnail::Missing } else { Thumbnail::Pixels(t.clone()) };
+                        self.thumbs.insert(t.path, slot);
+                    }
+                }
+            }
+        }
         changed
     }
 
@@ -315,6 +381,11 @@ impl<'a> Launcher<'a> {
                 n.search(self.generation, &text);
             }
         }
+        if text.chars().count() < MIN_PHOTO_CHARS {
+            self.photos.1.clear();
+        } else if let Some(p) = &self.sources.photos {
+            p.search(self.generation, &text);
+        }
         self.rebuild(true);
     }
 
@@ -340,13 +411,14 @@ impl<'a> Launcher<'a> {
         let apps = if s.apps { self.apps.as_ref().unwrap_or(&none) } else { &none };
         let files = if s.files { self.files.as_slice() } else { &[] };
         let notes = if s.notes { self.notes() } else { Vec::new() };
+        let photos = if s.photos { self.photos.1.as_slice() } else { &[] };
         let extras = Extras {
             ask: s.ask_assistant,
             web: s.web_search,
             add_folders_hint: s.notes && matches!(&self.folders, Some(Ok(f)) if f.is_empty()) && self.folder.is_none(),
             now_ms: emberwick_core::time::now_ms(),
         };
-        let mut groups = results::merge(&self.query, apps, files, &notes, extras);
+        let mut groups = results::merge(&self.query, apps, files, &notes, photos, extras);
         fit(&mut groups, self.max_h - SEARCH_H - FOOTER_H - 2.0 * LIST_PAD - 1.0);
         if self.first_apps_ms.is_none() && groups.iter().any(|g| g.section == Section::Apps) {
             self.first_apps_ms = Some(Self::now_ms());
@@ -355,6 +427,81 @@ impl<'a> Launcher<'a> {
         let flat = results::flat(&self.groups);
         self.sel.refresh(&flat, new_query);
         self.hover = None;
+        self.request_thumbs();
+    }
+
+    fn shown_photos(&self) -> Vec<PathBuf> {
+        self.groups
+            .iter()
+            .filter(|g| g.section == Section::Photos)
+            .flat_map(|g| g.rows.iter())
+            .filter_map(|r| match &r.target {
+                Target::Photo { path } => Some(path.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Asks for the thumbnails of the shown photos that never came, once there is a
+    /// photo among them not asked for yet.
+    fn request_thumbs(&mut self) {
+        let shown = self.shown_photos();
+        if self.thumbs.len() > MAX_THUMBS {
+            self.thumbs.retain(|p, _| shown.contains(p));
+        }
+        let Some(src) = &self.sources.photos else {
+            return;
+        };
+        if !shown.iter().any(|p| !self.thumbs.contains_key(p)) {
+            return;
+        }
+        let want: Vec<PathBuf> = shown
+            .into_iter()
+            .filter(|p| matches!(self.thumbs.get(p), None | Some(Thumbnail::Waiting)))
+            .collect();
+        for p in &want {
+            self.thumbs.insert(p.clone(), Thumbnail::Waiting);
+        }
+        src.thumbnails(want, (self.tile() * self.scale).ceil() as i32);
+    }
+
+    /// Side of a thumbnail: six fit across.
+    fn tile(&self) -> f32 {
+        let n = results::PHOTO_TILES as f32;
+        ((self.w - 40.0 - (n - 1.0) * TILE_GAP) / n).clamp(48.0, TILE)
+    }
+
+    /// The flat indices of the photo strip.
+    fn photo_range(&self) -> Option<Range<usize>> {
+        let mut start = 0;
+        for g in &self.groups {
+            if g.section == Section::Photos {
+                return Some(start..start + g.rows.len());
+            }
+            start += g.rows.len();
+        }
+        None
+    }
+
+    fn photo_selected(&self) -> bool {
+        self.photo_range().is_some_and(|r| r.contains(&self.sel.index))
+    }
+
+    /// The thumbnail's bitmap, made from its pixels at the first frame that shows it.
+    fn bitmap(&mut self, gfx: &Gfx, path: &Path) -> Result<Option<(ID2D1Bitmap1, f32, f32)>> {
+        let made = match self.thumbs.get(path) {
+            Some(Thumbnail::Ready(b, w, h)) => return Ok(Some((b.clone(), *w, *h))),
+            Some(Thumbnail::Pixels(t)) => {
+                let b = gfx.create_bitmap(t.width, t.height, 96.0, D2D1_BITMAP_OPTIONS_NONE)?;
+                // SAFETY: `bgra` holds `height` rows of `width` 32-bit pixels.
+                unsafe { b.CopyFromMemory(None, t.bgra.as_ptr().cast(), t.width * 4)? };
+                (b, t.width as f32, t.height as f32)
+            }
+            _ => return Ok(None),
+        };
+        self.thumbs
+            .insert(path.to_path_buf(), Thumbnail::Ready(made.0.clone(), made.1, made.2));
+        Ok(Some(made))
     }
 
     fn target_height(&self) -> f32 {
@@ -376,6 +523,16 @@ impl<'a> Launcher<'a> {
                 y += HEADER_H;
             } else {
                 y += 7.0;
+            }
+            if g.section == Section::Photos {
+                let tile = self.tile();
+                for k in 0..g.rows.len() {
+                    let x = 20.0 + k as f32 * (tile + TILE_GAP);
+                    self.rows.push((rect(x, y + 4.0, x + tile, y + 4.0 + tile), i));
+                    i += 1;
+                }
+                y += STRIP_H;
+                continue;
             }
             for r in &g.rows {
                 let h = row_height(r);
@@ -476,6 +633,13 @@ impl<'a> Launcher<'a> {
                 _ => {}
             }
         }
+        if self.settings.photos
+            && self.query.trim().chars().count() >= MIN_PHOTO_CHARS
+            && matches!(self.photo_folders, Some(Ok(n)) if n > 0)
+            && self.photo_meaning == Meaning::Loading
+        {
+            return Some(tr!("Fotosuche lädt …", "Photo search is loading …").into());
+        }
         if self.settings.files && self.files_off.is_some() {
             return Some(tr!("Dateisuche aus: Windows-Suche läuft nicht", "No file search: Windows Search isn't running").into());
         }
@@ -506,6 +670,7 @@ impl<'a> Launcher<'a> {
             Icon::File => ICON_FILE,
             Icon::Folder => ICON_FOLDER,
             Icon::Note => ICON_NOTE,
+            Icon::Photo => ICON_PHOTO,
             Icon::Assistant => ICON_ASSISTANT,
             Icon::Web => ICON_WEB,
             Icon::Add => ICON_ADD,
@@ -551,6 +716,82 @@ impl<'a> Launcher<'a> {
         }
         Ok(())
     }
+
+    /// The photo strip at `top`: thumbnails, then what the selected one is.
+    fn draw_strip(&mut self, dc: &DrawCx, top: f32, rows: &[Row], first: usize) -> Result<()> {
+        let (gfx, th) = (dc.gfx, dc.theme);
+        let tile = self.tile();
+        for (k, row) in rows.iter().enumerate() {
+            let Target::Photo { path } = &row.target else {
+                continue;
+            };
+            let x = 20.0 + k as f32 * (tile + TILE_GAP);
+            let r = rect(x, top + 4.0, x + tile, top + 4.0 + tile);
+            let bitmap = self.bitmap(gfx, path)?;
+            gfx.push_rounded_layer(r, TILE_RADIUS, 1.0)?;
+            gfx.fill_rect(r, th.c.subtle_fill_secondary);
+            match bitmap {
+                Some((b, w, h)) => {
+                    // Fills the square: the middle of a photo that is not one.
+                    let side = w.min(h);
+                    let src = rect((w - side) / 2.0, (h - side) / 2.0, (w + side) / 2.0, (h + side) / 2.0);
+                    // SAFETY: drawing between BeginDraw/EndDraw of the host.
+                    unsafe {
+                        gfx.dc.DrawBitmap(
+                            &b,
+                            Some(&r),
+                            1.0,
+                            D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
+                            Some(&src),
+                            None,
+                        )
+                    };
+                }
+                None => {
+                    let (il, iw, ih) = self.labels.get(gfx, 0, &dc.fonts.icon, ICON_PHOTO)?;
+                    self.text(
+                        dc,
+                        &il,
+                        (r.left + r.right - iw) / 2.0,
+                        (r.top + r.bottom - ih) / 2.0,
+                        th.c.text_tertiary,
+                    );
+                }
+            }
+            gfx.pop_layer();
+            let i = first + k;
+            if i == self.sel.index {
+                gfx.stroke_rrect(inflate(r, 2.5), TILE_RADIUS + 2.5, th.c.accent_fill, 2.0);
+            } else if self.hover == Some(i) {
+                gfx.stroke_rrect(r, TILE_RADIUS, th.c.control_strong_stroke, 1.0);
+            } else {
+                gfx.stroke_rrect(r, TILE_RADIUS, th.c.card_stroke, 1.0);
+            }
+        }
+        // The caption names the selected photo, else the best one.
+        let selected = (first..first + rows.len()).contains(&self.sel.index);
+        let Some(row) = rows.get(if selected { self.sel.index - first } else { 0 }) else {
+            return Ok(());
+        };
+        let cy = top + 4.0 + tile + 8.0 + 13.0;
+        let mut right = self.w - 20.0;
+        if selected {
+            let (l, w, h) = self.labels.get(gfx, 1, &dc.fonts.caption, tr!("Strg+↵ Ordner", "Ctrl+↵ folder"))?;
+            self.text(dc, &l, right - w, cy - h / 2.0, th.c.text_tertiary);
+            right -= w + 12.0;
+        }
+        let max_w = (right - 20.0).max(40.0);
+        let title = fitted(gfx, &dc.fonts.caption, &row.title, max_w * 0.55)?;
+        let m = text::metrics(&title);
+        self.text(dc, &title, 20.0, cy - m.height / 2.0, th.c.text_primary);
+        if !row.detail.is_empty() {
+            let x = 20.0 + m.width + 10.0;
+            let detail = fitted(gfx, &dc.fonts.caption, &row.detail, (right - x).max(20.0))?;
+            let h = text::metrics(&detail).height;
+            self.text(dc, &detail, x, cy - h / 2.0, th.c.text_secondary);
+        }
+        Ok(())
+    }
 }
 
 /// Removes rows until the list fits: from the longest section, never its last row.
@@ -562,7 +803,8 @@ fn fit(groups: &mut [Group], max: f32) {
         }
         let longest = groups
             .iter_mut()
-            .filter(|g| g.section != Section::Actions && g.rows.len() > 1)
+            // The strip keeps its height with fewer photos.
+            .filter(|g| !matches!(g.section, Section::Actions | Section::Photos) && g.rows.len() > 1)
             .max_by_key(|g| g.rows.len());
         match longest {
             Some(g) => {
@@ -578,6 +820,9 @@ fn row_height(r: &Row) -> f32 {
 }
 
 fn group_height(g: &Group) -> f32 {
+    if g.section == Section::Photos {
+        return HEADER_H + STRIP_H;
+    }
     let head = if g.section == Section::Actions { 7.0 } else { HEADER_H };
     head + g.rows.iter().map(row_height).sum::<f32>()
 }
@@ -633,10 +878,30 @@ impl Scene for Launcher<'_> {
             }
             Input::KeyDown { key, .. } if *key == VK_DOWN.0 || *key == VK_UP.0 => {
                 let flat = results::flat(&self.groups);
-                if *key == VK_DOWN.0 {
-                    self.sel.down(&flat);
-                } else {
-                    self.sel.up(&flat);
+                let down = *key == VK_DOWN.0;
+                match self.photo_range() {
+                    // The strip is one line: up and down leave it.
+                    Some(r) if r.contains(&self.sel.index) => {
+                        if down && r.end < flat.len() {
+                            self.sel.set(r.end, &flat);
+                        } else if !down && r.start > 0 {
+                            self.sel.set(r.start - 1, &flat);
+                        }
+                    }
+                    // And enter it at its start.
+                    Some(r) if !down && self.sel.index == r.end => self.sel.set(r.start, &flat),
+                    _ if down => self.sel.down(&flat),
+                    _ => self.sel.up(&flat),
+                }
+                cx.redraw();
+                return;
+            }
+            Input::KeyDown { key, .. } if (*key == VK_LEFT.0 || *key == VK_RIGHT.0) && self.photo_selected() => {
+                let flat = results::flat(&self.groups);
+                if let Some(r) = self.photo_range() {
+                    let i = self.sel.index;
+                    let next = if *key == VK_LEFT.0 { i.saturating_sub(1).max(r.start) } else { (i + 1).min(r.end - 1) };
+                    self.sel.set(next, &flat);
                 }
                 cx.redraw();
                 return;
@@ -691,6 +956,7 @@ impl Scene for Launcher<'_> {
     fn update(&mut self, cx: &mut Cx) {
         self.t0.get_or_insert(cx.now);
         self.now = cx.now;
+        self.scale = cx.scale;
         if !self.started {
             self.started = true;
             let id = self.field.id();
@@ -751,6 +1017,12 @@ impl Scene for Launcher<'_> {
                 self.text(dc, &l, 20.0, y + HEADER_H - h - 4.0, th.c.text_secondary);
                 y += HEADER_H;
             }
+            if g.section == Section::Photos {
+                self.draw_strip(dc, y, &g.rows, i)?;
+                i += g.rows.len();
+                y += STRIP_H;
+                continue;
+            }
             for r in &g.rows {
                 let rr = rect(PAD_X, y, self.w - PAD_X, y + row_height(r));
                 let selected = i == self.sel.index;
@@ -766,7 +1038,11 @@ impl Scene for Launcher<'_> {
         gfx.fill_rect(rect(0.0, top, self.w, self.h), th.c.subtle_fill_tertiary);
         gfx.fill_rect(rect(0.0, top, self.w, top + 1.0), th.c.divider);
         let cy = top + FOOTER_H / 2.0;
-        let hints = tr!("↑↓ Auswählen   ↵ Öffnen   Esc Schließen", "↑↓ Select   ↵ Open   Esc Close");
+        let hints = if self.photo_selected() {
+            tr!("←→ Foto wählen   ↵ Öffnen   Esc Schließen", "←→ Pick a photo   ↵ Open   Esc Close")
+        } else {
+            tr!("↑↓ Auswählen   ↵ Öffnen   Esc Schließen", "↑↓ Select   ↵ Open   Esc Close")
+        };
         let (l, w, h) = self.labels.get(gfx, 1, &dc.fonts.caption, hints)?;
         self.text(dc, &l, self.w - 16.0 - w, cy - h / 2.0, th.c.text_tertiary);
         if let Some(s) = self.status() {
@@ -825,5 +1101,13 @@ impl Launcher<'_> {
 
     pub fn set_error_for_demo(&mut self, e: &str) {
         self.error = Some(e.to_string());
+    }
+
+    /// Snapshots: selects the `n`th photo of the strip.
+    pub fn select_photo_for_demo(&mut self, n: usize) {
+        if let Some(r) = self.photo_range() {
+            let flat = results::flat(&self.groups);
+            self.sel.set((r.start + n).min(r.end - 1), &flat);
+        }
     }
 }

@@ -113,11 +113,21 @@ fn list(c: &mut Client) -> Result<Vec<Folder>, Error> {
     Ok(folders(&v))
 }
 
+/// Whether an `index.list` entry may be read for `content` (`notes` or `photos`);
+/// runtimes from before photos list notes folders only.
+pub fn has_content(f: &Value, content: &str) -> bool {
+    match f["content"].as_array() {
+        Some(list) => list.iter().any(|c| c == content),
+        None => content == "notes",
+    }
+}
+
 pub fn folders(v: &Value) -> Vec<Folder> {
     v["indexes"]
         .as_array()
         .map(|a| {
             a.iter()
+                .filter(|f| has_content(f, "notes"))
                 .filter_map(|f| {
                     Some(Folder {
                         path: PathBuf::from(f["path"].as_str()?),
@@ -392,6 +402,8 @@ mod tests {
         let f = folders(&json!({ "indexes": [{ "path": "C:\\T", "state": "ready", "files": 3, "synced_at": 7 }] }));
         assert_eq!(f, [Folder { path: "C:\\T".into(), state: "ready".into(), files: 3, synced_ms: 7 }]);
         assert!(folders(&json!({})).is_empty());
+        let photos_only = json!({ "indexes": [{ "path": "C:\\B", "content": ["photos"] }] });
+        assert!(folders(&photos_only).is_empty(), "photo folders are not notes folders");
     }
 
     #[test]

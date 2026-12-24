@@ -1,6 +1,6 @@
 //! `--snapshot <dir>`: renders the launcher's states offscreen, dark and light,
 //! over the pill's synthetic desktop. Demo data only: never the user's apps,
-//! files or notes.
+//! files, notes or photos (the thumbnails are drawn here).
 
 use std::path::{Path, PathBuf};
 
@@ -15,8 +15,9 @@ use emberwick_ui::text;
 use emberwick_ui::theme::{AccentPalette, Mode, Theme};
 
 use super::notes::Folder;
-use super::results::{AppEntry, FileHit, NoteHit};
-use super::view::{Launcher, Meaning, SEARCH_H, Setup, Sources, WIDTH};
+use super::photos::Thumb;
+use super::results::{AppEntry, FileHit, NoteHit, PhotoHit};
+use super::view::{Launcher, Meaning, SEARCH_H, Setup, Sources, Thumbnail, WIDTH};
 use crate::assist::snapshot::{DESK, DPI, Place, compose, desktop};
 
 const MAX_H: f32 = 600.0;
@@ -37,9 +38,10 @@ pub fn render_all(dir: &Path) -> Result<()> {
         windows::core::Error::new(windows::core::HRESULT(0x8007_0003u32 as i32), e.to_string())
     })?;
     let gfx = Gfx::new()?;
-    let states: [(&str, Prepare); 5] = [
+    let states: [(&str, Prepare); 6] = [
         ("empty", empty),
         ("all", all),
+        ("photos", photos),
         ("notes-obsidian", notes_obsidian),
         ("loading", loading),
         ("error", error),
@@ -69,6 +71,7 @@ fn launcher(gfx: &Gfx) -> Launcher<'static> {
             apps: None,
             files: None,
             notes: None,
+            photos: None,
         },
         max_h: MAX_H,
         width: WIDTH,
@@ -219,4 +222,108 @@ fn error(l: &mut Launcher) {
         "Öffnen fehlgeschlagen: Zugriff verweigert",
         "Couldn't open it: access denied",
     ));
+}
+
+/// Photos by what they show, under a note; one thumbnail still on its way.
+fn photos(l: &mut Launcher) {
+    type_query(l, &t("berge am see", "mountains by a lake"));
+    l.notes_meaning = (
+        l.generation(),
+        vec![note(
+            r"C:\Users\Demo\Notizen\Reisen\Dolomiten.md",
+            &t("Dolomiten", "Dolomites"),
+            &t("Wanderungen", "Hikes"),
+            &t("Pragser Wildsee früh morgens, dann zur Seekofelhütte", "Lake Braies early in the morning, then up to the hut"),
+            true,
+        )],
+    );
+    let hits: Vec<PhotoHit> = (0..6)
+        .map(|i| {
+            let name = format!("IMG_{:04}.jpg", 2041 + i * 7);
+            PhotoHit {
+                path: PathBuf::from(format!(r"C:\Users\Demo\Bilder\Urlaub 2024\{name}")),
+                title: name,
+                taken: format!("2024-08-{:02}T09:{:02}:00", 12 + i / 2, 10 + i * 3),
+                tags: vec![t("Berg", "mountain"), t("See", "lake"), t("Himmel", "sky")],
+            }
+        })
+        .collect();
+    for (i, h) in hits.iter().enumerate() {
+        let slot = if i == 5 {
+            Thumbnail::Waiting
+        } else {
+            Thumbnail::Pixels(demo_thumb(&h.path, i))
+        };
+        l.thumbs.insert(h.path.clone(), slot);
+    }
+    l.photos = (l.generation(), hits);
+    l.rebuild(false);
+    // The second photo, to show the selection and its caption.
+    l.select_photo_for_demo(1);
+}
+
+/// A drawn landscape: sky, mountains, a lake. Each `seed` changes light and peaks.
+fn demo_thumb(path: &std::path::Path, seed: usize) -> Thumb {
+    let (w, h) = (192usize, 144usize);
+    // Sky top and horizon, mountain, water: morning, noon, dusk, overcast, evening.
+    let palettes: [[[f32; 3]; 4]; 5] = [
+        [[0.36, 0.56, 0.86], [0.86, 0.90, 0.96], [0.33, 0.38, 0.47], [0.20, 0.42, 0.52]],
+        [[0.20, 0.45, 0.85], [0.70, 0.84, 0.96], [0.28, 0.36, 0.30], [0.12, 0.38, 0.45]],
+        [[0.30, 0.25, 0.50], [0.98, 0.62, 0.40], [0.25, 0.20, 0.30], [0.35, 0.25, 0.35]],
+        [[0.62, 0.66, 0.72], [0.86, 0.88, 0.90], [0.40, 0.43, 0.46], [0.36, 0.44, 0.48]],
+        [[0.12, 0.20, 0.42], [0.95, 0.72, 0.45], [0.18, 0.18, 0.26], [0.20, 0.24, 0.36]],
+    ];
+    let [sky_top, sky_low, rock, water] = palettes[seed % palettes.len()];
+    let peaks: Vec<(f32, f32, f32)> = (0..3)
+        .map(|k| {
+            let r = ((seed * 7 + k * 13) % 17) as f32 / 17.0;
+            (0.15 + 0.35 * k as f32 + 0.1 * r, 0.22 + 0.2 * r, 1.1 + 0.8 * r)
+        })
+        .collect();
+    let horizon = 0.66;
+    let sun = (0.25 + 0.5 * ((seed * 5) % 7) as f32 / 7.0, 0.22);
+    let mix = |a: [f32; 3], b: [f32; 3], t: f32| [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t.clamp(0.0, 1.0));
+    let ridge = |x: f32| {
+        peaks
+            .iter()
+            .map(|&(c, top, slope)| top + (x - c).abs() * slope)
+            .fold(horizon, f32::min)
+    };
+    let mut bgra = vec![0u8; w * h * 4];
+    for y in 0..h {
+        for x in 0..w {
+            let (fx, fy) = (x as f32 / w as f32, y as f32 / h as f32);
+            // The lake mirrors what lies above the horizon, darker.
+            let (sy, reflected) = if fy > horizon { (2.0 * horizon - fy, true) } else { (fy, false) };
+            let r = ridge(fx);
+            let mut c = if sy >= r {
+                let snow = sy < r + 0.05 && r < 0.4;
+                if snow { [0.93, 0.94, 0.96] } else { mix(rock, [0.1, 0.1, 0.12], (sy - r) * 1.5) }
+            } else {
+                let mut c = mix(sky_top, sky_low, sy / horizon);
+                let d = ((fx - sun.0).powi(2) * 1.8 + (sy - sun.1).powi(2)).sqrt();
+                if d < 0.06 {
+                    c = mix(c, [1.0, 0.96, 0.85], 1.0);
+                } else if d < 0.2 {
+                    c = mix(c, [1.0, 0.92, 0.75], (0.2 - d) * 2.0);
+                }
+                c
+            };
+            if reflected {
+                let ripple = ((y as f32 * 0.9).sin() * 0.5 + 0.5) * 0.08;
+                c = mix(mix(c, water, 0.55), [0.0, 0.0, 0.0], 0.1 + ripple);
+            }
+            let o = (y * w + x) * 4;
+            bgra[o] = (c[2] * 255.0) as u8;
+            bgra[o + 1] = (c[1] * 255.0) as u8;
+            bgra[o + 2] = (c[0] * 255.0) as u8;
+            bgra[o + 3] = 255;
+        }
+    }
+    Thumb {
+        path: path.to_path_buf(),
+        width: w as u32,
+        height: h as u32,
+        bgra,
+    }
 }

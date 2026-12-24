@@ -1,6 +1,7 @@
 //! Launcher worker (`emberwick.exe --launcher`): a search window on a hotkey for
-//! the apps in Start, files by name (Windows Search) and notes by meaning (the
-//! runtime's semantic search), with "ask the assistant" and "search the web" last.
+//! the apps in Start, files by name (Windows Search), notes by meaning (the
+//! runtime's semantic search) and photos by what they show (its photo search), with
+//! "ask the assistant" and "search the web" last.
 //!
 //! The sources start on threads before the window exists, so their first answers
 //! race the first frame instead of following it.
@@ -9,6 +10,7 @@ mod apps;
 mod fuzzy;
 mod notes;
 mod open;
+mod photos;
 mod results;
 mod snapshot;
 mod view;
@@ -174,10 +176,11 @@ pub fn run(ipc: &Ipc, via: &str) -> i32 {
             );
             let ms = |v: Option<f64>| v.map_or("–".to_string(), |v| format!("{v:.0} ms"));
             info!(
-                "Erste Treffer seit Start: Apps {}, Dateien {}, Notizen nach Bedeutung {}",
+                "Erste Treffer seit Start: Apps {}, Dateien {}, Notizen nach Bedeutung {}, Fotos {}",
                 ms(launcher.first_apps_ms),
                 ms(launcher.first_files_ms),
-                ms(launcher.first_meaning_ms)
+                ms(launcher.first_meaning_ms),
+                ms(launcher.first_photos_ms)
             );
             let mb = |b: usize| b as f64 / 1_048_576.0;
             for (name, m) in [("erstes Bild", r.mem_first_frame), ("Spitze", r.mem_peak), ("Ende", r.mem_end)] {
@@ -231,8 +234,14 @@ fn start_sources(s: &config::Launcher, folder: Option<PathBuf>, wake: Arc<dyn Fn
     });
     let notes = s
         .notes
-        .then(|| notes::Notes::start(folder, true, wake.clone()));
-    Sources { apps, files, notes }
+        .then(|| notes::Notes::start(folder.clone(), true, wake.clone()));
+    let photos = s.photos.then(|| photos::Photos::start(folder, wake.clone()));
+    Sources {
+        apps,
+        files,
+        notes,
+        photos,
+    }
 }
 
 fn files_loop(
