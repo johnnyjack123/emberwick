@@ -4,21 +4,22 @@ import { Palette } from "std-widgets.slint";
 import { Theme, Glyph } from "@fluent/theme.slint";
 import { NavItem, ConfirmDialog, Toast } from "@fluent/widgets.slint";
 import { HistoryPage, HistoryState, ConvRow, ChatMsg, AttachmentRow } from "history.slint";
-import { SettingsPage, SettingsState, SettingRow, ModelRow } from "settings.slint";
-import { ModelsPage, ModelsState, ModelPackage } from "models.slint";
-import { InfoPage, InfoState, InfoPath } from "info.slint";
-import { SearchPage, SearchState, FolderRow } from "search.slint";
+import { SettingsState, SettingRow, ModelRow } from "settings.slint";
+import { ModelsPage, ModelsState, ModelPackage, ModelGroup } from "models.slint";
+import { InfoState, InfoPath } from "info.slint";
+import { SearchPage, PhotosPage, SearchState, FolderRow } from "search.slint";
 import { WakePage, WakeState, WakeTake, WakeDay } from "wakeword.slint";
+import { Names, AssistantPage, ScreenPage, SpeechPage, TtsPage, GeneralPage } from "features.slint";
 import { MdBlock, MdRow } from "markdown.slint";
 
-export { HistoryState, SettingsState, ModelsState, InfoState, SearchState, WakeState }
-export { ConvRow, ChatMsg, AttachmentRow, SettingRow, ModelRow, ModelPackage, InfoPath, MdBlock, MdRow, FolderRow, WakeTake, WakeDay }
+export { HistoryState, SettingsState, ModelsState, InfoState, SearchState, WakeState, Names }
+export { ConvRow, ChatMsg, AttachmentRow, SettingRow, ModelRow, ModelPackage, ModelGroup, InfoPath, MdBlock, MdRow, FolderRow, WakeTake, WakeDay }
 
 export global AppState {
-    // 0 Verlauf, 1 Einstellungen, 2 Modelle, 3 Info, 4 Suche, 5 Weckwort.
+    // One tab per feature; the numbers are `page::*` in src/main.rs.
+    // 0 Verlauf, 1 Assistent, 2 Bildschirmsuche, 3 Spracherkennung, 4 Sprachausgabe,
+    // 5 Weckwort, 6 Suche, 7 Fotos, 8 Modelle, 9 Allgemein.
     in-out property <int> page;
-    // Product name, from emberwick-core; the same in every language.
-    in property <string> app-name;
     in property <string> toast;
     in property <int> toast-severity;
     callback dismiss-toast();
@@ -34,7 +35,7 @@ export global AppState {
 }
 
 export component AppWindow inherits Window {
-    title: AppState.app-name;
+    title: Names.app;
     preferred-width: 1080px;
     preferred-height: 740px;
     min-width: 780px;
@@ -65,7 +66,7 @@ export component AppWindow inherits Window {
                 padding-bottom: 16px;
                 height: 48px;
                 Text {
-                    text: AppState.app-name;
+                    text: Names.app;
                     font-size: 12px;
                     color: Theme.text-secondary;
                     vertical-alignment: center;
@@ -78,37 +79,61 @@ export component AppWindow inherits Window {
                 clicked => { go(0); }
             }
             NavItem {
-                glyph: Glyph.settings;
-                text: @tr("Einstellungen");
+                glyph: Glyph.chat;
+                text: Names.assistant;
                 selected: AppState.page == 1;
                 clicked => { go(1); }
             }
             NavItem {
-                glyph: Glyph.search;
-                text: @tr("Suche");
+                glyph: Glyph.crop;
+                text: Names.screen-search;
+                selected: AppState.page == 2;
+                clicked => { go(2); }
+            }
+            NavItem {
+                glyph: Glyph.mic;
+                text: @tr("Spracherkennung");
+                selected: AppState.page == 3;
+                clicked => { go(3); }
+            }
+            NavItem {
+                glyph: Glyph.speaker;
+                text: @tr("Sprachausgabe");
                 selected: AppState.page == 4;
                 clicked => { go(4); }
             }
             NavItem {
-                glyph: Glyph.mic;
+                glyph: Glyph.ringer;
                 text: @tr("Weckwort");
                 selected: AppState.page == 5;
                 clicked => { go(5); }
             }
             NavItem {
+                glyph: Glyph.search;
+                text: @tr("Suche");
+                selected: AppState.page == 6;
+                clicked => { go(6); }
+            }
+            NavItem {
+                glyph: Glyph.photo;
+                text: @tr("Fotos");
+                selected: AppState.page == 7;
+                clicked => { go(7); }
+            }
+            NavItem {
                 glyph: Glyph.package;
                 text: @tr("Modelle");
-                selected: AppState.page == 2;
-                clicked => { go(2); }
+                selected: AppState.page == 8;
+                clicked => { go(8); }
             }
             Rectangle {
                 vertical-stretch: 1;
             }
             NavItem {
-                glyph: Glyph.info;
-                text: @tr("Info");
-                selected: AppState.page == 3;
-                clicked => { go(3); }
+                glyph: Glyph.settings;
+                text: @tr("Allgemein");
+                selected: AppState.page == 9;
+                clicked => { go(9); }
             }
         }
 
@@ -122,11 +147,15 @@ export component AppWindow inherits Window {
             clip: true;
 
             if AppState.page == 0: HistoryPage { }
-            if AppState.page == 1: SettingsPage { }
-            if AppState.page == 2: ModelsPage { }
-            if AppState.page == 3: InfoPage { }
-            if AppState.page == 4: SearchPage { }
+            if AppState.page == 1: AssistantPage { }
+            if AppState.page == 2: ScreenPage { }
+            if AppState.page == 3: SpeechPage { }
+            if AppState.page == 4: TtsPage { }
             if AppState.page == 5: WakePage { }
+            if AppState.page == 6: SearchPage { }
+            if AppState.page == 7: PhotosPage { }
+            if AppState.page == 8: ModelsPage { }
+            if AppState.page == 9: GeneralPage { }
 
             if AppState.toast != "": Toast {
                 x: 24px;

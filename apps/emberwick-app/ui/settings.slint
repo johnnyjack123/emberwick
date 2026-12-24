@@ -1,9 +1,10 @@
-// Einstellungen. The rows are generated in Rust from the config schema, so a new
-// config field needs no change here unless it wants a new kind of control.
+// Settings rows. They are generated in Rust from the config schema and shown on the
+// tab of their feature (see src/settings/layout.rs), so a new config field needs no
+// change here unless it wants a new kind of control.
 
-import { ScrollView, ListView, LineEdit, Button, Switch, ComboBox, TextEdit, Spinner } from "std-widgets.slint";
+import { ListView, LineEdit, Button, Switch, ComboBox, TextEdit, Spinner } from "std-widgets.slint";
 import { Theme, Glyph } from "@fluent/theme.slint";
-import { Icon, IconButton, InfoBar, PageTitle, Card, Badge } from "@fluent/widgets.slint";
+import { Icon, IconButton, Card, Badge } from "@fluent/widgets.slint";
 
 // kind: 0 section, 1 switch, 2 choice, 3 text, 4 multi-line text, 5 number,
 // 6 hotkey, 7 model, 8 sub-section, 9 API key card, 10 price, 11 voice (a choice
@@ -40,7 +41,22 @@ export struct ModelRow {
 }
 
 export global SettingsState {
-    in property <[SettingRow]> rows;
+    // One list per block of src/settings/layout.rs; a *-share list is the runtime
+    // module of its feature.
+    in property <[SettingRow]> general-rows;
+    in property <[SettingRow]> assistant-rows;
+    in property <[SettingRow]> screen-rows;
+    in property <[SettingRow]> screen-share-rows;
+    in property <[SettingRow]> speech-rows;
+    in property <[SettingRow]> speech-share-rows;
+    in property <[SettingRow]> tts-rows;
+    in property <[SettingRow]> tts-share-rows;
+    in property <[SettingRow]> wake-share-rows;
+    in property <[SettingRow]> launcher-rows;
+    in property <[SettingRow]> search-rows;
+    in property <[SettingRow]> search-share-rows;
+    in property <[SettingRow]> photos-rows;
+    in property <[SettingRow]> photos-share-rows;
     in property <bool> dirty;
     in property <bool> has-errors;
     in property <string> problems;
@@ -609,72 +625,47 @@ export component SaveBar inherits Rectangle {
     }
 }
 
-export component SettingsPage inherits VerticalLayout {
-    ScrollView {
-        vertical-stretch: 1;
-        VerticalLayout {
-            padding: 32px;
+// A list of settings rows: headings, cards and API key cards.
+export component SettingsList inherits VerticalLayout {
+    in property <[SettingRow]> rows;
+    spacing: 4px;
+    for entry in root.rows: VerticalLayout {
+        if entry.kind == 0: VerticalLayout {
             padding-top: 24px;
-            padding-bottom: 24px;
-            spacing: 4px;
-            alignment: start;
-            PageTitle {
-                text: @tr("Einstellungen");
+            padding-bottom: 6px;
+            spacing: 2px;
+            Text {
+                text: entry.label;
+                font-size: 14px;
+                font-weight: 600;
+                color: Theme.text;
+                accessible-role: text;
             }
-            if SettingsState.problems != "": InfoBar {
-                severity: 2;
-                title: @tr("Einige Werte waren ungültig");
-                message: SettingsState.problems;
-            }
-            for entry in SettingsState.rows: VerticalLayout {
-                if entry.kind == 0: VerticalLayout {
-                    padding-top: 24px;
-                    padding-bottom: 6px;
-                    spacing: 2px;
-                    Text {
-                        text: entry.label;
-                        font-size: 14px;
-                        font-weight: 600;
-                        color: Theme.text;
-                        accessible-role: text;
-                    }
-                    if entry.help != "": VerticalLayout {
-                        Text {
-                            text: entry.help;
-                            font-size: 12px;
-                            color: Theme.text-secondary;
-                            wrap: word-wrap;
-                        }
-                    }
-                }
-                if entry.kind == 8: VerticalLayout {
-                    padding-top: 12px;
-                    padding-bottom: 4px;
-                    padding-left: 4px;
-                    Text {
-                        text: entry.label;
-                        font-size: 13px;
-                        font-weight: 600;
-                        color: Theme.text-secondary;
-                    }
-                }
-                if entry.kind == 9: ApiKeyCard {
-                    entry: entry;
-                }
-                if entry.kind != 0 && entry.kind != 8 && entry.kind != 9: SettingCard {
-                    entry: entry;
-                }
-            }
-            HorizontalLayout {
-                padding-top: 24px;
-                alignment: start;
-                Button {
-                    text: @tr("Alle Einstellungen zurücksetzen");
-                    clicked => { SettingsState.reset-defaults(); }
+            if entry.help != "": VerticalLayout {
+                Text {
+                    text: entry.help;
+                    font-size: 12px;
+                    color: Theme.text-secondary;
+                    wrap: word-wrap;
                 }
             }
         }
+        if entry.kind == 8: VerticalLayout {
+            padding-top: 12px;
+            padding-bottom: 4px;
+            padding-left: 4px;
+            Text {
+                text: entry.label;
+                font-size: 13px;
+                font-weight: 600;
+                color: Theme.text-secondary;
+            }
+        }
+        if entry.kind == 9: ApiKeyCard {
+            entry: entry;
+        }
+        if entry.kind != 0 && entry.kind != 8 && entry.kind != 9: SettingCard {
+            entry: entry;
+        }
     }
-
-    if SettingsState.dirty || SettingsState.save-error != "": SaveBar { }
 }

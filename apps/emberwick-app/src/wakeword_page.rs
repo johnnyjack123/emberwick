@@ -82,8 +82,6 @@ struct Page {
     detected_until: Option<Instant>,
 }
 
-/// Page index in `ui/app.slint`.
-pub const PAGE: i32 = 5;
 
 thread_local! {
     static STATE: RefCell<Option<Page>> = const { RefCell::new(None) };
@@ -325,8 +323,8 @@ fn error_text(e: &RtError) -> String {
         RtError::Rpc {
             code: c, message, ..
         } if *c == code::MODEL_MISSING => tr!(
-            "{message} Die Modelle lädst du auf der Seite „Modelle“ herunter (Paket „Weckwort“).",
-            "{message} Download the models on the \"Models\" page (package \"Wake word\").",
+            "{message} Die Modelle lädst du unten auf dieser Seite herunter.",
+            "{message} Download the models at the bottom of this page.",
             message = message
         ),
         RtError::Rpc { message, .. } => message.clone(),

@@ -803,11 +803,13 @@ mod tests {
 
     #[test]
     fn launcher_settings_go_to_the_search_page() {
+        use crate::settings::layout::{Block, blocks};
+        let is_launcher = |i: &Item| blocks(i).contains(&Block::Launcher);
         let form = Form::new(&Config::default());
         let on_search: Vec<&str> = form
             .items
             .iter()
-            .filter(|i| crate::settings::on_search_page(i))
+            .filter(|i| is_launcher(i))
             .filter_map(|i| match i {
                 Item::Field(f) => Some(f.path.as_str()),
                 _ => None,
@@ -831,7 +833,7 @@ mod tests {
             !form
                 .items
                 .iter()
-                .filter(|i| !crate::settings::on_search_page(i))
+                .filter(|i| !is_launcher(i))
                 .any(|i| matches!(i, Item::Field(f) if f.path.starts_with("launcher")))
         );
     }

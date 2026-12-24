@@ -1,4 +1,5 @@
-//! Modelle page: status of the local models, verification and downloads.
+//! Models: status of the local models, grouped by feature, verification and
+//! downloads. The Modelle tab shows every group, each feature tab its own.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -7,13 +8,107 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use emberwick_core::config::Config;
+use emberwick_core::config::{Config, EmbedModelKind, SpeechEngineKind};
+use emberwick_core::i18n::Text;
 use emberwick_core::tr;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
-use crate::models::{self, PACKAGES, Package, State, human_size};
+use crate::models::{self, Package, State, human_size};
 use crate::ui::{self, Severity};
-use crate::{AppWindow, ModelPackage, ModelsState};
+use crate::{AppWindow, ModelGroup, ModelPackage, ModelsState};
+
+/// The models of one feature.
+struct Group {
+    id: &'static str,
+    title: Text,
+    help: Text,
+    /// Instead of cards, for a feature without downloads.
+    note: Text,
+    packages: &'static [&'static str],
+}
+
+const NO_TEXT: Text = Text::new("", "");
+
+/// Fixed order: the feature tabs show theirs by index (`ModelsState.groups[i]` in
+/// ui/features.slint, ui/search.slint and ui/wakeword.slint).
+const GROUPS: [Group; 6] = [
+    Group {
+        id: "ocr",
+        title: Text::new("Texterkennung", "Text recognition"),
+        help: Text::new(
+            "Erkennt Text auf dem Bildschirm, für die Bildschirmsuche.",
+            "Recognizes text on the screen, for screen search.",
+        ),
+        note: NO_TEXT,
+        packages: &["ocr"],
+    },
+    Group {
+        id: "speech",
+        title: Text::new("Spracherkennung", "Speech recognition"),
+        help: Text::new(
+            "Silero VAD erkennt, wann du sprichst; dazu kommt eines der beiden Erkennungsmodelle. Sie sind Varianten für dieselbe Aufgabe, verwendet wird nur das gewählte.",
+            "Silero VAD detects when you speak, plus one of the two recognition models. They are variants for the same task; only the chosen one is used.",
+        ),
+        note: NO_TEXT,
+        packages: &["vad", "parakeet", "whisper"],
+    },
+    Group {
+        id: "tts",
+        title: Text::new("Sprachausgabe", "Speech output"),
+        help: NO_TEXT,
+        note: Text::new(
+            "Die Sprachausgabe nutzt die Stimmen von Windows; hier gibt es nichts herunterzuladen. Weitere Stimmen kommen mit den Sprachpaketen von Windows (Einstellungen › Zeit und Sprache › Sprache).",
+            "Speech output uses the Windows voices; there is nothing to download here. More voices come with the Windows language packs (Settings › Time & language › Language).",
+        ),
+        packages: &[],
+    },
+    Group {
+        id: "wakeword",
+        title: Text::new("Weckwort", "Wake word"),
+        help: Text::new(
+            "Die Merkmalmodelle von openWakeWord und Silero VAD; die Phrase nimmst du selbst auf.",
+            "The feature models of openWakeWord and Silero VAD; you record the phrase yourself.",
+        ),
+        note: NO_TEXT,
+        packages: &["wakeword", "vad"],
+    },
+    Group {
+        id: "search",
+        title: Text::new("Semantische Suche", "Semantic search"),
+        help: Text::new(
+            "Zwei Varianten für dieselbe Aufgabe, verwendet wird eine: EmbeddingGemma findet mehr, multilingual-e5 ist schneller. Ein Wechsel bettet die Notizen neu ein.",
+            "Two variants for the same task, one of them is used: EmbeddingGemma finds more, multilingual-e5 is faster. Switching embeds the notes again.",
+        ),
+        note: NO_TEXT,
+        packages: &["embed-gemma", "embed-e5"],
+    },
+    Group {
+        id: "photos",
+        title: Text::new("Fotosuche", "Photo search"),
+        help: Text::new(
+            "Erkennt, was Fotos zeigen, und vergibt Schlagwörter.",
+            "Recognizes what photos show and tags them.",
+        ),
+        note: NO_TEXT,
+        packages: &["photos"],
+    },
+];
+
+/// The setting that picks a package among its alternatives, and its value for it.
+fn variant(id: &str) -> Option<(&'static str, &'static str)> {
+    Some(match id {
+        "parakeet" => ("speech.engine", SpeechEngineKind::Parakeet.as_str()),
+        "whisper" => ("speech.engine", SpeechEngineKind::Whisper.as_str()),
+        "embed-gemma" => ("runtime.embed.model", EmbedModelKind::Gemma.as_str()),
+        "embed-e5" => ("runtime.embed.model", EmbedModelKind::E5.as_str()),
+        _ => return None,
+    })
+}
+
+/// The settings as they are on screen, saved or not: which variant is in use.
+fn current_config() -> Config {
+    crate::settings::draft_config().unwrap_or_else(|| Config::load().config)
+}
 
 // Row states shared with ui/models.slint.
 const COMPLETE: i32 = 0;
@@ -24,8 +119,10 @@ const VERIFYING: i32 = 4;
 const FAILED: i32 = 5;
 
 struct Ctl {
-    rows: Rc<VecModel<ModelPackage>>,
-    config: Config,
+    /// Titles and help of [`GROUPS`], each with its packages.
+    groups: Rc<VecModel<ModelGroup>>,
+    /// The packages of each group, in the order of [`GROUPS`].
+    rows: Vec<Rc<VecModel<ModelPackage>>>,
     /// Running jobs by package id.
     jobs: HashMap<&'static str, Arc<AtomicBool>>,
     /// Files that failed verification, re-fetched by the next download.
@@ -40,14 +137,26 @@ fn with<R>(f: impl FnOnce(&mut Ctl) -> R) -> Option<R> {
     CTL.with(|c| c.borrow_mut().as_mut().map(f))
 }
 
-pub fn init(ui: &AppWindow, config: &Config) {
-    let rows = Rc::new(VecModel::<ModelPackage>::default());
+pub fn init(ui: &AppWindow) {
+    let rows: Vec<Rc<VecModel<ModelPackage>>> =
+        GROUPS.iter().map(|_| Rc::new(VecModel::default())).collect();
+    let groups = Rc::new(VecModel::from(
+        GROUPS
+            .iter()
+            .zip(&rows)
+            .map(|(g, packages)| ModelGroup {
+                id: g.id.into(),
+                packages: ModelRc::from(packages.clone()),
+                ..ModelGroup::default()
+            })
+            .collect::<Vec<_>>(),
+    ));
     let state = ui.global::<ModelsState>();
-    state.set_packages(ModelRc::from(rows.clone()));
+    state.set_groups(ModelRc::from(groups.clone()));
     CTL.with(|c| {
         *c.borrow_mut() = Some(Ctl {
+            groups,
             rows,
-            config: config.clone(),
             jobs: HashMap::new(),
             bad: HashMap::new(),
         })
@@ -66,6 +175,12 @@ pub fn init(ui: &AppWindow, config: &Config) {
     });
     let w = ui.as_weak();
     state.on_verify(move |id| verify(&w.unwrap(), &id));
+    let w = ui.as_weak();
+    state.on_use_variant(move |id| {
+        if let Some((key, value)) = variant(&id) {
+            crate::settings::choose(&w.unwrap(), key, value);
+        }
+    });
     let w = ui.as_weak();
     state.on_open_folder(move |id| {
         let dir = emberwick_core::paths::models_dir();
@@ -111,26 +226,37 @@ fn open_link(ui: &AppWindow, url: &str) {
     }
 }
 
-/// The page became visible (or the user asked): read the folder again.
+/// A tab with models became visible (or the user asked): read the folder again.
 pub fn rescan(ui: &AppWindow) {
     let dir = emberwick_core::paths::models_dir();
     let state = ui.global::<ModelsState>();
     state.set_models_dir(dir.display().to_string().into());
+    let config = current_config();
     with(|c| {
-        let rows: Vec<ModelPackage> = PACKAGES
-            .iter()
-            .enumerate()
-            .map(|(i, p)| {
-                // A running job owns its row until it finishes.
-                if c.jobs.contains_key(p.id)
-                    && let Some(row) = c.rows.row_data(i)
-                {
-                    return row;
-                }
-                status_row(p, &dir, &c.config, c.bad.get(p.id))
-            })
-            .collect();
-        emberwick_fluent::rows::update_eq(&c.rows, rows);
+        for (i, g) in GROUPS.iter().enumerate() {
+            let group = ModelGroup {
+                title: g.title.get().into(),
+                help: g.help.get().into(),
+                note: g.note.get().into(),
+                ..c.groups.row_data(i).unwrap_or_default()
+            };
+            if c.groups.row_data(i).is_none_or(|old| {
+                (&old.title, &old.help, &old.note) != (&group.title, &group.help, &group.note)
+            }) {
+                c.groups.set_row_data(i, group);
+            }
+            let rows: Vec<ModelPackage> = g
+                .packages
+                .iter()
+                .filter_map(|id| Package::by_id(id))
+                .map(|p| {
+                    // A running job owns its row until it finishes.
+                    let running = c.jobs.contains_key(p.id).then(|| row_of(&c.rows[i], p.id)).flatten();
+                    running.unwrap_or_else(|| status_row(p, &dir, &config, c.bad.get(p.id)))
+                })
+                .collect();
+            emberwick_fluent::rows::update_eq(&c.rows[i], rows);
+        }
     });
     let extra = models::extra_files(&dir);
     state.set_extra(if extra.is_empty() {
@@ -198,9 +324,12 @@ fn status_row(
             ),
         ),
     };
+    // The group says what it is for: "Spracherkennung: Silero VAD" is "Silero VAD".
+    let name = p.name.get();
+    let name = name.split_once(": ").map_or(name, |(_, short)| short);
     ModelPackage {
         id: p.id.into(),
-        name: p.name.get().into(),
+        name: name.into(),
         purpose: p.purpose.get().into(),
         glyph: p.glyph.into(),
         size: human_size(p.total_size()).into(),
@@ -217,18 +346,44 @@ fn status_row(
         terms: p.terms.as_ref().map(|t| t.note.get()).unwrap_or_default().into(),
         progress: 0.0,
         in_use: (p.in_use)(config),
+        choosable: variant(p.id).is_some(),
     }
 }
 
-fn set_row(id: &str, update: impl FnOnce(&mut ModelPackage)) {
+fn row_of(rows: &VecModel<ModelPackage>, id: &str) -> Option<ModelPackage> {
+    rows.iter().find(|r| r.id == id)
+}
+
+/// Updates the package's row in every group that shows it.
+fn set_row(id: &str, update: impl Fn(&mut ModelPackage)) {
     with(|c| {
-        for i in 0..c.rows.row_count() {
-            if let Some(mut row) = c.rows.row_data(i)
-                && row.id == id
-            {
-                update(&mut row);
-                c.rows.set_row_data(i, row);
-                return;
+        for rows in &c.rows {
+            for i in 0..rows.row_count() {
+                if let Some(mut row) = rows.row_data(i)
+                    && row.id == id
+                {
+                    update(&mut row);
+                    rows.set_row_data(i, row);
+                }
+            }
+        }
+    });
+}
+
+/// The settings changed, saved or not: mark the variants in use.
+pub fn settings_changed() {
+    let config = current_config();
+    with(|c| {
+        for rows in &c.rows {
+            for i in 0..rows.row_count() {
+                let Some(mut row) = rows.row_data(i) else {
+                    continue;
+                };
+                let in_use = Package::by_id(&row.id).is_some_and(|p| (p.in_use)(&config));
+                if row.in_use != in_use {
+                    row.in_use = in_use;
+                    rows.set_row_data(i, row);
+                }
             }
         }
     });
@@ -307,7 +462,7 @@ fn download(ui: &AppWindow, id: &str) {
             let _ = progress_weak.upgrade_in_event_loop(move |_| {
                 set_row(pkg.id, |r| {
                     r.progress = fraction;
-                    r.status = text.into();
+                    r.status = text.as_str().into();
                 });
             });
         });
@@ -336,7 +491,7 @@ fn download(ui: &AppWindow, id: &str) {
                     rescan(&ui);
                     set_row(pkg.id, |r| {
                         r.state = FAILED;
-                        r.status = e.into();
+                        r.status = e.as_str().into();
                     });
                 }
             }
@@ -414,4 +569,52 @@ fn verify(ui: &AppWindow, id: &str) {
 /// Whether a download or check still runs, to warn before closing.
 pub fn busy() -> bool {
     with(|c| !c.jobs.is_empty()).unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::PACKAGES;
+
+    #[test]
+    fn every_model_has_a_group() {
+        for p in PACKAGES {
+            assert!(
+                GROUPS.iter().any(|g| g.packages.contains(&p.id)),
+                "{} is in no group",
+                p.id
+            );
+        }
+        for g in &GROUPS {
+            for id in g.packages {
+                assert!(Package::by_id(id).is_some(), "{id}");
+            }
+            // A group without downloads says why.
+            assert_eq!(g.packages.is_empty(), !g.note.de.is_empty(), "{}", g.id);
+            assert_eq!(g.note.de.is_empty(), g.note.en.is_empty(), "{}", g.id);
+            assert_eq!(g.help.de.is_empty(), g.help.en.is_empty(), "{}", g.id);
+            assert!(!g.title.de.is_empty() && !g.title.en.is_empty());
+        }
+        let ids: Vec<&str> = GROUPS.iter().map(|g| g.id).collect();
+        assert_eq!(ids, ["ocr", "speech", "tts", "wakeword", "search", "photos"], "ui/*.slint index them");
+    }
+
+    #[test]
+    fn choosing_a_variant_puts_it_in_use() {
+        for p in PACKAGES {
+            let Some((key, value)) = variant(p.id) else {
+                continue;
+            };
+            let (section, field) = key.rsplit_once('.').unwrap();
+            let (config, problems) = Config::from_toml(&format!("[{section}]\n{field} = \"{value}\"\n"));
+            assert!(problems.is_empty(), "{key}: {problems:?}");
+            assert!((p.in_use)(&config), "{}", p.id);
+            // Its alternatives are not.
+            for other in PACKAGES.iter().filter(|o| o.id != p.id) {
+                if variant(other.id).is_some_and(|(k, _)| k == key) {
+                    assert!(!(other.in_use)(&config), "{} with {}", other.id, p.id);
+                }
+            }
+        }
+    }
 }

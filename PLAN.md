@@ -55,7 +55,7 @@ nicht übernommen: vorher deinstallieren, dann neu installieren (Modelle lassen 
 emberwick.exe            läuft dauerhaft (< 5 MB): Hook, Tray, startet die anderen
 emberwick.exe --circle   Bildschirmsuche: Overlay, PaddleOCR, Lens    → beendet sich danach
 emberwick.exe --assist   Pille: Spracherkennung, KI-Dienst, Markdown  → beendet sich danach
-emberwick-app.exe        Client-App (Slint): Verlauf, Einstellungen, Modell-Downloads
+emberwick-app.exe        Client-App (Slint): Verlauf und je Funktion ein Tab mit Einstellungen, Modellen, Modul
 emberwick-runtime.exe    Emberwick Runtime: lokale KI-Laufzeit für andere Programme (auch `emberwick.exe --runtime`)
                           → startet bei Bedarf, beendet sich ohne Clients und geladene Modelle
 

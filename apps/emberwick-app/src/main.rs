@@ -1,4 +1,5 @@
-//! Client app: chat history, settings, API key and models.
+//! Client app: chat history and one tab per feature with its settings, models and
+//! runtime module, plus the models and general settings.
 //!
 //! Started by the background process (or from the Start menu) and closed by the
 //! user; it is not resident, so it may use more memory than the daemon.
@@ -21,6 +22,38 @@ mod wakeword_page;
 mod win;
 
 slint::include_modules!();
+
+/// Tabs of `ui/app.slint`, in the order of the navigation pane.
+pub mod page {
+    pub const HISTORY: i32 = 0;
+    pub const ASSISTANT: i32 = 1;
+    pub const SCREEN: i32 = 2;
+    pub const SPEECH: i32 = 3;
+    pub const TTS: i32 = 4;
+    pub const WAKEWORD: i32 = 5;
+    pub const SEARCH: i32 = 6;
+    pub const PHOTOS: i32 = 7;
+    pub const MODELS: i32 = 8;
+    pub const GENERAL: i32 = 9;
+
+    /// A tab by the name `--page` takes (German or English) or its number. The names
+    /// of the tabs before there was one per feature still work.
+    pub fn parse(name: &str) -> Option<i32> {
+        Some(match name {
+            "verlauf" | "history" => HISTORY,
+            "assistent" | "assistant" => ASSISTANT,
+            "bildschirmsuche" | "screen" => SCREEN,
+            "spracherkennung" | "speech" => SPEECH,
+            "sprachausgabe" | "tts" => TTS,
+            "weckwort" | "wakeword" => WAKEWORD,
+            "suche" | "search" => SEARCH,
+            "fotos" | "photos" => PHOTOS,
+            "modelle" | "models" => MODELS,
+            "allgemein" | "general" | "einstellungen" | "settings" | "info" => GENERAL,
+            n => return n.parse().ok().filter(|p| (HISTORY..=GENERAL).contains(p)),
+        })
+    }
+}
 
 use emberwick_models::{self as models, http};
 
@@ -83,17 +116,7 @@ fn parse_options() -> Options {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--for" => o.run_for = args.next().and_then(|v| v.parse().ok()),
-            "--page" => {
-                o.page = args.next().and_then(|v| match v.as_str() {
-                    "verlauf" | "0" => Some(0),
-                    "einstellungen" | "1" => Some(1),
-                    "modelle" | "2" => Some(2),
-                    "info" | "3" => Some(3),
-                    "suche" | "search" | "4" => Some(search_page::PAGE),
-                    "weckwort" | "wakeword" | "5" => Some(wakeword_page::PAGE),
-                    _ => None,
-                })
-            }
+            "--page" => o.page = args.next().and_then(|v| page::parse(&v)),
             "--theme" => {
                 o.theme = args.next().map(|v| match v.as_str() {
                     "hell" | "light" => Theme::Light,
@@ -198,7 +221,7 @@ fn main() {
         config.history.enabled,
         config.assistant.extended_metadata,
     );
-    models_page::init(&ui, &config);
+    models_page::init(&ui);
     search_page::init(&ui, options.search_demo);
     info::init(&ui, &renderer);
     wakeword_page::init(&ui, &config);
@@ -317,19 +340,25 @@ fn wire_app_state(ui: &AppWindow) {
     });
 }
 
-pub(crate) fn page_changed(ui: &AppWindow, page: i32) {
-    if page != search_page::PAGE {
+pub(crate) fn page_changed(ui: &AppWindow, shown: i32) {
+    if !matches!(shown, page::SEARCH | page::PHOTOS) {
         search_page::page_hidden();
     }
-    if page != wakeword_page::PAGE {
+    if shown != page::WAKEWORD {
         wakeword_page::page_hidden(ui);
     }
-    match page {
-        1 => settings::page_shown(ui),
-        2 => models_page::rescan(ui),
-        3 => info::refresh(ui),
-        search_page::PAGE => search_page::page_shown(ui),
-        wakeword_page::PAGE => wakeword_page::page_shown(ui),
+    // Tabs with models show whether they are on the disk.
+    if matches!(
+        shown,
+        page::SCREEN | page::SPEECH | page::TTS | page::WAKEWORD | page::SEARCH | page::PHOTOS | page::MODELS
+    ) {
+        models_page::rescan(ui);
+    }
+    match shown {
+        page::ASSISTANT => settings::page_shown(ui),
+        page::GENERAL => info::refresh(ui),
+        page::SEARCH | page::PHOTOS => search_page::page_shown(ui),
+        page::WAKEWORD => wakeword_page::page_shown(ui),
         _ => {}
     }
 }
@@ -369,7 +398,7 @@ fn follow_page_requests(ui: &AppWindow) {
         if matches!(event, winit::event::WindowEvent::Focused(true))
             && let Some(ui) = weak.upgrade()
             && let Some(page) = win::hwnd(ui.window()).and_then(instance::take_requested_page)
-            && (0..=search_page::PAGE).contains(&page)
+            && (page::HISTORY..=page::GENERAL).contains(&page)
         {
             ui.global::<AppState>().set_page(page);
             page_changed(&ui, page);

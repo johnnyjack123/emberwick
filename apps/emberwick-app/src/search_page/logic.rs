@@ -512,15 +512,15 @@ pub fn message(f: &Failure, op: Op) -> String {
             app = DISPLAY_NAME
         ),
         code::MODULE_DISABLED if op == Op::AddPhotos => tr!(
-            "Die Fotosuche ist abgeschaltet (Einstellungen › Lokale KI-Laufzeit).",
-            "Photo search is turned off (Settings › Local AI runtime)."
-        )
-        .into(),
+            "Die Fotosuche ist abgeschaltet (unten auf dieser Seite, unter {runtime}).",
+            "Photo search is turned off (at the bottom of this page, under {runtime}).",
+            runtime = RUNTIME_DISPLAY_NAME
+        ),
         code::MODULE_DISABLED => tr!(
-            "Die semantische Suche ist abgeschaltet (Einstellungen › Lokale KI-Laufzeit).",
-            "Semantic search is turned off (Settings › Local AI runtime)."
-        )
-        .into(),
+            "Die semantische Suche ist abgeschaltet (unten auf der Seite „Suche“, unter {runtime}).",
+            "Semantic search is turned off (at the bottom of the Search page, under {runtime}).",
+            runtime = RUNTIME_DISPLAY_NAME
+        ),
         code::METHOD_NOT_FOUND => tr!(
             "Die installierte KI-Laufzeit kennt die Notizsuche noch nicht. Bitte {app} aktualisieren.",
             "The installed AI runtime doesn't know the notes search yet. Please update {app}.",
@@ -545,7 +545,7 @@ pub fn message(f: &Failure, op: Op) -> String {
 pub struct ModelState {
     pub name: String,
     pub text: String,
-    /// 0 ready, 1 missing or incomplete (download on the Models page), 2 switched off.
+    /// 0 ready, 1 missing or incomplete (downloaded further down the tab), 2 switched off.
     pub state: i32,
 }
 
@@ -559,10 +559,10 @@ pub fn model_state(config: &Config, models_dir: &Path) -> ModelState {
         return ModelState {
             name,
             text: tr!(
-                "Die semantische Suche ist abgeschaltet (Einstellungen › Lokale KI-Laufzeit). Der Launcher findet Notizen dann nicht.",
-                "Semantic search is turned off (Settings › Local AI runtime). The launcher won't find notes then."
-            )
-            .into(),
+                "Die semantische Suche ist abgeschaltet (unten auf dieser Seite, unter {runtime}). Der Launcher findet Notizen dann nicht.",
+                "Semantic search is turned off (at the bottom of this page, under {runtime}). The launcher won't find notes then.",
+                runtime = RUNTIME_DISPLAY_NAME
+            ),
             state: 2,
         };
     }
@@ -595,8 +595,8 @@ pub fn model_state(config: &Config, models_dir: &Path) -> ModelState {
         State::Incomplete => ModelState {
             name,
             text: tr!(
-                "Unvollständig. Bitte unter „Modelle“ ergänzen.",
-                "Incomplete. Please complete it on the Models page."
+                "Unvollständig. Bitte unten unter „Modelle“ ergänzen.",
+                "Incomplete. Please complete it under Models below."
             )
             .into(),
             state: 1,
@@ -613,10 +613,10 @@ pub fn photo_model_state(config: &Config, models_dir: &Path) -> ModelState {
         return ModelState {
             name,
             text: tr!(
-                "Die Fotosuche ist abgeschaltet (Einstellungen › Lokale KI-Laufzeit). Der Launcher findet dann keine Fotos.",
-                "Photo search is turned off (Settings › Local AI runtime). The launcher won't find photos then."
-            )
-            .into(),
+                "Die Fotosuche ist abgeschaltet (unten auf dieser Seite, unter {runtime}). Der Launcher findet dann keine Fotos.",
+                "Photo search is turned off (at the bottom of this page, under {runtime}). The launcher won't find photos then.",
+                runtime = RUNTIME_DISPLAY_NAME
+            ),
             state: 2,
         };
     }
@@ -644,8 +644,8 @@ pub fn photo_model_state(config: &Config, models_dir: &Path) -> ModelState {
         ),
         State::Incomplete => (
             tr!(
-                "Unvollständig. Bitte unter „Modelle“ ergänzen.",
-                "Incomplete. Please complete it on the Models page."
+                "Unvollständig. Bitte unten unter „Modelle“ ergänzen.",
+                "Incomplete. Please complete it under Models below."
             ),
             1,
         ),

@@ -5,10 +5,11 @@ use std::time::Duration;
 use emberwick_core::i18n::{self, Lang};
 use slint::{ComponentHandle, SharedString, Timer, TimerMode};
 
-use crate::{AppState, AppWindow, InfoState};
+use crate::{AppState, AppWindow, Names};
 
 /// Selects the bundled Slint translation of the process language and sets the
-/// product name, which is the same in every language.
+/// names from emberwick-core: the product names, the same in every language, and
+/// the names of the features.
 pub fn apply_language(ui: &AppWindow) {
     // German is the source language of the .slint files, so it has no bundle.
     let code = match i18n::lang() {
@@ -18,9 +19,12 @@ pub fn apply_language(ui: &AppWindow) {
     if let Err(e) = slint::select_bundled_translation(code) {
         emberwick_core::warn!("Slint-Übersetzung „{code}“ nicht verfügbar: {e}");
     }
-    let name = emberwick_core::app::DISPLAY_NAME;
-    ui.global::<AppState>().set_app_name(name.into());
-    ui.global::<InfoState>().set_app_name(name.into());
+    use emberwick_core::app;
+    let names = ui.global::<Names>();
+    names.set_app(app::DISPLAY_NAME.into());
+    names.set_runtime(app::RUNTIME_DISPLAY_NAME.into());
+    names.set_assistant(app::ASSISTANT.get().into());
+    names.set_screen_search(app::SCREEN_SEARCH.get().into());
 }
 
 /// Switches the running app to `lang` after the setting was saved.

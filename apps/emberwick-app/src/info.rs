@@ -1,4 +1,5 @@
-//! Info page: version and the app's folders.
+//! Info on the Allgemein tab: version, the app's folders and the way to the runtime
+//! manager.
 
 use emberwick_core::tr;
 use slint::{ComponentHandle, ModelRc, VecModel};
@@ -37,6 +38,22 @@ pub fn init(ui: &AppWindow, renderer: &str) {
     RENDERER.with(|r| *r.borrow_mut() = renderer.to_string());
     refresh(ui);
     let w = ui.as_weak();
+    state.on_open_runtime_manager(move || {
+        if let Err(e) = open_runtime_manager() {
+            emberwick_core::warn!("Laufzeit-Verwaltung nicht gestartet: {e}");
+            ui::toast(
+                &w.unwrap(),
+                &tr!(
+                    "{runtime} lässt sich nicht öffnen: {e}",
+                    "Can't open {runtime}: {e}",
+                    runtime = emberwick_core::app::RUNTIME_DISPLAY_NAME,
+                    e = e
+                ),
+                Severity::Warning,
+            );
+        }
+    });
+    let w = ui.as_weak();
     state.on_open_path(move |id| {
         let Some((_, _, path)) = folders().into_iter().find(|(i, _, _)| *i == id.as_str()) else {
             return;
@@ -58,6 +75,22 @@ pub fn init(ui: &AppWindow, renderer: &str) {
             );
         }
     });
+}
+
+/// The installed runtime manager, else the one next to this program (a build folder).
+fn open_runtime_manager() -> Result<(), String> {
+    use emberwick_core::app;
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join(app::MANAGER_EXE_NAME)));
+    let exe = emberwick_runtime_client::registered_path(app::RUNTIME_REG_MANAGER)
+        .into_iter()
+        .chain(beside)
+        .find(|p| emberwick_core::files::probe(p) == Some(emberwick_core::files::Kind::File))
+        .ok_or_else(|| tr!("nicht installiert", "not installed").to_string())?;
+    emberwick_runtime_client::spawn_program(&exe, "", Default::default())
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 pub fn refresh(ui: &AppWindow) {

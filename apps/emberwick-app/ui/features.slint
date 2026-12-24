@@ -1,0 +1,257 @@
+// The feature tabs: each shows the feature's settings, its models and, at the end, the
+// runtime module other programs can use. Allgemein holds what belongs to no feature.
+
+import { ScrollView, Button } from "std-widgets.slint";
+import { Theme, Glyph } from "@fluent/theme.slint";
+import { Icon, IconButton, InfoBar, PageTitle, Card } from "@fluent/widgets.slint";
+import { SettingsState, SettingsList, SaveBar } from "settings.slint";
+import { ModelsState, ModelGroupView } from "models.slint";
+import { InfoState } from "info.slint";
+
+// Names from emberwick-core, the same in every language where they are names.
+export global Names {
+    in property <string> app;
+    in property <string> runtime;
+    in property <string> assistant;
+    in property <string> screen-search;
+}
+
+// Title, intro and save bar of a tab; the content goes in between.
+export component FeaturePage inherits VerticalLayout {
+    in property <string> title;
+    in property <string> intro;
+    ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding: 32px;
+            padding-top: 24px;
+            padding-bottom: 24px;
+            spacing: 4px;
+            alignment: start;
+            PageTitle {
+                text: root.title;
+            }
+            if root.intro != "": Text {
+                text: root.intro;
+                color: Theme.text-secondary;
+                wrap: word-wrap;
+            }
+            if SettingsState.problems != "": VerticalLayout {
+                padding-top: 12px;
+                InfoBar {
+                    severity: 2;
+                    title: @tr("Einige Werte waren ungültig");
+                    message: SettingsState.problems;
+                }
+            }
+            @children
+        }
+    }
+
+    if SettingsState.dirty || SettingsState.save-error != "": SaveBar { }
+}
+
+export component AssistantPage inherits VerticalLayout {
+    FeaturePage {
+        title: Names.assistant;
+        intro: @tr("Antworten kommen von einem Sprachmodell, über OpenRouter, einen Dienst mit OpenAI-kompatibler Schnittstelle oder direkt bei Anthropic. Spracheingabe, Vorlesen und Weckwort haben eigene Seiten.");
+        SettingsList {
+            // The first row is a setting, not a heading that would bring its own space.
+            padding-top: 16px;
+            rows: SettingsState.assistant-rows;
+        }
+    }
+}
+
+export component ScreenPage inherits VerticalLayout {
+    FeaturePage {
+        title: Names.screen-search;
+        intro: @tr("Markiere etwas auf dem Bildschirm, um seinen Text zu übernehmen oder danach zu suchen. Der Text wird auf diesem Gerät erkannt.");
+        SettingsList {
+            rows: SettingsState.screen-rows;
+        }
+        ModelGroupView {
+            group: ModelsState.groups[0];
+            title: @tr("Modelle");
+            choose: false;
+        }
+        SettingsList {
+            rows: SettingsState.screen-share-rows;
+        }
+    }
+}
+
+export component SpeechPage inherits VerticalLayout {
+    FeaturePage {
+        title: @tr("Spracherkennung");
+        intro: @tr("Die Spracheingabe des Assistenten. Erkannt wird auf diesem Gerät; deine Stimme verlässt es nicht.");
+        SettingsList {
+            padding-top: 16px;
+            rows: SettingsState.speech-rows;
+        }
+        ModelGroupView {
+            group: ModelsState.groups[1];
+            title: @tr("Modelle");
+            // The engine is chosen in the list above.
+            choose: false;
+        }
+        SettingsList {
+            rows: SettingsState.speech-share-rows;
+        }
+    }
+}
+
+export component TtsPage inherits VerticalLayout {
+    FeaturePage {
+        title: @tr("Sprachausgabe");
+        intro: @tr("Der Assistent liest Antworten vor, lokal auf diesem Gerät.");
+        SettingsList {
+            padding-top: 16px;
+            rows: SettingsState.tts-rows;
+        }
+        ModelGroupView {
+            group: ModelsState.groups[2];
+            title: @tr("Stimmen");
+        }
+        SettingsList {
+            rows: SettingsState.tts-share-rows;
+        }
+    }
+}
+
+export component GeneralPage inherits VerticalLayout {
+    FeaturePage {
+        title: @tr("Allgemein");
+        SettingsList {
+            rows: SettingsState.general-rows;
+        }
+        HorizontalLayout {
+            padding-top: 24px;
+            alignment: start;
+            Button {
+                text: @tr("Alle Einstellungen zurücksetzen");
+                clicked => { SettingsState.reset-defaults(); }
+            }
+        }
+
+        VerticalLayout {
+            padding-top: 24px;
+            padding-bottom: 6px;
+            Text {
+                text: @tr("Info");
+                font-size: 14px;
+                font-weight: 600;
+                color: Theme.text;
+                accessible-role: text;
+            }
+        }
+        Card {
+            HorizontalLayout {
+                padding: 16px;
+                spacing: 16px;
+                Icon {
+                    glyph: Glyph.info;
+                    width: 20px;
+                }
+                VerticalLayout {
+                    spacing: 2px;
+                    Text {
+                        text: Names.app;
+                        font-weight: 600;
+                        color: Theme.text;
+                    }
+                    Text {
+                        text: @tr("Version {}", InfoState.version);
+                        color: Theme.text-secondary;
+                    }
+                    Text {
+                        text: InfoState.details;
+                        font-size: 12px;
+                        color: Theme.text-tertiary;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+        Card {
+            HorizontalLayout {
+                padding: 16px;
+                spacing: 16px;
+                Icon {
+                    glyph: Glyph.shield;
+                    width: 20px;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: @tr("Diese App ist für deine eigenen Funktionen. Welche anderen Programme die {} nutzen und welche Ordner sie sehen dürfen, verwaltest du in der App „{}“.", Names.runtime, Names.runtime);
+                    color: Theme.text;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 0;
+                    Button {
+                        text: @tr("Öffnen");
+                        clicked => { InfoState.open-runtime-manager(); }
+                    }
+                }
+            }
+        }
+
+        VerticalLayout {
+            padding-top: 24px;
+            padding-bottom: 6px;
+            Text {
+                text: @tr("Ordner");
+                font-size: 14px;
+                font-weight: 600;
+                color: Theme.text;
+                accessible-role: text;
+            }
+        }
+        for p in InfoState.paths: Card {
+            HorizontalLayout {
+                padding: 12px;
+                padding-left: 16px;
+                spacing: 16px;
+                Icon {
+                    glyph: Glyph.folder;
+                    width: 20px;
+                }
+                VerticalLayout {
+                    // Texts do not stretch by default; without this the free
+                    // space would also widen the button and move its label.
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 2px;
+                    Text {
+                        text: p.label;
+                        color: Theme.text;
+                    }
+                    // Paths wrap anywhere: they have few spaces, and wrapping only at
+                    // words let a long one push the card wider than the page.
+                    Text {
+                        text: p.path;
+                        font-size: 12px;
+                        color: Theme.text-secondary;
+                        wrap: char-wrap;
+                    }
+                    if !p.exists: Text {
+                        text: @tr("Noch nicht angelegt");
+                        font-size: 12px;
+                        color: Theme.text-tertiary;
+                    }
+                }
+                IconButton {
+                    glyph: Glyph.open;
+                    text: @tr("Öffnen");
+                    enabled: p.exists;
+                    height: 32px;
+                    horizontal-stretch: 0;
+                    clicked => { InfoState.open-path(p.id); }
+                }
+            }
+        }
+    }
+}

@@ -1,7 +1,8 @@
-//! Settings page: binds the [`form::Form`] to the UI, saves through emberwick-core and
-//! tells the running background process.
+//! Settings: binds the [`form::Form`] to the rows on the feature tabs ([`layout`]),
+//! saves through emberwick-core and tells the running background process.
 
 pub mod form;
+pub mod layout;
 pub mod overrides;
 pub mod schema;
 
@@ -16,8 +17,9 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::catalog::Catalog;
 use crate::ui::{self, Severity};
-use crate::{AppWindow, ModelRow, SearchState, SettingRow, SettingsState};
+use crate::{AppWindow, ModelRow, SettingRow, SettingsState};
 use form::{Form, ModelInfo, Voices};
+use layout::Block;
 use overrides::Control;
 use schema::Item;
 
@@ -25,9 +27,8 @@ struct Ctl {
     form: Form,
     catalog: Catalog,
     catalog_busy: bool,
-    rows: Rc<VecModel<SettingRow>>,
-    /// The launcher's settings, shown on the Suche page.
-    search_rows: Rc<VecModel<SettingRow>>,
+    /// The rows of every block, in the order of [`Block::ALL`].
+    lists: Vec<(Block, Rc<VecModel<SettingRow>>)>,
     /// Theme of the saved config, to undo a live preview.
     saved_theme: Theme,
     /// Query and kind of the model picker's list.
@@ -52,12 +53,15 @@ fn with<R>(f: impl FnOnce(&mut Ctl) -> R) -> Option<R> {
 pub fn init(ui: &AppWindow, loaded: &emberwick_core::config::Loaded) {
     let mut form = Form::new(&loaded.config);
     form.voices = Voices::installed();
-    let rows = Rc::new(VecModel::<SettingRow>::default());
-    let search_rows = Rc::new(VecModel::<SettingRow>::default());
     let state = ui.global::<SettingsState>();
-    state.set_rows(ModelRc::from(rows.clone()));
-    ui.global::<SearchState>()
-        .set_rows(ModelRc::from(search_rows.clone()));
+    let lists: Vec<(Block, Rc<VecModel<SettingRow>>)> = Block::ALL
+        .into_iter()
+        .map(|block| {
+            let rows = Rc::new(VecModel::<SettingRow>::default());
+            bind(&state, block, ModelRc::from(rows.clone()));
+            (block, rows)
+        })
+        .collect();
     if !loaded.problems.is_empty() {
         let list: Vec<String> = loaded.problems.iter().map(|p| p.to_string()).collect();
         state.set_problems(
@@ -74,8 +78,7 @@ pub fn init(ui: &AppWindow, loaded: &emberwick_core::config::Loaded) {
             form,
             catalog: Catalog::default(),
             catalog_busy: false,
-            rows,
-            search_rows,
+            lists,
             saved_theme: loaded.config.ui.theme,
             picker: (String::new(), false),
         })
@@ -143,6 +146,26 @@ pub fn init(ui: &AppWindow, loaded: &emberwick_core::config::Loaded) {
     crate::apikey::init(ui);
 }
 
+/// Shows a block's rows on its tab.
+fn bind(state: &SettingsState, block: Block, rows: ModelRc<SettingRow>) {
+    match block {
+        Block::General => state.set_general_rows(rows),
+        Block::Assistant => state.set_assistant_rows(rows),
+        Block::Screen => state.set_screen_rows(rows),
+        Block::ScreenShare => state.set_screen_share_rows(rows),
+        Block::Speech => state.set_speech_rows(rows),
+        Block::SpeechShare => state.set_speech_share_rows(rows),
+        Block::Tts => state.set_tts_rows(rows),
+        Block::TtsShare => state.set_tts_share_rows(rows),
+        Block::WakeShare => state.set_wake_share_rows(rows),
+        Block::Launcher => state.set_launcher_rows(rows),
+        Block::Search => state.set_search_rows(rows),
+        Block::SearchShare => state.set_search_share_rows(rows),
+        Block::Photos => state.set_photos_rows(rows),
+        Block::PhotosShare => state.set_photos_share_rows(rows),
+    }
+}
+
 /// Called after the user confirmed the reset dialog.
 pub fn reset_to_defaults(ui: &AppWindow) {
     with(|c| c.form.reset_to_defaults());
@@ -150,8 +173,8 @@ pub fn reset_to_defaults(ui: &AppWindow) {
     rebuild(ui);
 }
 
-/// The page became visible: fetch the model list once, for the notes under the
-/// model fields.
+/// The assistant's tab became visible: fetch the model list once, for the notes
+/// under the model fields.
 pub fn page_shown(ui: &AppWindow) {
     let needed = with(|c| !c.catalog.is_loaded() && !c.catalog_busy).unwrap_or(false);
     if needed {
@@ -164,27 +187,54 @@ pub fn text_value(path: &str) -> String {
     with(|c| c.form.str_value(path).to_string()).unwrap_or_default()
 }
 
+/// The settings with unsaved changes, if they are valid.
+pub fn draft_config() -> Option<Config> {
+    with(|c| c.form.config().ok()).flatten()
+}
+
+/// Picks `value` (as written in the TOML file) for the choice setting `key`, as if
+/// it was chosen in its list; saved with the other changes.
+pub fn choose(ui: &AppWindow, key: &str, value: &str) {
+    let chosen = with(|c| {
+        let Some(Control::Choice(name)) = c.form.field(key).map(|f| f.control.clone()) else {
+            return false;
+        };
+        let Some(index) = schema::find_choice(name).and_then(|ch| ch.values.iter().position(|v| *v == value))
+        else {
+            return false;
+        };
+        c.form.set_choice(key, index);
+        true
+    });
+    if chosen == Some(true) {
+        // Built anew: a list the user picked from no longer follows its binding.
+        rebuild(ui);
+    }
+}
+
 /// Updates the API key cards after a key was stored, removed or checked.
 pub fn refresh_keys() {
     with(|c| {
-        for i in 0..c.rows.row_count() {
-            let Some(mut row) = c.rows.row_data(i) else {
-                continue;
-            };
-            if row.kind != 9 {
-                continue;
-            }
-            let Some(service) = emberwick_core::config::AiService::ALL
-                .iter()
-                .copied()
-                .find(|s| s.as_str() == row.key.as_str())
-            else {
-                continue;
-            };
-            let before = row.clone();
-            crate::apikey::fill_row(&mut row, service);
-            if row != before {
-                c.rows.set_row_data(i, row);
+        for (_, rows) in &c.lists {
+            for i in 0..rows.row_count() {
+                let Some(mut row) = rows.row_data(i) else {
+                    continue;
+                };
+                if row.kind != 9 {
+                    continue;
+                }
+                let Some(service) = emberwick_core::config::AiService::ALL
+                    .iter()
+                    .copied()
+                    .find(|s| s.as_str() == row.key.as_str())
+                else {
+                    continue;
+                };
+                let before = row.clone();
+                crate::apikey::fill_row(&mut row, service);
+                if row != before {
+                    rows.set_row_data(i, row);
+                }
             }
         }
     });
@@ -305,39 +355,35 @@ fn apply(row: &mut SettingRow, state: &form::RowState) {
     row.note_kind = state.note_kind;
 }
 
-/// The launcher's settings live on the Suche page, next to its folders; the page
-/// has its own heading, so the section row stays away.
-pub fn on_search_page(item: &Item) -> bool {
-    match item {
-        Item::Section { key, .. } | Item::SubSection { key, .. } => {
-            key == "launcher" || key.starts_with("launcher.")
-        }
-        Item::Field(f) => f.path.starts_with("launcher."),
-        Item::ApiKey(_) => false,
+/// The rows of one block: its items in schema order. A share block starts with a
+/// heading that says what its switch does, instead of the module's sub-section.
+fn block_rows(block: Block, form: &Form, models: &dyn ModelInfo) -> Vec<SettingRow> {
+    let mut rows = Vec::new();
+    if block.is_share() {
+        rows.push(SettingRow {
+            kind: 0,
+            label: emberwick_core::app::RUNTIME_DISPLAY_NAME.into(),
+            help: block.share_help().into(),
+            ..SettingRow::default()
+        });
     }
+    rows.extend(
+        form.items
+            .iter()
+            .filter(|item| form.is_shown(item) && layout::blocks(item).contains(&block))
+            .filter(|item| !(block.is_share() && matches!(item, Item::SubSection { .. })))
+            .map(|item| row_for(item, form, models)),
+    );
+    rows
 }
 
 /// Replaces all rows; used when values change other than by typing, since a
 /// LineEdit no longer follows its binding once the user typed into it.
 fn rebuild(ui: &AppWindow) {
     with(|c| {
-        let (search, rows): (Vec<&Item>, Vec<&Item>) = c
-            .form
-            .items
-            .iter()
-            .filter(|item| c.form.is_shown(item))
-            .partition(|item| on_search_page(item));
-        let rows: Vec<SettingRow> = rows
-            .into_iter()
-            .map(|item| row_for(item, &c.form, &c.catalog))
-            .collect();
-        let search: Vec<SettingRow> = search
-            .into_iter()
-            .filter(|item| matches!(item, Item::Field(_)))
-            .map(|item| row_for(item, &c.form, &c.catalog))
-            .collect();
-        c.rows.set_vec(rows);
-        c.search_rows.set_vec(search);
+        for (block, rows) in &c.lists {
+            rows.set_vec(block_rows(*block, &c.form, &c.catalog));
+        }
     });
     update_flags(ui);
 }
@@ -345,7 +391,7 @@ fn rebuild(ui: &AppWindow) {
 /// Updates errors and notes in place, touching only rows that changed.
 fn refresh(ui: &AppWindow) {
     with(|c| {
-        for rows in [&c.rows, &c.search_rows] {
+        for (_, rows) in &c.lists {
             for i in 0..rows.row_count() {
                 let Some(mut row) = rows.row_data(i) else {
                     continue;
@@ -373,6 +419,8 @@ fn update_flags(ui: &AppWindow) {
     let state = ui.global::<SettingsState>();
     state.set_dirty(dirty);
     state.set_has_errors(errors);
+    // Which model variant is in use follows the unsaved choice.
+    crate::models_page::settings_changed();
 }
 
 /// Reads a sample sentence with the voice and rate currently in the form.

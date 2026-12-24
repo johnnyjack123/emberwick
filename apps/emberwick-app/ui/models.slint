@@ -1,8 +1,10 @@
-// Modelle: which OCR, speech and embedding models are present, and downloads.
+// Modelle: which local models are present, grouped by feature, and downloads. Each
+// feature tab shows its own group with the same component.
 
 import { ScrollView, Button, ProgressIndicator } from "std-widgets.slint";
 import { Theme, Glyph } from "@fluent/theme.slint";
-import { Icon, IconButton, InfoBar, PageTitle, Card, Badge } from "@fluent/widgets.slint";
+import { Icon, IconButton, PageTitle, Card, Badge } from "@fluent/widgets.slint";
+import { SettingsState, SaveBar } from "settings.slint";
 
 // state: 0 complete, 1 missing, 2 incomplete, 3 downloading, 4 verifying, 5 failed.
 export struct ModelPackage {
@@ -21,11 +23,26 @@ export struct ModelPackage {
     terms: string,
     progress: float,
     in-use: bool,
+    // One of several variants for the same task, picked with "Verwenden".
+    choosable: bool,
+}
+
+// The models of one feature; the packages of a group are alternatives where
+// `choosable` says so.
+export struct ModelGroup {
+    id: string,
+    title: string,
+    help: string,
+    // Shown instead of cards when the feature needs no download.
+    note: string,
+    packages: [ModelPackage],
 }
 
 export global ModelsState {
     in property <string> models-dir;
-    in property <[ModelPackage]> packages;
+    // Fixed order: 0 Texterkennung, 1 Spracherkennung, 2 Sprachausgabe, 3 Weckwort,
+    // 4 Semantische Suche, 5 Fotosuche (GROUPS in src/models_page.rs).
+    in property <[ModelGroup]> groups;
     in property <string> extra;
     in property <string> disk;
     callback download(string);
@@ -34,11 +51,15 @@ export global ModelsState {
     callback open-folder(string);
     callback open-source(string);
     callback open-terms(string);
+    // Makes this variant the one in use (an unsaved settings change).
+    callback use-variant(string);
     callback rescan();
 }
 
 component PackageCard inherits Card {
     in property <ModelPackage> pkg;
+    // Feature tabs that have a setting for the variant leave the choice to it.
+    in property <bool> choose;
     property <bool> busy: pkg.state == 3 || pkg.state == 4;
     property <bool> expanded;
 
@@ -108,6 +129,13 @@ component PackageCard inherits Card {
                     Button {
                         text: @tr("Abbrechen");
                         clicked => { ModelsState.cancel(pkg.id); }
+                    }
+                }
+                if root.choose && pkg.choosable && !pkg.in-use && pkg.state == 0 && !busy: VerticalLayout {
+                    alignment: center;
+                    Button {
+                        text: @tr("Verwenden");
+                        clicked => { ModelsState.use-variant(pkg.id); }
                     }
                 }
                 if !busy && pkg.state != 1: VerticalLayout {
@@ -196,83 +224,136 @@ component PackageCard inherits Card {
     }
 }
 
-export component ModelsPage inherits ScrollView {
+// One feature's models under a heading.
+export component ModelGroupView inherits VerticalLayout {
+    in property <ModelGroup> group;
+    in property <string> title: group.title;
+    in property <bool> choose: true;
+    spacing: 4px;
     VerticalLayout {
-        padding: 32px;
         padding-top: 24px;
-        spacing: 4px;
-        alignment: start;
-        PageTitle {
-            text: @tr("Modelle");
-        }
+        padding-bottom: 6px;
+        spacing: 2px;
         Text {
-            text: @tr("Texterkennung, Spracherkennung und die semantische Suche laufen auf diesem Gerät. Die Modelle dafür liegen in einem Ordner auf der Festplatte.");
-            color: Theme.text-secondary;
-            wrap: word-wrap;
+            text: root.title;
+            font-size: 14px;
+            font-weight: 600;
+            color: Theme.text;
+            accessible-role: text;
         }
-        HorizontalLayout {
-            padding-top: 12px;
-            padding-bottom: 12px;
-            spacing: 8px;
-            alignment: start;
-            VerticalLayout {
-                horizontal-stretch: 1;
-                alignment: center;
-                spacing: 2px;
-                Text {
-                    text: @tr("Modellordner");
-                    color: Theme.text;
-                }
-                // Paths have few spaces; wrapping only at words made a long one widen the
-                // whole page and brought up a horizontal scroll bar.
-                Text {
-                    text: ModelsState.models-dir;
-                    font-size: 12px;
-                    color: Theme.text-secondary;
-                    wrap: char-wrap;
-                }
-            }
-            IconButton {
-                glyph: Glyph.folder;
-                text: @tr("Öffnen");
-                height: 32px;
-                horizontal-stretch: 0;
-                clicked => { ModelsState.open-folder(""); }
-            }
-            IconButton {
-                glyph: Glyph.refresh;
-                text: @tr("Neu einlesen");
-                height: 32px;
-                horizontal-stretch: 0;
-                clicked => { ModelsState.rescan(); }
-            }
-        }
-        for p in ModelsState.packages: VerticalLayout {
-            padding-bottom: 4px;
-            PackageCard {
-                pkg: p;
-            }
-        }
-        if ModelsState.extra != "": VerticalLayout {
-            padding-top: 16px;
-            spacing: 4px;
+        if group.help != "": VerticalLayout {
             Text {
-                text: @tr("Weitere Dateien im Modellordner");
-                font-weight: 600;
-                color: Theme.text;
-            }
-            Text {
-                text: ModelsState.extra;
+                text: group.help;
                 font-size: 12px;
                 color: Theme.text-secondary;
                 wrap: word-wrap;
             }
         }
-        if ModelsState.disk != "": Text {
-            text: ModelsState.disk;
-            font-size: 12px;
-            color: Theme.text-tertiary;
-            wrap: word-wrap;
+    }
+    if group.note != "": Card {
+        HorizontalLayout {
+            padding: 16px;
+            spacing: 16px;
+            Icon {
+                glyph: Glyph.info;
+                width: 20px;
+            }
+            Text {
+                text: group.note;
+                color: Theme.text-secondary;
+                wrap: word-wrap;
+                vertical-alignment: center;
+            }
         }
     }
+    for p in group.packages: PackageCard {
+        pkg: p;
+        choose: root.choose;
+    }
+}
+
+export component ModelsPage inherits VerticalLayout {
+    ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding: 32px;
+            padding-top: 24px;
+            padding-bottom: 24px;
+            spacing: 4px;
+            alignment: start;
+            PageTitle {
+                text: @tr("Modelle");
+            }
+            Text {
+                text: @tr("Alle Modelle laufen auf diesem Gerät. Sie sind nach Funktion sortiert; wo eine Funktion mehrere hat, sind es Varianten für dieselbe Aufgabe, und verwendet wird eine davon.");
+                color: Theme.text-secondary;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                padding-top: 12px;
+                spacing: 8px;
+                alignment: start;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 2px;
+                    Text {
+                        text: @tr("Modellordner");
+                        color: Theme.text;
+                    }
+                    // Paths have few spaces; wrapping only at words made a long one widen the
+                    // whole page and brought up a horizontal scroll bar.
+                    Text {
+                        text: ModelsState.models-dir;
+                        font-size: 12px;
+                        color: Theme.text-secondary;
+                        wrap: char-wrap;
+                    }
+                }
+                IconButton {
+                    glyph: Glyph.folder;
+                    text: @tr("Öffnen");
+                    height: 32px;
+                    horizontal-stretch: 0;
+                    clicked => { ModelsState.open-folder(""); }
+                }
+                IconButton {
+                    glyph: Glyph.refresh;
+                    text: @tr("Neu einlesen");
+                    height: 32px;
+                    horizontal-stretch: 0;
+                    clicked => { ModelsState.rescan(); }
+                }
+            }
+            for g in ModelsState.groups: ModelGroupView {
+                group: g;
+            }
+            if ModelsState.extra != "": VerticalLayout {
+                padding-top: 24px;
+                spacing: 4px;
+                Text {
+                    text: @tr("Weitere Dateien im Modellordner");
+                    font-weight: 600;
+                    color: Theme.text;
+                }
+                Text {
+                    text: ModelsState.extra;
+                    font-size: 12px;
+                    color: Theme.text-secondary;
+                    wrap: word-wrap;
+                }
+            }
+            if ModelsState.disk != "": VerticalLayout {
+                padding-top: 12px;
+                Text {
+                    text: ModelsState.disk;
+                    font-size: 12px;
+                    color: Theme.text-tertiary;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+
+    if SettingsState.dirty || SettingsState.save-error != "": SaveBar { }
 }

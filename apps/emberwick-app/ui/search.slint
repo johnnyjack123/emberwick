@@ -1,9 +1,12 @@
-// Suche: the launcher's settings and the folders its notes and photo search may read.
+// Suche and Fotos: the folders the notes and photo search may read, their models, the
+// launcher's settings and the runtime modules.
 
-import { ScrollView, Button, Spinner, ProgressIndicator } from "std-widgets.slint";
+import { Button, Spinner, ProgressIndicator } from "std-widgets.slint";
 import { Theme, Glyph } from "@fluent/theme.slint";
-import { Icon, IconButton, InfoBar, PageTitle, Card } from "@fluent/widgets.slint";
-import { SettingCard, SaveBar, SettingsState, SettingRow } from "settings.slint";
+import { Icon, IconButton, InfoBar, Card } from "@fluent/widgets.slint";
+import { SettingsState, SettingsList } from "settings.slint";
+import { ModelsState, ModelGroupView } from "models.slint";
+import { FeaturePage } from "features.slint";
 
 // tone: 0 up to date, 1 sync queued or running, 2 waiting (power, model).
 export struct FolderRow {
@@ -23,8 +26,6 @@ export struct FolderRow {
 }
 
 export global SearchState {
-    // The launcher's rows of the settings form.
-    in property <[SettingRow]> rows;
     in property <[FolderRow]> folders;
     in property <[FolderRow]> photo-folders;
     in property <bool> loading;
@@ -35,6 +36,7 @@ export global SearchState {
     in property <string> status;
     in property <int> status-kind;
     in property <string> hotkey-warning;
+    // The embedding model in use and, unless it is ready, why the search waits.
     in property <string> model-name;
     in property <string> model-status;
     // 0 ready, 1 missing or incomplete, 2 switched off.
@@ -53,7 +55,6 @@ export global SearchState {
     callback sync-folder(string);
     callback sync-all();
     callback open-folder(string);
-    callback open-models();
     callback reload();
 }
 
@@ -167,63 +168,6 @@ component FolderCard inherits Card {
     }
 }
 
-component ModelCard inherits Card {
-    in property <string> name;
-    in property <string> fallback;
-    in property <string> status;
-    // 0 ready, 1 missing or incomplete, 2 switched off.
-    in property <int> state;
-    VerticalLayout {
-        padding: 16px;
-        padding-top: 12px;
-        padding-bottom: 12px;
-        HorizontalLayout {
-            spacing: 16px;
-            Icon {
-                min-height: 40px;
-                glyph: Glyph.package;
-                width: 20px;
-            }
-            VerticalLayout {
-                horizontal-stretch: 1;
-                spacing: 2px;
-                alignment: center;
-                Text {
-                    text: root.name != "" ? root.name : root.fallback;
-                    color: Theme.text;
-                    wrap: word-wrap;
-                }
-                HorizontalLayout {
-                    spacing: 6px;
-                    alignment: start;
-                    Icon {
-                        glyph: root.state == 0 ? Glyph.check : Glyph.warning;
-                        font-size: 12px;
-                        width: 14px;
-                        color: root.state == 0 ? Theme.success : Theme.caution;
-                    }
-                    Text {
-                        text: root.status;
-                        font-size: 12px;
-                        color: Theme.text-secondary;
-                        wrap: word-wrap;
-                        accessible-role: text;
-                    }
-                }
-            }
-            if root.state == 1: VerticalLayout {
-                horizontal-stretch: 0;
-                alignment: center;
-                Button {
-                    text: @tr("Zu den Modellen");
-                    primary: true;
-                    clicked => { SearchState.open-models(); }
-                }
-            }
-        }
-    }
-}
-
 component Heading inherits VerticalLayout {
     in property <string> title;
     in property <string> help;
@@ -248,195 +192,209 @@ component Heading inherits VerticalLayout {
 }
 
 export component SearchPage inherits VerticalLayout {
-    ScrollView {
-        vertical-stretch: 1;
-        VerticalLayout {
-            padding: 32px;
-            padding-top: 24px;
-            padding-bottom: 24px;
-            spacing: 4px;
+    FeaturePage {
+        title: @tr("Suche");
+        intro: @tr("Der Launcher findet Apps, Dateien, Notizen und Fotos von überall: Tastenkürzel drücken, tippen, mit der Eingabetaste öffnen.");
+        if SearchState.hotkey-warning != "": VerticalLayout {
+            padding-top: 12px;
+            InfoBar {
+                severity: 2;
+                title: @tr("Tastenkürzel belegt");
+                message: SearchState.hotkey-warning;
+            }
+        }
+        Heading {
+            title: @tr("Ordner für die Notizsuche");
+            help: @tr("Notizen in diesen Ordnern findet der Launcher nach ihrer Bedeutung, nicht nur nach Wörtern. Sie werden auf diesem Gerät indexiert und alle 15 Minuten abgeglichen; neue Notizen nur am Netzteil.");
+        }
+        Text {
+            text: @tr("Beim Einbetten zählt der Fortschritt Textabschnitte, nicht Notizen: Jede Notiz wird in Abschnitte geteilt, und jeder bekommt einen eigenen Vektor. Darum sind es mehr Abschnitte als Notizen.");
+            font-size: 12px;
+            color: Theme.text-tertiary;
+            wrap: word-wrap;
+        }
+        if SearchState.model-state != 0 && SearchState.model-status != "": VerticalLayout {
+            padding-bottom: 4px;
+            InfoBar {
+                severity: 2;
+                title: SearchState.model-name;
+                message: SearchState.model-status;
+            }
+        }
+        if SearchState.status != "": VerticalLayout {
+            padding-top: 4px;
+            padding-bottom: 4px;
+            InfoBar {
+                severity: SearchState.status-kind;
+                message: SearchState.status;
+            }
+        }
+        if SearchState.loading: HorizontalLayout {
+            padding: 12px;
+            spacing: 8px;
             alignment: start;
-            PageTitle {
-                text: @tr("Suche");
+            Spinner {
+                width: 16px;
+                height: 16px;
+                indeterminate: true;
             }
             Text {
-                text: @tr("Der Launcher findet Apps, Dateien, Notizen und Fotos von überall: Tastenkürzel drücken, tippen, mit der Eingabetaste öffnen.");
+                text: @tr("Ordner werden geladen …");
                 color: Theme.text-secondary;
-                wrap: word-wrap;
+                vertical-alignment: center;
             }
-            if SearchState.hotkey-warning != "": VerticalLayout {
-                padding-top: 12px;
-                InfoBar {
-                    severity: 2;
-                    title: @tr("Tastenkürzel belegt");
-                    message: SearchState.hotkey-warning;
+        }
+        if !SearchState.loading && SearchState.folders.length == 0 && SearchState.status == "": Card {
+            VerticalLayout {
+                padding: 16px;
+                Text {
+                    text: @tr("Noch keine Ordner. Füge zum Beispiel den Ordner deines Obsidian-Tresors hinzu.");
+                    color: Theme.text-secondary;
+                    wrap: word-wrap;
                 }
             }
-            Heading {
-                title: @tr("Ordner für die Notizsuche");
-                help: @tr("Notizen in diesen Ordnern findet der Launcher nach ihrer Bedeutung, nicht nur nach Wörtern. Sie werden auf diesem Gerät indexiert und alle 15 Minuten abgeglichen; neue Notizen nur am Netzteil.");
+        }
+        for f in SearchState.folders: VerticalLayout {
+            padding-bottom: 4px;
+            FolderCard {
+                folder: f;
             }
-            Text {
-                text: @tr("Beim Einbetten zählt der Fortschritt Textabschnitte, nicht Notizen: Jede Notiz wird in Abschnitte geteilt, und jeder bekommt einen eigenen Vektor. Darum sind es mehr Abschnitte als Notizen.");
-                font-size: 12px;
-                color: Theme.text-tertiary;
-                wrap: word-wrap;
-            }
-            ModelCard {
-                name: SearchState.model-name;
-                fallback: @tr("Einbettungsmodell");
-                status: SearchState.model-status;
-                state: SearchState.model-state;
-            }
-            if SearchState.status != "": VerticalLayout {
-                padding-top: 4px;
-                padding-bottom: 4px;
-                InfoBar {
-                    severity: SearchState.status-kind;
-                    message: SearchState.status;
-                }
-            }
-            if SearchState.loading: HorizontalLayout {
-                padding: 12px;
-                spacing: 8px;
-                alignment: start;
+        }
+        if SearchState.adding: Card {
+            HorizontalLayout {
+                padding: 16px;
+                spacing: 12px;
                 Spinner {
-                    width: 16px;
-                    height: 16px;
+                    width: 20px;
+                    height: 20px;
                     indeterminate: true;
                 }
                 Text {
-                    text: @tr("Ordner werden geladen …");
-                    color: Theme.text-secondary;
+                    text: @tr("Warte auf deine Zustimmung … Ein Fenster der Laufzeit-Verwaltung fragt, ob der Ordner durchsucht werden darf.");
+                    color: Theme.text;
+                    wrap: word-wrap;
                     vertical-alignment: center;
                 }
             }
-            if !SearchState.loading && SearchState.folders.length == 0 && SearchState.status == "": Card {
-                VerticalLayout {
-                    padding: 16px;
-                    Text {
-                        text: @tr("Noch keine Ordner. Füge zum Beispiel den Ordner deines Obsidian-Tresors hinzu.");
-                        color: Theme.text-secondary;
-                        wrap: word-wrap;
-                    }
-                }
+        }
+        HorizontalLayout {
+            padding-top: 12px;
+            spacing: 8px;
+            alignment: start;
+            Button {
+                text: @tr("Ordner hinzufügen …");
+                primary: true;
+                enabled: !SearchState.adding;
+                clicked => { SearchState.add-folder(); }
             }
-            for f in SearchState.folders: VerticalLayout {
-                padding-bottom: 4px;
-                FolderCard {
-                    folder: f;
-                }
+            if SearchState.folders.length > 1: Button {
+                text: @tr("Alle abgleichen");
+                clicked => { SearchState.sync-all(); }
             }
-            if SearchState.adding: Card {
-                HorizontalLayout {
-                    padding: 16px;
-                    spacing: 12px;
-                    Spinner {
-                        width: 20px;
-                        height: 20px;
-                        indeterminate: true;
-                    }
-                    Text {
-                        text: @tr("Warte auf deine Zustimmung … Ein Fenster der Laufzeit-Verwaltung fragt, ob der Ordner durchsucht werden darf.");
-                        color: Theme.text;
-                        wrap: word-wrap;
-                        vertical-alignment: center;
-                    }
-                }
-            }
-            HorizontalLayout {
-                padding-top: 12px;
-                spacing: 8px;
-                alignment: start;
-                Button {
-                    text: @tr("Ordner hinzufügen …");
-                    primary: true;
-                    enabled: !SearchState.adding;
-                    clicked => { SearchState.add-folder(); }
-                }
-                if SearchState.folders.length > 1: Button {
-                    text: @tr("Alle abgleichen");
-                    clicked => { SearchState.sync-all(); }
-                }
-                IconButton {
-                    glyph: Glyph.refresh;
-                    text: @tr("Neu laden");
-                    height: 32px;
-                    clicked => { SearchState.reload(); }
-                }
-            }
-
-            Heading {
-                title: @tr("Ordner für die Fotosuche");
-                help: @tr("Fotos in diesen Ordnern findet der Launcher nach dem, was sie zeigen („Hund am Strand“), und nach Schlagwörtern. Die Fotos werden nur gelesen, nie verändert; neue werden am Netzteil eingelesen, die neuesten zuerst.");
-            }
-            ModelCard {
-                name: SearchState.photo-model-name;
-                fallback: @tr("Fotomodell");
-                status: SearchState.photo-model-status;
-                state: SearchState.photo-model-state;
-            }
-            if SearchState.photo-status != "": VerticalLayout {
-                padding-top: 4px;
-                padding-bottom: 4px;
-                InfoBar {
-                    severity: SearchState.photo-status-kind;
-                    message: SearchState.photo-status;
-                }
-            }
-            if !SearchState.loading && SearchState.photo-folders.length == 0 && SearchState.status == "": Card {
-                VerticalLayout {
-                    padding: 16px;
-                    Text {
-                        text: @tr("Noch keine Fotoordner. Füge zum Beispiel deinen Bilder-Ordner hinzu.");
-                        color: Theme.text-secondary;
-                        wrap: word-wrap;
-                    }
-                }
-            }
-            for f in SearchState.photo-folders: VerticalLayout {
-                padding-bottom: 4px;
-                FolderCard {
-                    folder: f;
-                }
-            }
-            if SearchState.adding-photos: Card {
-                HorizontalLayout {
-                    padding: 16px;
-                    spacing: 12px;
-                    Spinner {
-                        width: 20px;
-                        height: 20px;
-                        indeterminate: true;
-                    }
-                    Text {
-                        text: @tr("Warte auf deine Zustimmung … Ein Fenster der Laufzeit-Verwaltung fragt, ob die Fotos im Ordner durchsucht werden dürfen.");
-                        color: Theme.text;
-                        wrap: word-wrap;
-                        vertical-alignment: center;
-                    }
-                }
-            }
-            HorizontalLayout {
-                padding-top: 12px;
-                spacing: 8px;
-                alignment: start;
-                Button {
-                    text: @tr("Fotoordner hinzufügen …");
-                    primary: true;
-                    enabled: !SearchState.adding-photos;
-                    clicked => { SearchState.add-photo-folder(); }
-                }
-            }
-
-            Heading {
-                title: @tr("Launcher");
-            }
-            for entry in SearchState.rows: SettingCard {
-                entry: entry;
+            IconButton {
+                glyph: Glyph.refresh;
+                text: @tr("Neu laden");
+                height: 32px;
+                clicked => { SearchState.reload(); }
             }
         }
-    }
 
-    if SettingsState.dirty || SettingsState.save-error != "": SaveBar { }
+        ModelGroupView {
+            group: ModelsState.groups[4];
+            title: @tr("Modelle");
+            // The model is chosen in the list below.
+            choose: false;
+        }
+        SettingsList {
+            rows: SettingsState.search-rows;
+        }
+        SettingsList {
+            rows: SettingsState.launcher-rows;
+        }
+        SettingsList {
+            rows: SettingsState.search-share-rows;
+        }
+    }
+}
+
+export component PhotosPage inherits VerticalLayout {
+    FeaturePage {
+        title: @tr("Fotos");
+        intro: @tr("Der Launcher findet Fotos nach dem, was sie zeigen, und nach Schlagwörtern. Alles läuft auf diesem Gerät; deine Fotos verlassen es nie.");
+        Heading {
+            title: @tr("Ordner für die Fotosuche");
+            help: @tr("Fotos in diesen Ordnern findet der Launcher nach dem, was sie zeigen („Hund am Strand“), und nach Schlagwörtern. Die Fotos werden nur gelesen, nie verändert; neue werden am Netzteil eingelesen, die neuesten zuerst.");
+        }
+        if SearchState.photo-model-state != 0 && SearchState.photo-model-status != "": VerticalLayout {
+            padding-bottom: 4px;
+            InfoBar {
+                severity: 2;
+                title: SearchState.photo-model-name;
+                message: SearchState.photo-model-status;
+            }
+        }
+        if SearchState.photo-status != "": VerticalLayout {
+            padding-top: 4px;
+            padding-bottom: 4px;
+            InfoBar {
+                severity: SearchState.photo-status-kind;
+                message: SearchState.photo-status;
+            }
+        }
+        if !SearchState.loading && SearchState.photo-folders.length == 0 && SearchState.status == "": Card {
+            VerticalLayout {
+                padding: 16px;
+                Text {
+                    text: @tr("Noch keine Fotoordner. Füge zum Beispiel deinen Bilder-Ordner hinzu.");
+                    color: Theme.text-secondary;
+                    wrap: word-wrap;
+                }
+            }
+        }
+        for f in SearchState.photo-folders: VerticalLayout {
+            padding-bottom: 4px;
+            FolderCard {
+                folder: f;
+            }
+        }
+        if SearchState.adding-photos: Card {
+            HorizontalLayout {
+                padding: 16px;
+                spacing: 12px;
+                Spinner {
+                    width: 20px;
+                    height: 20px;
+                    indeterminate: true;
+                }
+                Text {
+                    text: @tr("Warte auf deine Zustimmung … Ein Fenster der Laufzeit-Verwaltung fragt, ob die Fotos im Ordner durchsucht werden dürfen.");
+                    color: Theme.text;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        HorizontalLayout {
+            padding-top: 12px;
+            spacing: 8px;
+            alignment: start;
+            Button {
+                text: @tr("Fotoordner hinzufügen …");
+                primary: true;
+                enabled: !SearchState.adding-photos;
+                clicked => { SearchState.add-photo-folder(); }
+            }
+        }
+
+        ModelGroupView {
+            group: ModelsState.groups[5];
+            title: @tr("Modelle");
+        }
+        SettingsList {
+            rows: SettingsState.photos-rows;
+        }
+        SettingsList {
+            rows: SettingsState.photos-share-rows;
+        }
+    }
 }

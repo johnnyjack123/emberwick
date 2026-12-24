@@ -1,5 +1,5 @@
-//! Suche page: the launcher's settings (rows of the settings form, see
-//! `settings::on_search_page`) and the folders its notes and photo search may read.
+//! Suche and Fotos tabs: the folders the notes and photo search may read. Their
+//! settings are rows of the settings form (`settings::layout`).
 //!
 //! Every runtime call runs on a thread of its own with a fresh connection: adding a
 //! folder waits up to two minutes for the user's consent, and the list must keep
@@ -24,8 +24,6 @@ use crate::ui::{self, Severity};
 use crate::{AppWindow, FolderRow, SearchState};
 use logic::{Failure, Folder, Kind, Op, Runtime};
 
-/// Page index in `ui/app.slint`.
-pub const PAGE: i32 = 4;
 
 const POLL: Duration = Duration::from_secs(1);
 
@@ -100,16 +98,11 @@ pub fn init(ui: &AppWindow, demo: bool) {
         }
     });
     let w = ui.as_weak();
-    state.on_open_models(move || {
-        let ui = w.unwrap();
-        ui.global::<crate::AppState>().set_page(2);
-        crate::page_changed(&ui, 2);
-    });
-    let w = ui.as_weak();
     state.on_reload(move || load(&w.unwrap()));
 }
 
-/// The page became visible: list the folders, check the model and the hotkey.
+/// The Suche or Fotos tab became visible: list the folders, check the models and the
+/// hotkey.
 pub fn page_shown(ui: &AppWindow) {
     with(|c| c.visible = true);
     show_model(ui);
@@ -117,7 +110,7 @@ pub fn page_shown(ui: &AppWindow) {
     load(ui);
 }
 
-/// Another page is showing: no more polling.
+/// Neither tab is showing: no more polling.
 pub fn page_hidden() {
     with(|c| {
         c.visible = false;

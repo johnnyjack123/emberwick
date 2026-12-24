@@ -10,8 +10,17 @@ msgstr ""
 msgid "Verlauf"
 msgstr "History"
 
-msgid "Einstellungen"
-msgstr "Settings"
+msgid "Spracherkennung"
+msgstr "Speech recognition"
+
+msgid "Sprachausgabe"
+msgstr "Speech output"
+
+msgid "Fotos"
+msgstr "Photos"
+
+msgid "Allgemein"
+msgstr "General"
 
 msgid "Modelle"
 msgstr "Models"
@@ -50,7 +59,25 @@ msgstr "Delete conversation"
 msgid "Anhänge:"
 msgstr "Attachments:"
 
-# info.slint
+# features.slint (Allgemein holds the former info page)
+msgid "Antworten kommen von einem Sprachmodell, über OpenRouter, einen Dienst mit OpenAI-kompatibler Schnittstelle oder direkt bei Anthropic. Spracheingabe, Vorlesen und Weckwort haben eigene Seiten."
+msgstr "Answers come from a language model, through OpenRouter, a service with an OpenAI-compatible API, or directly from Anthropic. Voice input, reading aloud and the wake word have pages of their own."
+
+msgid "Markiere etwas auf dem Bildschirm, um seinen Text zu übernehmen oder danach zu suchen. Der Text wird auf diesem Gerät erkannt."
+msgstr "Select something on the screen to take its text or search for it. The text is recognized on this device."
+
+msgid "Die Spracheingabe des Assistenten. Erkannt wird auf diesem Gerät; deine Stimme verlässt es nicht."
+msgstr "Voice input for the assistant. Recognition runs on this device; your voice never leaves it."
+
+msgid "Der Assistent liest Antworten vor, lokal auf diesem Gerät."
+msgstr "The assistant reads answers aloud, locally on this device."
+
+msgid "Stimmen"
+msgstr "Voices"
+
+msgid "Diese App ist für deine eigenen Funktionen. Welche anderen Programme die {} nutzen und welche Ordner sie sehen dürfen, verwaltest du in der App „{}“."
+msgstr "This app is for your own features. Which other programs use the {} and which folders they may see, you manage in the {} app."
+
 msgid "Version {}"
 msgstr "Version {}"
 
@@ -68,6 +95,12 @@ msgid "Kopieren"
 msgstr "Copy"
 
 # models.slint
+msgid "Verwenden"
+msgstr "Use"
+
+msgid "Alle Modelle laufen auf diesem Gerät. Sie sind nach Funktion sortiert; wo eine Funktion mehrere hat, sind es Varianten für dieselbe Aufgabe, und verwendet wird eine davon."
+msgstr "All models run on this device. They are sorted by feature; where a feature has several, they are variants for the same task, and one of them is used."
+
 msgid "verwendet"
 msgstr "in use"
 
@@ -100,9 +133,6 @@ msgstr "Source: {} · License: {}"
 
 msgid "Quelle im Browser öffnen"
 msgstr "Open source in browser"
-
-msgid "Texterkennung, Spracherkennung und die semantische Suche laufen auf diesem Gerät. Die Modelle dafür liegen in einem Ordner auf der Festplatte."
-msgstr "Text recognition, speech recognition and semantic search run on this device. Their models are stored in a folder on your drive."
 
 msgid "Bedingungen lesen"
 msgstr "Read the terms"
@@ -215,20 +245,11 @@ msgstr "Open in File Explorer"
 msgid "Aus der Notizsuche entfernen"
 msgstr "Remove from the notes search"
 
-msgid "Einbettungsmodell"
-msgstr "Embedding model"
-
-msgid "Zu den Modellen"
-msgstr "Go to Models"
-
 msgid "Der Launcher findet Apps, Dateien, Notizen und Fotos von überall: Tastenkürzel drücken, tippen, mit der Eingabetaste öffnen."
 msgstr "The launcher finds apps, files, notes and photos from anywhere: press the shortcut, type, open with Enter."
 
 msgid "Tastenkürzel belegt"
 msgstr "Shortcut taken"
-
-msgid "Launcher"
-msgstr "Launcher"
 
 msgid "Ordner für die Notizsuche"
 msgstr "Folders for the notes search"
@@ -256,6 +277,9 @@ msgstr "Sync all"
 
 msgid "Neu laden"
 msgstr "Reload"
+
+msgid "Der Launcher findet Fotos nach dem, was sie zeigen, und nach Schlagwörtern. Alles läuft auf diesem Gerät; deine Fotos verlassen es nie."
+msgstr "The launcher finds photos by what they show and by tags. Everything runs on this device; your photos never leave it."
 
 # wakeword.slint
 msgid "Weckwort"
@@ -347,9 +371,6 @@ msgstr "Folders for the photo search"
 
 msgid "Fotos in diesen Ordnern findet der Launcher nach dem, was sie zeigen („Hund am Strand“), und nach Schlagwörtern. Die Fotos werden nur gelesen, nie verändert; neue werden am Netzteil eingelesen, die neuesten zuerst."
 msgstr "The launcher finds photos in these folders by what they show (\"dog on the beach\") and by tags. The photos are only read, never changed; new ones are read while plugged in, newest first."
-
-msgid "Fotomodell"
-msgstr "Photo model"
 
 msgid "Noch keine Fotoordner. Füge zum Beispiel deinen Bilder-Ordner hinzu."
 msgstr "No photo folders yet. Add your Pictures folder, for example."

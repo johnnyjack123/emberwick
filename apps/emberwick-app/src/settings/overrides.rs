@@ -5,7 +5,7 @@
 //! type (bool → switch, choice → dropdown, number → number field, text → text field).
 //! Add an entry only for a shorter label, limits, a unit or a special control.
 
-use emberwick_core::app::{ASSISTANT, SCREEN_SEARCH};
+use emberwick_core::app::ASSISTANT;
 use emberwick_core::config::{AiService, Tts};
 use emberwick_core::i18n::{Lang, Text};
 
@@ -158,7 +158,8 @@ pub fn section(path: &str) -> Option<(Text, Text)> {
         }
         "speech" => (t("Spracherkennung", "Speech recognition"), RUNS_LOCALLY),
         "ocr" => (t("Texterkennung", "Text recognition"), RUNS_LOCALLY),
-        "circle" => (SCREEN_SEARCH, NO_TEXT),
+        // On the screen search's own tab, under the text recognition.
+        "circle" => (t("Suche mit Google Lens", "Searching with Google Lens"), NO_TEXT),
         "history" => (t("Verlauf", "History"), NO_TEXT),
         "runtime" => (
             t("Lokale KI-Laufzeit", "Local AI runtime"),
@@ -242,7 +243,7 @@ pub fn section(path: &str) -> Option<(Text, Text)> {
             ),
         ),
         "ui" => (t("Darstellung", "Appearance"), NO_TEXT),
-        "general" => (t("Allgemein", "General"), NO_TEXT),
+        "general" => (t("Sprache und Start", "Language and startup"), NO_TEXT),
         _ => return None,
     })
 }
@@ -370,8 +371,8 @@ pub fn field(path: &str) -> FieldOverride {
         "launcher.notes" => FieldOverride {
             label: Some(t("Notizen", "Notes")),
             help: Some(t(
-                "Notizen nach ihrer Bedeutung, in den Ordnern unten.",
-                "Notes by their meaning, in the folders below.",
+                "Notizen nach ihrer Bedeutung, in den Ordnern oben.",
+                "Notes by their meaning, in the folders above.",
             )),
             glyph: NOTE,
             ..o()
@@ -379,8 +380,8 @@ pub fn field(path: &str) -> FieldOverride {
         "launcher.photos" => FieldOverride {
             label: Some(t("Fotos", "Photos")),
             help: Some(t(
-                "Fotos nach ihrem Inhalt, in den Fotoordnern unten; als Vorschaubilder.",
-                "Photos by what they show, in the photo folders below; as thumbnails.",
+                "Fotos nach ihrem Inhalt, in den Ordnern auf der Seite „Fotos“; als Vorschaubilder.",
+                "Photos by what they show, in the folders on the Photos page; as thumbnails.",
             )),
             glyph: PHOTO,
             ..o()
@@ -754,13 +755,23 @@ pub fn field(path: &str) -> FieldOverride {
             glyph: MIC,
             ..o()
         },
+        // These modules serve the launcher as well: their switches are not about
+        // sharing (see `layout::Block::share_help`).
         "runtime.embed.enabled" => FieldOverride {
-            label: Some(SHARE_WITH_PROGRAMS),
+            label: Some(t("Modul Einbettungen", "Embeddings module")),
+            help: Some(t(
+                "Wandelt Texte in Vektoren um; die Notizsuche braucht es.",
+                "Turns texts into vectors; the notes search needs it.",
+            )),
             glyph: SEARCH,
             ..o()
         },
         "runtime.index.enabled" => FieldOverride {
-            label: Some(SHARE_WITH_PROGRAMS),
+            label: Some(t("Modul Semantische Suche", "Semantic search module")),
+            help: Some(t(
+                "Ein Programm sieht nur die Ordner, die du ihm freigegeben hast.",
+                "A program only sees the folders you shared with it.",
+            )),
             glyph: SEARCH,
             ..o()
         },
@@ -770,7 +781,7 @@ pub fn field(path: &str) -> FieldOverride {
             ..o()
         },
         "runtime.embed.idle_s" => FieldOverride {
-            label: Some(UNLOAD_AFTER),
+            label: Some(t("Modell entladen nach", "Unload the model after")),
             help: Some(t(
                 "So lange ohne Anfrage bleibt das Modell im Arbeitsspeicher (rund 230 MB).",
                 "How long the model stays in memory without a request (about 230 MB).",
@@ -784,7 +795,7 @@ pub fn field(path: &str) -> FieldOverride {
             ..o()
         },
         "runtime.index.idle_s" => FieldOverride {
-            label: Some(UNLOAD_AFTER),
+            label: Some(t("Suchdaten entladen nach", "Unload the search data after")),
             help: Some(t(
                 "So lange ohne Anfrage bleiben die Suchdaten im Arbeitsspeicher.",
                 "How long the search data stays in memory without a request.",
@@ -811,7 +822,11 @@ pub fn field(path: &str) -> FieldOverride {
             ..o()
         },
         "runtime.photos.enabled" => FieldOverride {
-            label: Some(SHARE_WITH_PROGRAMS),
+            label: Some(t("Modul Fotosuche", "Photo search module")),
+            help: Some(t(
+                "Ein Programm sieht nur die Ordner, die du ihm freigegeben hast.",
+                "A program only sees the folders you shared with it.",
+            )),
             glyph: PHOTO,
             ..o()
         },
@@ -849,7 +864,11 @@ pub fn field(path: &str) -> FieldOverride {
             ..o()
         },
         "runtime.wakeword.enabled" => FieldOverride {
-            label: Some(SHARE_WITH_PROGRAMS),
+            label: Some(t("Modul Weckwort", "Wake word module")),
+            help: Some(t(
+                "Das Mikrofon ist nur offen, solange ein Programm zuhört.",
+                "The microphone is only open while a program listens.",
+            )),
             glyph: MIC,
             ..o()
         },
