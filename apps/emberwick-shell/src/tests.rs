@@ -3,11 +3,13 @@
 //! launcher starts (`launch` records what it would start).
 
 use std::ptr::null_mut;
-use std::sync::MutexGuard;
+use std::sync::{MutexGuard, mpsc};
+use std::time::Duration;
 
 use windows::Win32::Foundation::{E_NOINTERFACE, HLOCAL, LocalFree, POINT, PROPERTYKEY};
 use windows::Win32::System::Com::{
-    COINIT_APARTMENTTHREADED, CoInitializeEx, IServiceProvider, IServiceProvider_Impl,
+    COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize, IAgileObject, IServiceProvider,
+    IServiceProvider_Impl,
 };
 use windows::Win32::System::SystemServices::SFGAO_FLAGS;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
@@ -16,6 +18,8 @@ use windows::Win32::UI::Shell::{
     _SVGIO, CommandLineToArgvW, IEnumShellItems, IFolderView_Impl, IShellItemArray_Impl,
     SHCreateItemFromParsingName, SIATTRIBFLAGS,
 };
+use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, MSG, PM_REMOVE, PeekMessageW};
+use windows::core::AgileReference;
 
 use emberwick_core::files::{self, Op, TestDir};
 
@@ -112,8 +116,10 @@ fn items(list: Vec<IShellItem>) -> IShellItemArray {
     Items(list).into()
 }
 
-/// Explorer's view of an open folder, as the site of the menu offers it.
-#[implement(IServiceProvider)]
+/// Explorer's view of an open folder, as the site of the menu offers it. Like the
+/// real view it lives in one thread (Explorer's UI thread): another apartment
+/// reaches it only through a proxy, and only while that thread pumps messages.
+#[implement(IServiceProvider, Agile = false)]
 struct ViewSite(IShellItem);
 
 #[implement(IFolderView)]
@@ -194,6 +200,27 @@ impl IFolderView_Impl for View_Impl {
         _: u32,
     ) -> Result<()> {
         Err(E_NOTIMPL.into())
+    }
+}
+
+/// Handles what is waiting for this thread, as an STA does when it pumps messages.
+fn pump() {
+    let mut msg = MSG::default();
+    // SAFETY: plain message loop on the calling thread.
+    unsafe {
+        while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+            DispatchMessageW(&msg);
+        }
+    }
+}
+
+fn co_text(s: Result<PWSTR>) -> String {
+    let s = s.unwrap();
+    // SAFETY: a string from the command, freed once.
+    unsafe {
+        let text = s.to_string().unwrap();
+        CoTaskMemFree(Some(s.0 as *const c_void));
+        text
     }
 }
 
@@ -333,7 +360,6 @@ fn several_items_files_and_places_off_disk_hide_it() {
         ("a file", vec![file_item(&note)]),
         ("a zip folder", vec![file_item(&zip)]),
         ("This PC", vec![this_pc]),
-        ("nothing, no site", vec![]),
     ] {
         let arr = items(list);
         assert_eq!(state(&c, Some(&arr)), ECS_HIDDEN.0 as u32, "{what}");
@@ -341,8 +367,12 @@ fn several_items_files_and_places_off_disk_hide_it() {
         let e = unsafe { c.Invoke(&arr, None::<&IBindCtx>) }.unwrap_err();
         assert_eq!(e.code(), E_INVALIDARG, "{what}");
     }
-    assert_eq!(state(&c, None), ECS_HIDDEN.0 as u32);
     assert!(taken().is_empty());
+}
+
+/// Only the launcher, without `--folder`.
+fn searches_everywhere(l: &Launch) -> bool {
+    argv(&l.command_line)[1..] == ["--launcher", "--via", "explorer"]
 }
 
 #[test]
@@ -379,6 +409,8 @@ fn the_background_of_an_open_folder_comes_from_the_site() {
     unsafe { c.Invoke(&items(vec![file_item(&other)]), None::<&IBindCtx>) }.unwrap();
     assert!(same(Path::new(&argv(&taken()[0].command_line)[5]), &other));
 
+    // Without a site the background is still offered (the state never asks the
+    // site); the launcher then searches everywhere.
     // SAFETY: plain COM calls.
     unsafe {
         with_site.SetSite(None::<&IUnknown>).unwrap();
@@ -387,7 +419,98 @@ fn the_background_of_an_open_folder_comes_from_the_site() {
             E_FAIL
         );
     }
-    assert_eq!(state(&c, None), ECS_HIDDEN.0 as u32);
+    assert_eq!(state(&c, None), ECS_ENABLED.0 as u32);
+    // SAFETY: plain COM call.
+    unsafe { c.Invoke(None::<&IShellItemArray>, None::<&IBindCtx>) }.unwrap();
+    assert!(searches_everywhere(&taken()[0]));
+}
+
+/// A view that shows no folder on disk: the state cannot tell (it does not ask the
+/// view), so the click opens the launcher for everything instead of doing nothing.
+#[test]
+fn a_background_off_disk_opens_the_launcher_everywhere() {
+    let _s = serial();
+    let c = command();
+    let with_site: IObjectWithSite = c.cast().unwrap();
+    let this_pc: IServiceProvider =
+        ViewSite(item("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}")).into();
+    // SAFETY: plain COM calls.
+    unsafe {
+        with_site.SetSite(&this_pc).unwrap();
+        c.Invoke(&items(vec![]), None::<&IBindCtx>).unwrap();
+    }
+    let launched = taken();
+    assert_eq!(launched.len(), 1);
+    assert!(searches_everywhere(&launched[0]), "{}", launched[0].command_line);
+    assert_eq!(launched[0].exe, own_dir().unwrap().join("emberwick.exe"));
+}
+
+/// windows-rs makes objects agile unless told otherwise (`IAgileObject` and the
+/// free-threaded marshaler); COM would then hand other threads the object itself
+/// instead of a proxy into its apartment.
+#[test]
+fn the_command_stays_in_its_apartment() {
+    let _s = serial();
+    let c = command();
+    assert!(c.cast::<IAgileObject>().is_err());
+}
+
+/// Explorer asks for title, icon and state while its UI thread, where the view and so
+/// the site live, waits for the answers without pumping messages. Nothing on that path
+/// may need the UI thread: a call through the site would wait for it, and Explorer
+/// would hang until it gave up on the handler.
+#[test]
+fn the_menu_never_waits_for_explorers_blocked_ui_thread() {
+    // This thread plays Explorer's UI thread.
+    let _s = serial();
+    let dir = TestDir::new("shell-blocked-ui");
+    let (open, selected) = (dir.join("Offen"), dir.join("Markiert"));
+    files::create_dirs(&open).unwrap();
+    files::create_dirs(&selected).unwrap();
+    let site: IServiceProvider = ViewSite(file_item(&open)).into();
+    let site = AgileReference::new(&site).unwrap();
+
+    let (answers, answered) = mpsc::channel();
+    // The handler's own apartment: the COM surrogate's thread, or one of Explorer's.
+    let handler = std::thread::spawn(move || {
+        // SAFETY: once on this thread, undone at the end.
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.unwrap();
+        {
+            let agile = site;
+            let c = command();
+            let with_site: IObjectWithSite = c.cast().unwrap();
+            // A proxy: calls through it run in the UI thread.
+            let site = agile.resolve().unwrap();
+            // SAFETY: plain COM calls.
+            unsafe { with_site.SetSite(&site) }.unwrap();
+            // SAFETY: as above.
+            let shown = co_text(unsafe { c.GetTitle(None) });
+            // SAFETY: as above.
+            let icon = co_text(unsafe { c.GetIcon(None) });
+            let background = state(&c, None);
+            let empty = state(&c, Some(&items(vec![])));
+            let one = state(&c, Some(&items(vec![file_item(&selected)])));
+            let _ = answers.send((shown, icon, background, empty, one));
+        }
+        // SAFETY: every COM object of this thread is released above.
+        unsafe { CoUninitialize() };
+    });
+
+    // Explorer's wait: no messages are pumped meanwhile.
+    let got = answered.recv_timeout(Duration::from_secs(5));
+    // Then let a stuck call and the release of the site through, so the thread ends.
+    while !handler.is_finished() {
+        pump();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    handler.join().unwrap();
+    let (shown, icon, background, empty, one) =
+        got.expect("the menu waited for Explorer's blocked UI thread");
+    assert!(Lang::ALL.iter().any(|&l| title(l) == shown), "{shown}");
+    assert!(icon.ends_with(r"\emberwick.exe,-1"), "{icon}");
+    assert_eq!(background, ECS_ENABLED.0 as u32, "background");
+    assert_eq!(empty, ECS_ENABLED.0 as u32, "empty selection");
+    assert_eq!(one, ECS_ENABLED.0 as u32, "one folder");
 }
 
 #[test]

@@ -1,12 +1,19 @@
-//! The Explorer context menu entry on folders, "Search with Emberwick": an in-process
-//! COM server (`emberwick_shell.dll`) that Explorer loads through the sparse package
+//! The Explorer context menu entry on folders, "Search with Emberwick": a COM server
+//! (`emberwick_shell.dll`) that Explorer finds through the sparse package
 //! (`windows.fileExplorerContextMenus` in `packaging/AppxManifest.xml`). Invoking it
 //! starts `emberwick.exe --launcher --folder <folder>` from the DLL's own folder.
 //!
-//! This code runs inside explorer.exe, on the thread that builds the menu. It starts no
-//! thread, writes no log and reads only the settings (for the language). Every entry
-//! point catches panics: the `shell` profile unwinds, and a panic unwinding into
-//! Explorer would abort it.
+//! Where it runs depends on the Windows build: some load it into explorer.exe, current
+//! Windows 11 builds load every packaged menu handler into a COM surrogate of its own
+//! (`dllhost.exe /Processid:{CLSID}`, in a container of the package). Either way
+//! Explorer waits while it builds the menu, possibly on the UI thread that the view,
+//! and so the site, belongs to. Title, icon and state therefore come from the
+//! selection alone and never call back into the view; only `Invoke`, after the user
+//! chose the entry, asks the site for the open folder.
+//!
+//! It starts no thread, writes no log and reads only the settings (for the language).
+//! Every entry point catches panics: the `shell` profile unwinds, and a panic
+//! unwinding into the host would abort it.
 
 // link.exe wants COM's well-known exports marked PRIVATE (LNK4104), which rustc's
 // generated export list cannot say; the exports work as they are.
@@ -33,7 +40,7 @@ use windows::Win32::System::LibraryLoader::{
 use windows::Win32::System::Ole::{IObjectWithSite, IObjectWithSite_Impl};
 use windows::Win32::System::SystemServices::{SFGAO_FILESYSTEM, SFGAO_FOLDER, SFGAO_STREAM};
 use windows::Win32::UI::Shell::{
-    ECF_DEFAULT, ECS_ENABLED, ECS_HIDDEN, IEnumExplorerCommand, IExplorerCommand,
+    _EXPCMDSTATE, ECF_DEFAULT, ECS_ENABLED, ECS_HIDDEN, IEnumExplorerCommand, IExplorerCommand,
     IExplorerCommand_Impl, IFolderView, IShellItem, IShellItemArray, SHStrDupW, SIGDN_FILESYSPATH,
 };
 use windows::core::{
@@ -160,9 +167,11 @@ impl IClassFactory_Impl for Factory_Impl {
     }
 }
 
-/// The menu entry. Explorer creates one per menu on its UI thread
-/// (`ThreadingModel="STA"` in the manifest) and calls it only there.
-#[implement(IExplorerCommand, IObjectWithSite)]
+/// The menu entry, one per menu (`ThreadingModel="STA"` in the manifest). Not agile,
+/// like the shell's own commands: windows-rs objects are agile by default, and COM
+/// would then let any thread call straight in and use the site from there. Without
+/// agility a call from another apartment is marshaled into the one that created it.
+#[implement(IExplorerCommand, IObjectWithSite, Agile = false)]
 struct SearchFolder {
     site: Site,
     lang: OnceLock<Lang>,
@@ -170,11 +179,12 @@ struct SearchFolder {
 }
 
 /// What Explorer hands over with `IObjectWithSite`; for the background of an open
-/// folder it leads to that folder.
+/// folder it leads to that folder. Asked only in `Invoke`.
 struct Site(Mutex<Option<IUnknown>>);
 
-// SAFETY: the object lives in a single-threaded apartment, so COM calls it only on the
-// thread that created it, and the site never crosses to another thread.
+// SAFETY: the object is not agile and lives in a single-threaded apartment, so COM
+// calls it, and so sets and uses the site, only on the thread that created it;
+// windows-rs asks every COM object for Send and Sync all the same.
 unsafe impl Send for Site {}
 // SAFETY: as above.
 unsafe impl Sync for Site {}
@@ -201,26 +211,66 @@ impl SearchFolder {
             .clone()
     }
 
-    /// The folder to search: the one selected item or, with none selected, the folder
-    /// whose background was clicked. `None` hides the entry: several items (which one
-    /// would it search?), files, zip folders and places that are no folder on disk
-    /// (This PC, libraries).
-    fn folder(&self, items: Option<&IShellItemArray>) -> Option<PathBuf> {
-        let selected = match items {
-            // SAFETY: plain calls on the array Explorer passed.
-            Some(a) => match unsafe { a.GetCount() }.ok()? {
-                0 => None,
-                1 => Some(unsafe { a.GetItemAt(0) }.ok()?),
-                _ => return None,
-            },
-            None => None,
-        };
-        let item = match selected {
-            Some(item) => item,
-            None => background(&self.site()?)?,
-        };
-        folder_path(&item)
+    /// What `Invoke` searches: the one selected folder or, with none selected, the
+    /// folder whose background was clicked. A background that is no folder on disk
+    /// (no site, or a view that shows none) gets the launcher without a folder.
+    /// `None` for a selection the state hid.
+    fn target(&self, items: Option<&IShellItemArray>) -> Option<Target> {
+        match selection(items)? {
+            Selection::One(item) => folder_path(&item).map(Target::Folder),
+            Selection::Several => None,
+            Selection::Nothing => Some(
+                self.site()
+                    .and_then(|site| background(&site))
+                    .and_then(|item| folder_path(&item))
+                    .map_or(Target::Anywhere, Target::Folder),
+            ),
+        }
     }
+}
+
+/// What Explorer passed for the call.
+enum Selection {
+    /// No item: the background of an open folder, which the entry is registered for
+    /// (`Directory\Background`).
+    Nothing,
+    One(IShellItem),
+    Several,
+}
+
+/// `None` if the array cannot be read.
+fn selection(items: Option<&IShellItemArray>) -> Option<Selection> {
+    let Some(a) = items else {
+        return Some(Selection::Nothing);
+    };
+    // SAFETY: plain calls on the array Explorer passed for this call.
+    Some(match unsafe { a.GetCount() }.ok()? {
+        0 => Selection::Nothing,
+        1 => Selection::One(unsafe { a.GetItemAt(0) }.ok()?),
+        _ => Selection::Several,
+    })
+}
+
+/// Shown for one folder on disk and for the background of an open folder. Hidden for
+/// several items (which one would it search?), files, zip folders and places that
+/// are no folder on disk (This PC, libraries). The background is not checked: that
+/// needs the site, and through it Explorer's view, which belongs to a thread that
+/// may be waiting for this answer. Nothing here is slow, so `okToBeSlow` does not
+/// matter.
+fn state(items: Option<&IShellItemArray>) -> _EXPCMDSTATE {
+    match selection(items) {
+        Some(Selection::Nothing) => ECS_ENABLED,
+        Some(Selection::One(item)) if is_disk_folder(&item) => ECS_ENABLED,
+        _ => ECS_HIDDEN,
+    }
+}
+
+/// Where `Invoke` points the launcher.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Target {
+    Folder(PathBuf),
+    /// Everywhere, as from the launcher hotkey.
+    Anywhere,
 }
 
 impl IExplorerCommand_Impl for SearchFolder_Impl {
@@ -241,23 +291,20 @@ impl IExplorerCommand_Impl for SearchFolder_Impl {
     }
 
     fn GetState(&self, items: Ref<IShellItemArray>, _ok_to_be_slow: BOOL) -> Result<u32> {
-        guard(|| {
-            let state = if self.folder(items.as_ref()).is_some() {
-                ECS_ENABLED
-            } else {
-                ECS_HIDDEN
-            };
-            Ok(state.0 as u32)
-        })
+        guard(|| Ok(state(items.as_ref()).0 as u32))
     }
 
     fn Invoke(&self, items: Ref<IShellItemArray>, _bind: Ref<IBindCtx>) -> Result<()> {
         guard(|| {
-            let folder = self
-                .folder(items.as_ref())
+            let target = self
+                .target(items.as_ref())
                 .ok_or_else(|| Error::from(E_INVALIDARG))?;
             let dir = own_dir().ok_or_else(|| Error::from(E_FAIL))?;
-            launch(&Launch::new(&dir, &folder))
+            let folder = match &target {
+                Target::Folder(f) => Some(f.as_path()),
+                Target::Anywhere => None,
+            };
+            launch(&Launch::new(&dir, folder))
         })
     }
 
@@ -304,14 +351,21 @@ fn background(site: &IUnknown) -> Option<IShellItem> {
     }
 }
 
-/// The path of a folder on disk, or `None` for anything else.
-fn folder_path(item: &IShellItem) -> Option<PathBuf> {
+/// Whether `item` is a folder on disk. Its attributes only, which the item carries.
+fn is_disk_folder(item: &IShellItem) -> bool {
     let wanted = SFGAO_FILESYSTEM | SFGAO_FOLDER;
     // SAFETY: plain call; S_FALSE (not all attributes) still fills in the ones that apply.
-    let attrs = unsafe { item.GetAttributes(wanted | SFGAO_STREAM) }.ok()?;
+    let Ok(attrs) = (unsafe { item.GetAttributes(wanted | SFGAO_STREAM) }) else {
+        return false;
+    };
     // A zip file is a folder and a stream at once: Explorer browses it, Windows Search
     // does not look inside.
-    if attrs & wanted != wanted || attrs & SFGAO_STREAM == SFGAO_STREAM {
+    attrs & wanted == wanted && attrs & SFGAO_STREAM != SFGAO_STREAM
+}
+
+/// The path of a folder on disk, or `None` for anything else.
+fn folder_path(item: &IShellItem) -> Option<PathBuf> {
+    if !is_disk_folder(item) {
         return None;
     }
     // SAFETY: on success the string is ours and freed once below.
@@ -371,7 +425,7 @@ fn own_dir() -> Option<PathBuf> {
 }
 
 /// The launcher, limited to one folder: `emberwick.exe --launcher --via explorer
-/// --folder <folder>`.
+/// --folder <folder>`; without a folder it searches everywhere.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Launch {
     pub exe: PathBuf,
@@ -382,21 +436,20 @@ pub struct Launch {
 }
 
 impl Launch {
-    pub fn new(dir: &Path, folder: &Path) -> Launch {
+    pub fn new(dir: &Path, folder: Option<&Path>) -> Launch {
         let exe = dir.join(app::EXE_NAME);
-        let args = [
-            app::ARG_LAUNCHER,
-            app::ARG_VIA,
-            app::VIA_EXPLORER,
-            app::ARG_FOLDER,
-        ];
+        let args = [app::ARG_LAUNCHER, app::ARG_VIA, app::VIA_EXPLORER];
         let mut command_line = quote(&exe.to_string_lossy());
         for a in args {
             command_line.push(' ');
             command_line.push_str(a);
         }
-        command_line.push(' ');
-        command_line.push_str(&quote(&folder.to_string_lossy()));
+        if let Some(folder) = folder {
+            command_line.push(' ');
+            command_line.push_str(app::ARG_FOLDER);
+            command_line.push(' ');
+            command_line.push_str(&quote(&folder.to_string_lossy()));
+        }
         Launch {
             exe,
             command_line,
