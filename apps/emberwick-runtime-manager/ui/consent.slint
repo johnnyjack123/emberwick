@@ -1,5 +1,6 @@
-// The consent dialog: a program asks for a folder. Small, in front, and with "Ablehnen"
-// focused, so a stray Enter or Space never approves.
+// The consent dialog: a program asks for a folder, or to be told about one of the user's
+// wake words, or to hear what follows it. Small, in front, and with "Ablehnen" focused,
+// so a stray Enter or Space never approves.
 
 import { Palette, Button } from "std-widgets.slint";
 import { Theme, Glyph } from "@fluent/theme.slint";
@@ -10,9 +11,13 @@ export global ConsentState {
     // The program's own name, or "Ein Programm" when it gave none.
     in property <string> app-name;
     in property <string> app-exe;
+    // 0 a folder, 1 being told about a wake word, 2 the audio after a wake word.
+    in property <int> kind;
     in property <string> folder;
     // The program asks for the photos in the folder, not the notes.
     in property <bool> photos;
+    // The wake word of kinds 1 and 2, as the user wrote it.
+    in property <string> phrase;
     // "Läuft ab in 1:54"
     in property <string> remaining;
     // "Anfrage 1 von 2"; empty for a single request.
@@ -86,7 +91,9 @@ export component ConsentWindow inherits Window {
                         color: Theme.accent-text;
                     }
                     Text {
-                        text: @tr("Ordner für die Suche freigeben?");
+                        text: ConsentState.kind == 1 ? @tr("Weckwort freigeben?")
+                            : ConsentState.kind == 2 ? @tr("Hören lassen, was du nach dem Weckwort sagst?")
+                            : @tr("Ordner für die Suche freigeben?");
                         font-size: 20px;
                         font-weight: 600;
                         color: Theme.text;
@@ -95,7 +102,9 @@ export component ConsentWindow inherits Window {
                     }
                 }
                 Text {
-                    text: ConsentState.photos
+                    text: ConsentState.kind == 1 ? @tr("„{}“ möchte erfahren, wann du dieses Weckwort sagst:", ConsentState.app-name)
+                        : ConsentState.kind == 2 ? @tr("„{}“ möchte hören, was du direkt nach diesem Weckwort sagst:", ConsentState.app-name)
+                        : ConsentState.photos
                         ? @tr("„{}“ möchte die Fotos in diesem Ordner durchsuchen:", ConsentState.app-name)
                         : @tr("„{}“ möchte diesen Ordner durchsuchen:", ConsentState.app-name);
                     color: Theme.text;
@@ -110,14 +119,14 @@ export component ConsentWindow inherits Window {
                         padding: 12px;
                         spacing: 10px;
                         Icon {
-                            glyph: Glyph.folder;
+                            glyph: ConsentState.kind == 0 ? Glyph.folder : Glyph.ringer;
                             width: 18px;
                             color: Theme.accent-text;
                             vertical-alignment: top;
                         }
                         // Paths have few spaces: wrap anywhere instead of widening the dialog.
                         Text {
-                            text: ConsentState.folder;
+                            text: ConsentState.kind == 0 ? ConsentState.folder : @tr("„{}“", ConsentState.phrase);
                             font-weight: 600;
                             color: Theme.text;
                             wrap: char-wrap;
@@ -141,7 +150,7 @@ export component ConsentWindow inherits Window {
                         accessible-role: text;
                     }
                 }
-                VerticalLayout {
+                if ConsentState.kind == 0: VerticalLayout {
                     spacing: 8px;
                     Fact {
                         glyph: Glyph.document;
@@ -156,6 +165,36 @@ export component ConsentWindow inherits Window {
                     Fact {
                         glyph: Glyph.shield;
                         text: @tr("Widerrufen lässt sich das jederzeit unter „Freigaben“.");
+                    }
+                }
+                if ConsentState.kind == 1: VerticalLayout {
+                    spacing: 8px;
+                    Fact {
+                        glyph: Glyph.ringer;
+                        text: @tr("Das Programm erfährt nur, dass und wann du das Weckwort gesagt hast, nicht was du sonst sagst.");
+                    }
+                    Fact {
+                        glyph: Glyph.mic;
+                        text: @tr("Erkannt wird auf diesem Gerät. Solange ein Programm zuhört, ist das Mikrofon offen und Windows zeigt sein Symbol in der Taskleiste.");
+                    }
+                    Fact {
+                        glyph: Glyph.shield;
+                        text: @tr("Ob es auch hören darf, was du danach sagst, wird extra gefragt. Widerrufen lässt sich beides jederzeit unter „Weckwort“.");
+                    }
+                }
+                if ConsentState.kind == 2: VerticalLayout {
+                    spacing: 8px;
+                    Fact {
+                        glyph: Glyph.mic;
+                        text: @tr("Das Programm bekommt, was du nach dem Weckwort sagst: den Ton der folgenden Sekunden (höchstens 10), ab dem Ende des Weckworts.");
+                    }
+                    Fact {
+                        glyph: Glyph.warning;
+                        text: @tr("Was es damit macht, entscheidet das Programm selbst, auch ob der Ton dieses Gerät verlässt. Erlaube das nur Programmen, denen du vertraust.");
+                    }
+                    Fact {
+                        glyph: Glyph.shield;
+                        text: @tr("Ohne diese Freigabe erfährt das Programm weiterhin vom Weckwort, hört aber erst zu, wenn es selbst das Mikrofon öffnet. Widerrufen lässt sich das jederzeit unter „Weckwort“.");
                     }
                 }
                 HorizontalLayout {

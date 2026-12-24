@@ -1,4 +1,4 @@
-//! The main window: modules, models, approvals and the index.
+//! The main window: modules, models, approvals, wake words and the index.
 //!
 //! What the runtime knows (state of the modules, approvals, indexes) comes over the pipe
 //! every few seconds; what the manager does itself (switches and the embedding model in
@@ -25,8 +25,10 @@ use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, SharedString,
 use crate::rpc::{Live, Rpc, Worker};
 use crate::{
     AppRow, ApprovalsState, FolderRow, IndexRow, IndexState, ManagerState, ManagerWindow,
-    ModelsState, ModuleRow, ModulesState, Options, PackageRow, format,
+    ModelsState, ModuleRow, ModulesState, Options, PackageRow, WakeWordRow, WakeWordsState, format,
 };
+
+mod wake;
 
 const PROPERTY: &str = "Emberwick.RuntimeManager";
 /// How often the window asks the runtime for news; faster while an index syncs.
@@ -53,6 +55,8 @@ const ACCENT: i32 = 4;
 struct Snapshot {
     status: Option<Result<Value, Error>>,
     approvals: Option<Result<Value, Error>>,
+    /// Only while the Weckwort page is shown.
+    wakeword: Option<Result<Value, Error>>,
 }
 
 struct Ctl {
@@ -64,6 +68,7 @@ struct Ctl {
     packages: Rc<VecModel<PackageRow>>,
     apps: Rc<VecModel<AppRow>>,
     indexes: Rc<VecModel<IndexRow>>,
+    wake_words: Rc<VecModel<WakeWordRow>>,
     /// Running downloads, checks, installs and uninstalls, by package or module id.
     jobs: HashMap<String, Arc<AtomicBool>>,
     /// Progress of a module's install or uninstall: fraction and text.
@@ -128,6 +133,8 @@ pub fn run(options: &Options, started: Instant) -> i32 {
     let indexes = Rc::new(VecModel::<IndexRow>::default());
     ui.global::<ApprovalsState>().set_apps(ModelRc::from(apps.clone()));
     ui.global::<IndexState>().set_indexes(ModelRc::from(indexes.clone()));
+    let wake_words = Rc::new(VecModel::<WakeWordRow>::default());
+    ui.global::<WakeWordsState>().set_phrases(ModelRc::from(wake_words.clone()));
     CTL.with(|c| {
         *c.borrow_mut() = Some(Ctl {
             worker: Worker::spawn(rpc),
@@ -138,6 +145,7 @@ pub fn run(options: &Options, started: Instant) -> i32 {
             packages,
             apps,
             indexes,
+            wake_words,
             jobs: HashMap::new(),
             module_progress: HashMap::new(),
             bad: HashMap::new(),
@@ -145,12 +153,13 @@ pub fn run(options: &Options, started: Instant) -> i32 {
         })
     });
     wire(&ui);
-    show_local(&ui);
-    refresh(&ui);
+    wake::init(&ui);
     if let Some(page) = options.page {
         ui.global::<ManagerState>().set_page(page);
         update_notice(&ui);
     }
+    show_local(&ui);
+    refresh(&ui);
 
     let offscreen = options.offscreen;
     let dark = win::is_dark(theme);
@@ -337,6 +346,8 @@ fn confirmed(ui: &ManagerWindow, action: &str) {
                 revoke(ui, index, app);
             }
         }
+        "wake-revoke" => wake::revoke(ui, arg),
+        "wake-delete" => wake::delete(ui, arg),
         other => warn!("Unbekannte Dialogaktion: {other}"),
     }
 }
@@ -427,7 +438,7 @@ fn update_notice(ui: &ManagerWindow) {
                 3,
             );
         }
-        if page >= 2 && is_not_manager(&c.snapshot.approvals) {
+        if page >= 2 && (is_not_manager(&c.snapshot.approvals) || is_not_manager(&c.snapshot.wakeword)) {
             return (
                 tr!(
                     "Die Laufzeit kennt dieses Programm nicht als ihre Verwaltung, deshalb bleiben Freigaben und Ordner verborgen. Das passiert, wenn die Verwaltung nicht aus dem Programmordner gestartet wurde.",
@@ -439,6 +450,11 @@ fn update_notice(ui: &ManagerWindow) {
         }
         if page >= 2
             && let Some(Err(e)) = &c.snapshot.approvals
+        {
+            return (problem(e), 2);
+        }
+        if page == wake::PAGE
+            && let Some(Err(e)) = &c.snapshot.wakeword
         {
             return (problem(e), 2);
         }
@@ -456,6 +472,7 @@ fn update_notice(ui: &ManagerWindow) {
 /// Asks the runtime for its state, then shows it.
 fn refresh(ui: &ManagerWindow) {
     let weak = ui.as_weak();
+    let wake = wake::wanted(ui);
     with(|c| {
         c.worker.run(move |rpc| {
             let status = rpc.call(method::STATUS, json!({}));
@@ -464,11 +481,17 @@ fn refresh(ui: &ManagerWindow) {
             } else {
                 None
             };
+            let wakeword = if status.is_ok() && wake {
+                Some(rpc.call(method::WAKEWORD_APPROVALS, json!({})))
+            } else {
+                None
+            };
             let _ = weak.upgrade_in_event_loop(move |ui| {
                 with(|c| {
                     c.snapshot = Snapshot {
                         status: Some(status),
                         approvals,
+                        wakeword,
                     };
                 });
                 show_remote(&ui);
@@ -619,6 +642,7 @@ fn show_remote(ui: &ManagerWindow) {
         let syncing = index_rows.iter().any(|r| r.syncing);
         rows::update_eq(&c.indexes, index_rows);
         index.set_loaded(approvals_known);
+        wake::show(ui, &c.wake_words, c.snapshot.wakeword.as_ref());
         syncing
     })
     .unwrap_or(false);

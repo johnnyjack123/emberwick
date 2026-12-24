@@ -120,3 +120,62 @@ msgstr "Sync now"
 
 msgid "Schließen"
 msgstr "Close"
+
+# consent.slint: wake words
+msgid "„{}“"
+msgstr "\"{}\""
+
+msgid "Weckwort freigeben?"
+msgstr "Share a wake word?"
+
+msgid "Hören lassen, was du nach dem Weckwort sagst?"
+msgstr "Let it hear what you say after the wake word?"
+
+msgid "„{}“ möchte erfahren, wann du dieses Weckwort sagst:"
+msgstr "\"{}\" wants to be told when you say this wake word:"
+
+msgid "„{}“ möchte hören, was du direkt nach diesem Weckwort sagst:"
+msgstr "\"{}\" wants to hear what you say right after this wake word:"
+
+msgid "Das Programm erfährt nur, dass und wann du das Weckwort gesagt hast, nicht was du sonst sagst."
+msgstr "The program is only told that and when you said the wake word, not what else you say."
+
+msgid "Erkannt wird auf diesem Gerät. Solange ein Programm zuhört, ist das Mikrofon offen und Windows zeigt sein Symbol in der Taskleiste."
+msgstr "Detection runs on this device. While a program listens, the microphone is open and Windows shows its icon in the taskbar."
+
+msgid "Ob es auch hören darf, was du danach sagst, wird extra gefragt. Widerrufen lässt sich beides jederzeit unter „Weckwort“."
+msgstr "Whether it may also hear what you say next is asked separately. You can revoke both at any time under \"Wake word\"."
+
+msgid "Das Programm bekommt, was du nach dem Weckwort sagst: den Ton der folgenden Sekunden (höchstens 10), ab dem Ende des Weckworts."
+msgstr "The program gets what you say after the wake word: the audio of the following seconds (at most 10), from the end of the wake word on."
+
+msgid "Was es damit macht, entscheidet das Programm selbst, auch ob der Ton dieses Gerät verlässt. Erlaube das nur Programmen, denen du vertraust."
+msgstr "What it does with it is up to the program, including whether the audio leaves this device. Only allow this for programs you trust."
+
+msgid "Ohne diese Freigabe erfährt das Programm weiterhin vom Weckwort, hört aber erst zu, wenn es selbst das Mikrofon öffnet. Widerrufen lässt sich das jederzeit unter „Weckwort“."
+msgstr "Without this, the program is still told about the wake word but only listens once it opens the microphone itself. You can revoke this at any time under \"Wake word\"."
+
+# manager.slint: wake words
+msgid "Weckwort"
+msgstr "Wake word"
+
+msgid "Deine Weckwörter und die Programme, denen du sie freigegeben hast. Jedes Programm braucht zwei Zustimmungen: eine, um zu erfahren, wann du ein Weckwort sagst, und eine für das, was du danach sagst. Jedes Weckwort wird für sich erkannt; versehentliche Auslösungen addieren sich deshalb ungefähr je Weckwort."
+msgstr "Your wake words and the programs you shared them with. Every program needs two consents: one to be told when you say a wake word, and one for what you say next. Each wake word is listened for on its own, so triggers by mistake add up roughly per wake word."
+
+msgid "Noch hast du kein Weckwort aufgenommen. Das geht in Programmen, die Weckwörter anbieten."
+msgstr "You haven't recorded a wake word yet. You can do that in programs that offer wake words."
+
+msgid "Empfindlichkeit"
+msgstr "Sensitivity"
+
+msgid "Löschen"
+msgstr "Delete"
+
+msgid "Noch keinem Programm freigegeben."
+msgstr "Not shared with any program yet."
+
+msgid "hört gerade zu"
+msgstr "listening now"
+
+msgid "Ton entziehen"
+msgstr "Take back audio"

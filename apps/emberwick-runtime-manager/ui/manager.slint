@@ -1,6 +1,6 @@
-// Main window of the runtime manager: modules, models, approvals and the index.
+// Main window of the runtime manager: modules, models, approvals, wake words and the index.
 
-import { Palette, ScrollView, Button, Switch, ProgressIndicator } from "std-widgets.slint";
+import { Palette, ScrollView, Button, Switch, ProgressIndicator, ComboBox } from "std-widgets.slint";
 import { Theme, Glyph } from "@fluent/theme.slint";
 import { Icon, IconButton, Card, Badge, InfoBar, NavItem, PageTitle, SectionTitle, ConfirmDialog, Toast } from "@fluent/widgets.slint";
 
@@ -70,8 +70,34 @@ export struct IndexRow {
     progress: float,
 }
 
+// A program a wake word is shared with.
+export struct WakeAppRow {
+    name: string,
+    exe: string,
+    // "Erfährt davon und hört, was danach kommt"
+    consents: string,
+    // "Seit 24.12.2026, 14:05"
+    since: string,
+    audio: bool,
+    listening: bool,
+    // The program as `runtime.wakeword.list` gave it (JSON), for "Widerrufen".
+    app: string,
+}
+
+// One of the user's wake words.
+export struct WakeWordRow {
+    id: string,
+    name: string,
+    // "Aufgenommen mit „emberwick“ · 3 Aufnahmen"
+    recorded: string,
+    // "In den letzten 7 Tagen 9× ausgelöst, davon 2× vermutlich versehentlich"
+    stats: string,
+    sensitivity: int,
+    apps: [WakeAppRow],
+}
+
 export global ManagerState {
-    // 0 Module, 1 Modelle, 2 Freigaben, 3 Index.
+    // 0 Module, 1 Modelle, 2 Freigaben, 3 Index, 4 Weckwort.
     in-out property <int> page;
     in property <string> app-name;
     // Problem with the runtime connection or the rights of this program, for every page.
@@ -118,6 +144,16 @@ export global ApprovalsState {
     in property <[AppRow]> apps;
     in property <bool> loaded;
     callback revoke(string, string);
+}
+
+export global WakeWordsState {
+    in property <[WakeWordRow]> phrases;
+    in property <bool> loaded;
+    in property <[string]> sensitivities;
+    // Phrase id, the program (JSON), and whether only the audio is taken back.
+    callback revoke(string, string, bool);
+    callback set-sensitivity(string, int);
+    callback delete(string);
 }
 
 export global IndexState {
@@ -560,6 +596,142 @@ component ApprovalsPage inherits ScrollView {
     }
 }
 
+component WakeWordsPage inherits ScrollView {
+    VerticalLayout {
+        padding: 32px;
+        padding-top: 24px;
+        spacing: 8px;
+        alignment: start;
+        PageIntro {
+            title: @tr("Weckwort");
+            text: @tr("Deine Weckwörter und die Programme, denen du sie freigegeben hast. Jedes Programm braucht zwei Zustimmungen: eine, um zu erfahren, wann du ein Weckwort sagst, und eine für das, was du danach sagst. Jedes Weckwort wird für sich erkannt; versehentliche Auslösungen addieren sich deshalb ungefähr je Weckwort.");
+        }
+        if WakeWordsState.loaded && WakeWordsState.phrases.length == 0: Text {
+            text: @tr("Noch hast du kein Weckwort aufgenommen. Das geht in Programmen, die Weckwörter anbieten.");
+            color: Theme.text-secondary;
+            wrap: word-wrap;
+        }
+        for p in WakeWordsState.phrases: Card {
+            VerticalLayout {
+                padding: 16px;
+                spacing: 12px;
+                HorizontalLayout {
+                    spacing: 16px;
+                    Icon {
+                        glyph: Glyph.ringer;
+                        width: 20px;
+                    }
+                    VerticalLayout {
+                        spacing: 2px;
+                        horizontal-stretch: 1;
+                        Text {
+                            text: p.name;
+                            color: Theme.text;
+                            font-weight: 600;
+                        }
+                        Text {
+                            text: p.recorded;
+                            font-size: 12px;
+                            color: Theme.text-secondary;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: p.stats;
+                            font-size: 12px;
+                            color: Theme.text-secondary;
+                            wrap: word-wrap;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        ComboBox {
+                            min-width: 160px;
+                            model: WakeWordsState.sensitivities;
+                            current-index: p.sensitivity;
+                            selected(value) => { WakeWordsState.set-sensitivity(p.id, self.current-index); }
+                            accessible-label: @tr("Empfindlichkeit");
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 0;
+                        IconButton {
+                            glyph: Glyph.delete;
+                            text: @tr("Löschen");
+                            danger: true;
+                            clicked => { WakeWordsState.delete(p.id); }
+                        }
+                    }
+                }
+                if p.apps.length == 0: HorizontalLayout {
+                    padding-left: 36px;
+                    Text {
+                        text: @tr("Noch keinem Programm freigegeben.");
+                        font-size: 12px;
+                        color: Theme.text-secondary;
+                    }
+                }
+                for a in p.apps: HorizontalLayout {
+                    padding-left: 36px;
+                    spacing: 12px;
+                    Icon {
+                        glyph: Glyph.robot;
+                        width: 16px;
+                        font-size: 14px;
+                        color: Theme.text-secondary;
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        spacing: 2px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            Text {
+                                text: a.name;
+                                color: Theme.text;
+                            }
+                            if a.listening: Tone {
+                                text: @tr("hört gerade zu");
+                                tone: 4;
+                            }
+                        }
+                        Text {
+                            text: a.consents;
+                            font-size: 12px;
+                            color: a.audio ? Theme.caution : Theme.text-secondary;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: a.exe;
+                            font-size: 12px;
+                            color: Theme.text-secondary;
+                            wrap: char-wrap;
+                        }
+                        Text {
+                            text: a.since;
+                            font-size: 12px;
+                            color: Theme.text-secondary;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 6px;
+                        if a.audio: Button {
+                            text: @tr("Ton entziehen");
+                            clicked => { WakeWordsState.revoke(p.id, a.app, true); }
+                        }
+                        Button {
+                            text: @tr("Widerrufen");
+                            clicked => { WakeWordsState.revoke(p.id, a.app, false); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 component IndexPage inherits ScrollView {
     VerticalLayout {
         padding: 32px;
@@ -694,6 +866,12 @@ export component ManagerWindow inherits Window {
                 clicked => { go(2); }
             }
             NavItem {
+                glyph: Glyph.ringer;
+                text: @tr("Weckwort");
+                selected: ManagerState.page == 4;
+                clicked => { go(4); }
+            }
+            NavItem {
                 glyph: Glyph.search;
                 text: @tr("Index");
                 selected: ManagerState.page == 3;
@@ -716,6 +894,7 @@ export component ManagerWindow inherits Window {
             if ManagerState.page == 1: ModelsPage { }
             if ManagerState.page == 2: ApprovalsPage { }
             if ManagerState.page == 3: IndexPage { }
+            if ManagerState.page == 4: WakeWordsPage { }
 
             if ManagerState.toast != "": Toast {
                 x: 24px;

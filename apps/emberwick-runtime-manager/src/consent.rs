@@ -1,4 +1,5 @@
-//! `--consent <id>`: the dialog that asks the user whether a program may search a folder.
+//! `--consent <id>`: the dialog that asks the user whether a program may search a folder,
+//! be told about one of the user's wake words, or hear what is said after it.
 //!
 //! One dialog per user: the runtime starts a manager for every request, and a second one
 //! hands over to the open dialog, which finds the new request in `runtime.consent.list`
@@ -311,8 +312,10 @@ fn show(ui: &ConsentWindow, view: &View) {
     });
     state.set_app_name(format::app_name(&r.app_name).into());
     state.set_app_exe(r.app_exe.clone().into());
+    state.set_kind(kind_index(&r.kind));
     state.set_folder(r.folder.clone().into());
     state.set_photos(r.content == emberwick_runtime_client::consent::CONTENT_PHOTOS);
+    state.set_phrase(r.phrase.clone().into());
     state.set_position(if view.total > 1 {
         tr!(
             "Anfrage {n} von {total}",
@@ -338,6 +341,16 @@ fn show(ui: &ConsentWindow, view: &View) {
         });
         DEADLINE.with(|d| d.set(Some(r.deadline)));
         update_countdown(ui);
+    }
+}
+
+/// `ConsentState.kind` of a request kind.
+fn kind_index(kind: &str) -> i32 {
+    use emberwick_runtime_client::consent::{KIND_WAKEWORD_AUDIO, KIND_WAKEWORD_NOTIFY};
+    match kind {
+        KIND_WAKEWORD_NOTIFY => 1,
+        KIND_WAKEWORD_AUDIO => 2,
+        _ => 0,
     }
 }
 

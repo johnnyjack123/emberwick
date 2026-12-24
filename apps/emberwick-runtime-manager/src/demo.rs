@@ -12,7 +12,8 @@ use crate::rpc::Rpc;
 
 const DAY_MS: i64 = 86_400_000;
 
-/// Two programs asking at once.
+/// Several programs asking at once: for folders (`--consent demo-1`), and for a wake
+/// word and the audio after it (`demo-4`, `demo-5`).
 pub struct Consent {
     open: Vec<Value>,
 }
@@ -52,9 +53,20 @@ impl Default for Consent {
                     photos["content"] = json!("photos");
                     photos
                 },
+                wake("demo-4", "wakeword.notify", 117_000),
+                wake("demo-5", "wakeword.audio", 116_000),
             ],
         }
     }
+}
+
+fn wake(id: &str, kind: &str, ms: u64) -> Value {
+    json!({
+        "id": id, "kind": kind,
+        "app": {"name": "emberwick", "exe": r"C:\Users\Anna\AppData\Local\Programs\Emberwick\emberwick-app.exe"},
+        "phrase": {"id": "3f2a91c0", "name": "Hey Pilo"},
+        "expires_in_ms": ms, "answered": false,
+    })
 }
 
 impl ConsentApi for Consent {
@@ -77,10 +89,11 @@ impl ConsentApi for Consent {
     }
 }
 
-/// A runtime with every module, two folders and three programs.
+/// A runtime with every module, two folders, three programs and three wake words.
 pub struct Runtime {
     folders: Vec<Value>,
     syncing: HashMap<String, u32>,
+    phrases: Vec<Value>,
 }
 
 impl Default for Runtime {
@@ -127,8 +140,52 @@ impl Default for Runtime {
                 }),
             ],
             syncing: HashMap::new(),
+            phrases: wake_words(now),
         }
     }
+}
+
+fn wake_words(now: i64) -> Vec<Value> {
+    let emberwick = r"C:\Users\Anna\AppData\Local\Programs\Emberwick";
+    let app = |name: &str, exe: &str, days: i64, consents: &[&str], listening: bool| {
+        let dir = exe.rsplit_once('\\').map(|(d, _)| d).unwrap_or_default();
+        json!({
+            "name": name, "exe": exe, "dir": dir, "approved_ms": now - days * DAY_MS,
+            "via": "consent", "consents": consents, "listening": listening,
+        })
+    };
+    let details = |sensitivity: &str, takes: u64| {
+        json!({ "sensitivity": sensitivity, "takes": takes, "created_ms": now - 20 * DAY_MS })
+    };
+    vec![
+        json!({
+            "id": "3f2a91c0", "phrase": "Hey Pilo",
+            "recorded_by": {"name": "emberwick", "dir": emberwick},
+            "details": details("normal", 3), "detections_7d": 9, "false_triggers_7d": 2,
+            "apps": [
+                app("emberwick", &format!(r"{emberwick}\emberwick.exe"), 20, &["notify", "audio"], true),
+                app("hausautomation", r"C:\Users\Anna\Tools\Licht\licht.exe", 4, &["notify"], false),
+            ],
+        }),
+        json!({
+            "id": "7b03e5d4", "phrase": "Computer",
+            "recorded_by": {"name": "emberwick", "dir": emberwick},
+            "details": details("strict", 3), "detections_7d": 0, "false_triggers_7d": 0,
+            "apps": [],
+        }),
+        json!({
+            "id": "c81d22af", "phrase": "Hallo Notizbuch",
+            "recorded_by": {"name": "obsidian-semantic-search", "dir": r"C:\Users\Anna\AppData\Local\Programs\Obsidian"},
+            "details": details("sensitive", 3), "detections_7d": 3, "false_triggers_7d": 1,
+            "apps": [app(
+                "obsidian-semantic-search",
+                r"C:\Users\Anna\AppData\Local\Programs\Obsidian\Obsidian.exe",
+                6,
+                &["notify", "audio"],
+                false,
+            )],
+        }),
+    ]
 }
 
 impl Runtime {
@@ -177,6 +234,35 @@ impl Rpc for Runtime {
                 self.folders
                     .retain(|f| f["apps"].as_array().is_some_and(|a| !a.is_empty()));
                 Ok(json!({ "index": id, "revoked": 1 }))
+            }
+            "runtime.wakeword.list" => Ok(json!({ "phrases": self.phrases })),
+            "runtime.wakeword.revoke" => {
+                let id = params["id"].as_str().unwrap_or_default();
+                let only_audio = params["consent"] == "audio";
+                let app = &params["app"];
+                let mut revoked = 0;
+                for p in self.phrases.iter_mut().filter(|p| p["id"] == id) {
+                    if let Some(apps) = p["apps"].as_array_mut() {
+                        for a in apps.iter_mut().filter(|a| a["name"] == app["name"] && a["exe"] == app["exe"]) {
+                            revoked += 1;
+                            a["consents"] = if only_audio { json!(["notify"]) } else { json!([]) };
+                        }
+                        apps.retain(|a| a["consents"].as_array().is_some_and(|c| !c.is_empty()));
+                    }
+                }
+                Ok(json!({ "id": id, "revoked": revoked }))
+            }
+            "wakeword.update" => {
+                let id = params["id"].as_str().unwrap_or_default();
+                for p in self.phrases.iter_mut().filter(|p| p["id"] == id) {
+                    p["details"]["sensitivity"] = params["sensitivity"].clone();
+                }
+                Ok(json!({ "id": id }))
+            }
+            "wakeword.delete" => {
+                let id = params["id"].as_str().unwrap_or_default().to_string();
+                self.phrases.retain(|p| p["id"] != id.as_str());
+                Ok(json!({ "deleted": 1, "id": id }))
             }
             "index.sync" => {
                 let id = params["index"].as_str().unwrap_or_default().to_string();

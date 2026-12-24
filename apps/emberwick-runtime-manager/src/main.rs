@@ -26,8 +26,9 @@ use slint::ComponentHandle;
 
 slint::include_modules!();
 
-/// Name for `runtime.hello`; the runtime trusts the program file, not this.
-pub const CLIENT_NAME: &str = "emberwick-runtime-manager";
+/// Name for `runtime.hello`. The runtime trusts the program file; the name only tells
+/// the manager's own window apart from other programs started from its file.
+pub const CLIENT_NAME: &str = emberwick_core::app::RUNTIME_MANAGER_CLIENT_NAME;
 
 #[derive(Default)]
 pub struct Options {
@@ -68,6 +69,7 @@ impl Options {
                         "modelle" | "1" => Some(1),
                         "freigaben" | "2" => Some(2),
                         "index" | "3" => Some(3),
+                        "weckwort" | "wakeword" | "4" => Some(4),
                         _ => None,
                     })
                 }
