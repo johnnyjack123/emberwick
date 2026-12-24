@@ -17,8 +17,8 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::catalog::Catalog;
 use crate::ui::{self, Severity};
-use crate::{AppWindow, ModelRow, SettingRow, SettingsState};
-use form::{Form, ModelInfo, Voices};
+use crate::{AppWindow, ListEntry, ModelRow, SettingRow, SettingsState};
+use form::{Form, ModelInfo, NewProvider, Voices};
 use layout::Block;
 use overrides::Control;
 use schema::Item;
@@ -88,7 +88,11 @@ pub fn init(ui: &AppWindow, loaded: &emberwick_core::config::Loaded) {
     let w = ui.as_weak();
     state.on_toggled(move |key, on| {
         with(|c| c.form.set_bool(&key, on));
-        refresh(&w.unwrap());
+        if reshapes(&key) {
+            rebuild(&w.unwrap());
+        } else {
+            refresh(&w.unwrap());
+        }
     });
     let w = ui.as_weak();
     state.on_edited(move |key, text| {
@@ -102,12 +106,36 @@ pub fn init(ui: &AppWindow, loaded: &emberwick_core::config::Loaded) {
         if key == "ui.theme" {
             preview_theme(&ui);
         }
-        if key == "assistant.service" {
-            // Shows the chosen service's settings instead of the previous one's.
+        if reshapes(&key) {
             rebuild(&ui);
         } else {
             refresh(&ui);
         }
+    });
+    let w = ui.as_weak();
+    state.on_provider_add(move |index| {
+        let Some(new) = NewProvider::ALL.get(index.max(0) as usize) else {
+            return;
+        };
+        with(|c| c.form.add_provider(*new));
+        rebuild(&w.unwrap());
+    });
+    let w = ui.as_weak();
+    state.on_provider_activate(move |index| {
+        with(|c| c.form.activate(index.max(0) as usize));
+        rebuild(&w.unwrap());
+    });
+    let w = ui.as_weak();
+    state.on_provider_edit(move |index| {
+        with(|c| c.form.edit(index.max(0) as usize));
+        rebuild(&w.unwrap());
+    });
+    let w = ui.as_weak();
+    state.on_foundry_setup(move |id| crate::foundry_setup::clicked(&w.unwrap(), &id));
+    let w = ui.as_weak();
+    state.on_provider_remove(move |index| {
+        with(|c| c.form.remove_provider(index.max(0) as usize));
+        rebuild(&w.unwrap());
     });
     state.on_chord_from_key(|text, ctrl, alt, shift, meta| {
         form::chord_from_key(&text, ctrl, alt, shift, meta).into()
@@ -182,11 +210,6 @@ pub fn page_shown(ui: &AppWindow) {
     }
 }
 
-/// The current (possibly unsaved) text of a setting.
-pub fn text_value(path: &str) -> String {
-    with(|c| c.form.str_value(path).to_string()).unwrap_or_default()
-}
-
 /// The settings with unsaved changes, if they are valid.
 pub fn draft_config() -> Option<Config> {
     with(|c| c.form.config().ok()).flatten()
@@ -212,6 +235,55 @@ pub fn choose(ui: &AppWindow, key: &str, value: &str) {
     }
 }
 
+/// Settings that show or hide others: the page is built anew.
+fn reshapes(key: &str) -> bool {
+    matches!(
+        key,
+        "assistant.web.enabled" | "assistant.web.engine" | "assistant.web.searxng_auth"
+    ) || form::template(key) == "assistant.providers.#.local_server"
+}
+
+/// Updates the Foundry setup card in place.
+pub fn refresh_setup() {
+    with(|c| {
+        for (_, rows) in &c.lists {
+            for i in 0..rows.row_count() {
+                let Some(mut row) = rows.row_data(i) else {
+                    continue;
+                };
+                if row.kind != 13 {
+                    continue;
+                }
+                let before = row.clone();
+                crate::foundry_setup::fill_row(&mut row, &before.key);
+                if row != before {
+                    rows.set_row_data(i, row);
+                }
+            }
+        }
+    });
+}
+
+/// Foundry Local is set up: entry `id` uses it and answers (still unsaved).
+pub fn foundry_ready(ui: &AppWindow, id: &str) {
+    let changed = with(|c| {
+        let before = (c.form.providers(), c.form.active_index());
+        c.form.foundry_ready(id);
+        before != (c.form.providers(), c.form.active_index())
+    });
+    // Built anew only if the entry changed: that jumps back to the top.
+    if changed == Some(true) {
+        rebuild(ui);
+    } else {
+        refresh_setup();
+    }
+}
+
+/// The provider with `id` as currently edited, for its key card.
+pub fn provider(id: &str) -> Option<emberwick_core::config::Provider> {
+    with(|c| c.form.providers().into_iter().find(|p| p.id == id)).flatten()
+}
+
 /// Updates the API key cards after a key was stored, removed or checked.
 pub fn refresh_keys() {
     with(|c| {
@@ -223,15 +295,13 @@ pub fn refresh_keys() {
                 if row.kind != 9 {
                     continue;
                 }
-                let Some(service) = emberwick_core::config::AiService::ALL
-                    .iter()
-                    .copied()
-                    .find(|s| s.as_str() == row.key.as_str())
-                else {
+                let Some(slot) = crate::apikey::Slot::parse(&row.key, |id| {
+                    c.form.providers().into_iter().find(|p| p.id == id)
+                }) else {
                     continue;
                 };
                 let before = row.clone();
-                crate::apikey::fill_row(&mut row, service);
+                crate::apikey::fill_row(&mut row, &slot);
                 if row != before {
                     rows.set_row_data(i, row);
                 }
@@ -275,13 +345,37 @@ fn row_for(item: &Item, form: &Form, models: &dyn ModelInfo) -> SettingRow {
             row.label = title.into();
             row.help = help.into();
         }
-        Item::SubSection { title, .. } => {
+        Item::SubSection { key, title } => {
             row.kind = 8;
-            row.label = title.into();
+            row.label = match form.editing_provider() {
+                Some(p) if key == schema::PROVIDER => tr!(
+                    "Einstellungen für „{name}“",
+                    "Settings for \"{name}\"",
+                    name = p.display_name()
+                ),
+                _ => title.clone(),
+            }
+            .into();
         }
-        Item::ApiKey(service) => crate::apikey::fill_row(&mut row, *service),
+        Item::ApiKey(card) => {
+            let slot = match card {
+                schema::KeyCard::Provider => form.editing_provider().map(crate::apikey::Slot::Provider),
+                schema::KeyCard::Brave => Some(crate::apikey::Slot::Brave),
+                schema::KeyCard::Tavily => Some(crate::apikey::Slot::Tavily),
+                schema::KeyCard::Searxng => Some(crate::apikey::Slot::Searxng),
+            };
+            if let Some(slot) = slot {
+                crate::apikey::fill_row(&mut row, &slot);
+            }
+        }
+        Item::Providers => provider_rows(&mut row, form),
+        Item::FoundrySetup => {
+            let id = form.editing_provider().map(|p| p.id).unwrap_or_default();
+            crate::foundry_setup::fill_row(&mut row, &id);
+        }
         Item::Field(field) => {
-            row.key = field.path.as_str().into();
+            let field = &form.field(&form.concrete(&field.path)).unwrap_or_else(|| field.clone());
+            row.key = form.concrete(&field.path).into();
             row.label = field.label.as_str().into();
             row.help = field.help.as_str().into();
             row.glyph = field.glyph.into();
@@ -340,10 +434,53 @@ fn row_for(item: &Item, form: &Form, models: &dyn ModelInfo) -> SettingRow {
                     row.choices = ModelRc::new(VecModel::from(labels));
                 }
             }
-            apply(&mut row, &form.row(&field.path, models));
+            apply(&mut row, &form.row(&form.concrete(&field.path), models));
         }
     }
     row
+}
+
+/// The provider list card (kind 12): `entries` are the providers, `choices` what
+/// can be added.
+fn provider_rows(row: &mut SettingRow, form: &Form) {
+    row.kind = 12;
+    row.key = "assistant.providers".into();
+    row.label = tr!("KI-Anbieter", "AI providers").into();
+    row.help = tr!(
+        "Der ausgewählte Anbieter beantwortet deine Fragen. Wer entfernt wird, verliert beim Speichern auch seinen API-Schlüssel.",
+        "The selected provider answers your questions. Removing one also deletes its API key when you save."
+    )
+    .into();
+    let active = form.active_index();
+    let editing = form.editing();
+    let entries: Vec<ListEntry> = form
+        .providers()
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let mut detail = Vec::new();
+            if p.kind.label() != p.display_name() {
+                detail.push(p.kind.label().to_string());
+            }
+            if !p.chat_model().is_empty() {
+                detail.push(p.chat_model().to_string());
+            }
+            if p.local_server() != emberwick_core::config::LocalServer::None
+                || (p.kind.has_base_url() && emberwick_net::foundry::loopback_port(&p.base_url).is_some())
+            {
+                detail.push(tr!("auf diesem Gerät", "on this device").to_string());
+            }
+            ListEntry {
+                title: p.display_name().into(),
+                detail: detail.join(" · ").into(),
+                active: active == Some(i),
+                editing: editing == Some(i),
+            }
+        })
+        .collect();
+    row.entries = ModelRc::new(VecModel::from(entries));
+    let options: Vec<SharedString> = NewProvider::ALL.iter().map(|n| n.label().into()).collect();
+    row.choices = ModelRc::new(VecModel::from(options));
 }
 
 fn apply(row: &mut SettingRow, state: &form::RowState) {
@@ -594,7 +731,7 @@ fn preview_theme(ui: &AppWindow) {
 
 fn save(ui: &AppWindow) {
     let state = ui.global::<SettingsState>();
-    let result = with(|c| -> Result<Config, String> {
+    let result = with(|c| -> Result<(Config, Vec<String>), String> {
         if c.form.has_errors(&c.catalog) {
             return Err(tr!(
                 "Bitte zuerst die markierten Eingaben korrigieren.",
@@ -603,13 +740,17 @@ fn save(ui: &AppWindow) {
             .into());
         }
         let config = c.form.config()?;
+        let removed = c.form.removed_providers();
         save_config(&config)?;
         c.form.mark_saved();
         c.saved_theme = config.ui.theme;
-        Ok(config)
+        Ok((config, removed))
     });
     match result {
-        Some(Ok(config)) => {
+        Some(Ok((config, removed))) => {
+            for id in removed {
+                crate::apikey::forget_provider(&id);
+            }
             state.set_save_error(SharedString::new());
             state.set_problems(SharedString::new());
             update_flags(ui);

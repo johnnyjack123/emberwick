@@ -87,6 +87,9 @@ die anderen Starts von `emberwick.exe`, kein Dateizugriff.
   Arbeitsspeicher und gehen als PCM über die Pipe.
 - Test der semantischen Suche (`index::sync`): legt `.env`, `*.key`, `*.pem` und eine Junction im Testordner mit
   `std::fs` an und räumt sie so wieder ab, weil fsguard genau das verweigert, was der Test prüft.
+- Foundry Local: Der Assistent startet `foundry` aus dem `PATH` (`server start`, `model list`, `model load`); das ist
+  ein Programmstart, kein Dateizugriff. Seine Modelle liest Foundry selbst aus seinem eigenen Cache.
+- Websuche (`emberwick_net::web`): nur Netzwerk, keine Dateien; Seiten und Ergebnisse bleiben im Arbeitsspeicher.
 - Die geplante Aufgabe für den Indexabgleich (Aufgabenplanung über COM, `emberwick_core::sched`) ist keine Datei.
 - Build-Skripte (`build.rs`) und das Icon-Werkzeug `packaging/icon/render`: laufen nur beim Bauen.
 - `paths::temp_dir()` liest `std::env::temp_dir()`, nur um den Pfad zu bilden.

@@ -8,9 +8,21 @@ import { Icon, IconButton, Card, Badge } from "@fluent/widgets.slint";
 
 // kind: 0 section, 1 switch, 2 choice, 3 text, 4 multi-line text, 5 number,
 // 6 hotkey, 7 model, 8 sub-section, 9 API key card, 10 price, 11 voice (a choice
-// with a button to hear it).
-// A key card uses key = service, checked = key stored, text = masked key,
-// help = status line, note = result of the last action.
+// with a button to hear it), 12 provider list, 13 Foundry Local setup (key = the
+// provider's id, busy = running, note = step or outcome).
+// A key card uses key = whose key, checked = key stored, text = masked key,
+// help = status line, note = result of the last action, unit = "no-check" for
+// keys without a free check.
+// The provider list uses entries = the providers, choices = what can be added.
+export struct ListEntry {
+    title: string,
+    detail: string,
+    // Answers the questions.
+    active: bool,
+    // Its settings are shown below the list.
+    editing: bool,
+}
+
 export struct SettingRow {
     kind: int,
     key: string,
@@ -31,6 +43,7 @@ export struct SettingRow {
     // Key cards: a check is running / can run.
     busy: bool,
     can-check: bool,
+    entries: [ListEntry],
 }
 
 export struct ModelRow {
@@ -84,6 +97,16 @@ export global SettingsState {
     callback key-save(string, string);
     callback key-remove(string);
     callback key-check(string);
+
+    // Provider list, by index.
+    callback provider-activate(int);
+    callback provider-edit(int);
+    callback provider-remove(int);
+    // Index into the list card's choices.
+    callback provider-add(int);
+    // Asks before setting up Foundry Local for the provider with this id, or
+    // cancels a running setup.
+    callback foundry-setup(string);
 }
 
 component HotkeyField inherits HorizontalLayout {
@@ -324,7 +347,7 @@ component ApiKeyCard inherits Card {
                     primary: !entry.checked;
                     clicked => { entering = true; }
                 }
-                Button {
+                if entry.unit != "no-check": Button {
                     text: @tr("Prüfen");
                     enabled: entry.can-check && !entry.busy;
                     clicked => { SettingsState.key-check(entry.key); }
@@ -390,6 +413,237 @@ component ApiKeyCard inherits Card {
                 wrap: word-wrap;
                 vertical-alignment: center;
                 accessible-role: text;
+            }
+        }
+    }
+}
+
+component AddProviderMenu inherits PopupWindow {
+    in property <[string]> options;
+    close-policy: close-on-click-outside;
+
+    Rectangle {
+        background: Theme.dark ? #2c2c2c : #f9f9f9;
+        border-radius: Theme.radius-large;
+        border-width: 1px;
+        border-color: Theme.dark ? #ffffff1a : #00000024;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #00000050;
+        drop-shadow-offset-y: 6px;
+        VerticalLayout {
+            padding: 4px;
+            for option[i] in root.options: Rectangle {
+                height: 36px;
+                border-radius: Theme.radius;
+                background: ta.has-hover ? Theme.subtle-hover : transparent;
+                accessible-role: button;
+                accessible-label: option;
+                ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        SettingsState.provider-add(i);
+                        root.close();
+                    }
+                }
+                Text {
+                    x: 12px;
+                    text: option;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}
+
+component SetupCard inherits Card {
+    in property <SettingRow> entry;
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 16px;
+            Icon {
+                glyph: Glyph.download;
+                width: 20px;
+            }
+            VerticalLayout {
+                spacing: 2px;
+                alignment: center;
+                Text {
+                    text: entry.label;
+                    color: Theme.text;
+                }
+                Text {
+                    text: entry.help;
+                    font-size: 12px;
+                    color: Theme.text-secondary;
+                    wrap: word-wrap;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                Button {
+                    text: entry.busy ? @tr("Abbrechen") : @tr("Einrichten …");
+                    primary: !entry.busy;
+                    clicked => { SettingsState.foundry-setup(entry.key); }
+                }
+            }
+        }
+        if entry.note != "" || entry.busy: HorizontalLayout {
+            padding-left: 36px;
+            spacing: 8px;
+            if entry.busy: Spinner {
+                width: 16px;
+                height: 16px;
+                indeterminate: true;
+            }
+            if !entry.busy: Icon {
+                glyph: entry.note-kind == 1 ? Glyph.check : entry.note-kind == 2 ? Glyph.error : Glyph.info;
+                color: entry.note-kind == 1 ? Theme.success : entry.note-kind == 2 ? Theme.critical : Theme.text-secondary;
+                font-size: 14px;
+                width: 16px;
+            }
+            Text {
+                text: entry.note;
+                color: Theme.text;
+                wrap: word-wrap;
+                vertical-alignment: center;
+                accessible-role: text;
+            }
+        }
+    }
+}
+
+// The AI providers: the selected one answers, the highlighted one is edited below.
+component ProviderList inherits Card {
+    in property <SettingRow> entry;
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 16px;
+            Icon {
+                glyph: Glyph.robot;
+                width: 20px;
+            }
+            VerticalLayout {
+                spacing: 2px;
+                alignment: center;
+                Text {
+                    text: entry.label;
+                    color: Theme.text;
+                }
+                Text {
+                    text: entry.help;
+                    font-size: 12px;
+                    color: Theme.text-secondary;
+                    wrap: word-wrap;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                add := Button {
+                    text: @tr("Hinzufügen …");
+                    clicked => { menu.show(); }
+                }
+            }
+            menu := AddProviderMenu {
+                options: entry.choices;
+                x: add.x + add.width - 240px;
+                y: add.y + add.height + 4px;
+                width: 240px;
+            }
+        }
+        if entry.entries.length == 0: HorizontalLayout {
+            padding-left: 36px;
+            Text {
+                text: @tr("Noch kein Anbieter. Ohne Anbieter kann der Assistent nicht antworten.");
+                color: Theme.caution;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+        }
+        for p[i] in entry.entries: Rectangle {
+            height: 48px;
+            border-radius: Theme.radius;
+            background: p.editing ? Theme.subtle-hover : row-ta.has-hover ? (Theme.dark ? #ffffff08 : #00000005) : transparent;
+            accessible-role: list-item;
+            accessible-label: p.active ? @tr("{}, antwortet", p.title) : p.title;
+            accessible-checked: p.active;
+            row-ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { SettingsState.provider-edit(i); }
+            }
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 12px;
+                // Radio: chooses the provider that answers.
+                Rectangle {
+                    width: 28px;
+                    accessible-role: button;
+                    accessible-label: @tr("„{}“ antworten lassen", p.title);
+                    radio-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { SettingsState.provider-activate(i); }
+                    }
+                    Rectangle {
+                        width: 18px;
+                        height: 18px;
+                        border-radius: 9px;
+                        border-width: p.active ? 5px : 1px;
+                        border-color: p.active ? Theme.accent : radio-ta.has-hover ? Theme.text : Theme.text-secondary;
+                        background: p.active ? (Theme.dark ? #000000 : #ffffff) : transparent;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    Text {
+                        text: p.title;
+                        color: Theme.text;
+                        font-weight: p.active ? 600 : 400;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: p.detail;
+                        font-size: 12px;
+                        color: Theme.text-secondary;
+                        overflow: elide;
+                    }
+                }
+                if p.active: VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 0;
+                    Badge {
+                        text: @tr("Antwortet");
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 0;
+                    IconButton {
+                        glyph: Glyph.edit;
+                        tooltip: @tr("Bearbeiten");
+                        width: 32px;
+                        clicked => { SettingsState.provider-edit(i); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 0;
+                    IconButton {
+                        glyph: Glyph.delete;
+                        tooltip: @tr("Entfernen");
+                        width: 32px;
+                        clicked => { SettingsState.provider-remove(i); }
+                    }
+                }
             }
         }
     }
@@ -664,7 +918,13 @@ export component SettingsList inherits VerticalLayout {
         if entry.kind == 9: ApiKeyCard {
             entry: entry;
         }
-        if entry.kind != 0 && entry.kind != 8 && entry.kind != 9: SettingCard {
+        if entry.kind == 12: ProviderList {
+            entry: entry;
+        }
+        if entry.kind == 13: SetupCard {
+            entry: entry;
+        }
+        if entry.kind != 0 && entry.kind != 8 && entry.kind != 9 && entry.kind != 12 && entry.kind != 13: SettingCard {
             entry: entry;
         }
     }

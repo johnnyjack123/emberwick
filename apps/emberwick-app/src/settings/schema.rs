@@ -1,7 +1,6 @@
 //! The settings page's field list, derived from the config source (see `build.rs`)
 //! plus the hand-written refinements in [`super::overrides`], in the current language.
 
-use emberwick_core::config::AiService;
 use emberwick_core::i18n::{Lang, Text};
 
 use super::overrides::{self, Control};
@@ -38,10 +37,22 @@ pub fn choice_options(name: &str) -> Vec<(&'static str, &'static str)> {
         .unwrap_or_default()
 }
 
+/// Path of the provider list's entries; `#` stands for the entry being edited.
+pub const PROVIDER: &str = "assistant.providers.#";
+
+/// The API key cards: the provider being edited, and the search engines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyCard {
+    Provider,
+    Brave,
+    Tavily,
+    Searxng,
+}
+
 /// One editable value.
 #[derive(Clone, Debug)]
 pub struct Field {
-    /// Dotted TOML path, e.g. `assistant.provider.zdr`.
+    /// Dotted TOML path, e.g. `assistant.provider.zdr`; [`PROVIDER`] fields carry `#`.
     pub path: String,
     pub label: String,
     pub help: String,
@@ -63,19 +74,11 @@ pub enum Item {
         title: String,
     },
     Field(Field),
-    ApiKey(AiService),
-}
-
-impl Item {
-    /// The service whose settings this is; shown only while it is active.
-    pub fn service(&self) -> Option<AiService> {
-        match self {
-            Item::Section { .. } => None,
-            Item::SubSection { key, .. } => overrides::shown_for(key),
-            Item::Field(f) => overrides::shown_for(&f.path),
-            Item::ApiKey(service) => Some(*service),
-        }
-    }
+    ApiKey(KeyCard),
+    /// The AI providers: which one answers, add, edit, remove.
+    Providers,
+    /// Installs and configures Foundry Local for the entry being edited.
+    FoundrySetup,
 }
 
 pub fn find_struct(name: &str) -> Option<&'static StructDef> {
@@ -128,14 +131,22 @@ fn doc(text: Text) -> &'static str {
 fn push_fields(def: &StructDef, prefix: &str, out: &mut Vec<Item>) {
     for f in def.fields {
         let path = format!("{prefix}.{}", f.name);
-        // OpenRouter's fields predate the service choice and sit directly in
-        // `[assistant]`; they get a heading and a key card like the others.
-        if path == "assistant.model" {
+        // The list is one card; below it the fields of the entry being edited.
+        if path == "assistant.providers"
+            && let Some(entry) = f
+                .ty
+                .strip_prefix("Vec<")
+                .and_then(|t| t.strip_suffix('>'))
+                .and_then(find_struct)
+        {
+            out.push(Item::Providers);
             out.push(Item::SubSection {
-                key: "assistant.openrouter".into(),
-                title: AiService::OpenRouter.label().into(),
+                key: PROVIDER.into(),
+                title: String::new(),
             });
-            out.push(Item::ApiKey(AiService::OpenRouter));
+            out.push(Item::ApiKey(KeyCard::Provider));
+            push_fields(entry, PROVIDER, out);
+            continue;
         }
         if let Some(nested) = find_struct(f.ty) {
             let title = overrides::section(&path)
@@ -145,11 +156,6 @@ fn push_fields(def: &StructDef, prefix: &str, out: &mut Vec<Item>) {
                 key: path.clone(),
                 title,
             });
-            match path.as_str() {
-                "assistant.openai" => out.push(Item::ApiKey(AiService::OpenAi)),
-                "assistant.anthropic" => out.push(Item::ApiKey(AiService::Anthropic)),
-                _ => {}
-            }
             push_fields(nested, &path, out);
             continue;
         }
@@ -182,6 +188,12 @@ fn push_fields(def: &StructDef, prefix: &str, out: &mut Vec<Item>) {
                 field_doc.trim().to_string()
             }
         });
+        let cards: &[KeyCard] = match path.as_str() {
+            "assistant.web.engine" => &[KeyCard::Brave, KeyCard::Tavily],
+            "assistant.web.searxng_header" => &[KeyCard::Searxng],
+            _ => &[],
+        };
+        let setup = path == "assistant.providers.#.local_server";
         out.push(Item::Field(Field {
             path,
             label,
@@ -189,6 +201,10 @@ fn push_fields(def: &StructDef, prefix: &str, out: &mut Vec<Item>) {
             glyph: ov.glyph,
             control,
         }));
+        out.extend(cards.iter().map(|c| Item::ApiKey(*c)));
+        if setup {
+            out.push(Item::FoundrySetup);
+        }
     }
 }
 
@@ -267,12 +283,7 @@ mod tests {
     }
 
     fn lookup<'a>(table: &'a toml::Table, path: &str) -> Option<&'a toml::Value> {
-        let mut parts = path.split('.');
-        let mut value = table.get(parts.next()?)?;
-        for part in parts {
-            value = value.as_table()?.get(part)?;
-        }
-        Some(value)
+        super::super::form::get(table, &path.replace('#', "0"))
     }
 
     #[test]
@@ -328,6 +339,12 @@ mod tests {
                 };
                 match v {
                     toml::Value::Table(inner) => walk(&path, inner, out),
+                    // A list of tables: its entries share one set of fields.
+                    toml::Value::Array(a) if a.first().is_some_and(toml::Value::is_table) => {
+                        if let Some(toml::Value::Table(first)) = a.first() {
+                            walk(&format!("{path}.#"), first, out);
+                        }
+                    }
                     _ => out.push(path),
                 }
             }
@@ -428,7 +445,22 @@ mod tests {
             config::IndexSpeed::ALL,
             config::IndexSpeed::as_str,
         );
-        assert_eq!(CHOICES.len(), 16, "a new choice needs a check here");
+        check(
+            "LocalServer",
+            config::LocalServer::ALL,
+            config::LocalServer::as_str,
+        );
+        check(
+            "SearchEngine",
+            config::SearchEngine::ALL,
+            config::SearchEngine::as_str,
+        );
+        check(
+            "SearxngAuth",
+            config::SearxngAuth::ALL,
+            config::SearxngAuth::as_str,
+        );
+        assert_eq!(CHOICES.len(), 19, "a new choice needs a check here");
     }
 
     #[test]
@@ -476,7 +508,7 @@ mod tests {
             Item::Section { title, help, .. } => (title.clone(), help.clone()),
             Item::SubSection { title, .. } => (title.clone(), String::new()),
             Item::Field(f) => (f.label.clone(), f.help.clone()),
-            Item::ApiKey(_) => (String::new(), String::new()),
+            Item::ApiKey(_) | Item::Providers | Item::FoundrySetup => (String::new(), String::new()),
         };
         let mut same = Vec::new();
         for (d, e) in de.iter().zip(&en) {
@@ -488,7 +520,9 @@ mod tests {
             }
         }
         // Names that read the same in both languages.
-        same.retain(|s| !["Anthropic", "OpenRouter", "Launcher", "Apps"].contains(&s.as_str()));
+        same.retain(|s| {
+            !["Anthropic", "OpenRouter", "Launcher", "Apps", "Name"].contains(&s.as_str())
+        });
         assert!(same.is_empty(), "untranslated: {same:?}");
         let field = |items: &[Item], path: &str| {
             items.iter().find_map(|i| match i {
@@ -572,39 +606,39 @@ choice!(
         );
     }
     #[test]
-    fn every_service_has_a_heading_a_key_card_and_a_model() {
+    fn the_provider_list_comes_with_a_key_card_and_the_entry_fields() {
         let items = items();
-        for service in AiService::ALL {
-            let mine: Vec<&Item> = items
-                .iter()
-                .filter(|i| i.service() == Some(*service))
-                .collect();
-            assert!(
-                matches!(mine[0], Item::SubSection { .. }),
-                "{service:?} starts with its heading"
-            );
-            assert!(
-                matches!(mine[1], Item::ApiKey(s) if s == service),
-                "{service:?} key card"
-            );
-            assert!(
-                mine.iter()
-                    .any(|i| matches!(i, Item::Field(f) if f.path.ends_with(".model"))),
-                "{service:?} has a model field"
-            );
+        let at = items
+            .iter()
+            .position(|i| matches!(i, Item::Providers))
+            .expect("provider list");
+        assert!(matches!(&items[at + 1], Item::SubSection { key, .. } if key == PROVIDER));
+        assert!(matches!(items[at + 2], Item::ApiKey(KeyCard::Provider)));
+        let fields: Vec<&str> = items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Field(f) if f.path.starts_with(PROVIDER) => Some(f.path.as_str()),
+                _ => None,
+            })
+            .collect();
+        for name in ["name", "base_url", "model", "vision_model", "local_server", "prices.input"] {
+            assert!(fields.contains(&format!("{PROVIDER}.{name}").as_str()), "{name}");
         }
-        // Settings for every service stay visible.
-        for path in [
-            "assistant.service",
-            "assistant.reasoning_effort",
-            "assistant.extended_metadata",
-        ] {
-            let item = items
-                .iter()
-                .find(|i| matches!(i, Item::Field(f) if f.path == path))
-                .unwrap();
-            assert_eq!(item.service(), None, "{path}");
+        // Chosen by the list and by the app, never typed.
+        for hidden in ["assistant.active", "assistant.providers.#.id", "assistant.providers.#.kind"] {
+            assert!(!fields.contains(&hidden), "{hidden}");
         }
+        let cards: Vec<KeyCard> = items
+            .iter()
+            .filter_map(|i| match i {
+                Item::ApiKey(c) => Some(*c),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            cards,
+            [KeyCard::Provider, KeyCard::Brave, KeyCard::Tavily, KeyCard::Searxng]
+        );
     }
 
     #[test]

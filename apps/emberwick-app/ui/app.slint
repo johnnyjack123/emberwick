@@ -4,7 +4,7 @@ import { Palette } from "std-widgets.slint";
 import { Theme, Glyph } from "@fluent/theme.slint";
 import { NavItem, ConfirmDialog, Toast } from "@fluent/widgets.slint";
 import { HistoryPage, HistoryState, ConvRow, ChatMsg, AttachmentRow } from "history.slint";
-import { SettingsState, SettingRow, ModelRow } from "settings.slint";
+import { SettingsState, SettingRow, ModelRow, ListEntry } from "settings.slint";
 import { ModelsPage, ModelsState, ModelPackage, ModelGroup } from "models.slint";
 import { InfoState, InfoPath } from "info.slint";
 import { SearchPage, PhotosPage, SearchState, FolderRow } from "search.slint";
@@ -13,7 +13,7 @@ import { Names, AssistantPage, ScreenPage, SpeechPage, TtsPage, GeneralPage } fr
 import { MdBlock, MdRow } from "markdown.slint";
 
 export { HistoryState, SettingsState, ModelsState, InfoState, SearchState, WakeState, Names }
-export { ConvRow, ChatMsg, AttachmentRow, SettingRow, ModelRow, ModelPackage, ModelGroup, InfoPath, MdBlock, MdRow, FolderRow, WakeTake, WakeDay, WakePhrase }
+export { ConvRow, ChatMsg, AttachmentRow, SettingRow, ListEntry, ModelRow, ModelPackage, ModelGroup, InfoPath, MdBlock, MdRow, FolderRow, WakeTake, WakeDay, WakePhrase }
 
 export global AppState {
     // One tab per feature; the numbers are `page::*` in src/main.rs.

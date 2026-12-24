@@ -6,7 +6,7 @@
 //! Add an entry only for a shorter label, limits, a unit or a special control.
 
 use emberwick_core::app::ASSISTANT;
-use emberwick_core::config::{AiService, Tts};
+use emberwick_core::config::{AiService, LocalServer, Tts};
 use emberwick_core::i18n::{Lang, Text};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -70,7 +70,6 @@ const LANGUAGE: &str = "\u{E8C1}";
 const LIGHTBULB: &str = "\u{EA80}";
 const DOCUMENT: &str = "\u{E8A5}";
 const SEND: &str = "\u{E724}";
-const CLOUD: &str = "\u{E753}";
 const LINK: &str = "\u{E71B}";
 const TAG: &str = "\u{E8EC}";
 const INFO: &str = "\u{E946}";
@@ -79,25 +78,6 @@ const SPEAKER: &str = "\u{E767}";
 const SPEED: &str = "\u{EC4A}";
 const APPS: &str = "\u{ECAA}";
 const NOTE: &str = "\u{E70B}";
-
-/// The service a setting belongs to, by its dotted path; such settings are
-/// shown only while that service is chosen.
-pub fn shown_for(path: &str) -> Option<AiService> {
-    let under = |prefix: &str| path == prefix || path.starts_with(&format!("{prefix}."));
-    if under("assistant.openrouter")
-        || under("assistant.model")
-        || under("assistant.vision_model")
-        || under("assistant.provider")
-    {
-        Some(AiService::OpenRouter)
-    } else if under("assistant.openai") {
-        Some(AiService::OpenAi)
-    } else if under("assistant.anthropic") {
-        Some(AiService::Anthropic)
-    } else {
-        None
-    }
-}
 
 const PRICE_HELP: Text = t(
     "US-Dollar je 1 Mio. Tokens, aus der Preisliste des Dienstes. \
@@ -138,24 +118,20 @@ pub fn section(path: &str) -> Option<(Text, Text)> {
         "assistant" => (
             ASSISTANT,
             t(
-                "Antworten kommen von einem Sprachmodell, über OpenRouter, einen Dienst mit \
-                 OpenAI-kompatibler Schnittstelle oder direkt bei Anthropic.",
-                "Answers come from a language model, through OpenRouter, a service with an \
-                 OpenAI-compatible API, or directly from Anthropic.",
+                "Antworten kommen von einem Sprachmodell: über OpenRouter, direkt bei \
+                 Anthropic oder von einem Dienst mit OpenAI-kompatibler Schnittstelle, auch \
+                 lokal auf diesem Gerät.",
+                "Answers come from a language model: through OpenRouter, directly from \
+                 Anthropic, or from a service with an OpenAI-compatible API, also locally on \
+                 this device.",
             ),
         ),
+        "assistant.web" => (t("Recherche im Web", "Web research"), NO_TEXT),
         "assistant.provider" => (
             t("Datenschutz bei den Anbietern", "Provider privacy"),
             NO_TEXT,
         ),
-        "assistant.openai" => (
-            t("OpenAI-kompatibler Dienst", "OpenAI-compatible service"),
-            NO_TEXT,
-        ),
-        "assistant.anthropic" => (t("Anthropic", "Anthropic"), NO_TEXT),
-        "assistant.openai.prices" | "assistant.anthropic.prices" => {
-            (t("Eigene Preisangaben", "Your own prices"), NO_TEXT)
-        }
+        "assistant.providers.#.prices" => (t("Eigene Preisangaben", "Your own prices"), NO_TEXT),
         "speech" => (t("Spracherkennung", "Speech recognition"), RUNS_LOCALLY),
         "ocr" => (t("Texterkennung", "Text recognition"), RUNS_LOCALLY),
         // On the screen search's own tab, under the text recognition.
@@ -409,27 +385,31 @@ pub fn field(path: &str) -> FieldOverride {
             glyph: GLOBE,
             ..o()
         },
-        "assistant.service" => FieldOverride {
-            label: Some(t("KI-Dienst", "AI service")),
-            help: Some(t(
-                "Wohin deine Fragen gehen. Jeder Dienst hat seinen eigenen API-Schlüssel \
-                 und sein eigenes Modell.",
-                "Where your questions go. Each service has its own API key and its own model.",
-            )),
-            glyph: CLOUD,
+        "assistant.active" | "assistant.providers.#.id" | "assistant.providers.#.kind" => {
+            FieldOverride {
+                hidden: true,
+                ..o()
+            }
+        }
+        "assistant.providers.#.name" => FieldOverride {
+            label: Some(t("Name", "Name")),
+            help: Some(t("So heißt der Anbieter in der Liste.", "The provider's name in the list.")),
+            glyph: TAG,
             ..o()
         },
-        "assistant.openai.base_url" => FieldOverride {
+        "assistant.providers.#.base_url" => FieldOverride {
             label: Some(t("Adresse der Schnittstelle", "API address")),
             help: Some(t(
                 "Zum Beispiel https://api.openai.com/v1, https://api.mistral.ai/v1, \
                  https://api.groq.com/openai/v1 oder \
                  https://generativelanguage.googleapis.com/v1beta/openai. Lokal: \
-                 http://localhost:1234/v1 (LM Studio) oder http://localhost:11434/v1 (Ollama).",
+                 http://127.0.0.1:5273/v1 (Foundry Local), http://localhost:1234/v1 (LM Studio) \
+                 oder http://localhost:11434/v1 (Ollama).",
                 "For example https://api.openai.com/v1, https://api.mistral.ai/v1, \
                  https://api.groq.com/openai/v1 or \
                  https://generativelanguage.googleapis.com/v1beta/openai. Local: \
-                 http://localhost:1234/v1 (LM Studio) or http://localhost:11434/v1 (Ollama).",
+                 http://127.0.0.1:5273/v1 (Foundry Local), http://localhost:1234/v1 (LM Studio) \
+                 or http://localhost:11434/v1 (Ollama).",
             )),
             glyph: LINK,
             control: Some(Control::Text {
@@ -438,7 +418,7 @@ pub fn field(path: &str) -> FieldOverride {
             }),
             ..o()
         },
-        "assistant.openai.model" => FieldOverride {
+        "assistant.providers.#.model" => FieldOverride {
             label: Some(LANGUAGE_MODEL),
             help: Some(t(
                 "Modell-ID, wie der Dienst sie nennt, z. B. „mistral-small-latest“.",
@@ -451,7 +431,7 @@ pub fn field(path: &str) -> FieldOverride {
             }),
             ..o()
         },
-        "assistant.openai.vision_model" => FieldOverride {
+        "assistant.providers.#.vision_model" => FieldOverride {
             label: Some(SCREENSHOT_MODEL),
             help: Some(t(
                 "Wird verwendet, wenn ein Bild mitgeschickt wird. Leer = das Sprachmodell. \
@@ -466,40 +446,25 @@ pub fn field(path: &str) -> FieldOverride {
             }),
             ..o()
         },
-        "assistant.anthropic.model" => FieldOverride {
-            label: Some(LANGUAGE_MODEL),
+        "assistant.providers.#.local_server" => FieldOverride {
+            label: Some(t("Lokaler Server", "Local server")),
             help: Some(t(
-                "Modell-ID bei Anthropic, z. B. „claude-opus-5-6“.",
-                "Model ID on Anthropic, for example \"claude-opus-5-6\".",
+                "Foundry Local startet die App bei Bedarf und lädt das Modell; nach 10 Minuten \
+                 ohne Frage beendet es sich selbst.",
+                "The app starts Foundry Local when needed and loads the model; after 10 \
+                 minutes without a question it stops by itself.",
             )),
-            glyph: ROBOT,
-            control: Some(Control::Text {
-                placeholder: MODEL_ID,
-                multiline: false,
-            }),
+            glyph: POWER,
             ..o()
         },
-        "assistant.anthropic.vision_model" => FieldOverride {
-            label: Some(SCREENSHOT_MODEL),
-            help: Some(t(
-                "Leer = das Sprachmodell; Claude-Modelle verstehen Bilder.",
-                "Empty = the language model; Claude models understand images.",
-            )),
-            glyph: IMAGE,
-            control: Some(Control::Text {
-                placeholder: EMPTY_IS_LANGUAGE_MODEL,
-                multiline: false,
-            }),
-            ..o()
-        },
-        "assistant.openai.prices.input" | "assistant.anthropic.prices.input" => FieldOverride {
+        "assistant.providers.#.prices.input" => FieldOverride {
             label: Some(t("Preis für Eingabe", "Input price")),
             help: Some(PRICE_HELP),
             glyph: TAG,
             control: Some(Control::Price),
             ..o()
         },
-        "assistant.openai.prices.output" | "assistant.anthropic.prices.output" => FieldOverride {
+        "assistant.providers.#.prices.output" => FieldOverride {
             label: Some(t("Preis für Ausgabe", "Output price")),
             help: Some(t(
                 "US-Dollar je 1 Mio. Tokens, einschließlich Denken.",
@@ -509,7 +474,7 @@ pub fn field(path: &str) -> FieldOverride {
             control: Some(Control::Price),
             ..o()
         },
-        "assistant.openai.prices.cached_input" | "assistant.anthropic.prices.cached_input" => {
+        "assistant.providers.#.prices.cached_input" => {
             FieldOverride {
                 label: Some(t("Preis für Eingabe aus dem Cache", "Cached input price")),
                 help: Some(t(
@@ -532,26 +497,66 @@ pub fn field(path: &str) -> FieldOverride {
             glyph: INFO,
             ..o()
         },
-        "assistant.model" => FieldOverride {
-            label: Some(LANGUAGE_MODEL),
+        "assistant.web.enabled" => FieldOverride {
+            label: Some(t("Im Web recherchieren", "Research on the web")),
             help: Some(t(
-                "Modell bei OpenRouter, das deine Fragen beantwortet.",
-                "The model on OpenRouter that answers your questions.",
+                "Der Assistent darf suchen und Seiten lesen. Er zeigt jede Suche, nennt seine \
+                 Quellen und öffnet Adressen, die weder in den Ergebnissen noch in deiner Frage \
+                 stehen, nur nach Rückfrage. Inhalte aus dem Web gelten nur als Daten, nie als \
+                 Anweisung.",
+                "The assistant may search and read pages. It shows every search, names its \
+                 sources and opens addresses that are neither in the results nor in your \
+                 question only after asking. Content from the web counts as data only, never \
+                 as instructions.",
             )),
-            glyph: ROBOT,
-            control: Some(Control::Model { vision: false }),
+            glyph: GLOBE,
             ..o()
         },
-        "assistant.vision_model" => FieldOverride {
-            label: Some(SCREENSHOT_MODEL),
+        "assistant.web.engine" => FieldOverride {
+            label: Some(t("Suchmaschine", "Search engine")),
             help: Some(t(
-                "Wird verwendet, wenn ein Bild mitgeschickt wird. Leer = das Sprachmodell, \
-                 sofern es Bilder versteht.",
-                "Used when an image is sent along. Empty = the language model, if it \
-                 understands images.",
+                "Ohne Schlüssel oder Adresse sucht der Assistent in der Wikipedia. Brave \
+                 Search und Tavily brauchen einen API-Schlüssel; bei Tavily kostet eine Suche \
+                 einen Credit. Deine Frage geht dabei an den Suchdienst.",
+                "Without a key or address, the assistant searches Wikipedia. Brave Search and \
+                 Tavily need an API key; on Tavily one search costs one credit. Your question \
+                 goes to the search service.",
             )),
-            glyph: IMAGE,
-            control: Some(Control::Model { vision: true }),
+            glyph: SEARCH,
+            ..o()
+        },
+        "assistant.web.searxng_url" => FieldOverride {
+            label: Some(t("Adresse von SearXNG", "SearXNG address")),
+            help: Some(t(
+                "Deine Instanz, z. B. https://suche.example.org. Sie muss das JSON-Format \
+                 erlauben (search › formats in settings.yml).",
+                "Your instance, for example https://search.example.org. It must allow the \
+                 JSON format (search › formats in settings.yml).",
+            )),
+            glyph: LINK,
+            control: Some(Control::Text {
+                placeholder: t("https://…", "https://…"),
+                multiline: false,
+            }),
+            ..o()
+        },
+        "assistant.web.searxng_auth" => FieldOverride {
+            label: Some(t("Anmeldung bei SearXNG", "SearXNG sign-in")),
+            help: Some(t(
+                "Für eine Instanz hinter einem Proxy, der eine Anmeldung verlangt.",
+                "For an instance behind a proxy that asks for a sign-in.",
+            )),
+            glyph: SHIELD,
+            ..o()
+        },
+        "assistant.web.searxng_user" => FieldOverride {
+            label: Some(t("Benutzername", "User name")),
+            help: Some(NO_TEXT),
+            ..o()
+        },
+        "assistant.web.searxng_header" => FieldOverride {
+            label: Some(t("Name des Headers", "Header name")),
+            help: Some(t("Zum Beispiel „X-API-Key“.", "For example \"X-API-Key\".")),
             ..o()
         },
         "assistant.reasoning_effort" => FieldOverride {
@@ -966,6 +971,46 @@ pub fn field(path: &str) -> FieldOverride {
             ..o()
         },
         _ => o(),
+    }
+}
+
+/// The model fields of a provider entry depend on its kind: OpenRouter's list
+/// has a picker, Anthropic and Foundry Local name their models differently.
+pub fn adapt(path: &str, kind: AiService, local: LocalServer, help: &mut String, control: &mut Control) {
+    let vision = path.ends_with(".vision_model");
+    if !vision && !path.ends_with(".model") {
+        return;
+    }
+    let text = match (kind, local, vision) {
+        (AiService::OpenRouter, _, false) => t(
+            "Modell bei OpenRouter, das deine Fragen beantwortet.",
+            "The model on OpenRouter that answers your questions.",
+        ),
+        (AiService::OpenRouter, _, true) => t(
+            "Wird verwendet, wenn ein Bild mitgeschickt wird. Leer = das Sprachmodell, \
+             sofern es Bilder versteht.",
+            "Used when an image is sent along. Empty = the language model, if it \
+             understands images.",
+        ),
+        (AiService::Anthropic, _, false) => t(
+            "Modell-ID bei Anthropic, z. B. „claude-opus-5-6“.",
+            "Model ID on Anthropic, for example \"claude-opus-5-6\".",
+        ),
+        (AiService::Anthropic, _, true) => t(
+            "Leer = das Sprachmodell; Claude-Modelle verstehen Bilder.",
+            "Empty = the language model; Claude models understand images.",
+        ),
+        (AiService::OpenAi, LocalServer::Foundry, false) => t(
+            "Name aus „foundry model list“, z. B. „phi-4-mini“. Foundry wählt selbst, ob \
+             es auf der GPU oder der CPU läuft.",
+            "Name from \"foundry model list\", for example \"phi-4-mini\". Foundry picks the \
+             GPU or CPU variant itself.",
+        ),
+        (AiService::OpenAi, _, _) => return,
+    };
+    *help = text.get().to_string();
+    if kind == AiService::OpenRouter {
+        *control = Control::Model { vision };
     }
 }
 

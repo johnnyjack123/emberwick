@@ -106,7 +106,7 @@ pub fn blocks(item: &Item) -> &'static [Block] {
     let key = match item {
         Item::Section { key, .. } | Item::SubSection { key, .. } => key.as_str(),
         Item::Field(f) => f.path.as_str(),
-        Item::ApiKey(_) => return &[Block::Assistant],
+        Item::ApiKey(_) | Item::Providers | Item::FoundrySetup => return &[Block::Assistant],
     };
     match key {
         // When the assistant reads aloud: with the voices, not with the chat settings.
@@ -163,9 +163,10 @@ mod tests {
             }
         }
         assert_eq!(
-            blocks(&Item::ApiKey(emberwick_core::config::AiService::OpenAi)),
+            blocks(&Item::ApiKey(schema::KeyCard::Brave)),
             [Block::Assistant]
         );
+        assert_eq!(blocks(&Item::Providers), [Block::Assistant]);
     }
 
     #[test]
@@ -189,7 +190,8 @@ mod tests {
         // "tts" is not "tts_…" or "runtime.tts".
         assert_eq!(at("tts.rate"), [Block::Tts]);
         assert_eq!(at("assistant.read_aloud"), [Block::Tts]);
-        assert_eq!(at("assistant.model"), [Block::Assistant]);
+        assert_eq!(at("assistant.providers.#.model"), [Block::Assistant]);
+        assert_eq!(at("assistant.web.engine"), [Block::Assistant]);
     }
 
     #[test]

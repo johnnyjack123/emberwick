@@ -11,7 +11,7 @@ use windows::Win32::Graphics::Direct2D::{
 };
 use windows::core::Result;
 
-use emberwick_core::config::{AiService, Config, ScreenContext};
+use emberwick_core::config::{Config, Provider, ScreenContext};
 use emberwick_core::i18n::Text;
 use emberwick_core::tr;
 use emberwick_store::{AnswerMeta, CostSource, Tariff, TariffSource, Usage};
@@ -90,12 +90,14 @@ pub fn render_all(dir: &Path, opts: &Options) -> Result<()> {
         .as_deref()
         .and_then(|p| image::decode_file(p).ok())
         .map(|p| image::thumbnail(&p, 192, 120, true));
-    let states: [(&str, f64, Prepare); 15] = [
+    let states: [(&str, f64, Prepare); 17] = [
         ("listening", 1.2, listening),
         ("choice", 1.0, choice),
         ("choice-text-only", 1.0, choice_text_only),
         ("chip", 1.0, chip),
         ("thinking", 1.0, thinking),
+        ("web-search", 1.0, web_search),
+        ("confirm-url", 1.0, confirm_url),
         ("streaming", 1.6, streaming),
         ("follow-up", 1.6, follow_up),
         ("metadata", 1.6, metadata),
@@ -197,6 +199,20 @@ fn thinking(p: &mut Pill, _: &Option<Pixels>) {
     p.demo_streaming = true;
 }
 
+fn web_search(p: &mut Pill, _: &Option<Pixels>) {
+    thinking(p, &None);
+    p.demo_status = Some(tr!(
+        "Suche im Web: „Wetter München morgen“",
+        "Searching the web: “weather Munich tomorrow”"
+    ).to_string());
+}
+
+fn confirm_url(p: &mut Pill, _: &Option<Pixels>) {
+    thinking(p, &None);
+    p.demo_status = Some(tr!("Wartet auf deine Entscheidung …", "Waiting for your decision…").to_string());
+    p.ask_confirm(1, "https://wetter.example.org/muenchen/morgen");
+}
+
 fn streaming(p: &mut Pill, _: &Option<Pixels>) {
     thinking(p, &None);
     let answer = ANSWER.get();
@@ -282,7 +298,7 @@ fn metadata(p: &mut Pill, _: &Option<Pixels>) {
 fn no_key(p: &mut Pill, _: &Option<Pixels>) {
     p.banner = Some(Banner::new(
         BannerKind::Error,
-        no_key_text(AiService::OpenRouter),
+        no_key_text(&Provider::default()),
         Some(BannerAction::OpenSettings),
     ));
     p.field.set_text(QUESTION.get());

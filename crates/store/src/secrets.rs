@@ -6,40 +6,92 @@
 
 use windows::Win32::Foundation::ERROR_NOT_FOUND;
 use windows::Win32::Security::Credentials::{
-    CRED_FLAGS, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW, CredFree,
-    CredReadW, CredWriteW,
+    CRED_FLAGS, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW,
+    CredEnumerateW, CredFree, CredReadW, CredWriteW,
 };
 use windows::core::{PCWSTR, PWSTR};
 
 use crate::{Result, StoreError};
-use emberwick_core::config::AiService;
 
-/// Name of the OpenRouter API key. It predates the other services and keeps
-/// its name, so a key stored by an older version keeps working.
+/// Name of the OpenRouter API key. It predates the provider list and keeps its
+/// name, so a key stored by an older version keeps working.
 pub const OPENROUTER_API_KEY: &str = "openrouter-api-key";
-/// Name of the key for the OpenAI-compatible service.
+/// Name of the key of the OpenAI-compatible service of older versions.
 pub const OPENAI_COMPATIBLE_API_KEY: &str = "openai-compatible-api-key";
-/// Name of the Anthropic API key.
+/// Name of the Anthropic API key of older versions.
 pub const ANTHROPIC_API_KEY: &str = "anthropic-api-key";
-/// Every key the app may have stored, for a full removal.
-pub const ALL_API_KEYS: [&str; 3] = [
-    OPENROUTER_API_KEY,
-    OPENAI_COMPATIBLE_API_KEY,
-    ANTHROPIC_API_KEY,
-];
+/// Brave Search API key (web research).
+pub const BRAVE_API_KEY: &str = "web-brave-api-key";
+/// Tavily API key (web research).
+pub const TAVILY_API_KEY: &str = "web-tavily-api-key";
+/// Password or header value for the user's SearXNG instance.
+pub const SEARXNG_SECRET: &str = "web-searxng-secret";
 
-/// Credential name of a service's API key.
-pub fn api_key_name(service: AiService) -> &'static str {
-    match service {
-        AiService::OpenRouter => OPENROUTER_API_KEY,
-        AiService::OpenAi => OPENAI_COMPATIBLE_API_KEY,
-        AiService::Anthropic => ANTHROPIC_API_KEY,
+/// Credential name of a provider's API key. The providers that the migration
+/// makes from the single service of older versions keep its key names.
+pub fn provider_key_name(id: &str) -> String {
+    match id {
+        "openrouter" => OPENROUTER_API_KEY.into(),
+        "openai" => OPENAI_COMPATIBLE_API_KEY.into(),
+        "anthropic" => ANTHROPIC_API_KEY.into(),
+        id => {
+            // Ids come from the settings file; a hand-edited one must not reach
+            // another credential through odd characters.
+            let safe: String = id
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+                .collect();
+            format!("provider-{safe}-api-key")
+        }
     }
 }
 
-/// A service's API key; `None` if none or a blank one is stored.
-pub fn api_key(service: AiService) -> Result<Option<String>> {
-    get(api_key_name(service)).map(|v| v.filter(|k| !k.trim().is_empty()))
+/// A provider's API key; `None` if none or a blank one is stored.
+pub fn provider_key(id: &str) -> Result<Option<String>> {
+    get(&provider_key_name(id)).map(|v| v.filter(|k| !k.trim().is_empty()))
+}
+
+/// Every value stored under the app's prefix, for a full removal: the provider
+/// keys have names the uninstaller cannot know in advance.
+pub fn names() -> Result<Vec<String>> {
+    let prefix = format!("{}:", emberwick_core::app::APP_ID);
+    let filter = emberwick_core::wide(format!("{prefix}*"));
+    let mut count = 0u32;
+    let mut list: *mut *mut CREDENTIALW = std::ptr::null_mut();
+    // SAFETY: `list` receives a system-owned array of `count` pointers, freed below.
+    match unsafe { CredEnumerateW(PCWSTR(filter.as_ptr()), None, &mut count, &mut list) } {
+        Ok(()) => {}
+        Err(e) if is_not_found(&e) => return Ok(Vec::new()),
+        Err(e) => return Err(e.into()),
+    }
+    let mut out = Vec::new();
+    // SAFETY: on success `list` holds `count` valid credentials until CredFree.
+    unsafe {
+        for i in 0..count as usize {
+            let cred = &**list.add(i);
+            if cred.Type != CRED_TYPE_GENERIC {
+                continue;
+            }
+            if let Ok(target) = cred.TargetName.to_string()
+                && let Some(name) = target.strip_prefix(&prefix)
+            {
+                out.push(name.to_string());
+            }
+        }
+        CredFree(list as *const _);
+    }
+    Ok(out)
+}
+
+/// Deletes every value stored under the app's prefix; returns how many.
+pub fn delete_all() -> Result<usize> {
+    let mut n = 0;
+    for name in names()? {
+        if delete(&name)? {
+            n += 1;
+        }
+    }
+    Ok(n)
 }
 
 /// CRED_MAX_CREDENTIAL_BLOB_SIZE.
@@ -181,9 +233,20 @@ mod tests {
         );
         set(&name, "replaced").unwrap();
         assert_eq!(get(&name).unwrap().as_deref(), Some("replaced"));
+        assert!(names().unwrap().contains(&name), "listed under the prefix");
         assert!(delete(&name).unwrap());
         assert!(!delete(&name).unwrap());
         assert_eq!(get(&name).unwrap(), None);
+        assert!(!names().unwrap().contains(&name));
+    }
+
+    #[test]
+    fn provider_keys_keep_the_names_of_older_versions() {
+        assert_eq!(provider_key_name("openrouter"), OPENROUTER_API_KEY);
+        assert_eq!(provider_key_name("openai"), OPENAI_COMPATIBLE_API_KEY);
+        assert_eq!(provider_key_name("anthropic"), ANTHROPIC_API_KEY);
+        assert_eq!(provider_key_name("openai-2"), "provider-openai-2-api-key");
+        assert_eq!(provider_key_name("a:b/c"), "provider-a_b_c-api-key");
     }
 
     #[test]

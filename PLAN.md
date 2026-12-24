@@ -43,7 +43,8 @@ sich vorher nach `%LOCALAPPDATA%\Emberwick\models\` verschieben).
 | Handschrift | nicht lokal; Aktion „Mit KI lesen“ schickt den Ausschnitt an ein Bildmodell (DeepSeek V4.1 Flash, vom Nutzer getestet: stark) |
 | Spracherkennung | lokal; Silero VAD (erkennt, *wann* gesprochen wird) + Erkenner (macht daraus Text); austauschbar (`SpeechEngine`). Empfehlung nach Benchmark: Parakeet TDT 0.6B v3 als Standard, Whisper small-q8_0 als sparsame Alternative (Entscheidung des Nutzers offen). Rückfallidee: Push-to-Talk |
 | Markdown in der Client-App | Slint-Elemente bzw. `StyledText`; gemeinsamer Parser mit der Pille |
-| LLM | Standard OpenRouter, hauptsächlich DeepSeek. Wählbar daneben jeder OpenAI-kompatible Dienst mit eigener Adresse (OpenAI, Mistral, Groq, Gemini, lokal LM Studio oder Ollama, dort ohne Schlüssel) und Anthropic direkt; je Dienst eigener Schlüssel im Anmeldeinformationsspeicher und eigenes Modell. Bildschirm wird als Text (lokale OCR) oder als Bild (nur Bildmodelle) gesendet, jedes Mal bestätigt. Unter jeder Antwort Modell und Kosten (OpenRouter: echte Kosten; andere Dienste nur mit eigenen Preisangaben, als „≈“ markiert), auf Wunsch „Erweiterte Metadaten“: Anbieter, Tarif, alle Token-Zahlen |
+| LLM | Liste von Anbietern (`assistant.providers`), zwischen denen man im Tab „Assistent“ wechselt; der ausgewählte (`assistant.active`) antwortet. Arten: OpenRouter (Standard, hauptsächlich DeepSeek), jeder OpenAI-kompatible Dienst mit eigener Adresse (OpenAI, Mistral, Groq, Gemini, lokal Foundry Local, LM Studio oder Ollama, dort ohne Schlüssel) und Anthropic direkt; Vorlagen füllen Adresse und Modell für Foundry Local, LM Studio und Ollama. Je Anbieter eigener Schlüssel im Anmeldeinformationsspeicher (die ersten Einträge je Art unter den alten Namen) und eigenes Modell. Ein OpenAI-kompatibler Eintrag kann einen „lokalen Server“ haben (`local_server`: `none` oder `foundry`, erweiterbar): Bei einer lokalen Adresse startet der Assistent dann `foundry server start` und lädt das Modell; ein frei eintragbarer Befehl ist bewusst nicht vorgesehen. Bildschirm wird als Text (lokale OCR) oder als Bild (nur Bildmodelle) gesendet, jedes Mal bestätigt. Unter jeder Antwort Modell und Kosten (OpenRouter: echte Kosten; andere Dienste nur mit eigenen Preisangaben, als „≈“ markiert), auf Wunsch „Erweiterte Metadaten“: Anbieter, Tarif, alle Token-Zahlen |
+| Websuche | Schalter „Im Web recherchieren“ (`assistant.web`, aus): Das Modell bekommt die Werkzeuge `web_search` und `fetch_page` (Tool Calling; wo der Dienst oder das Modell keine Werkzeuge kann, ein Textprotokoll `[[search: …]]`). Suchmaschinen: Wikipedia (ohne Schlüssel, Rückfall bei jedem Fehler), eigene SearXNG-Instanz (JSON, optional Basic-Anmeldung oder Header), Brave Search und Tavily (Schlüssel); DuckDuckGo bewusst nicht (keine offizielle Schnittstelle). Ergebnisse gelten nur als Daten (`<web_data>`), Seiten nur über http/https an öffentliche Adressen, Adressen außerhalb von Suchergebnissen, Frage und Bildschirmtext nur nach Rückfrage; Quellen unter der Antwort |
 | Google Lens | lokale HTML-Seite sendet das Bild aus dem eigenen Browser in einem neuen Tab (`lens.google.com/v3/upload`, Feld `encoded_image`) |
 | Speicher | Einstellungen als TOML, Verlauf in SQLite (`%LOCALAPPDATA%\Emberwick\history`), API-Key im Windows-Anmeldeinformationsspeicher |
 | Dateizugriff | nur über `emberwick_core::files` (fsguard, verweigert alles nicht Erlaubte): Wurzeln je Rolle mit den kleinsten nötigen Rechten, Markierung für jeden eigenen Ordner, rekursives Löschen nur markierter Ordner ohne Links; Durchsetzung über Clippy und Bypass-Scan in der CI. Rollen in `docs/files.md` |
@@ -59,7 +60,8 @@ emberwick-app.exe        Client-App (Slint): Verlauf und je Funktion ein Tab mit
 emberwick-runtime.exe    Emberwick Runtime: lokale KI-Laufzeit für andere Programme (auch `emberwick.exe --runtime`)
                           → startet bei Bedarf, beendet sich ohne Clients und geladene Modelle
 
-Austauschbar:  OcrEngine (Paddle | Windows)   SpeechEngine (Whisper | Parakeet)   LLM-Dienst (OpenRouter | OpenAI-kompatibel | Anthropic)
+Austauschbar:  OcrEngine (Paddle | Windows)   SpeechEngine (Whisper | Parakeet)   LLM-Anbieter (OpenRouter | OpenAI-kompatibel | Anthropic)
+               Websuche (Wikipedia | SearXNG | Brave | Tavily)
 ```
 
 Der Arbeitsprozess beendet sich nach jeder Nutzung. So gibt Windows garantiert allen Speicher zurück
@@ -619,6 +621,52 @@ Code, der sich bewährt, wandert in Phase 1 in die echten Crates.
 - **Copilot-Taste in der Praxis:** Tastenumbelegungen (PowerToys-Tastaturmanager, AutoHotkey) können F23 abfangen; dann kommt bei Windows nichts an (auch „Suche“ geht nicht). Die Shell meldet auf diesem Gerät „Halten endet“ schon ~70 ms nach „Halten beginnt“, obwohl die Taste noch gedrückt ist; der Hintergrundprozess fragt deshalb während des Haltens den Zustand von Win, Umschalt und F23 ab und beendet das Halten erst beim Loslassen. Kurz gehalten ohne zu sprechen → die Pille hört freihändig weiter zu.
 - **Gesten im Overlay:** Bei einem Zug, der auf Text beginnt, entscheidet die erste Bewegung (10 DIPs): seitwärts = Text markieren, hoch/runter = einkreisen. Seitwärts begonnene Züge können nur in den ersten 0,4 s noch zum Einkreisen werden; danach bleiben sie Textauswahl. Die Linie wird gleichmäßig abgetastet und gemittelt; die 48 Punkte (Adreno-Budget) werden nach Krümmung verteilt, sonst entstehen in engen Kurven sichtbare Knicke.
 - **KI-Dienste und Kosten:** `emberwick-net` bleibt beim blockierenden `ureq` mit SChannel und eigenem SSE-Decoder und spricht drei Formate: OpenRouter, OpenAI-kompatibel (`/chat/completions`; Token-Zahlen über `stream_options.include_usage`, Server, die das mit 400/422 ablehnen, bekommen die Anfrage noch einmal ohne) und Anthropic (`/messages`, `anthropic-version: 2026-10-21`, Denken als `thinking`-Blöcke mit `display: summarized`; `temperature` lehnt diese Version ab und wird nie geschickt). Das offizielle Anthropic-SDK wäre asynchron (tokio) und brächte eine eigene TLS-Schicht mit, daher rohes HTTP. Echte Kosten meldet nur OpenRouter (`usage.cost`, bei eigenem Anbieter-Schlüssel plus `upstream_inference_cost`), den Tarif liefert die zwischengespeicherte Modellliste. Für die anderen Dienste gibt es keine verlässliche Preisquelle über die API; statt einer eingebauten Preistabelle, die still veraltet, trägt der Nutzer Preise selbst ein, die Kosten erscheinen dann als Schätzung. Der Verlauf (Schema 3) speichert je Antwort Dienst, Anbieter, Tarif, Cache-Tokens und Kostenquelle; ältere Programmversionen öffnen eine Datenbank mit Schema 3 nicht mehr. Gegen die echten Dienste nicht live getestet, nur mit Parser-Tests und dem Mock-Server der Pille (`--mock-llm` spricht das Format des eingestellten Dienstes).
+- **Anbieterliste (Einstellungen Schema 2):** Aus den alten Einzelfeldern (`service`, `model`, `vision_model`,
+  `[assistant.openai]`, `[assistant.anthropic]`) wird beim Laden einmal die Liste: OpenRouter immer, OpenAI-kompatibel
+  und Anthropic nur, wenn sie gewählt oder eingerichtet waren; der früher gewählte Dienst bleibt aktiv. Die Schlüssel
+  bleiben unter ihren alten Namen (`openrouter-api-key`, `openai-compatible-api-key`, `anthropic-api-key`), weitere
+  Einträge bekommen `provider-<id>-api-key`. Wer einen Anbieter entfernt und speichert, löscht auch dessen Schlüssel;
+  die Deinstallation löscht alle Schlüssel der App. In der Client-App ist die Liste eine Karte (Auswahl = antwortet,
+  Stift = bearbeiten, Hinzufügen mit Vorlagen); darunter stehen nur die Felder des bearbeiteten Eintrags, passend zu
+  seiner Art (Pfad `assistant.providers.<n>.<feld>`, im Schema `#`).
+- **Websuche, Sicherheit:** Prompt-Injection lässt sich nicht verhindern, nur eingrenzen: Ergebnisse und Seiten stehen
+  in `<web_data>`-Blöcken (Tag im Inhalt entschärft), die Regeln sagen ausdrücklich, dass darin nichts eine Anweisung
+  ist; die Werkzeuge lesen nur. Gegen Datenabfluss öffnet `fetch_page` nur Adressen aus den Suchergebnissen, der
+  Frage und dem Bildschirmtext (normalisiert verglichen); jede andere zeigt die Pille mit „Öffnen“/„Nicht öffnen“ an,
+  ohne Antwort nach 2 Minuten gilt Nein. SSRF: nur http/https, Ports 80/443/8080/8443, keine Anmeldedaten in der
+  Adresse; jeder Name wird aufgelöst und abgelehnt, sobald eine Adresse nicht öffentlich ist (Loopback, privat,
+  Link-Local mit 169.254.169.254, CGNAT, ULA, Dokumentation, IPv4 in IPv6, NAT64, 6to4, Teredo), bei jeder Umleitung
+  (höchstens 5) neu; kein Proxy. Seiten höchstens 2 MiB und 15 s, als Text auf 8.000 Zeichen (lokale Modelle: 3
+  Treffer, 3.000 Zeichen) gekürzt. Je Frage höchstens 3 Suchen, 4 Seiten und 4 Runden; die gleiche Suche läuft nur
+  einmal. Wikipedia über die Action-API mit eigenem User-Agent, in der Sprache der Frage (ohne Treffer auf Englisch),
+  ganze Artikel als Klartext über die API statt HTML. Tests nur gegen lokale Mock-Server.
+- **Sprache der Antwort:** Ein JSON-Format mit Sprachfeld wurde verworfen (bricht Streaming und Markdown, die
+  Sprachausgabe erkennt die Sprache ohnehin je Satz). Stattdessen erkennt die Pille die Sprache der Frage
+  (`emberwick_tts::lang::detect`) und hängt für diese Anfrage einen Satz an die Systemanweisung; kleine Modelle
+  rutschen sonst in die Sprache der Anweisung.
+- **Foundry Local (0.14, Phi-4-mini GPU-Variante `Phi-4-mini-instruct-generic-gpu:5`, WebGPU, 3,8 GB):** Dienst
+  starten 1,8 s bis die CLI zurückkehrt (bereit nach ~0,55 s laut Protokoll), ohne Modell 30 MB privat. Eine Anfrage
+  lädt das Modell nicht selbst (400 „Model not loaded“; der Alias geht in der API gar nicht, nur die volle Kennung),
+  daher `foundry model load` vorab: 6,1 s, warm nach `unload` 6,2 s (Initialisierung, nicht die Platte; echt kalt von
+  der Platte nicht gemessen). Geladen 3,6 GB privat. `model unload` gibt den Speicher nicht zurück, erneutes Laden
+  legt noch einmal 3,6 GB dazu; frei wird er nur, wenn der Dienst endet. Deshalb startet die App ihn mit
+  `--idle-timeout 10` und lädt nie ein zweites Modell. Erstes Token bei kurzer Frage 0,55–0,77 s; Prefill auf WebGPU
+  nur ~80–100 Token/s: mit Werkzeugbeschreibungen (566 Token) 4,6–7,1 s bis zum ersten Token, eine Webfrage mit
+  zwei Runden ~32 s. Für lokale Modelle daher höchstens 2 Runden und kurze Ergebnisse. Phi-4-mini schreibt
+  Werkzeugaufrufe oft als Text (JSON, Codeblock, `<|tool_call|>`); `textcall::Detector` fängt sie im Stream ab, bevor
+  sie angezeigt werden. CLI-Aufrufe bei laufendem Dienst: `server status` 43 ms, `model list --loaded` 108 ms, `model
+  load` eines geladenen Modells 153 ms. CPU-Variante nicht gemessen.
+- **Foundry Local einrichten:** Knopf in der Anbieter-Bearbeitung (Eintrag mit lokalem Server Foundry). Ein Dialog
+  nennt vorher alles: Foundry Local von Microsoft über winget (proprietäre Lizenz, Link auf die Bedingungen),
+  Phi-4-mini (MIT, ~3,8 GB, geladen ~4 GB Arbeitsspeicher), freien Speicher, festen Port 5273 und 10 Minuten
+  Leerlauf. Danach führt die Client-App die Schritte selbst aus, ohne Skript und ohne Shell, mit festen Argumenten:
+  `winget install --id Microsoft.FoundryLocal --exact --source winget … --silent --disable-interactivity` (winget
+  prüft Signatur und Hash), `foundry config set port|idle-timeout-minutes … --force`, `foundry model download`;
+  Erledigtes wird übersprungen (`foundry --version`, `config show`, `cache list`), Fortschritt je Schritt,
+  Abbrechen beendet den laufenden Befehl. Ohne winget verweist die Meldung auf den App-Installer im Store. `foundry
+  cache list` startet den Dienst (~3 s); lief er vorher nicht, beendet ihn die Einrichtung wieder. Zum Schluss wird
+  der Eintrag ausgefüllt und ausgewählt (gespeichert erst mit „Speichern“). Ein Skript zum Herunterladen und
+  Ausführen gibt es bewusst nicht.
 - **Hintergrund-Threads wecken die UI** über `Host::waker()` (eine zusammengefasste Fenstermeldung), statt dass die UI pollt.
 - **Messungen nur mit eingeschaltetem Bildschirm:** Bei gesperrter Sitzung oder aus geschaltetem Display drosselt DWM auf ~1 Bild pro Sekunde; der Overlay-Bericht warnt dann (`display_refreshes`).
 - **Werkzeuge und Modelle:** Modelle liegen nicht mehr im Repo, sondern in `%LOCALAPPDATA%\Emberwick\models` (dort sucht sie die App, und dort legt sie später der Installer bzw. der Modell-Download ab). Gelöscht, um Platz zu schaffen: das LLVM für whisper.cpp (5,8 GB), die Whisper-ggml-Modelle (2,2 GB) und die nicht genutzten OCR-Server-, fp16- und int8-Modelle. Whisper lässt sich nur nach erneutem Laden von LLVM und Modell wieder bauen.

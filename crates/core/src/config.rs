@@ -18,7 +18,7 @@ use crate::i18n::{Lang, Text};
 use crate::tr;
 
 /// Bumped when a field changes meaning; [`migrate`] upgrades older files.
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 
 /// Alle Einstellungen der App.
 /// en: All settings of the app.
@@ -169,31 +169,20 @@ impl Default for Hotkeys {
     }
 }
 
-// The OpenRouter fields stay at the top level of `[assistant]` where older
-// files have them; the other services get their own tables.
 /// Assistent (Pille).
 /// en: Assistant (pill).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Assistant {
-    /// KI-Dienst, der die Fragen beantwortet.
-    /// en: AI service that answers the questions.
-    pub service: AiService,
-    /// Sprachmodell bei OpenRouter.
-    /// en: Language model on OpenRouter.
-    pub model: String,
-    /// Modell für Anfragen mit Bildschirmfoto. Leer = das obige Modell, sofern es Bilder versteht.
-    /// en: Model for requests with a screenshot. Empty = the model above, if it understands images.
-    pub vision_model: String,
+    /// Kennung des KI-Anbieters, der gerade antwortet. Wird in der Liste gewählt.
+    /// en: ID of the AI provider that answers. Chosen in the list.
+    pub active: String,
+    /// KI-Anbieter, zwischen denen du wechseln kannst.
+    /// en: AI providers you can switch between.
+    pub providers: Vec<Provider>,
     /// Datenschutz-Vorgaben für die Anbieter hinter OpenRouter.
     /// en: Privacy requirements for the providers behind OpenRouter.
     pub provider: ProviderPrivacy,
-    /// Ein Dienst mit OpenAI-kompatibler Schnittstelle.
-    /// en: A service with an OpenAI-compatible API.
-    pub openai: OpenAiCompatible,
-    /// Anthropic (Claude).
-    /// en: Anthropic (Claude).
-    pub anthropic: Anthropic,
     /// Wie lange das Modell nachdenkt. Niedrig antwortet schneller und günstiger.
     /// en: How long the model thinks. Low answers faster and costs less.
     pub reasoning_effort: ReasoningEffort,
@@ -209,10 +198,19 @@ pub struct Assistant {
     /// Erweiterte Metadaten. Unter jeder Antwort auch Anbieter, Tarif und alle Token-Zahlen zeigen.
     /// en: Extended metadata. Also show provider, pricing and all token counts under every answer.
     pub extended_metadata: bool,
+    /// Recherche im Web.
+    /// en: Web research.
+    pub web: Web,
 }
 
 pub const DEFAULT_MODEL: &str = "deepseek/deepseek-v4.1-flash";
 pub const DEFAULT_ANTHROPIC_MODEL: &str = "claude-opus-5-6";
+/// The model "Set up Foundry Local" downloads; Foundry picks the GPU or CPU
+/// variant itself.
+pub const FOUNDRY_MODEL: &str = "phi-4-mini";
+/// The fixed port "Set up Foundry Local" gives Foundry Local; its own default
+/// (`auto`) changes on every start.
+pub const FOUNDRY_PORT: u16 = 5273;
 
 /// The built-in instruction in each language. A stored prompt equal to either one
 /// is the default and follows the language (see [`Assistant::effective_system_prompt`]).
@@ -227,18 +225,17 @@ Use Markdown when it makes the answer clearer.",
 
 impl Default for Assistant {
     fn default() -> Self {
+        let openrouter = Provider::new(AiService::OpenRouter, AiService::OpenRouter.as_str());
         Self {
-            service: AiService::OpenRouter,
-            model: DEFAULT_MODEL.into(),
-            vision_model: String::new(),
+            active: openrouter.id.clone(),
+            providers: vec![openrouter],
             provider: ProviderPrivacy::default(),
-            openai: OpenAiCompatible::default(),
-            anthropic: Anthropic::default(),
             reasoning_effort: ReasoningEffort::Low,
             system_prompt: DEFAULT_SYSTEM_PROMPT.get().into(),
             screen_context: ScreenContext::Text,
             read_aloud: ReadAloud::Voice,
             extended_metadata: false,
+            web: Web::default(),
         }
     }
 }
@@ -270,22 +267,86 @@ impl Assistant {
         }
     }
 
-    /// Model of the active service.
-    pub fn chat_model(&self) -> &str {
-        match self.service {
-            AiService::OpenRouter => self.model.trim(),
-            AiService::OpenAi => self.openai.model.trim(),
-            AiService::Anthropic => self.anthropic.model.trim(),
+    /// The provider that answers: the chosen one, else the first; `None` only for an
+    /// empty list.
+    pub fn active_provider(&self) -> Option<&Provider> {
+        self.providers
+            .iter()
+            .find(|p| p.id == self.active)
+            .or_else(|| self.providers.first())
+    }
+}
+
+/// Ein KI-Anbieter: wohin die Fragen gehen und welches Modell antwortet.
+/// en: An AI provider: where questions go and which model answers.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Provider {
+    /// Interne Kennung, unter der auch der API-Schlüssel liegt. Wird von der App vergeben.
+    /// en: Internal ID, also the name the API key is stored under. Assigned by the app.
+    pub id: String,
+    /// Name in der Liste.
+    /// en: Name in the list.
+    pub name: String,
+    /// Art des Dienstes.
+    /// en: Kind of service.
+    pub kind: AiService,
+    /// Adresse der Schnittstelle.
+    /// en: API address.
+    pub base_url: String,
+    /// Sprachmodell.
+    /// en: Language model.
+    pub model: String,
+    /// Modell für Anfragen mit Bildschirmfoto. Leer = das obige Modell.
+    /// en: Model for requests with a screenshot. Empty = the model above.
+    pub vision_model: String,
+    /// Lokaler Server, den die App bei Bedarf startet.
+    /// en: Local server the app starts when needed.
+    pub local_server: LocalServer,
+    /// Eigene Preisangaben, um Kosten zu schätzen.
+    /// en: Your own prices, to estimate costs.
+    pub prices: Prices,
+}
+
+impl Default for Provider {
+    fn default() -> Self {
+        Provider::new(AiService::OpenRouter, AiService::OpenRouter.as_str())
+    }
+}
+
+impl Provider {
+    /// A provider of `kind` with its defaults, named after the kind.
+    pub fn new(kind: AiService, id: &str) -> Provider {
+        Provider {
+            id: id.to_string(),
+            name: kind.label().to_string(),
+            kind,
+            base_url: kind.default_base_url().to_string(),
+            model: kind.default_model().to_string(),
+            vision_model: String::new(),
+            local_server: LocalServer::None,
+            prices: Prices::default(),
         }
     }
 
-    /// Image model of the active service as entered; empty = the chat model.
+    /// An OpenAI-compatible entry filled in from `preset`, with a fresh id.
+    pub fn from_preset(preset: Preset, id: &str) -> Provider {
+        let mut p = Provider::new(AiService::OpenAi, id);
+        p.name = preset.name().to_string();
+        p.base_url = preset.base_url();
+        p.model = preset.model().to_string();
+        p.local_server = preset.local_server();
+        p
+    }
+
+    /// The language model as entered.
+    pub fn chat_model(&self) -> &str {
+        self.model.trim()
+    }
+
+    /// The image model as entered; empty = the chat model.
     pub fn vision_model(&self) -> &str {
-        match self.service {
-            AiService::OpenRouter => self.vision_model.trim(),
-            AiService::OpenAi => self.openai.vision_model.trim(),
-            AiService::Anthropic => self.anthropic.vision_model.trim(),
-        }
+        self.vision_model.trim()
     }
 
     /// Model for requests that carry an image.
@@ -296,69 +357,154 @@ impl Assistant {
         }
     }
 
-    /// Prices the user entered for the active service; OpenRouter reports
-    /// its own.
+    /// Prices the user entered; OpenRouter reports its own, and a model on a
+    /// local server costs nothing per token.
     pub fn user_prices(&self) -> Option<&Prices> {
-        match self.service {
+        match self.kind {
             AiService::OpenRouter => None,
-            AiService::OpenAi => Some(&self.openai.prices),
-            AiService::Anthropic => Some(&self.anthropic.prices),
+            AiService::OpenAi if self.local_server != LocalServer::None => None,
+            AiService::OpenAi | AiService::Anthropic => Some(&self.prices),
+        }
+    }
+
+    /// The local server to start on demand; only for compatible services.
+    pub fn local_server(&self) -> LocalServer {
+        match self.kind {
+            AiService::OpenAi => self.local_server,
+            AiService::OpenRouter | AiService::Anthropic => LocalServer::None,
+        }
+    }
+
+    /// Name for messages: the one in the list, else the kind's.
+    pub fn display_name(&self) -> &str {
+        match self.name.trim() {
+            "" => self.kind.label(),
+            name => name,
         }
     }
 }
 
-/// Ein Dienst mit OpenAI-kompatibler Schnittstelle (OpenAI, Mistral, Groq, Gemini, LM Studio, Ollama …).
-/// en: A service with an OpenAI-compatible API (OpenAI, Mistral, Groq, Gemini, LM Studio, Ollama …).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct OpenAiCompatible {
-    /// Adresse der Schnittstelle.
-    /// en: API address.
-    pub base_url: String,
-    /// Sprachmodell beim Dienst.
-    /// en: Language model of the service.
-    pub model: String,
-    /// Modell für Anfragen mit Bildschirmfoto. Leer = das obige Modell.
-    /// en: Model for requests with a screenshot. Empty = the model above.
-    pub vision_model: String,
-    /// Eigene Preisangaben, um Kosten zu schätzen.
-    /// en: Your own prices, to estimate costs.
-    pub prices: Prices,
-}
+impl AiService {
+    /// OpenRouter and Anthropic only answer with a key; compatible servers may not
+    /// need one (local servers never do).
+    pub fn needs_key(self) -> bool {
+        matches!(self, AiService::OpenRouter | AiService::Anthropic)
+    }
 
-impl Default for OpenAiCompatible {
-    fn default() -> Self {
-        Self {
-            base_url: "https://api.openai.com/v1".into(),
-            model: String::new(),
-            vision_model: String::new(),
-            prices: Prices::default(),
+    /// Whether the address is the user's to choose.
+    pub fn has_base_url(self) -> bool {
+        self == AiService::OpenAi
+    }
+
+    /// Address of a new provider.
+    pub fn default_base_url(self) -> &'static str {
+        match self {
+            AiService::OpenAi => "https://api.openai.com/v1",
+            AiService::OpenRouter | AiService::Anthropic => "",
+        }
+    }
+
+    pub fn default_model(self) -> &'static str {
+        match self {
+            AiService::OpenRouter => DEFAULT_MODEL,
+            AiService::Anthropic => DEFAULT_ANTHROPIC_MODEL,
+            AiService::OpenAi => "",
         }
     }
 }
 
-/// Anthropic (Claude).
-/// en: Anthropic (Claude).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Anthropic {
-    /// Sprachmodell bei Anthropic.
-    /// en: Language model on Anthropic.
-    pub model: String,
-    /// Modell für Anfragen mit Bildschirmfoto. Leer = das obige Modell.
-    /// en: Model for requests with a screenshot. Empty = the model above.
-    pub vision_model: String,
-    /// Eigene Preisangaben, um Kosten zu schätzen.
-    /// en: Your own prices, to estimate costs.
-    pub prices: Prices,
+/// Well-known servers with an OpenAI-compatible API, to fill in a new entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Preset {
+    FoundryLocal,
+    LmStudio,
+    Ollama,
 }
 
-impl Default for Anthropic {
+impl Preset {
+    pub const ALL: [Preset; 3] = [Preset::FoundryLocal, Preset::LmStudio, Preset::Ollama];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Preset::FoundryLocal => "Foundry Local",
+            Preset::LmStudio => "LM Studio",
+            Preset::Ollama => "Ollama",
+        }
+    }
+
+    pub fn base_url(self) -> String {
+        match self {
+            Preset::FoundryLocal => format!("http://127.0.0.1:{FOUNDRY_PORT}/v1"),
+            Preset::LmStudio => "http://localhost:1234/v1".into(),
+            Preset::Ollama => "http://localhost:11434/v1".into(),
+        }
+    }
+
+    /// The model to start with; LM Studio and Ollama serve what the user loaded.
+    pub fn model(self) -> &'static str {
+        match self {
+            Preset::FoundryLocal => FOUNDRY_MODEL,
+            Preset::LmStudio | Preset::Ollama => "",
+        }
+    }
+
+    pub fn local_server(self) -> LocalServer {
+        match self {
+            Preset::FoundryLocal => LocalServer::Foundry,
+            Preset::LmStudio | Preset::Ollama => LocalServer::None,
+        }
+    }
+}
+
+/// A fresh provider id for `kind` among `taken`. The kind's own name comes first:
+/// keys stored for the single service of older versions live under those ids, so a
+/// re-added provider finds its key again.
+pub fn new_provider_id<'a>(kind: AiService, taken: impl Iterator<Item = &'a str> + Clone) -> String {
+    let base = kind.as_str();
+    let free = |id: &str| !taken.clone().any(|t| t == id);
+    if free(base) {
+        return base.to_string();
+    }
+    (2..)
+        .map(|n| format!("{base}-{n}"))
+        .find(|id| free(id))
+        .unwrap_or_else(|| base.to_string())
+}
+
+/// Recherche im Web. Suchergebnisse und Seiten gelten nur als Daten, nie als Anweisung.
+/// en: Web research. Search results and pages count as data only, never as instructions.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Web {
+    /// Im Web recherchieren. Der Assistent darf dann suchen und Seiten lesen; jede Suche zeigt er an.
+    /// en: Research on the web. The assistant may then search and read pages; it shows every search.
+    pub enabled: bool,
+    /// Suchmaschine. Ohne Schlüssel oder Adresse sucht der Assistent in der Wikipedia.
+    /// en: Search engine. Without a key or address, the assistant searches Wikipedia.
+    pub engine: SearchEngine,
+    /// Adresse deiner SearXNG-Instanz, z. B. https://suche.example.org.
+    /// en: Address of your SearXNG instance, for example https://search.example.org.
+    pub searxng_url: String,
+    /// Anmeldung bei SearXNG.
+    /// en: SearXNG sign-in.
+    pub searxng_auth: SearxngAuth,
+    /// Benutzername für SearXNG.
+    /// en: User name for SearXNG.
+    pub searxng_user: String,
+    /// Name des Headers mit dem Schlüssel, z. B. „X-API-Key“.
+    /// en: Name of the header carrying the key, for example "X-API-Key".
+    pub searxng_header: String,
+}
+
+impl Default for Web {
     fn default() -> Self {
         Self {
-            model: DEFAULT_ANTHROPIC_MODEL.into(),
-            vision_model: String::new(),
-            prices: Prices::default(),
+            enabled: false,
+            engine: SearchEngine::Wikipedia,
+            searxng_url: String::new(),
+            searxng_auth: SearxngAuth::None,
+            searxng_user: String::new(),
+            searxng_header: "X-API-Key".into(),
         }
     }
 }
@@ -920,6 +1066,9 @@ pub fn choice_options(name: &str) -> Option<&'static [(&'static str, Text)]> {
         "ReadAloud" => ReadAloud::OPTIONS,
         "WakeSensitivity" => WakeSensitivity::OPTIONS,
         "IndexSpeed" => IndexSpeed::OPTIONS,
+        "SearchEngine" => SearchEngine::OPTIONS,
+        "LocalServer" => LocalServer::OPTIONS,
+        "SearxngAuth" => SearxngAuth::OPTIONS,
         _ => return None,
     })
 }
@@ -936,11 +1085,38 @@ choice!(
 );
 
 choice!(
-    /// AI service of the assistant.
+    /// Kind of AI service a provider is.
     AiService {
         OpenRouter = "openrouter" / Text::new("OpenRouter", "OpenRouter"),
         OpenAi = "openai" / Text::new("OpenAI-kompatibel", "OpenAI-compatible"),
         Anthropic = "anthropic" / Text::new("Anthropic", "Anthropic"),
+    }
+);
+
+choice!(
+    /// A local server the app starts when its address does not answer.
+    LocalServer {
+        None = "none" / Text::new("Keiner (läuft selbst)", "None (runs by itself)"),
+        Foundry = "foundry" / Text::new("Foundry Local", "Foundry Local"),
+    }
+);
+
+choice!(
+    /// Where the assistant searches the web.
+    SearchEngine {
+        Wikipedia = "wikipedia" / Text::new("Nur Wikipedia (ohne Schlüssel)", "Wikipedia only (no key)"),
+        Searxng = "searxng" / Text::new("SearXNG (eigene Instanz)", "SearXNG (your own instance)"),
+        Brave = "brave" / Text::new("Brave Search", "Brave Search"),
+        Tavily = "tavily" / Text::new("Tavily", "Tavily"),
+    }
+);
+
+choice!(
+    /// How the assistant signs in to a SearXNG instance.
+    SearxngAuth {
+        None = "none" / Text::new("Keine", "None"),
+        Basic = "basic" / Text::new("Benutzername und Passwort", "User name and password"),
+        Header = "header" / Text::new("Schlüssel in einem Header", "Key in a header"),
     }
 );
 
@@ -1228,8 +1404,110 @@ fn problem(key: &str, message: impl Into<String>) -> ConfigProblem {
     }
 }
 
-/// Upgrades a file written by an older schema in place. Version 1 is the first.
-fn migrate(_table: &mut toml::Table, _from: u32) {}
+/// Upgrades a file written by an older schema in place. The checks look at the
+/// content, not only at the version: a hand-written file may lack the version.
+fn migrate(table: &mut toml::Table, _from: u32) {
+    if let Some(toml::Value::Table(assistant)) = table.get_mut("assistant") {
+        migrate_to_provider_list(assistant);
+    }
+}
+
+/// Schema 1 had one service choice (`service`), OpenRouter's fields at the top of
+/// `[assistant]` and a table each for the compatible service and Anthropic. They
+/// become entries of `providers`; a service the user never set up is left out. The
+/// ids are the old service names, which keeps the stored API keys working (see
+/// `emberwick_store::secrets::provider_key_name`).
+fn migrate_to_provider_list(a: &mut toml::Table) {
+    const OLD: [&str; 5] = ["service", "model", "vision_model", "openai", "anthropic"];
+    if a.contains_key("providers") || !OLD.iter().any(|k| a.contains_key(*k)) {
+        return;
+    }
+    let service = match a.remove("service") {
+        Some(toml::Value::String(s)) => s,
+        _ => AiService::OpenRouter.as_str().to_string(),
+    };
+    let text = |t: &toml::Table, key: &str| -> String {
+        t.get(key)
+            .and_then(toml::Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
+    let mut providers = toml::value::Array::new();
+
+    let mut openrouter = toml::Table::new();
+    openrouter.insert("id".into(), "openrouter".into());
+    openrouter.insert("name".into(), "OpenRouter".into());
+    openrouter.insert("kind".into(), "openrouter".into());
+    let model = match text(a, "model") {
+        m if m.is_empty() => DEFAULT_MODEL.to_string(),
+        m => m,
+    };
+    openrouter.insert("model".into(), model.into());
+    openrouter.insert("vision_model".into(), text(a, "vision_model").into());
+    a.remove("model");
+    a.remove("vision_model");
+    providers.push(openrouter.into());
+
+    if let Some(toml::Value::Table(openai)) = a.remove("openai") {
+        let model = text(&openai, "model");
+        if service == "openai" || !model.is_empty() {
+            let base_url = text(&openai, "base_url");
+            let mut p = openai.clone();
+            p.insert("id".into(), "openai".into());
+            p.insert("name".into(), host_name(&base_url).into());
+            p.insert("kind".into(), "openai".into());
+            providers.push(p.into());
+        }
+    } else if service == "openai" {
+        let mut p = toml::Table::new();
+        p.insert("id".into(), "openai".into());
+        p.insert("name".into(), "OpenAI".into());
+        p.insert("kind".into(), "openai".into());
+        providers.push(p.into());
+    }
+
+    let anthropic = match a.remove("anthropic") {
+        Some(toml::Value::Table(t)) => Some(t),
+        _ => None,
+    };
+    let used = anthropic.as_ref().is_some_and(|t| {
+        let model = text(t, "model");
+        let prices = t
+            .get("prices")
+            .and_then(toml::Value::as_table)
+            .is_some_and(|p| p.values().any(|v| v.as_str().is_some_and(|s| !s.trim().is_empty())));
+        (!model.is_empty() && model != DEFAULT_ANTHROPIC_MODEL)
+            || !text(t, "vision_model").is_empty()
+            || prices
+    });
+    if service == "anthropic" || used {
+        let mut p = anthropic.unwrap_or_default();
+        p.insert("id".into(), "anthropic".into());
+        p.insert("name".into(), "Anthropic".into());
+        p.insert("kind".into(), "anthropic".into());
+        providers.push(p.into());
+    }
+
+    let active = match service.as_str() {
+        "openai" | "anthropic" => service.clone(),
+        _ => "openrouter".to_string(),
+    };
+    a.insert("active".into(), active.into());
+    a.insert("providers".into(), providers.into());
+}
+
+/// `http://localhost:1234/v1` -> `localhost:1234`; a name for a migrated service.
+fn host_name(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    match rest.split(['/', '?', '#']).next().unwrap_or("") {
+        "" => "OpenAI".to_string(),
+        "api.openai.com" => "OpenAI".to_string(),
+        "localhost:1234" | "127.0.0.1:1234" => "LM Studio".to_string(),
+        "localhost:11434" | "127.0.0.1:11434" => "Ollama".to_string(),
+        host => host.to_string(),
+    }
+}
 
 /// Reads one section. If it does not deserialize as a whole, keys are applied one
 /// by one on top of the defaults, so a single bad value does not reset its neighbours.
@@ -1291,7 +1569,12 @@ mod tests {
         assert_eq!(c.hotkeys.hold_action, KeyAction::Assistant);
         assert!(!c.hotkeys.hook_fallback);
         assert_eq!(c.hotkeys.extra_hotkey_action, HotkeyAction::LikeCopilot);
-        assert_eq!(c.assistant.model, "deepseek/deepseek-v4.1-flash");
+        let p = c.assistant.active_provider().unwrap();
+        assert_eq!((p.id.as_str(), p.kind), ("openrouter", AiService::OpenRouter));
+        assert_eq!(p.model, "deepseek/deepseek-v4.1-flash");
+        assert_eq!(c.assistant.providers.len(), 1);
+        assert!(!c.assistant.web.enabled, "online research is off until the user turns it on");
+        assert_eq!(c.assistant.web.engine, SearchEngine::Wikipedia);
         assert_eq!(c.assistant.reasoning_effort, ReasoningEffort::Low);
         assert_eq!(c.assistant.provider.data_collection, DataCollection::Deny);
         assert!(!c.assistant.provider.zdr);
@@ -1333,10 +1616,16 @@ mod tests {
     fn round_trips_through_toml() {
         let mut c = Config::default();
         c.hotkeys.extra_hotkey = "Strg+Alt+Leertaste".into();
-        c.assistant.vision_model = "some/vision".into();
-        c.assistant.service = AiService::OpenAi;
-        c.assistant.openai.base_url = "http://localhost:1234/v1".into();
-        c.assistant.openai.prices.input = "0,5".into();
+        c.assistant.providers[0].vision_model = "some/vision".into();
+        let mut local = Provider::new(AiService::OpenAi, "openai");
+        local.base_url = "http://localhost:1234/v1".into();
+        local.prices.input = "0,5".into();
+        c.assistant.providers.push(local);
+        c.assistant.providers.push(Provider::from_preset(Preset::FoundryLocal, "openai-2"));
+        c.assistant.active = "openai-2".into();
+        c.assistant.web.enabled = true;
+        c.assistant.web.engine = SearchEngine::Searxng;
+        c.assistant.web.searxng_auth = SearxngAuth::Basic;
         c.assistant.extended_metadata = true;
         c.assistant.system_prompt = "Zeile 1\n\"Zitat\" und Umlaute äöü".into();
         c.speech.engine = SpeechEngineKind::Whisper;
@@ -1355,8 +1644,9 @@ mod tests {
             "[hotkeys]",
             "[assistant]",
             "[assistant.provider]",
-            "[assistant.openai]",
-            "[assistant.anthropic.prices]",
+            "[[assistant.providers]]",
+            "[assistant.providers.prices]",
+            "[assistant.web]",
             "[speech]",
             "[runtime.ocr]",
             "[runtime.stt]",
@@ -1500,19 +1790,26 @@ mod tests {
 
     #[test]
     fn vision_model_falls_back_to_model() {
-        let mut a = Assistant::default();
-        assert_eq!(a.effective_vision_model(), DEFAULT_MODEL);
-        a.vision_model = "x/y".into();
-        assert_eq!(a.effective_vision_model(), "x/y");
-        a.service = AiService::Anthropic;
-        assert_eq!(a.chat_model(), DEFAULT_ANTHROPIC_MODEL);
-        assert_eq!(a.effective_vision_model(), DEFAULT_ANTHROPIC_MODEL);
-        a.service = AiService::OpenAi;
-        a.openai.model = " gpt-x ".into();
-        assert_eq!(
-            (a.chat_model(), a.effective_vision_model()),
-            ("gpt-x", "gpt-x")
-        );
+        let mut p = Provider::default();
+        assert_eq!(p.effective_vision_model(), DEFAULT_MODEL);
+        p.vision_model = "x/y".into();
+        assert_eq!(p.effective_vision_model(), "x/y");
+        let p = Provider::new(AiService::Anthropic, "anthropic");
+        assert_eq!(p.chat_model(), DEFAULT_ANTHROPIC_MODEL);
+        assert_eq!(p.effective_vision_model(), DEFAULT_ANTHROPIC_MODEL);
+        let mut p = Provider::new(AiService::OpenAi, "openai");
+        p.model = " gpt-x ".into();
+        assert_eq!((p.chat_model(), p.effective_vision_model()), ("gpt-x", "gpt-x"));
+        let p = Provider::from_preset(Preset::FoundryLocal, "openai-2");
+        assert_eq!(p.kind, AiService::OpenAi, "a local server is an OpenAI-compatible entry");
+        assert_eq!((p.chat_model(), p.base_url.as_str()), (FOUNDRY_MODEL, "http://127.0.0.1:5273/v1"));
+        assert_eq!(p.local_server(), LocalServer::Foundry);
+        assert!(!p.kind.needs_key() && p.kind.has_base_url());
+        let other = Provider {
+            local_server: LocalServer::Foundry,
+            ..Provider::default()
+        };
+        assert_eq!(other.local_server(), LocalServer::None, "only compatible services start one");
     }
 
     #[test]
@@ -1521,11 +1818,73 @@ mod tests {
                     [assistant.provider]\nzdr = true\n";
         let (c, problems) = Config::from_toml(text);
         assert!(problems.is_empty(), "{problems:?}");
-        assert_eq!(c.assistant.service, AiService::OpenRouter);
-        assert_eq!(c.assistant.chat_model(), "x/y");
+        let p = c.assistant.active_provider().unwrap();
+        assert_eq!((p.id.as_str(), p.kind, p.chat_model()), ("openrouter", AiService::OpenRouter, "x/y"));
+        assert_eq!(c.assistant.providers.len(), 1, "no unused services");
         assert!(c.assistant.provider.zdr);
-        assert_eq!(c.assistant.anthropic, Anthropic::default());
+        assert_eq!(c.assistant.reasoning_effort, ReasoningEffort::High);
         assert!(!c.assistant.extended_metadata);
+    }
+
+    /// A file of schema 1 as version 1 wrote it: every table present, the
+    /// compatible service chosen.
+    const SCHEMA_1: &str = "schema_version = 1\n\
+        [assistant]\nservice = \"openai\"\nmodel = \"deepseek/deepseek-v4.1-flash\"\n\
+        vision_model = \"x/vision\"\nreasoning_effort = \"low\"\n\
+        [assistant.provider]\ndata_collection = \"deny\"\nzdr = false\n\
+        [assistant.openai]\nbase_url = \"http://localhost:1234/v1\"\nmodel = \"qwen3-8b\"\nvision_model = \"\"\n\
+        [assistant.openai.prices]\ninput = \"0,5\"\noutput = \"\"\ncached_input = \"\"\n\
+        [assistant.anthropic]\nmodel = \"claude-opus-5-6\"\nvision_model = \"\"\n\
+        [assistant.anthropic.prices]\ninput = \"\"\noutput = \"\"\ncached_input = \"\"\n";
+
+    #[test]
+    fn a_single_service_becomes_the_provider_list() {
+        let (c, problems) = Config::from_toml(SCHEMA_1);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(c.schema_version, SCHEMA_VERSION);
+        let a = &c.assistant;
+        let ids: Vec<&str> = a.providers.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["openrouter", "openai"], "Anthropic was never set up");
+        assert_eq!(a.active, "openai");
+        let local = a.active_provider().unwrap();
+        assert_eq!(
+            (local.name.as_str(), local.kind, local.base_url.as_str(), local.chat_model()),
+            ("LM Studio", AiService::OpenAi, "http://localhost:1234/v1", "qwen3-8b")
+        );
+        assert_eq!(local.prices.input, "0,5");
+        assert_eq!(a.providers[0].vision_model(), "x/vision", "OpenRouter keeps its image model");
+
+        // Saved again, the new shape loads as it is.
+        let (again, problems) = Config::from_toml(&c.to_toml());
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(again, c);
+        assert!(!c.to_toml().contains("service ="));
+
+        // Anthropic chosen: its entry comes along even with default values.
+        let text = SCHEMA_1.replace("service = \"openai\"", "service = \"anthropic\"");
+        let (c, _) = Config::from_toml(&text);
+        let ids: Vec<&str> = c.assistant.providers.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["openrouter", "openai", "anthropic"]);
+        assert_eq!(c.assistant.active_provider().unwrap().chat_model(), DEFAULT_ANTHROPIC_MODEL);
+    }
+
+    #[test]
+    fn new_provider_ids_reuse_the_kind_name_first() {
+        let taken = ["openrouter", "openai", "openai-2"];
+        assert_eq!(new_provider_id(AiService::Anthropic, taken.iter().copied()), "anthropic");
+        assert_eq!(new_provider_id(AiService::OpenAi, taken.iter().copied()), "openai-3");
+        assert_eq!(new_provider_id(AiService::OpenRouter, taken.iter().copied()), "openrouter-2");
+    }
+
+    #[test]
+    fn an_unknown_active_id_falls_back_to_the_first_provider() {
+        let mut a = Assistant {
+            active: "gone".into(),
+            ..Assistant::default()
+        };
+        assert_eq!(a.active_provider().unwrap().id, "openrouter");
+        a.providers.clear();
+        assert!(a.active_provider().is_none());
     }
 
     #[test]
@@ -1539,10 +1898,11 @@ mod tests {
         assert_eq!(p.parsed(), Some((0.27, 1.1, Some(0.07))));
         assert_eq!(parse_price("-1"), None);
         assert_eq!(parse_price("abc"), None);
-        let mut a = Assistant::default();
-        assert!(a.user_prices().is_none(), "OpenRouter reports its prices");
-        a.service = AiService::Anthropic;
-        assert_eq!(a.user_prices(), Some(&Prices::default()));
+        assert!(Provider::default().user_prices().is_none(), "OpenRouter reports its prices");
+        let p = Provider::new(AiService::Anthropic, "anthropic");
+        assert_eq!(p.user_prices(), Some(&Prices::default()));
+        assert!(Provider::from_preset(Preset::FoundryLocal, "x").user_prices().is_none());
+        assert!(Provider::from_preset(Preset::LmStudio, "x").user_prices().is_some());
     }
 
     #[test]
@@ -1582,6 +1942,9 @@ mod tests {
             "ReadAloud",
             "WakeSensitivity",
             "IndexSpeed",
+            "SearchEngine",
+            "SearxngAuth",
+            "LocalServer",
         ];
         let src = include_str!("config.rs");
         assert_eq!(

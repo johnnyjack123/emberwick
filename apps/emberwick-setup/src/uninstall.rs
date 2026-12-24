@@ -133,9 +133,8 @@ pub fn run(env: &Env, delete_data: bool, progress: &Progress) -> Result<(), Stri
         env.change(
             "API-Schlüssel aus der Anmeldeinformationsverwaltung löschen",
             || {
-                emberwick_store::secrets::ALL_API_KEYS
-                    .into_iter()
-                    .try_for_each(|name| emberwick_store::secrets::delete(name).map(drop))
+                emberwick_store::secrets::delete_all()
+                    .map(drop)
                     .map_err(|e| e.to_string())
             },
         )?;

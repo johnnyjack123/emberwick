@@ -9,6 +9,7 @@
 mod apikey;
 mod catalog;
 mod daemon;
+mod foundry_setup;
 mod history;
 mod info;
 mod instance;
@@ -303,6 +304,7 @@ fn wire_app_state(ui: &AppWindow) {
             "clear-history" => history::clear_confirmed(&ui),
             "reset-settings" => settings::reset_to_defaults(&ui),
             "delete-wakeword" => wakeword_page::delete_confirmed(&ui),
+            foundry_setup::ACTION => foundry_setup::confirmed(&ui),
             a if a.starts_with("remove-key:") => {
                 apikey::remove_confirmed(&ui, &a["remove-key:".len()..])
             }
@@ -320,7 +322,7 @@ fn wire_app_state(ui: &AppWindow) {
     ui.window().on_close_requested(move || {
         let ui = w.unwrap();
         let dirty = settings::is_dirty();
-        let busy = models_page::busy();
+        let busy = models_page::busy() || foundry_setup::busy();
         if !dirty && !busy {
             let _ = slint::quit_event_loop();
             return CloseRequestResponse::HideWindow;

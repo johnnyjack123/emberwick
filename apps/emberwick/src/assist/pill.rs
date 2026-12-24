@@ -31,7 +31,9 @@ use emberwick_core::i18n::Text;
 use emberwick_core::ipc::{Command, WorkerMode};
 use emberwick_core::tr;
 use emberwick_core::{info, warn};
-use emberwick_net::{ChatEvent, ChatSession, EncodedImage, Message, StreamEnd};
+use emberwick_net::{
+    ChatEvent, ChatSession, EncodedImage, Message, SessionOptions, Source as WebSource, StreamEnd,
+};
 use emberwick_speech::Mode;
 use emberwick_store::{AttachmentKind, MessageStatus};
 use emberwick_ui::anim::{FLUENT_DECELERATE, Follower, Spring, clamp01, lerp, progress};
@@ -223,6 +225,9 @@ pub enum BannerAction {
     OpenSettings,
     /// Windows' microphone privacy page, where blocked access is allowed.
     OpenMicSettings,
+    /// The model wants to open an address nobody gave it; a second button
+    /// says no.
+    AllowUrl(u64),
 }
 
 impl BannerAction {
@@ -230,6 +235,7 @@ impl BannerAction {
         match self {
             Self::OpenSettings => tr!("Einstellungen öffnen", "Open settings"),
             Self::OpenMicSettings => tr!("Mikrofon-Einstellungen", "Microphone settings"),
+            Self::AllowUrl(_) => tr!("Öffnen", "Open"),
         }
     }
 }
@@ -291,6 +297,12 @@ struct Stream {
     usage: Option<emberwick_net::Usage>,
     error: Option<(String, bool)>,
     last_progress: f64,
+    /// What happens before the answer ("Searching the web: …").
+    status: Option<String>,
+    /// Search results and pages the answer may draw on.
+    sources: Vec<WebSource>,
+    /// Tool calls and results, kept for the follow-up questions.
+    tool_turns: Vec<Message>,
 }
 
 #[derive(Default)]
@@ -377,6 +389,8 @@ pub struct Pill<'a> {
     stream: Option<Stream>,
     /// Snapshots: draw as if an answer were streaming.
     pub demo_streaming: bool,
+    /// Snapshots: the status line while waiting, e.g. a web search.
+    pub demo_status: Option<String>,
     /// Snapshots: input delivered at the given second.
     pub demo_input: Vec<(f64, DemoInput)>,
     read: ReadAloud,
@@ -417,6 +431,7 @@ pub struct Pill<'a> {
     choice_cancel: Button,
     chip_remove: Button,
     banner_btn: Button,
+    banner_deny: Button,
     pub scroll: ScrollView<MarkdownView>,
 
     w: f32,
@@ -480,6 +495,7 @@ impl<'a> Pill<'a> {
             demo_listening: None,
             stream: None,
             demo_streaming: false,
+            demo_status: None,
             demo_input: Vec::new(),
             read,
             demo_reading: false,
@@ -520,6 +536,7 @@ impl<'a> Pill<'a> {
             choice_cancel: Button::icon(icon::CANCEL).with_tooltip(TIP_CANCEL_CHOICE.get()),
             chip_remove: Button::icon(icon::CANCEL).with_tooltip(TIP_REMOVE.get()),
             banner_btn: Button::new(BannerAction::OpenSettings.label()),
+            banner_deny: Button::new(tr!("Nicht öffnen", "Don't open")),
             scroll: ScrollView::new(MarkdownView::new().with_padding(16.0, 4.0, 22.0, 14.0))
                 .with_follow_tail(true),
             w: s.width,
@@ -558,6 +575,12 @@ impl<'a> Pill<'a> {
             self.banner_btn.set_text(a.label());
         }
         self.banner = Some(Banner::new(kind, text, action));
+    }
+
+    fn confirming(&self) -> bool {
+        self.banner
+            .as_ref()
+            .is_some_and(|b| matches!(b.action, Some(BannerAction::AllowUrl(_))))
     }
 
     fn next_id(&mut self) -> u64 {
@@ -762,7 +785,7 @@ impl<'a> Pill<'a> {
     // ------------------------------------------------------------ screen
 
     fn image_route(&self) -> ImageRoute {
-        chat::image_route(&self.config.assistant, self.image_support.as_ref())
+        chat::image_route(&self.backend.provider, self.image_support.as_ref())
     }
 
     fn open_choice(&mut self, cx: &mut Cx) {
@@ -994,7 +1017,7 @@ impl<'a> Pill<'a> {
         }
         let model = match (&route, use_image || self.has_image) {
             (ImageRoute::Model(m), true) => m.clone(),
-            _ => self.config.assistant.chat_model().to_string(),
+            _ => self.backend.provider.chat_model().to_string(),
         };
         let msg = chat::user_message(
             &q,
@@ -1020,8 +1043,30 @@ impl<'a> Pill<'a> {
         self.field.set_placeholder(PLACEHOLDER_FOLLOW_UP.get());
         self.focus_field(cx);
 
-        let request = chat::request(&self.config.assistant, &model, &self.messages);
-        let session = ChatSession::start(&client, request, Some(self.wake.boxed()));
+        let mut request = chat::request(&self.config.assistant, &model, &self.messages);
+        let lang = chat::question_lang(&q);
+        // Small models drift into the system prompt's language; the question's
+        // language for this answer, without changing the stored conversation.
+        if let Some(hint) = emberwick_net::web::prompt::language_hint(lang.code()) {
+            emberwick_net::append_system(&mut request.messages, &hint);
+        }
+        let mut options = SessionOptions {
+            prepare: self.backend.prepare(&model),
+            ..SessionOptions::default()
+        };
+        let web = &self.config.assistant.web;
+        if web.enabled {
+            let screen = attachment.as_ref().and_then(|a| a.text.as_deref()).unwrap_or("");
+            let tools = chat::web_tools(web, lang, self.backend.is_local(), &[&q, screen]);
+            options.tools = Some(std::sync::Arc::new(tools));
+            options.mode = Some(chat::tool_mode(&self.backend.provider, self.image_support.as_ref()));
+            if self.backend.is_local() {
+                // Each round re-reads everything: on a small local model one
+                // search and the answer already take half a minute.
+                options.max_rounds = Some(2);
+            }
+        }
+        let session = ChatSession::start_with(&client, request, options, Some(self.wake.boxed()));
         let sent_ms = now_ms();
         info!(
             "Anfrage gesendet nach {sent_ms:.0} ms: Runde {}, {} Nachrichten, Bild {}, Kontext {} Zeichen",
@@ -1060,6 +1105,9 @@ impl<'a> Pill<'a> {
             usage: None,
             error: None,
             last_progress: now_s(),
+            status: None,
+            sources: Vec::new(),
+            tool_turns: Vec::new(),
         });
         if let Some(h) = &self.history {
             h.send(Op::Turn {
@@ -1104,6 +1152,7 @@ impl<'a> Pill<'a> {
             return;
         };
         let mut done = None;
+        let mut confirm = None;
         while let Some(ev) = s.session.try_recv() {
             match ev {
                 ChatEvent::Started { model, provider } => {
@@ -1119,7 +1168,30 @@ impl<'a> Pill<'a> {
                     s.reasoning.push_str(&r);
                     s.thinking = true;
                 }
+                ChatEvent::Status(text) => {
+                    info!("Status: {text}");
+                    s.status = Some(text);
+                }
+                ChatEvent::Source(src) => {
+                    if !s.sources.iter().any(|x| x.url == src.url) {
+                        s.sources.push(src);
+                    } else if src.read
+                        && let Some(x) = s.sources.iter_mut().find(|x| x.url == src.url)
+                    {
+                        x.read = true;
+                    }
+                }
+                ChatEvent::Confirm { id, url } => {
+                    info!("Modell will eine nicht freigegebene Adresse öffnen");
+                    s.status = Some(
+                        tr!("Wartet auf deine Entscheidung …", "Waiting for your decision…")
+                            .to_string(),
+                    );
+                    confirm = Some((id, url));
+                }
+                ChatEvent::ToolTurn(turn) => s.tool_turns.extend(turn),
                 ChatEvent::Content(c) => {
+                    s.status = None;
                     if s.first_token_ms.is_none() {
                         let ms = now_ms();
                         s.first_token_ms = Some(ms);
@@ -1148,6 +1220,9 @@ impl<'a> Pill<'a> {
                 }
             }
         }
+        if let Some((id, url)) = confirm {
+            self.ask_confirm(id, &url);
+        }
         if let Some(status) = done {
             self.finish_stream(status);
             return;
@@ -1167,7 +1242,7 @@ impl<'a> Pill<'a> {
     }
 
     fn finish_stream(&mut self, status: MessageStatus) {
-        let Some(s) = self.stream.take() else {
+        let Some(mut s) = self.stream.take() else {
             return;
         };
         if status == MessageStatus::Done && s.error.is_none() {
@@ -1177,9 +1252,18 @@ impl<'a> Pill<'a> {
         }
         // Dropping the session cancels it if it is still running.
         drop(s.session);
+        if self.confirming() {
+            self.banner = None;
+        }
+        if status == MessageStatus::Done
+            && let Some(list) = sources_block(&s.answer, &s.sources)
+        {
+            self.scroll.content.push(&list);
+            s.answer.push_str(&list);
+        }
         let cfg = &self.config.assistant;
         let meta = chat::answer_meta(
-            cfg,
+            &self.backend.provider,
             &s.service,
             s.provider.clone(),
             &s.model,
@@ -1220,6 +1304,9 @@ impl<'a> Pill<'a> {
                 self.messages.pop();
             }
         } else {
+            // The searches belong before the answer they led to; follow-up
+            // questions can build on them.
+            self.messages.extend(s.tool_turns.iter().cloned());
             self.messages.push(Message::assistant(s.answer.clone()));
         }
         match &s.error {
@@ -1263,6 +1350,29 @@ impl<'a> Pill<'a> {
                 meta,
                 status,
             });
+        }
+    }
+
+    /// Asks whether the model may open an address nobody gave it.
+    pub fn ask_confirm(&mut self, id: u64, url: &str) {
+        self.set_banner(
+            BannerKind::Info,
+            tr!(
+                "Das Modell möchte eine Adresse öffnen, die weder in den Suchergebnissen noch in deiner Frage vorkommt: {url}",
+                "The model wants to open an address that is neither in the search results nor in your question: {url}",
+                url = url
+            ),
+            Some(BannerAction::AllowUrl(id)),
+        );
+    }
+
+    /// The user's yes or no to opening an address nobody gave the model.
+    fn answer_confirm(&mut self, id: u64, allow: bool) {
+        info!("Adresse {}", if allow { "erlaubt" } else { "abgelehnt" });
+        self.banner = None;
+        if let Some(s) = self.stream.as_mut() {
+            s.session.confirm(id, allow);
+            s.status = None;
         }
     }
 
@@ -1442,6 +1552,7 @@ impl<'a> Pill<'a> {
             choice_cancel,
             chip_remove,
             banner_btn,
+            banner_deny,
             scroll,
             copy_btn,
             read_btn,
@@ -1463,6 +1574,12 @@ impl<'a> Pill<'a> {
         }
         if banner.as_ref().is_some_and(|b| b.action.is_some()) {
             v.push(banner_btn);
+        }
+        if banner
+            .as_ref()
+            .is_some_and(|b| matches!(b.action, Some(BannerAction::AllowUrl(_))))
+        {
+            v.push(banner_deny);
         }
         if !turns.is_empty() {
             v.push(scroll);
@@ -1518,7 +1635,15 @@ impl<'a> Pill<'a> {
                 Action::Clicked(id) if id == self.banner_btn.id() => {
                     match self.banner.as_ref().and_then(|b| b.action) {
                         Some(BannerAction::OpenMicSettings) => open_mic_settings(),
+                        Some(BannerAction::AllowUrl(n)) => self.answer_confirm(n, true),
                         _ => self.open_settings(),
+                    }
+                }
+                Action::Clicked(id) if id == self.banner_deny.id() => {
+                    if let Some(BannerAction::AllowUrl(n)) =
+                        self.banner.as_ref().and_then(|b| b.action)
+                    {
+                        self.answer_confirm(n, false);
                     }
                 }
                 Action::Clicked(id) if id == self.close_btn.id() => self.close(cx, "X"),
@@ -1632,9 +1757,12 @@ impl<'a> Pill<'a> {
             self.as_text.set_rect(xywh(x - wt, cy - b / 2.0, wt, b));
         }
         if let Some(bn) = banner {
-            let bw = self.banner_btn.bounds().width().max(120.0);
-            self.banner_btn
-                .set_rect(xywh(w - 20.0 - bw, (bn.top + bn.bottom - b) / 2.0, bw, b));
+            let bw = self.banner_btn.bounds().width().max(if self.confirming() { 80.0 } else { 120.0 });
+            let by = (bn.top + bn.bottom - b) / 2.0;
+            self.banner_btn.set_rect(xywh(w - 20.0 - bw, by, bw, b));
+            let dw = self.banner_deny.bounds().width().max(80.0);
+            self.banner_deny
+                .set_rect(xywh(w - 20.0 - bw - 8.0 - dw, by, dw, b));
         }
     }
 
@@ -1646,11 +1774,16 @@ impl<'a> Pill<'a> {
                 btn.set_rect(xywh(r.left, r.top, bw.max(min), BUTTON));
             }
         }
-        if let Ok((bw, _)) = self.banner_btn.preferred_size(cx.gfx, cx.fonts) {
-            let r = self.banner_btn.bounds();
-            self.banner_btn.set_rect(xywh(r.left, r.top, bw, BUTTON));
+        for btn in [&mut self.banner_btn, &mut self.banner_deny] {
+            if let Ok((bw, _)) = btn.preferred_size(cx.gfx, cx.fonts) {
+                let r = btn.bounds();
+                btn.set_rect(xywh(r.left, r.top, bw, BUTTON));
+            }
         }
-        let button_w = self.banner_btn.bounds().width() + 12.0;
+        let mut button_w = self.banner_btn.bounds().width() + 12.0;
+        if self.confirming() {
+            button_w += self.banner_deny.bounds().width().max(80.0) + 8.0;
+        }
         let w = self.w;
         if let Some(b) = self.banner.as_mut() {
             let text_w = w - 24.0 - 44.0 - if b.action.is_some() { button_w } else { 8.0 } - 16.0;
@@ -1817,7 +1950,13 @@ impl<'a> Pill<'a> {
         if !waiting {
             return Ok(());
         }
-        let label = if self.stream.as_ref().is_some_and(|s| s.thinking) || self.demo_streaming {
+        let status = match &self.stream {
+            Some(s) => s.status.clone(),
+            None => self.demo_status.clone(),
+        };
+        let label = if let Some(status) = status.as_deref() {
+            status
+        } else if self.stream.as_ref().is_some_and(|s| s.thinking) || self.demo_streaming {
             tr!("Denkt nach …", "Thinking…")
         } else {
             tr!("Einen Moment …", "One moment…")
@@ -1864,6 +2003,9 @@ impl<'a> Pill<'a> {
         }
         if has_action {
             self.banner_btn.draw(dc)?;
+        }
+        if self.confirming() {
+            self.banner_deny.draw(dc)?;
         }
         Ok(())
     }
@@ -2170,6 +2312,7 @@ impl Scene for Pill<'_> {
             &mut self.choice_cancel,
             &mut self.chip_remove,
             &mut self.banner_btn,
+            &mut self.banner_deny,
         ] {
             w.update(cx);
         }
@@ -2427,6 +2570,33 @@ fn is_typing(e: &Input) -> bool {
 }
 
 /// Backslash-escapes Markdown punctuation, so a question shows literally.
+/// A list of sources under an answer that names none itself: the pages
+/// read, else the first search results. `None` when the answer links already
+/// or nothing was searched.
+pub fn sources_block(answer: &str, sources: &[WebSource]) -> Option<String> {
+    if sources.is_empty() || answer.trim().is_empty() || answer.contains("http") {
+        return None;
+    }
+    let read: Vec<&WebSource> = sources.iter().filter(|s| s.read).collect();
+    let list: Vec<&WebSource> = if read.is_empty() {
+        sources.iter().take(3).collect()
+    } else {
+        read
+    };
+    let links: Vec<String> = list
+        .iter()
+        .map(|s| {
+            let title = s.title.replace(['[', ']'], "");
+            format!("[{}](<{}>)", title.trim(), s.url.replace('>', "%3E"))
+        })
+        .collect();
+    Some(format!(
+        "\n\n{} {}",
+        tr!("**Quellen:**", "**Sources:**"),
+        links.join(" · ")
+    ))
+}
+
 pub fn escape_md(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -2455,6 +2625,34 @@ pub fn close_fences(md: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn answers_without_links_get_their_sources() {
+        let src = |t: &str, u: &str, read: bool| WebSource {
+            title: t.into(),
+            url: u.into(),
+            read,
+        };
+        let hits = [
+            src("Canberra", "https://de.wikipedia.org/wiki/Canberra", false),
+            src("Australien", "https://de.wikipedia.org/wiki/Australien", true),
+        ];
+        let _de = emberwick_core::i18n::scoped(emberwick_core::i18n::Lang::De);
+        assert_eq!(
+            sources_block("Canberra hat 460 000 Einwohner.", &hits).as_deref(),
+            Some("\n\n**Quellen:** [Australien](<https://de.wikipedia.org/wiki/Australien>)")
+        );
+        assert_eq!(
+            sources_block("Siehe [Canberra](https://de.wikipedia.org/wiki/Canberra).", &hits),
+            None
+        );
+        assert_eq!(sources_block("Ohne Suche.", &[]), None);
+        let unread = [src("A [1]", "https://a.example/", false)];
+        assert_eq!(
+            sources_block("x", &unread).as_deref(),
+            Some("\n\n**Quellen:** [A 1](<https://a.example/>)")
+        );
+    }
 
     #[test]
     fn questions_are_escaped_for_markdown() {

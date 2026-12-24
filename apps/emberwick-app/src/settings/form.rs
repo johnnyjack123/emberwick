@@ -7,13 +7,15 @@
 
 use std::collections::BTreeMap;
 
-use emberwick_core::config::{AiService, Config};
+use emberwick_core::config::{
+    AiService, Config, LocalServer, Preset, Provider, SearchEngine, SearxngAuth,
+};
 use emberwick_core::hotkey::{self, Chord};
 use emberwick_core::i18n::{self, Lang};
 use emberwick_core::tr;
 
 use super::overrides::Control;
-use super::schema::{self, Field, Item};
+use super::schema::{self, Field, Item, KeyCard, PROVIDER};
 
 /// What the catalog knows about a model id, for the notes under the model fields.
 pub trait ModelInfo {
@@ -105,6 +107,54 @@ pub struct Form {
     work: toml::Table,
     /// Typed text that is not a valid value: path → text.
     raw: BTreeMap<String, String>,
+    /// The provider whose fields are shown below the list.
+    editing: usize,
+}
+
+/// What "Add provider" offers: a kind with its defaults, or a known local server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NewProvider {
+    Kind(AiService),
+    Preset(Preset),
+}
+
+impl NewProvider {
+    pub const ALL: [NewProvider; 6] = [
+        NewProvider::Kind(AiService::OpenRouter),
+        NewProvider::Kind(AiService::Anthropic),
+        NewProvider::Kind(AiService::OpenAi),
+        NewProvider::Preset(Preset::FoundryLocal),
+        NewProvider::Preset(Preset::LmStudio),
+        NewProvider::Preset(Preset::Ollama),
+    ];
+
+    pub fn label(self) -> String {
+        match self {
+            NewProvider::Kind(AiService::OpenAi) => {
+                tr!("OpenAI-kompatibler Dienst", "OpenAI-compatible service").to_string()
+            }
+            NewProvider::Kind(kind) => kind.label().to_string(),
+            NewProvider::Preset(p) => tr!("{name} (lokal)", "{name} (local)", name = p.name()),
+        }
+    }
+}
+
+/// `assistant.providers.3.model` → `assistant.providers.#.model`.
+pub fn template(path: &str) -> String {
+    let prefix = "assistant.providers.";
+    match path.strip_prefix(prefix).and_then(|rest| rest.split_once('.')) {
+        Some((index, field)) if index.parse::<usize>().is_ok() => format!("{PROVIDER}.{field}"),
+        _ => path.to_string(),
+    }
+}
+
+/// The entry index in a provider path.
+fn provider_index(path: &str) -> Option<usize> {
+    path.strip_prefix("assistant.providers.")?
+        .split('.')
+        .next()?
+        .parse()
+        .ok()
 }
 
 /// One row's derived state.
@@ -126,43 +176,218 @@ fn to_table(config: &Config) -> toml::Table {
     }
 }
 
+/// A value by dotted path; a number selects an entry of a list.
 pub fn get<'a>(table: &'a toml::Table, path: &str) -> Option<&'a toml::Value> {
     let mut parts = path.split('.');
     let mut value = table.get(parts.next()?)?;
     for part in parts {
-        value = value.as_table()?.get(part)?;
+        value = match value {
+            toml::Value::Array(list) => list.get(part.parse::<usize>().ok()?)?,
+            other => other.as_table()?.get(part)?,
+        };
     }
     Some(value)
 }
 
+/// Sets a value by dotted path, creating tables on the way; list entries must exist.
 fn set(table: &mut toml::Table, path: &str, value: toml::Value) {
-    let mut parts: Vec<&str> = path.split('.').collect();
-    let Some(last) = parts.pop() else {
+    let mut parts = path.split('.').peekable();
+    let Some(first) = parts.next() else {
         return;
     };
-    let mut current = table;
-    for part in parts {
-        let entry = current
-            .entry(part.to_string())
-            .or_insert_with(|| toml::Value::Table(toml::Table::new()));
-        let Some(inner) = entry.as_table_mut() else {
-            return;
-        };
-        current = inner;
+    if parts.peek().is_none() {
+        table.insert(first.to_string(), value);
+        return;
     }
-    current.insert(last.to_string(), value);
+    let mut current = table
+        .entry(first.to_string())
+        .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+    while let Some(part) = parts.next() {
+        let last = parts.peek().is_none();
+        current = match current {
+            toml::Value::Array(list) => {
+                let Some(slot) = part.parse::<usize>().ok().and_then(|i| list.get_mut(i)) else {
+                    return;
+                };
+                if last {
+                    *slot = value;
+                    return;
+                }
+                slot
+            }
+            toml::Value::Table(t) => {
+                if last {
+                    t.insert(part.to_string(), value);
+                    return;
+                }
+                t.entry(part.to_string())
+                    .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+            }
+            _ => return,
+        };
+    }
+}
+
+fn providers_of(table: &toml::Table) -> Vec<Provider> {
+    get(table, "assistant.providers")
+        .and_then(toml::Value::as_array)
+        .map(|list| {
+            list.iter()
+                .map(|v| v.clone().try_into::<Provider>().unwrap_or_default())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 impl Form {
     pub fn new(config: &Config) -> Form {
         let mut table = to_table(config);
         localize_prompt(&mut table, i18n::lang());
-        Form {
+        let mut form = Form {
             items: schema::items(),
             voices: Voices::default(),
             saved: table.clone(),
             work: table,
             raw: BTreeMap::new(),
+            editing: 0,
+        };
+        form.editing = form.active_index().unwrap_or(0);
+        form
+    }
+
+    /// The providers in the working copy.
+    pub fn providers(&self) -> Vec<Provider> {
+        providers_of(&self.work)
+    }
+
+    /// Index of the provider that answers.
+    pub fn active_index(&self) -> Option<usize> {
+        let list = self.providers();
+        let active = self.str_value("assistant.active");
+        list.iter()
+            .position(|p| p.id == active)
+            .or((!list.is_empty()).then_some(0))
+    }
+
+    /// Index of the provider whose fields are shown.
+    pub fn editing(&self) -> Option<usize> {
+        (self.editing < self.providers().len()).then_some(self.editing)
+    }
+
+    pub fn editing_provider(&self) -> Option<Provider> {
+        self.editing().and_then(|i| self.providers().into_iter().nth(i))
+    }
+
+    pub fn edit(&mut self, index: usize) {
+        if index < self.providers().len() {
+            self.editing = index;
+        }
+    }
+
+    /// Makes provider `index` the one that answers, and shows its fields.
+    pub fn activate(&mut self, index: usize) {
+        if let Some(p) = self.providers().get(index) {
+            set(&mut self.work, "assistant.active", toml::Value::String(p.id.clone()));
+            self.editing = index;
+        }
+    }
+
+    /// Appends a provider and shows its fields; the first one also answers.
+    pub fn add_provider(&mut self, new: NewProvider) {
+        let list = self.providers();
+        let kind = match new {
+            NewProvider::Kind(kind) => kind,
+            NewProvider::Preset(_) => AiService::OpenAi,
+        };
+        let id = emberwick_core::config::new_provider_id(kind, list.iter().map(|p| p.id.as_str()));
+        let provider = match new {
+            NewProvider::Kind(kind) => Provider::new(kind, &id),
+            NewProvider::Preset(preset) => Provider::from_preset(preset, &id),
+        };
+        let Ok(value) = toml::Value::try_from(&provider) else {
+            return;
+        };
+        let assistant = self
+            .work
+            .entry("assistant".to_string())
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+        let Some(assistant) = assistant.as_table_mut() else {
+            return;
+        };
+        let entries = assistant
+            .entry("providers".to_string())
+            .or_insert_with(|| toml::Value::Array(Vec::new()));
+        let Some(entries) = entries.as_array_mut() else {
+            return;
+        };
+        entries.push(value);
+        let index = entries.len() - 1;
+        if list.is_empty() {
+            self.activate(index);
+        }
+        self.editing = index;
+    }
+
+    /// Removes provider `index`; if it answered, the first one left does.
+    pub fn remove_provider(&mut self, index: usize) {
+        let was_active = self.active_index() == Some(index);
+        let Some(entries) = self
+            .work
+            .get_mut("assistant")
+            .and_then(toml::Value::as_table_mut)
+            .and_then(|a| a.get_mut("providers"))
+            .and_then(toml::Value::as_array_mut)
+        else {
+            return;
+        };
+        if index >= entries.len() {
+            return;
+        }
+        entries.remove(index);
+        // Typed text belongs to an index that may now be another provider's.
+        self.raw.retain(|path, _| !path.starts_with("assistant.providers."));
+        if was_active {
+            let next = self.providers().first().map(|p| p.id.clone()).unwrap_or_default();
+            set(&mut self.work, "assistant.active", toml::Value::String(next));
+        }
+        self.editing = self.active_index().unwrap_or(0);
+    }
+
+    /// After Foundry Local was set up: entry `id` (or a new one, if it was
+    /// removed meanwhile) points at it and answers.
+    pub fn foundry_ready(&mut self, id: &str) {
+        let index = match self.providers().iter().position(|p| p.id == id) {
+            Some(i) => i,
+            None => {
+                self.add_provider(NewProvider::Preset(Preset::FoundryLocal));
+                self.providers().len() - 1
+            }
+        };
+        let preset = Provider::from_preset(Preset::FoundryLocal, id);
+        let at = |field: &str| format!("assistant.providers.{index}.{field}");
+        set(&mut self.work, &at("base_url"), toml::Value::String(preset.base_url));
+        set(&mut self.work, &at("model"), toml::Value::String(preset.model));
+        set(&mut self.work, &at("local_server"), toml::Value::String(LocalServer::Foundry.as_str().into()));
+        self.raw.retain(|path, _| !path.starts_with(&at("")));
+        self.activate(index);
+    }
+
+    /// Ids of saved providers the working copy no longer has: their keys go
+    /// with them when the change is saved.
+    pub fn removed_providers(&self) -> Vec<String> {
+        let kept = self.providers();
+        providers_of(&self.saved)
+            .into_iter()
+            .filter(|p| !kept.iter().any(|k| k.id == p.id))
+            .map(|p| p.id)
+            .collect()
+    }
+
+    /// The path of a field in the entry being edited.
+    pub fn concrete(&self, path: &str) -> String {
+        match path.strip_prefix(PROVIDER) {
+            Some(rest) => format!("assistant.providers.{}{rest}", self.editing),
+            None => path.to_string(),
         }
     }
 
@@ -182,8 +407,14 @@ impl Form {
         })
     }
 
-    pub fn field(&self, path: &str) -> Option<&Field> {
-        self.fields().find(|f| f.path == path)
+    /// The field of `path`; a provider's fields fit its kind.
+    pub fn field(&self, path: &str) -> Option<Field> {
+        let template = template(path);
+        let mut field = self.fields().find(|f| f.path == template)?.clone();
+        if let Some(p) = provider_index(path).and_then(|i| self.providers().into_iter().nth(i)) {
+            super::overrides::adapt(&template, p.kind, p.local_server(), &mut field.help, &mut field.control);
+        }
+        Some(field)
     }
 
     /// Takes a value another page saved (the wake word page) into both the saved
@@ -260,7 +491,7 @@ impl Form {
                 }
             }
             _ => {
-                if text_error(path, &control, text).is_some() {
+                if text_error(&template(path), &control, text).is_some() {
                     self.raw.insert(path.to_string(), text.to_string());
                 } else {
                     self.raw.remove(path);
@@ -274,19 +505,63 @@ impl Form {
         }
     }
 
-    /// The service chosen in the working copy.
-    pub fn service(&self) -> AiService {
-        let chosen = self.str_value("assistant.service");
-        AiService::ALL
-            .iter()
-            .copied()
-            .find(|s| s.as_str() == chosen)
-            .unwrap_or(AiService::OpenRouter)
-    }
-
-    /// Settings of the other services are hidden.
+    /// Settings that do not apply are hidden: those of another kind of provider,
+    /// and those of a search engine that is not chosen.
     pub fn is_shown(&self, item: &Item) -> bool {
-        item.service().is_none_or(|s| s == self.service())
+        let key = match item {
+            Item::Section { .. } | Item::Providers => return true,
+            Item::FoundrySetup => {
+                return self
+                    .editing_provider()
+                    .is_some_and(|p| p.local_server() == LocalServer::Foundry);
+            }
+            Item::ApiKey(card) => {
+                let engine = self.str_value("assistant.web.engine");
+                let web = self.value("assistant.web.enabled").and_then(toml::Value::as_bool) == Some(true);
+                return match card {
+                    // Started by the app on this device: nothing to sign in to.
+                    KeyCard::Provider => self
+                        .editing_provider()
+                        .is_some_and(|p| p.local_server() == LocalServer::None),
+                    KeyCard::Brave => web && engine == SearchEngine::Brave.as_str(),
+                    KeyCard::Tavily => web && engine == SearchEngine::Tavily.as_str(),
+                    KeyCard::Searxng => {
+                        web && engine == SearchEngine::Searxng.as_str()
+                            && self.str_value("assistant.web.searxng_auth") != SearxngAuth::None.as_str()
+                    }
+                };
+            }
+            Item::SubSection { key, .. } => key.as_str(),
+            Item::Field(f) => f.path.as_str(),
+        };
+        if let Some(rest) = key.strip_prefix(PROVIDER) {
+            let Some(p) = self.editing_provider() else {
+                return false;
+            };
+            let field = rest.trim_start_matches('.');
+            return match field.split('.').next().unwrap_or("") {
+                "base_url" | "local_server" => p.kind == AiService::OpenAi,
+                "prices" => p.user_prices().is_some(),
+                _ => true,
+            };
+        }
+        if key == "assistant.provider" || key.starts_with("assistant.provider.") {
+            return self.editing_provider().is_some_and(|p| p.kind == AiService::OpenRouter);
+        }
+        if let Some(field) = key.strip_prefix("assistant.web.") {
+            let on = |path: &str, value: &str| self.str_value(path) == value;
+            let web = self.value("assistant.web.enabled").and_then(toml::Value::as_bool) == Some(true);
+            let searxng = on("assistant.web.engine", SearchEngine::Searxng.as_str());
+            return match field {
+                "enabled" => true,
+                "engine" => web,
+                "searxng_url" | "searxng_auth" => web && searxng,
+                "searxng_user" => web && searxng && on("assistant.web.searxng_auth", SearxngAuth::Basic.as_str()),
+                "searxng_header" => web && searxng && on("assistant.web.searxng_auth", SearxngAuth::Header.as_str()),
+                _ => web,
+            };
+        }
+        true
     }
 
     /// Only shown fields count: the user cannot fix what they cannot see.
@@ -296,7 +571,7 @@ impl Form {
             .iter()
             .filter(|i| self.is_shown(i))
             .filter_map(|i| match i {
-                Item::Field(f) => Some(f.path.clone()),
+                Item::Field(f) => Some(self.concrete(&f.path)),
                 _ => None,
             })
             .collect();
@@ -361,24 +636,35 @@ impl Form {
         }
         if let Some(raw) = self.raw.get(path) {
             row.text = raw.clone();
-            row.error = raw_error(&field.control, path, raw);
+            row.error = raw_error(&field.control, &template(path), raw);
         } else {
             row.error = self.cross_check(path).unwrap_or_default();
         }
         if row.error.is_empty() {
-            (row.note, row.note_kind) = self.note(field, models);
+            (row.note, row.note_kind) = self.note(path, &field, models);
         }
         row
     }
 
     /// Rules that involve more than one field.
     fn cross_check(&self, path: &str) -> Option<String> {
-        match path {
-            "assistant.openai.model" | "assistant.anthropic.model" => self
+        match template(path).as_str() {
+            "assistant.providers.#.model" => self
                 .str_value(path)
                 .trim()
                 .is_empty()
                 .then(|| tr!("Bitte ein Modell angeben.", "Please enter a model.").to_string()),
+            "assistant.web.searxng_url" => {
+                let url = self.str_value(path).trim();
+                let engine = self.str_value("assistant.web.engine");
+                (url.is_empty() && engine == SearchEngine::Searxng.as_str()).then(|| {
+                    tr!(
+                        "Ohne Adresse sucht der Assistent in der Wikipedia.",
+                        "Without an address, the assistant searches Wikipedia."
+                    )
+                    .to_string()
+                })
+            }
             "speech.send_after_ms" => {
                 let silence = self.value("speech.silence_ms")?.as_integer()?;
                 let send = self.value(path)?.as_integer()?;
@@ -416,16 +702,20 @@ impl Form {
         }
     }
 
-    fn note(&self, field: &Field, models: &dyn ModelInfo) -> (String, i32) {
+    fn note(&self, path: &str, field: &Field, models: &dyn ModelInfo) -> (String, i32) {
+        if template(path) == "assistant.providers.#.base_url" {
+            return self.local_note(path);
+        }
         let Control::Model { vision } = field.control else {
             return (String::new(), 0);
         };
-        let id = self.str_value(&field.path).trim().to_string();
+        let id = self.str_value(path).trim().to_string();
         if !models.is_loaded() {
             return (String::new(), 0);
         }
         if vision && id.is_empty() {
-            let main = self.str_value("assistant.model").trim().to_string();
+            let sibling = path.replace(".vision_model", ".model");
+            let main = self.str_value(&sibling).trim().to_string();
             return match models.accepts_images(&main) {
                 Some(true) => (
                     tr!(
@@ -471,6 +761,34 @@ impl Form {
         }
     }
 
+    /// Foundry Local listens only where its config says; the app starts it there.
+    fn local_note(&self, path: &str) -> (String, i32) {
+        let Some(p) = provider_index(path).and_then(|i| self.providers().into_iter().nth(i)) else {
+            return (String::new(), 0);
+        };
+        if p.local_server() != LocalServer::Foundry {
+            return (String::new(), 0);
+        }
+        match emberwick_net::foundry::loopback_port(&p.base_url) {
+            Some(port) => (
+                tr!(
+                    "Foundry Local muss auf Port {port} eingestellt sein; „Foundry Local einrichten“ erledigt das.",
+                    "Foundry Local must be set to port {port}; \"Set up Foundry Local\" does that.",
+                    port = port
+                ),
+                0,
+            ),
+            None => (
+                tr!(
+                    "Foundry Local startet die App nur unter einer lokalen Adresse mit Port, z. B. http://127.0.0.1:5273/v1.",
+                    "The app starts Foundry Local only at a local address with a port, for example http://127.0.0.1:5273/v1."
+                )
+                .to_string(),
+                2,
+            ),
+        }
+    }
+
     /// The config to save, or a message for the user if the table does not form one.
     pub fn config(&self) -> Result<Config, String> {
         toml::Value::Table(self.work.clone())
@@ -491,12 +809,14 @@ impl Form {
     pub fn discard(&mut self) {
         self.work = self.saved.clone();
         self.raw.clear();
+        self.editing = self.active_index().unwrap_or(0);
     }
 
     /// Resets the working copy to defaults; still needs saving.
     pub fn reset_to_defaults(&mut self) {
         self.work = to_table(&Config::default());
         self.raw.clear();
+        self.editing = self.active_index().unwrap_or(0);
     }
 }
 
@@ -585,7 +905,7 @@ fn text_error(path: &str, control: &Control, text: &str) -> Option<String> {
                 .to_string()
             })
         }
-        Control::Text { .. } if path == "assistant.openai.base_url" => {
+        Control::Text { .. } if path == "assistant.providers.#.base_url" => {
             let host = t
                 .strip_prefix("https://")
                 .or_else(|| t.strip_prefix("http://"))
@@ -776,13 +1096,13 @@ mod tests {
         );
         form.set_text("speech.language", "Deutsch");
         assert!(!form.row("speech.language", &NoCatalog).error.is_empty());
-        form.set_text("assistant.model", "");
+        form.set_text("assistant.providers.0.model", "");
         assert_eq!(
-            form.row("assistant.model", &NoCatalog).error,
+            form.row("assistant.providers.0.model", &NoCatalog).error,
             "Bitte ein Modell angeben."
         );
-        form.set_text("assistant.vision_model", "");
-        assert_eq!(form.row("assistant.vision_model", &NoCatalog).error, "");
+        form.set_text("assistant.providers.0.vision_model", "");
+        assert_eq!(form.row("assistant.providers.0.vision_model", &NoCatalog).error, "");
     }
 
     #[test]
@@ -861,70 +1181,159 @@ mod tests {
     #[test]
     fn model_notes_tell_whether_images_work() {
         let mut form = Form::new(&Config::default());
-        assert_eq!(form.row("assistant.model", &Fake).note, "Versteht Bilder.");
-        assert_eq!(form.row("assistant.vision_model", &Fake).note_kind, 1);
-        form.set_text("assistant.model", "x/text");
-        assert_eq!(form.row("assistant.vision_model", &Fake).note_kind, 2);
-        form.set_text("assistant.vision_model", "x/unbekannt");
-        assert!(
-            form.row("assistant.vision_model", &Fake)
-                .note
-                .contains("Nicht in der Modellliste")
-        );
-        assert_eq!(form.row("assistant.model", &NoCatalog).note, "");
+        let (model, vision) = ("assistant.providers.0.model", "assistant.providers.0.vision_model");
+        assert_eq!(form.row(model, &Fake).note, "Versteht Bilder.");
+        assert_eq!(form.row(vision, &Fake).note_kind, 1);
+        form.set_text(model, "x/text");
+        assert_eq!(form.row(vision, &Fake).note_kind, 2);
+        form.set_text(vision, "x/unbekannt");
+        assert!(form.row(vision, &Fake).note.contains("Nicht in der Modellliste"));
+        assert_eq!(form.row(model, &NoCatalog).note, "");
+    }
+
+    fn shown(form: &Form, path: &str) -> bool {
+        form.items.iter().any(|i| {
+            matches!(i, Item::Field(f) if form.concrete(&f.path) == path) && form.is_shown(i)
+        })
     }
 
     #[test]
-    fn only_the_chosen_service_is_shown_and_checked() {
+    fn providers_are_added_switched_and_edited_one_at_a_time() {
+        let _de = i18n::scoped(Lang::De);
         let mut form = Form::new(&Config::default());
-        let shown = |form: &Form, path: &str| {
-            form.items
-                .iter()
-                .any(|i| matches!(i, Item::Field(f) if f.path == path) && form.is_shown(i))
-        };
-        assert!(shown(&form, "assistant.model"));
-        assert!(!shown(&form, "assistant.anthropic.model"));
-        assert!(shown(&form, "assistant.system_prompt"));
-
-        // A broken value of a hidden service does not block saving.
-        form.set_text("assistant.openai.base_url", "localhost");
-        assert!(
-            !form
-                .row("assistant.openai.base_url", &NoCatalog)
-                .error
-                .is_empty()
-        );
-        assert!(!form.has_errors(&NoCatalog));
-
-        let openai = AiService::ALL
-            .iter()
-            .position(|s| *s == AiService::OpenAi)
-            .unwrap();
-        form.set_choice("assistant.service", openai);
-        assert_eq!(form.service(), AiService::OpenAi);
-        assert!(shown(&form, "assistant.openai.model") && !shown(&form, "assistant.model"));
-        assert!(form.has_errors(&NoCatalog), "bad address and no model");
-        form.set_text("assistant.openai.base_url", "http://localhost:1234/v1");
+        assert_eq!((form.active_index(), form.editing()), (Some(0), Some(0)));
+        assert!(shown(&form, "assistant.providers.0.model"));
         assert_eq!(
-            form.row("assistant.openai.model", &NoCatalog).error,
+            form.field("assistant.providers.0.model").unwrap().control,
+            Control::Model { vision: false },
+            "OpenRouter's models come with a picker"
+        );
+        assert!(!shown(&form, "assistant.providers.0.base_url"));
+        assert!(shown(&form, "assistant.provider.zdr"), "OpenRouter's privacy");
+
+        form.add_provider(NewProvider::Kind(AiService::OpenAi));
+        assert_eq!((form.active_index(), form.editing()), (Some(0), Some(1)));
+        assert_eq!(form.providers()[1].id, "openai");
+        assert!(shown(&form, "assistant.providers.1.base_url"));
+        assert!(!shown(&form, "assistant.provider.zdr"));
+        assert!(matches!(
+            form.field("assistant.providers.1.model").unwrap().control,
+            Control::Text { .. }
+        ));
+        assert!(form.has_errors(&NoCatalog), "no model yet");
+        assert_eq!(
+            form.row("assistant.providers.1.model", &NoCatalog).error,
             "Bitte ein Modell angeben."
         );
-        form.set_text("assistant.openai.model", "qwen3-8b");
+        form.set_text("assistant.providers.1.base_url", "localhost");
+        assert!(!form.row("assistant.providers.1.base_url", &NoCatalog).error.is_empty());
+        form.set_text("assistant.providers.1.base_url", "http://localhost:1234/v1");
+        form.set_text("assistant.providers.1.model", "qwen3-8b");
+        form.set_text("assistant.providers.1.prices.input", "0,5 €");
+        assert!(form.has_errors(&NoCatalog));
+        form.set_text("assistant.providers.1.prices.input", "0,5");
+        form.set_text("assistant.providers.1.prices.output", "1.5");
         assert!(!form.has_errors(&NoCatalog));
 
-        form.set_text("assistant.openai.prices.input", "0,5 €");
-        assert!(form.has_errors(&NoCatalog));
-        form.set_text("assistant.openai.prices.input", "0,5");
-        form.set_text("assistant.openai.prices.output", "1.5");
-        assert!(!form.has_errors(&NoCatalog));
+        form.activate(1);
         let c = form.config().unwrap();
-        assert_eq!(c.assistant.service, AiService::OpenAi);
-        assert_eq!(c.assistant.openai.prices.parsed(), Some((0.5, 1.5, None)));
+        assert_eq!(c.assistant.active, "openai");
+        let p = c.assistant.active_provider().unwrap();
+        assert_eq!((p.model.as_str(), p.base_url.as_str()), ("qwen3-8b", "http://localhost:1234/v1"));
+        assert_eq!(p.prices.parsed(), Some((0.5, 1.5, None)));
         assert_eq!(
-            c.assistant.model,
+            c.assistant.providers[0].model,
             emberwick_core::config::DEFAULT_MODEL,
             "OpenRouter's model stays"
         );
+
+        // Foundry Local: the app starts it, so no prices and a note on the port.
+        form.add_provider(NewProvider::Preset(Preset::FoundryLocal));
+        let foundry = form.providers()[2].clone();
+        assert_eq!((foundry.id.as_str(), foundry.local_server), ("openai-2", LocalServer::Foundry));
+        assert!(shown(&form, "assistant.providers.2.local_server"));
+        assert!(!shown(&form, "assistant.providers.2.prices.input"));
+        assert!(
+            form.row("assistant.providers.2.base_url", &NoCatalog).note.contains("5273"),
+            "{:?}",
+            form.row("assistant.providers.2.base_url", &NoCatalog)
+        );
+
+        // Removing the active one hands over to the first; its key goes on save.
+        form.mark_saved();
+        form.remove_provider(1);
+        assert_eq!(form.providers().len(), 2);
+        assert_eq!(form.str_value("assistant.active"), "openrouter");
+        assert_eq!(form.removed_providers(), ["openai"]);
+        form.discard();
+        assert_eq!(form.providers().len(), 3);
+        assert_eq!(form.editing(), Some(1), "back on the active one");
+    }
+
+    #[test]
+    fn foundry_setup_fills_in_its_entry() {
+        let mut form = Form::new(&Config::default());
+        assert!(!form.is_shown(&Item::FoundrySetup), "OpenRouter has no local server");
+        form.add_provider(NewProvider::Preset(Preset::FoundryLocal));
+        assert!(form.is_shown(&Item::FoundrySetup));
+        assert!(!form.is_shown(&Item::ApiKey(KeyCard::Provider)), "nothing to sign in to");
+        form.set_text("assistant.providers.1.base_url", "http://127.0.0.1:9999/v1");
+        form.set_text("assistant.providers.1.model", "");
+        form.foundry_ready("openai");
+        let p = form.config().unwrap().assistant;
+        assert_eq!(p.active, "openai");
+        let entry = p.active_provider().unwrap();
+        assert_eq!((entry.base_url.as_str(), entry.model.as_str()), ("http://127.0.0.1:5273/v1", "phi-4-mini"));
+        assert!(!form.has_errors(&NoCatalog), "the typed empty model is gone");
+
+        // Removed meanwhile: a new entry takes its place.
+        form.remove_provider(1);
+        form.foundry_ready("openai");
+        assert_eq!(form.providers().len(), 2);
+        assert_eq!(form.active_index(), Some(1));
+        assert_eq!(form.providers()[1].local_server, LocalServer::Foundry);
+    }
+
+    #[test]
+    fn web_settings_show_what_the_engine_needs() {
+        let mut form = Form::new(&Config::default());
+        let card = |form: &Form, c: KeyCard| form.is_shown(&Item::ApiKey(c));
+        assert!(shown(&form, "assistant.web.enabled"));
+        assert!(!shown(&form, "assistant.web.engine"), "off: nothing else");
+        form.set_bool("assistant.web.enabled", true);
+        assert!(shown(&form, "assistant.web.engine"));
+        assert!(!shown(&form, "assistant.web.searxng_url"));
+        assert!(!card(&form, KeyCard::Brave));
+        let index = |e: SearchEngine| SearchEngine::ALL.iter().position(|x| *x == e).unwrap();
+        form.set_choice("assistant.web.engine", index(SearchEngine::Brave));
+        assert!(card(&form, KeyCard::Brave) && !card(&form, KeyCard::Tavily));
+        form.set_choice("assistant.web.engine", index(SearchEngine::Searxng));
+        assert!(shown(&form, "assistant.web.searxng_url"));
+        assert!(!card(&form, KeyCard::Searxng) && !shown(&form, "assistant.web.searxng_user"));
+        assert!(form.has_errors(&NoCatalog), "SearXNG without an address");
+        form.set_text("assistant.web.searxng_url", "https://suche.example.org");
+        assert!(!form.has_errors(&NoCatalog));
+        let basic = SearxngAuth::ALL.iter().position(|a| *a == SearxngAuth::Basic).unwrap();
+        form.set_choice("assistant.web.searxng_auth", basic);
+        assert!(card(&form, KeyCard::Searxng) && shown(&form, "assistant.web.searxng_user"));
+        assert!(!shown(&form, "assistant.web.searxng_header"));
+        let c = form.config().unwrap();
+        assert!(c.assistant.web.enabled);
+        assert_eq!(c.assistant.web.searxng_auth, SearxngAuth::Basic);
+    }
+
+    #[test]
+    fn list_paths_reach_into_entries() {
+        let mut t = to_table(&Config::default());
+        set(&mut t, "assistant.providers.0.name", toml::Value::String("Mein Dienst".into()));
+        assert_eq!(
+            get(&t, "assistant.providers.0.name").and_then(|v| v.as_str()),
+            Some("Mein Dienst")
+        );
+        set(&mut t, "assistant.providers.7.name", toml::Value::String("x".into()));
+        assert_eq!(get(&t, "assistant.providers.7.name"), None, "no entry 7");
+        assert_eq!(template("assistant.providers.12.prices.input"), "assistant.providers.#.prices.input");
+        assert_eq!(template("assistant.provider.zdr"), "assistant.provider.zdr");
     }
 
     #[test]
@@ -982,9 +1391,9 @@ mod tests {
             chord_from_key(" ", true, false, true, false),
             "Ctrl+Shift+Space"
         );
-        form.set_text("assistant.model", "");
+        form.set_text("assistant.providers.0.model", "");
         assert_eq!(
-            form.row("assistant.model", &NoCatalog).error,
+            form.row("assistant.providers.0.model", &NoCatalog).error,
             "Please enter a model."
         );
         form.set_text("history.retention_days", "-1");

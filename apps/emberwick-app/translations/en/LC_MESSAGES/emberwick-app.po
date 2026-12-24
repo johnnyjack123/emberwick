@@ -60,8 +60,8 @@ msgid "Anhänge:"
 msgstr "Attachments:"
 
 # features.slint (Allgemein holds the former info page)
-msgid "Antworten kommen von einem Sprachmodell, über OpenRouter, einen Dienst mit OpenAI-kompatibler Schnittstelle oder direkt bei Anthropic. Spracheingabe und Vorlesen haben eigene Seiten, die Weckwörter selbst auch."
-msgstr "Answers come from a language model, through OpenRouter, a service with an OpenAI-compatible API, or directly from Anthropic. Voice input and reading aloud have pages of their own, and so do the wake words themselves."
+msgid "Antworten kommen von einem Sprachmodell: über OpenRouter, direkt bei Anthropic oder von einem Dienst mit OpenAI-kompatibler Schnittstelle, auch lokal auf diesem Gerät. Auf Wunsch recherchiert der Assistent im Web. Spracheingabe und Vorlesen haben eigene Seiten, die Weckwörter selbst auch."
+msgstr "Answers come from a language model: through OpenRouter, directly from Anthropic, or from a service with an OpenAI-compatible API, also locally on this device. If you like, the assistant researches on the web. Voice input and reading aloud have their own pages, and so do the wake words."
 
 msgid "Markiere etwas auf dem Bildschirm, um seinen Text zu übernehmen oder danach zu suchen. Der Text wird auf diesem Gerät erkannt."
 msgstr "Select something on the screen to take its text or search for it. The text is recognized on this device."
@@ -147,6 +147,30 @@ msgid "Weitere Dateien im Modellordner"
 msgstr "Other files in the models folder"
 
 # settings.slint
+msgid "Hinzufügen …"
+msgstr "Add…"
+
+msgid "Einrichten …"
+msgstr "Set up…"
+
+msgid "Noch kein Anbieter. Ohne Anbieter kann der Assistent nicht antworten."
+msgstr "No provider yet. Without one, the assistant can't answer."
+
+msgid "{}, antwortet"
+msgstr "{}, answers"
+
+msgid "„{}“ antworten lassen"
+msgstr "Let \"{}\" answer"
+
+msgid "Antwortet"
+msgstr "Answers"
+
+msgid "Bearbeiten"
+msgstr "Edit"
+
+msgid "Entfernen"
+msgstr "Remove"
+
 msgid "kein Kürzel"
 msgstr "no shortcut"
 

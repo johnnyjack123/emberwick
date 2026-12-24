@@ -126,7 +126,7 @@ pub fn run(ipc: &Ipc, via: &str) -> i32 {
     } else {
         chat::Backend::from_config(&config.assistant)
     };
-    let images = chat::image_support(&config.assistant, &opts, wake.clone());
+    let images = chat::image_support(&backend.provider, &opts, wake.clone());
 
     window::init_process();
     let gfx = match Gfx::new() {

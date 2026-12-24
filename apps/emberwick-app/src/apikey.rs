@@ -1,33 +1,90 @@
-//! API keys of the AI services: stored only in the Windows Credential Manager
-//! (via emberwick-store), one per service, shown only as a masked tail. A check
-//! never costs anything: OpenRouter's `/key` endpoint, or the model list of
-//! the other services.
+//! API keys of the AI providers and the search engines: stored only in the
+//! Windows Credential Manager (via emberwick-store), one per provider, shown only
+//! as a masked tail. A check never costs anything: OpenRouter's `/key` endpoint,
+//! or the model list of the other services. Search keys are not checked: every
+//! search counts against the quota.
 //!
 //! A key is read only to mask it or to send it to its service, and never logged.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::time::Duration;
 
-use emberwick_core::config::AiService;
+use emberwick_core::config::{AiService, Provider};
 use emberwick_core::tr;
 use emberwick_net::{ApiKey, Client, ClientConfig, ProviderKind};
 use emberwick_store::secrets;
 
 /// Development override of the credential names, so tests never touch the
-/// real keys: OpenRouter's key is stored under this name, the others under
-/// `<name>-<service>`.
+/// real keys: the `openrouter` provider's key is stored under this name, the
+/// others under `<name>-<id>`.
 pub const ENV_KEY_NAME: &str = "EMBERWICK_API_KEY_NAME";
 
 pub const OPENROUTER_API: &str = "https://openrouter.ai/api/v1";
 
-pub fn credential_name(service: AiService) -> String {
+/// Whose key a card holds.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Slot {
+    Provider(Provider),
+    Brave,
+    Tavily,
+    /// Password or header value of the user's SearXNG.
+    Searxng,
+}
+
+impl Slot {
+    /// The card's row key: `provider:<id>`, `brave`, `tavily` or `searxng`.
+    pub fn key(&self) -> String {
+        match self {
+            Slot::Provider(p) => format!("provider:{}", p.id),
+            Slot::Brave => "brave".into(),
+            Slot::Tavily => "tavily".into(),
+            Slot::Searxng => "searxng".into(),
+        }
+    }
+
+    /// The slot of a row key; `provider` looks up the provider by id.
+    pub fn parse(key: &str, provider: impl FnOnce(&str) -> Option<Provider>) -> Option<Slot> {
+        match key {
+            "brave" => Some(Slot::Brave),
+            "tavily" => Some(Slot::Tavily),
+            "searxng" => Some(Slot::Searxng),
+            _ => provider(key.strip_prefix("provider:")?).map(Slot::Provider),
+        }
+    }
+
+    fn name(&self) -> String {
+        match self {
+            Slot::Provider(p) => p.display_name().to_string(),
+            Slot::Brave => "Brave Search".into(),
+            Slot::Tavily => "Tavily".into(),
+            Slot::Searxng => "SearXNG".into(),
+        }
+    }
+
+    /// Search keys are not checked: a test search would count against the quota.
+    fn checkable(&self) -> bool {
+        matches!(self, Slot::Provider(_))
+    }
+}
+
+pub fn credential_name(slot: &Slot) -> String {
+    let base = match slot {
+        Slot::Provider(p) => p.id.clone(),
+        Slot::Brave => secrets::BRAVE_API_KEY.into(),
+        Slot::Tavily => secrets::TAVILY_API_KEY.into(),
+        Slot::Searxng => secrets::SEARXNG_SECRET.into(),
+    };
     match std::env::var(ENV_KEY_NAME)
         .ok()
         .filter(|n| !n.trim().is_empty())
     {
-        Some(name) if service == AiService::OpenRouter => name,
-        Some(name) => format!("{name}-{}", service.as_str()),
-        None => secrets::api_key_name(service).to_string(),
+        Some(name) if base == AiService::OpenRouter.as_str() => name,
+        Some(name) => format!("{name}-{base}"),
+        None => match slot {
+            Slot::Provider(p) => secrets::provider_key_name(&p.id),
+            _ => base,
+        },
     }
 }
 
@@ -53,8 +110,8 @@ pub fn mask(key: &str) -> String {
     format!("••••••••{shown}")
 }
 
-pub fn status(service: AiService) -> Result<KeyStatus, String> {
-    let key = secrets::get(&credential_name(service)).map_err(|e| e.to_string())?;
+pub fn status(slot: &Slot) -> Result<KeyStatus, String> {
+    let key = secrets::get(&credential_name(slot)).map_err(|e| e.to_string())?;
     Ok(match key.filter(|k| !k.trim().is_empty()) {
         Some(k) => KeyStatus {
             stored: true,
@@ -65,7 +122,7 @@ pub fn status(service: AiService) -> Result<KeyStatus, String> {
 }
 
 /// Stores a key. Returns a hint if it does not look like a key of the service.
-pub fn store(service: AiService, key: &str) -> Result<Option<String>, String> {
+pub fn store(slot: &Slot, key: &str) -> Result<Option<String>, String> {
     let key = key.trim();
     if key.is_empty() {
         return Err(tr!("Bitte einen Schlüssel eingeben.", "Please enter a key.").into());
@@ -77,24 +134,38 @@ pub fn store(service: AiService, key: &str) -> Result<Option<String>, String> {
         )
         .into());
     }
-    secrets::set(&credential_name(service), key).map_err(|e| e.to_string())?;
-    let prefix = match service {
-        AiService::OpenRouter => Some("sk-or-"),
-        AiService::Anthropic => Some("sk-ant-"),
-        AiService::OpenAi => None,
+    secrets::set(&credential_name(slot), key).map_err(|e| e.to_string())?;
+    let (prefix, service) = match slot {
+        Slot::Provider(p) if p.kind == AiService::OpenRouter => (Some("sk-or-"), "OpenRouter"),
+        Slot::Provider(p) if p.kind == AiService::Anthropic => (Some("sk-ant-"), "Anthropic"),
+        Slot::Tavily => (Some("tvly-"), "Tavily"),
+        _ => (None, ""),
     };
     Ok(prefix.filter(|p| !key.starts_with(p)).map(|p| {
         tr!(
             "Gespeichert. Schlüssel von {service} beginnen normalerweise mit „{p}“.",
             "Saved. {service} keys usually start with \"{p}\".",
-            service = service.label(),
+            service = service,
             p = p
         )
     }))
 }
 
-pub fn remove(service: AiService) -> Result<bool, String> {
-    secrets::delete(&credential_name(service)).map_err(|e| e.to_string())
+pub fn remove(slot: &Slot) -> Result<bool, String> {
+    secrets::delete(&credential_name(slot)).map_err(|e| e.to_string())
+}
+
+/// Deletes the key of a provider that was removed from the list and saved.
+pub fn forget_provider(id: &str) {
+    let slot = Slot::Provider(Provider {
+        id: id.to_string(),
+        ..Provider::default()
+    });
+    match remove(&slot) {
+        Ok(_) => emberwick_core::info!("API-Schlüssel eines entfernten Anbieters gelöscht"),
+        Err(e) => emberwick_core::warn!("API-Schlüssel nicht gelöscht: {e}"),
+    }
+    CARDS.with(|c| c.borrow_mut().remove(&slot.key()));
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -104,17 +175,20 @@ pub enum Check {
     Failed(String),
 }
 
-/// Checks the stored key; `base_url` is the compatible service's address.
-pub fn check_stored(service: AiService, base_url: &str) -> Check {
-    let key = match secrets::get(&credential_name(service)) {
+/// Checks the stored key of a provider at the address in its settings.
+pub fn check_stored(slot: &Slot) -> Check {
+    let Slot::Provider(p) = slot else {
+        return Check::Failed(String::new());
+    };
+    let key = match secrets::get(&credential_name(slot)) {
         Ok(k) => k.filter(|k| !k.trim().is_empty()),
         Err(e) => return Check::Failed(e.to_string()),
     };
-    match (service, key) {
+    match (p.kind, key) {
         (AiService::OpenRouter, Some(key)) => check_key(&key, OPENROUTER_API),
         // Local servers need no key, so the address alone can be checked.
-        (AiService::OpenAi, key) => check_by_models(service, base_url, key),
-        (AiService::Anthropic, Some(key)) => check_by_models(service, "", Some(key)),
+        (AiService::OpenAi, key) => check_by_models(p.kind, &p.base_url, key),
+        (AiService::Anthropic, Some(key)) => check_by_models(p.kind, "", Some(key)),
         (_, None) => {
             Check::Failed(tr!("Es ist kein Schlüssel hinterlegt.", "No key is stored.").into())
         }
@@ -268,33 +342,42 @@ struct Card {
 }
 
 thread_local! {
-    static CARDS: RefCell<[Card; 3]> = RefCell::new(Default::default());
+    /// By [`Slot::key`].
+    static CARDS: RefCell<HashMap<String, Card>> = RefCell::new(HashMap::new());
 }
 
-fn index(service: AiService) -> usize {
-    AiService::ALL
-        .iter()
-        .position(|s| *s == service)
-        .unwrap_or(0)
+fn with_card<R>(slot: &Slot, f: impl FnOnce(&mut Card) -> R) -> R {
+    let key = slot.key();
+    let known = CARDS.with(|c| c.borrow().contains_key(&key));
+    if !known {
+        load_status(slot);
+    }
+    CARDS.with(|c| f(c.borrow_mut().entry(key).or_default()))
 }
 
-fn service_from(key: &str) -> Option<AiService> {
-    AiService::ALL.iter().copied().find(|s| s.as_str() == key)
-}
-
-fn with_card<R>(service: AiService, f: impl FnOnce(&mut Card) -> R) -> R {
-    CARDS.with(|c| f(&mut c.borrow_mut()[index(service)]))
+/// The slot of a card's row key, with the provider as currently edited.
+fn slot_from(key: &str) -> Option<Slot> {
+    Slot::parse(key, crate::settings::provider)
 }
 
 /// Fills a key card row (kind 9) of the settings page.
-pub fn fill_row(row: &mut SettingRow, service: AiService) {
-    let card = with_card(service, |c| c.clone());
+pub fn fill_row(row: &mut SettingRow, slot: &Slot) {
+    let card = with_card(slot, |c| c.clone());
     row.kind = 9;
-    row.key = service.as_str().into();
-    row.label = match service {
-        AiService::OpenRouter => tr!("OpenRouter-API-Schlüssel", "OpenRouter API key"),
-        AiService::OpenAi => tr!("API-Schlüssel des Dienstes", "Service API key"),
-        AiService::Anthropic => tr!("Anthropic-API-Schlüssel", "Anthropic API key"),
+    row.key = slot.key().into();
+    row.label = match slot {
+        Slot::Provider(p) => match p.kind {
+            AiService::OpenRouter => tr!("OpenRouter-API-Schlüssel", "OpenRouter API key").to_string(),
+            AiService::Anthropic => tr!("Anthropic-API-Schlüssel", "Anthropic API key").to_string(),
+            AiService::OpenAi => tr!(
+                "API-Schlüssel für „{name}“",
+                "API key for \"{name}\"",
+                name = p.display_name()
+            ),
+        },
+        Slot::Brave => tr!("API-Schlüssel für Brave Search", "Brave Search API key").into(),
+        Slot::Tavily => tr!("API-Schlüssel für Tavily", "Tavily API key").into(),
+        Slot::Searxng => tr!("Passwort oder Schlüssel für SearXNG", "SearXNG password or key").into(),
     }
     .into();
     row.checked = card.status.stored;
@@ -305,47 +388,53 @@ pub fn fill_row(row: &mut SettingRow, service: AiService) {
             "Stored: {key}",
             key = card.status.masked
         )
-    } else if service == AiService::OpenAi {
-        tr!(
-            "Kein Schlüssel hinterlegt. Lokale Server wie LM Studio oder Ollama brauchen keinen.",
-            "No key stored. Local servers such as LM Studio or Ollama don't need one."
-        )
-        .into()
     } else {
-        tr!(
-            "Kein Schlüssel hinterlegt. Ohne Schlüssel kann der Assistent nicht antworten.",
-            "No key stored. Without a key, the assistant can't answer."
-        )
+        match slot {
+            Slot::Provider(p) if p.kind == AiService::OpenAi => tr!(
+                "Kein Schlüssel hinterlegt. Lokale Server wie Foundry Local, LM Studio oder Ollama brauchen keinen.",
+                "No key stored. Local servers such as Foundry Local, LM Studio or Ollama don't need one."
+            ),
+            Slot::Provider(_) => tr!(
+                "Kein Schlüssel hinterlegt. Ohne Schlüssel kann der Assistent nicht antworten.",
+                "No key stored. Without a key, the assistant can't answer."
+            ),
+            Slot::Brave | Slot::Tavily | Slot::Searxng => tr!(
+                "Nichts hinterlegt. Bis dahin sucht der Assistent in der Wikipedia.",
+                "Nothing stored. Until then, the assistant searches Wikipedia."
+            ),
+        }
         .into()
     }
     .into();
-    row.placeholder = match service {
-        AiService::OpenRouter => "sk-or-v1-…",
-        AiService::OpenAi => tr!("Schlüssel des Dienstes", "Service key"),
-        AiService::Anthropic => "sk-ant-…",
+    row.placeholder = match slot {
+        Slot::Provider(p) if p.kind == AiService::OpenRouter => "sk-or-v1-…",
+        Slot::Provider(p) if p.kind == AiService::Anthropic => "sk-ant-…",
+        Slot::Tavily => "tvly-…",
+        Slot::Searxng => tr!("Passwort oder Schlüssel", "Password or key"),
+        _ => tr!("Schlüssel des Dienstes", "Service key"),
     }
     .into();
+    // The card hides its check button for keys that cannot be checked for free.
+    row.unit = if slot.checkable() { "" } else { "no-check" }.into();
     row.note = card.message.as_str().into();
     row.note_kind = card.kind;
     row.busy = card.busy;
-    row.can_check = card.status.stored || service == AiService::OpenAi;
+    row.can_check = slot.checkable()
+        && (card.status.stored || matches!(slot, Slot::Provider(p) if p.kind == AiService::OpenAi));
 }
 
 pub fn init(ui: &AppWindow) {
-    for service in AiService::ALL {
-        load_status(*service);
-    }
     let state = ui.global::<SettingsState>();
     let w = ui.as_weak();
     state.on_key_save(move |which, text| {
         let ui = w.unwrap();
-        let Some(service) = service_from(&which) else {
+        let Some(slot) = slot_from(&which) else {
             return;
         };
-        match store(service, &text) {
+        match store(&slot, &text) {
             Ok(hint) => {
-                load_status(service);
-                set_message(service, "", 0);
+                load_status(&slot);
+                set_message(&slot, "", 0);
                 match hint {
                     Some(h) => ui::toast(&ui, &h, Severity::Warning),
                     None => ui::toast(
@@ -355,12 +444,12 @@ pub fn init(ui: &AppWindow) {
                     ),
                 }
             }
-            Err(e) => set_message(service, &e, 2),
+            Err(e) => set_message(&slot, &e, 2),
         }
     });
     let w = ui.as_weak();
     state.on_key_remove(move |which| {
-        let Some(service) = service_from(&which) else {
+        let Some(slot) = slot_from(&which) else {
             return;
         };
         ui::confirm(
@@ -369,59 +458,57 @@ pub fn init(ui: &AppWindow) {
             &tr!(
                 "Der Schlüssel für {service} wird aus der Windows-Anmeldeinformationsverwaltung gelöscht.",
                 "The key for {service} will be deleted from Windows Credential Manager.",
-                service = service.label()
+                service = slot.name()
             ),
             tr!("Entfernen", "Remove"),
-            &format!("remove-key:{}", service.as_str()),
+            &format!("remove-key:{}", slot.key()),
         );
     });
     let w = ui.as_weak();
     state.on_key_check(move |which| {
         let ui = w.unwrap();
-        let Some(service) = service_from(&which) else {
+        let Some(slot) = slot_from(&which).filter(Slot::checkable) else {
             return;
         };
-        if with_card(service, |c| std::mem::replace(&mut c.busy, true)) {
+        if with_card(&slot, |c| std::mem::replace(&mut c.busy, true)) {
             return;
         }
         crate::settings::refresh_keys();
-        let base_url = crate::settings::text_value("assistant.openai.base_url");
         let weak = ui.as_weak();
         std::thread::spawn(move || {
-            let result = check_stored(service, &base_url);
+            let result = check_stored(&slot);
             let _ = weak.upgrade_in_event_loop(move |_| {
-                with_card(service, |c| c.busy = false);
+                with_card(&slot, |c| c.busy = false);
                 match result {
-                    Check::Valid(t) => set_message(service, &t, 1),
-                    Check::Rejected(t) | Check::Failed(t) => set_message(service, &t, 2),
+                    Check::Valid(t) => set_message(&slot, &t, 1),
+                    Check::Rejected(t) | Check::Failed(t) => set_message(&slot, &t, 2),
                 }
             });
         });
     });
 }
 
-/// Called after the user confirmed the remove dialog; `which` is the
-/// service's TOML name.
+/// Called after the user confirmed the remove dialog; `which` is the card's key.
 pub fn remove_confirmed(ui: &AppWindow, which: &str) {
-    let Some(service) = service_from(which) else {
+    let Some(slot) = slot_from(which) else {
         return;
     };
-    match remove(service) {
+    match remove(&slot) {
         Ok(_) => {
-            load_status(service);
-            set_message(service, "", 0);
+            load_status(&slot);
+            set_message(&slot, "", 0);
             ui::toast(
                 ui,
                 tr!("API-Schlüssel entfernt.", "API key removed."),
                 Severity::Info,
             );
         }
-        Err(e) => set_message(service, &e, 2),
+        Err(e) => set_message(&slot, &e, 2),
     }
 }
 
-fn load_status(service: AiService) {
-    let (status, problem) = match status(service) {
+fn load_status(slot: &Slot) {
+    let (status, problem) = match status(slot) {
         Ok(s) => (s, None),
         Err(e) => (
             KeyStatus::default(),
@@ -432,17 +519,19 @@ fn load_status(service: AiService) {
             )),
         ),
     };
-    with_card(service, |c| {
-        c.status = status;
+    CARDS.with(|c| {
+        let mut cards = c.borrow_mut();
+        let card = cards.entry(slot.key()).or_default();
+        card.status = status;
         if let Some(p) = problem {
-            c.message = p;
-            c.kind = 2;
+            card.message = p;
+            card.kind = 2;
         }
     });
 }
 
-fn set_message(service: AiService, text: &str, kind: i32) {
-    with_card(service, |c| {
+fn set_message(slot: &Slot, text: &str, kind: i32) {
+    with_card(slot, |c| {
         c.message = text.to_string();
         c.kind = kind;
     });
@@ -545,17 +634,24 @@ mod tests {
     }
 
     #[test]
-    fn credential_names_per_service() {
-        // Without the override the names come from emberwick-store; OpenRouter's is
-        // the one older versions used.
+    fn credential_names_per_provider_and_engine() {
+        // Without the override the names come from emberwick-store; the first
+        // provider of each kind keeps the name older versions used.
+        let p = |kind, id: &str| Slot::Provider(Provider::new(kind, id));
         if std::env::var(ENV_KEY_NAME).is_err() {
-            assert_eq!(credential_name(AiService::OpenRouter), "openrouter-api-key");
-            assert_eq!(credential_name(AiService::Anthropic), "anthropic-api-key");
+            assert_eq!(credential_name(&p(AiService::OpenRouter, "openrouter")), "openrouter-api-key");
+            assert_eq!(credential_name(&p(AiService::Anthropic, "anthropic")), "anthropic-api-key");
             assert_eq!(
-                credential_name(AiService::OpenAi),
+                credential_name(&p(AiService::OpenAi, "openai")),
                 "openai-compatible-api-key"
             );
+            assert_eq!(credential_name(&p(AiService::OpenAi, "openai-2")), "provider-openai-2-api-key");
+            assert_eq!(credential_name(&Slot::Brave), "web-brave-api-key");
         }
+        let slot = p(AiService::OpenAi, "openai-2");
+        assert_eq!(Slot::parse(&slot.key(), |id| (id == "openai-2").then(|| Provider::new(AiService::OpenAi, id))), Some(slot));
+        assert_eq!(Slot::parse("tavily", |_| None), Some(Slot::Tavily));
+        assert_eq!(Slot::parse("provider:gone", |_| None), None);
     }
 
     #[test]

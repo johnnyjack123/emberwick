@@ -1,15 +1,20 @@
 //! The AI service for the pill: client and key, which model gets images,
-//! what a model costs, and the messages of a conversation.
+//! what a model costs, the web tools, and the messages of a conversation.
 
 use std::sync::mpsc::{self, Receiver};
 
-use emberwick_core::config::{AiService, Assistant, DataCollection as CfgDataCollection};
-use emberwick_core::{info, tr, warn};
-use emberwick_net::chat::DataCollection;
-use emberwick_net::{
-    ApiKey, ChatRequest, Client, ClientConfig, EncodedImage, Message, Model, ModelCatalog,
-    ProviderKind, ProviderPrefs, ReasoningOpts,
+use emberwick_core::config::{
+    AiService, Assistant, DataCollection as CfgDataCollection, LocalServer, Provider, SearchEngine,
+    SearxngAuth as CfgSearxngAuth, Web,
 };
+use emberwick_core::{i18n, info, tr, warn};
+use emberwick_net::chat::DataCollection;
+use emberwick_net::web::{Engine, SearxngAuth, WebConfig, WebTools};
+use emberwick_net::{
+    ApiKey, ChatRequest, Client, ClientConfig, EncodedImage, Message, Model, ModelCatalog, Prepare,
+    ProviderKind, ProviderPrefs, ReasoningOpts, ToolMode,
+};
+use emberwick_store::secrets;
 use emberwick_store::{AnswerMeta, CostSource, Tariff, TariffSource, Usage};
 
 use super::Wake;
@@ -21,24 +26,18 @@ pub struct Backend {
     pub client: Option<Client>,
     /// Shown instead of answers while there is no client.
     pub problem: Option<String>,
+    /// The provider that answers.
+    pub provider: Provider,
     /// Keeps the fake server of `--mock-llm` alive.
     _mock: Option<MockServer>,
 }
 
 /// Why the assistant cannot answer without a key.
-pub fn no_key(service: AiService) -> String {
-    let key = match service {
-        AiService::OpenRouter => tr!("OpenRouter-API-Schlüssel", "OpenRouter API key"),
-        AiService::OpenAi => tr!(
-            "API-Schlüssel für den OpenAI-kompatiblen Dienst",
-            "API key for the OpenAI-compatible service"
-        ),
-        AiService::Anthropic => tr!("Anthropic-API-Schlüssel", "Anthropic API key"),
-    };
+pub fn no_key(provider: &Provider) -> String {
     tr!(
-        "Es ist kein {key} hinterlegt. Ohne Schlüssel kann der Assistent nicht antworten.",
-        "No {key} is stored. Without a key, the assistant can't answer.",
-        key = key
+        "Für „{name}“ ist kein API-Schlüssel hinterlegt. Ohne Schlüssel kann der Assistent nicht antworten.",
+        "No API key is stored for \"{name}\". Without a key, the assistant can't answer.",
+        name = provider.display_name()
     )
 }
 
@@ -50,11 +49,12 @@ pub fn provider_kind(service: AiService) -> ProviderKind {
     }
 }
 
-fn base_url(cfg: &Assistant) -> &str {
-    match cfg.service {
-        AiService::OpenAi => &cfg.openai.base_url,
-        AiService::OpenRouter | AiService::Anthropic => "",
-    }
+fn base_url(p: &Provider) -> &str {
+    if p.kind.has_base_url() { &p.base_url } else { "" }
+}
+
+fn active(cfg: &Assistant) -> Provider {
+    cfg.active_provider().cloned().unwrap_or_default()
 }
 
 impl Backend {
@@ -63,21 +63,23 @@ impl Backend {
         Backend {
             client: None,
             problem: None,
+            provider: Provider::default(),
             _mock: None,
         }
     }
 
-    /// The configured service with its key from the Credential Manager. The
+    /// The active provider with its key from the Credential Manager. The
     /// key goes straight into `ApiKey`, which never prints it.
     pub fn from_config(cfg: &Assistant) -> Backend {
-        let kind = provider_kind(cfg.service);
-        let (client, problem) = match emberwick_store::secrets::api_key(cfg.service) {
+        let provider = active(cfg);
+        let kind = provider_kind(provider.kind);
+        let (client, problem) = match secrets::provider_key(&provider.id) {
             Ok(key) => match key.and_then(ApiKey::new) {
-                None if kind.needs_key() => (None, Some(no_key(cfg.service))),
+                None if kind.needs_key() => (None, Some(no_key(&provider))),
                 key => (
                     Some(Client::new(ClientConfig::for_service(
                         kind,
-                        base_url(cfg),
+                        base_url(&provider),
                         key,
                     ))),
                     None,
@@ -98,30 +100,34 @@ impl Backend {
         Backend {
             client,
             problem,
+            provider,
             _mock: None,
         }
     }
 
     /// `--mock-llm`: a local server that streams canned answers through the
-    /// same client code, in the wire format of the configured service.
+    /// same client code, in the wire format of the active provider.
     pub fn mock(opts: &Options, cfg: &Assistant) -> Backend {
+        let provider = active(cfg);
         if opts.mock_no_key {
             return Backend {
                 client: None,
-                problem: Some(no_key(cfg.service)),
+                problem: Some(no_key(&provider)),
+                provider,
                 _mock: None,
             };
         }
         match MockServer::start(opts.mock_failure) {
             Ok(server) => {
                 let cfg = ClientConfig::for_service(
-                    provider_kind(cfg.service),
+                    provider_kind(provider.kind),
                     &server.base_url,
                     ApiKey::new("mock"),
                 );
                 Backend {
                     client: Some(Client::new(cfg)),
                     problem: None,
+                    provider,
                     _mock: Some(server),
                 }
             }
@@ -132,9 +138,99 @@ impl Backend {
                     "Test server doesn't start: {e}",
                     e = e
                 )),
+                provider,
                 _mock: None,
             },
         }
+    }
+
+    /// Starts the provider's local server before a request, if it has one.
+    pub fn prepare(&self, model: &str) -> Option<Prepare> {
+        if self._mock.is_some() {
+            return None;
+        }
+        match self.provider.local_server() {
+            LocalServer::Foundry => emberwick_net::foundry::prepare(&self.provider.base_url, model),
+            LocalServer::None => None,
+        }
+    }
+
+    /// Whether the model runs on this computer: small and slow to read, so
+    /// web results are kept short.
+    pub fn is_local(&self) -> bool {
+        self.provider.local_server() != LocalServer::None
+            || (self.provider.kind == AiService::OpenAi
+                && emberwick_net::foundry::loopback_port(&self.provider.base_url).is_some())
+    }
+}
+
+/// The question's language (`de`, `en`), else the UI's.
+pub fn question_lang(question: &str) -> i18n::Lang {
+    emberwick_tts::lang::detect(question).unwrap_or_else(i18n::lang)
+}
+
+/// The search engine as configured, with its key or login. A missing key
+/// or address falls back to Wikipedia, which needs neither.
+pub fn search_engine(web: &Web) -> Engine {
+    let secret = |name: &str| match secrets::get(name) {
+        Ok(v) => v.filter(|v| !v.trim().is_empty()),
+        Err(e) => {
+            warn!("Schlüssel für die Websuche nicht lesbar: {e}");
+            None
+        }
+    };
+    let engine = match web.engine {
+        SearchEngine::Wikipedia => Some(Engine::Wikipedia),
+        SearchEngine::Searxng if web.searxng_url.trim().is_empty() => None,
+        SearchEngine::Searxng => {
+            let auth = match web.searxng_auth {
+                CfgSearxngAuth::None => Some(SearxngAuth::None),
+                CfgSearxngAuth::Basic => secret(secrets::SEARXNG_SECRET).map(|password| SearxngAuth::Basic {
+                    user: web.searxng_user.trim().to_string(),
+                    password,
+                }),
+                CfgSearxngAuth::Header => secret(secrets::SEARXNG_SECRET).map(|value| SearxngAuth::Header {
+                    name: web.searxng_header.trim().to_string(),
+                    value,
+                }),
+            };
+            auth.map(|auth| Engine::Searxng {
+                url: web.searxng_url.trim().to_string(),
+                auth,
+            })
+        }
+        SearchEngine::Brave => secret(secrets::BRAVE_API_KEY).map(|key| Engine::Brave { key }),
+        SearchEngine::Tavily => secret(secrets::TAVILY_API_KEY).map(|key| Engine::Tavily { key }),
+    };
+    engine.unwrap_or_else(|| {
+        info!("Suchmaschine {:?} nicht eingerichtet, suche in Wikipedia", web.engine);
+        Engine::Wikipedia
+    })
+}
+
+/// The web tools for one question; addresses in the question and the screen
+/// text open without asking.
+pub fn web_tools(web: &Web, lang: i18n::Lang, local: bool, allowed: &[&str]) -> WebTools {
+    let engine = search_engine(web);
+    let cfg = if local {
+        WebConfig::compact(engine, lang.code())
+    } else {
+        WebConfig::new(engine, lang.code())
+    };
+    let tools = WebTools::new(cfg);
+    for text in allowed {
+        tools.allow_text(text);
+    }
+    tools
+}
+
+/// How the model gets its tools: Anthropic's body here has none, and
+/// OpenRouter says which models take them.
+pub fn tool_mode(provider: &Provider, support: Option<&ImageSupport>) -> ToolMode {
+    match provider.kind {
+        AiService::Anthropic => ToolMode::Text,
+        AiService::OpenRouter if support.and_then(|s| s.tools) == Some(false) => ToolMode::Text,
+        _ => ToolMode::Native,
     }
 }
 
@@ -146,14 +242,16 @@ pub struct ImageSupport {
     pub vision: Option<bool>,
     pub model_tariff: Option<Tariff>,
     pub vision_tariff: Option<Tariff>,
+    /// Whether the chat model takes tools (web research).
+    pub tools: Option<bool>,
 }
 
 impl ImageSupport {
     /// The tariff of `model` if it is one of the configured models.
-    pub fn tariff(&self, cfg: &Assistant, model: &str) -> Option<Tariff> {
-        if model == cfg.chat_model() {
+    pub fn tariff(&self, p: &Provider, model: &str) -> Option<Tariff> {
+        if model == p.chat_model() {
             self.model_tariff
-        } else if model == cfg.vision_model() {
+        } else if model == p.vision_model() {
             self.vision_tariff
         } else {
             None
@@ -166,10 +264,10 @@ impl ImageSupport {
 /// list would cost several MB for the whole session. Only for OpenRouter:
 /// the model list of another service says nothing about images or prices,
 /// and asking OpenRouter about it would tell OpenRouter for nothing.
-pub fn image_support(cfg: &Assistant, opts: &Options, wake: Wake) -> Receiver<ImageSupport> {
+pub fn image_support(p: &Provider, opts: &Options, wake: Wake) -> Receiver<ImageSupport> {
     let (tx, rx) = mpsc::channel();
-    let (model, vision) = (cfg.chat_model().to_string(), cfg.vision_model().to_string());
-    match cfg.service {
+    let (model, vision) = (p.chat_model().to_string(), p.vision_model().to_string());
+    match p.kind {
         AiService::OpenRouter => {}
         // Every Claude model since Claude 3 reads images.
         AiService::Anthropic => {
@@ -214,6 +312,7 @@ pub fn image_support(cfg: &Assistant, opts: &Options, wake: Wake) -> Receiver<Im
                         .flatten(),
                     model_tariff: c.get(&model).and_then(catalog_tariff),
                     vision_tariff: c.get(&vision).and_then(catalog_tariff),
+                    tools: c.get(&model).map(|m| m.supports_param("tools")),
                 })
                 .unwrap_or_default();
             info!("Bildfähigkeit: {support:?}");
@@ -240,9 +339,9 @@ pub fn catalog_tariff(m: &Model) -> Option<Tariff> {
     })
 }
 
-/// The tariff the user entered for the active service.
-pub fn user_tariff(cfg: &Assistant) -> Option<Tariff> {
-    let (input, output, cached_input) = cfg.user_prices()?.parsed()?;
+/// The tariff the user entered for the provider.
+pub fn user_tariff(p: &Provider) -> Option<Tariff> {
+    let (input, output, cached_input) = p.user_prices()?.parsed()?;
     Some(Tariff {
         input,
         output,
@@ -254,15 +353,15 @@ pub fn user_tariff(cfg: &Assistant) -> Option<Tariff> {
 /// Service, upstream provider and tariff of an answer from `model` (the model
 /// that was asked for: the tariffs belong to the configured models).
 pub fn answer_meta(
-    cfg: &Assistant,
+    p: &Provider,
     service: &str,
     provider: Option<String>,
     model: &str,
     support: Option<&ImageSupport>,
 ) -> AnswerMeta {
-    let tariff = match cfg.service {
-        AiService::OpenRouter => support.and_then(|s| s.tariff(cfg, model)),
-        AiService::OpenAi | AiService::Anthropic => user_tariff(cfg),
+    let tariff = match p.kind {
+        AiService::OpenRouter => support.and_then(|s| s.tariff(p, model)),
+        AiService::OpenAi | AiService::Anthropic => user_tariff(p),
     };
     AnswerMeta {
         service: Some(service.to_string()),
@@ -307,9 +406,9 @@ pub enum ImageRoute {
     Unavailable(String),
 }
 
-pub fn image_route(cfg: &Assistant, support: Option<&ImageSupport>) -> ImageRoute {
-    let model = cfg.chat_model();
-    let vision = cfg.vision_model();
+pub fn image_route(p: &Provider, support: Option<&ImageSupport>) -> ImageRoute {
+    let model = p.chat_model();
+    let vision = p.vision_model();
     let main_ok = support.and_then(|s| s.model);
     if main_ok == Some(true) {
         return ImageRoute::Model(model.into());
@@ -386,6 +485,14 @@ pub fn is_key_problem(e: &emberwick_net::Error) -> bool {
 mod tests {
     use super::*;
 
+    fn with(p: Provider) -> Assistant {
+        Assistant {
+            active: p.id.clone(),
+            providers: vec![p],
+            ..Assistant::default()
+        }
+    }
+
     fn support(model: Option<bool>, vision: Option<bool>) -> ImageSupport {
         ImageSupport {
             model,
@@ -396,7 +503,7 @@ mod tests {
 
     #[test]
     fn images_go_to_a_model_that_takes_them() {
-        let mut cfg = Assistant::default();
+        let mut cfg = Provider::default();
         let main = cfg.model.clone();
         assert_eq!(
             image_route(&cfg, Some(&support(Some(true), None))),
@@ -461,12 +568,12 @@ mod tests {
         assert_eq!((t.cached_input, t.source), (None, TariffSource::Catalog));
         assert_eq!(catalog_tariff(&models[1]), None, "variable prices");
 
-        let mut cfg = Assistant::default();
+        let mut cfg = Provider::default();
         assert_eq!(user_tariff(&cfg), None, "OpenRouter has no user prices");
-        cfg.service = AiService::Anthropic;
+        cfg.kind = AiService::Anthropic;
         assert_eq!(user_tariff(&cfg), None, "nothing entered");
-        cfg.anthropic.prices.input = "4".into();
-        cfg.anthropic.prices.output = "20,5".into();
+        cfg.prices.input = "4".into();
+        cfg.prices.output = "20,5".into();
         let t = user_tariff(&cfg).unwrap();
         assert_eq!(
             (t.input, t.output, t.source),
@@ -491,7 +598,7 @@ mod tests {
         };
         let backend = Backend::mock(&opts, cfg);
         let client = backend.client.clone().expect("mock client");
-        let req = request(cfg, cfg.chat_model(), &[user_message("Hallo", None)]);
+        let req = request(cfg, active(cfg).chat_model(), &[user_message("Hallo", None)]);
         let session = ChatSession::start(&client, req, None);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         let (mut model, mut provider, mut text, mut usage) = (None, None, String::new(), None);
@@ -511,7 +618,7 @@ mod tests {
                     assert!(sum.is_success(), "{sum:?}");
                     break;
                 }
-                Some(ChatEvent::Reasoning(_)) => {}
+                Some(_) => {}
                 None => {
                     assert!(std::time::Instant::now() < deadline, "no answer");
                     std::thread::sleep(std::time::Duration::from_millis(5));
@@ -527,7 +634,7 @@ mod tests {
         // OpenRouter: real cost and the upstream provider.
         let cfg = Assistant::default();
         let (model, provider, text, usage) = ask_mock(&cfg);
-        assert_eq!(model.as_deref(), Some(cfg.chat_model()));
+        assert_eq!(model.as_deref(), Some(active(&cfg).chat_model()));
         assert_eq!(provider.as_deref(), Some("Mock"));
         assert!(text.contains("Wetter"));
         let u = super::super::history::usage(&usage.unwrap());
@@ -540,22 +647,19 @@ mod tests {
         assert!((u.cost.unwrap() - cost).abs() < 1e-12);
 
         // OpenAI-compatible without prices: tokens only.
-        let mut cfg = Assistant {
-            service: AiService::OpenAi,
-            ..Assistant::default()
-        };
-        cfg.openai.model = "qwen3-8b".into();
-        let (model, provider, _, usage) = ask_mock(&cfg);
+        let mut p = Provider::new(AiService::OpenAi, "openai");
+        p.model = "qwen3-8b".into();
+        let (model, provider, _, usage) = ask_mock(&with(p.clone()));
         assert_eq!((model.as_deref(), provider), (Some("qwen3-8b"), None));
         let u = priced(
             super::super::history::usage(&usage.unwrap()),
-            user_tariff(&cfg).as_ref(),
+            user_tariff(&p).as_ref(),
         );
         assert_eq!(
             (u.prompt_tokens, u.cached_tokens, u.cost),
             (Some(1312), Some(1024), None)
         );
-        let meta = answer_meta(&cfg, "LM Studio", None, "qwen3-8b", None);
+        let meta = answer_meta(&p, "LM Studio", None, "qwen3-8b", None);
         let lines = emberwick_store::meta::describe(Some("qwen3-8b"), &u, &meta, false);
         assert!(
             lines[0].starts_with("qwen3-8b · 1.312 Tokens ein, "),
@@ -563,14 +667,11 @@ mod tests {
         );
 
         // Anthropic with the user's prices: an estimate.
-        let mut cfg = Assistant {
-            service: AiService::Anthropic,
-            ..Assistant::default()
-        };
-        cfg.anthropic.prices.input = "4".into();
-        cfg.anthropic.prices.output = "20".into();
-        cfg.anthropic.prices.cached_input = "0,4".into();
-        let (model, _, text, usage) = ask_mock(&cfg);
+        let mut p = Provider::new(AiService::Anthropic, "anthropic");
+        p.prices.input = "4".into();
+        p.prices.output = "20".into();
+        p.prices.cached_input = "0,4".into();
+        let (model, _, text, usage) = ask_mock(&with(p.clone()));
         assert_eq!(
             model.as_deref(),
             Some(emberwick_core::config::DEFAULT_ANTHROPIC_MODEL)
@@ -578,12 +679,12 @@ mod tests {
         assert!(text.contains("Wetter"));
         let u = priced(
             super::super::history::usage(&usage.unwrap()),
-            user_tariff(&cfg).as_ref(),
+            user_tariff(&p).as_ref(),
         );
         assert_eq!((u.prompt_tokens, u.cached_tokens), (Some(1312), Some(1024)));
         assert_eq!(u.cost_source, Some(CostSource::Estimated));
         let meta = answer_meta(
-            &cfg,
+            &p,
             "Anthropic",
             None,
             emberwick_core::config::DEFAULT_ANTHROPIC_MODEL,
@@ -625,7 +726,7 @@ mod tests {
 
     #[test]
     fn answers_carry_service_provider_and_the_right_tariff() {
-        let mut cfg = Assistant::default();
+        let mut cfg = Provider::default();
         let catalog = Tariff {
             input: 0.25,
             output: 1.0,
@@ -649,35 +750,76 @@ mod tests {
         let other = answer_meta(&cfg, "OpenRouter", None, "x/y", Some(&support));
         assert_eq!(other.tariff, None, "not a configured model");
 
-        cfg.service = AiService::Anthropic;
+        cfg.kind = AiService::Anthropic;
         let m = answer_meta(&cfg, "Anthropic", None, "claude-opus-5-6", Some(&support));
         assert_eq!(
             m.tariff, None,
             "the OpenRouter list does not price Anthropic"
         );
-        cfg.anthropic.prices.input = "4".into();
-        cfg.anthropic.prices.output = "20".into();
+        cfg.prices.input = "4".into();
+        cfg.prices.output = "20".into();
         let m = answer_meta(&cfg, "Anthropic", None, "claude-opus-5-6", None);
         assert_eq!(m.tariff.map(|t| t.source), Some(TariffSource::User));
     }
 
     #[test]
     fn other_services_use_their_own_models_for_images() {
-        let mut cfg = Assistant {
-            service: AiService::Anthropic,
-            ..Assistant::default()
-        };
-        cfg.anthropic.vision_model = "claude-x".into();
+        let mut cfg = Provider::new(AiService::Anthropic, "anthropic");
+        cfg.vision_model = "claude-x".into();
         assert_eq!(
             image_route(&cfg, Some(&support(Some(true), Some(true)))),
-            ImageRoute::Model(cfg.anthropic.model.clone())
+            ImageRoute::Model(cfg.model.clone())
         );
-        cfg.service = AiService::OpenAi;
-        cfg.openai.model = "qwen3-8b".into();
+        cfg = Provider::new(AiService::OpenAi, "openai");
+        cfg.model = "qwen3-8b".into();
         assert_eq!(
             image_route(&cfg, Some(&support(None, None))),
             ImageRoute::Model("qwen3-8b".into())
         );
+    }
+
+    #[test]
+    fn web_research_picks_engine_and_tool_mode() {
+        let mut web = Web::default();
+        assert_eq!(search_engine(&web), Engine::Wikipedia);
+        web.engine = SearchEngine::Searxng;
+        assert_eq!(search_engine(&web), Engine::Wikipedia, "no address yet");
+        web.searxng_url = " https://suche.example.org ".into();
+        assert_eq!(
+            search_engine(&web),
+            Engine::Searxng {
+                url: "https://suche.example.org".into(),
+                auth: SearxngAuth::None
+            }
+        );
+        let mut p = Provider::default();
+        let no_tools = ImageSupport {
+            tools: Some(false),
+            ..ImageSupport::default()
+        };
+        assert_eq!(tool_mode(&p, None), ToolMode::Native);
+        assert_eq!(tool_mode(&p, Some(&no_tools)), ToolMode::Text);
+        p.kind = AiService::Anthropic;
+        assert_eq!(tool_mode(&p, None), ToolMode::Text);
+        assert_eq!(question_lang("What is the capital of Australia?"), i18n::Lang::En);
+        assert_eq!(question_lang("Wie heißt die Hauptstadt von Australien?"), i18n::Lang::De);
+    }
+
+    #[test]
+    fn local_servers_count_as_local() {
+        let backend = |p: Provider| Backend {
+            client: None,
+            problem: None,
+            provider: p,
+            _mock: None,
+        };
+        let foundry = Provider::from_preset(emberwick_core::config::Preset::FoundryLocal, "openai-2");
+        assert!(backend(foundry.clone()).is_local());
+        assert!(backend(foundry).prepare("phi-4-mini").is_some());
+        let lm = Provider::from_preset(emberwick_core::config::Preset::LmStudio, "openai-3");
+        assert!(backend(lm.clone()).is_local());
+        assert!(backend(lm).prepare("x").is_none(), "LM Studio runs by itself");
+        assert!(!backend(Provider::default()).is_local());
     }
 
     #[test]
