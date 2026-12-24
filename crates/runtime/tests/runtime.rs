@@ -1439,7 +1439,7 @@ fn add_kind_with_answer(
 /// what was approved. Runs without the photo model (the photos then wait).
 #[test]
 fn photo_folders_need_their_own_consent() {
-    let (setup, _) = index_setup(20_000);
+    let (setup, model) = index_setup(20_000);
     let folder = TestDir::new("photo-consent");
     notes(folder.path());
     files::write(folder.join("bild.png"), b"kein Bild").unwrap();
@@ -1486,7 +1486,11 @@ fn photo_folders_need_their_own_consent() {
         .unwrap();
     assert_eq!(r["kinds"], json!(["note", "photo"]));
     assert!(r["results"].as_array().unwrap().iter().all(|h| h["kind"] == "note"), "{r}");
-    assert_eq!(result_paths(&r).first().map(String::as_str), Some("Rezepte/Brot.md"));
+    // Without an embedding model the sync reads no notes: their chunks follow the
+    // model's tokenizer.
+    if model {
+        assert_eq!(result_paths(&r).first().map(String::as_str), Some("Rezepte/Brot.md"));
+    }
     let r = a.call("index.search", json!({ "query": "Sauerteig", "kind": "photo", "mode": "keyword" })).unwrap();
     assert!(r["results"].as_array().unwrap().is_empty(), "{r}");
 

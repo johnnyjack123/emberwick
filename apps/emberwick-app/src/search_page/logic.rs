@@ -582,8 +582,8 @@ pub fn model_state(config: &Config, models_dir: &Path) -> ModelState {
         State::Missing => ModelState {
             name,
             text: tr!(
-                "Nicht installiert. Bis dahin findet der Launcher Notizen nur nach ihren Wörtern.",
-                "Not installed. Until then the launcher finds notes by their words only."
+                "Nicht installiert. Bis dahin werden keine neuen Notizen eingelesen; schon eingelesene findet der Launcher nur nach ihren Wörtern.",
+                "Not installed. Until then no new notes are read; the launcher finds notes it already read by their words only."
             )
             .into(),
             state: 1,
