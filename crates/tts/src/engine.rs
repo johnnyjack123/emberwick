@@ -1,6 +1,7 @@
 //! What every voice engine offers: the installed voices, a default per
-//! language, and text -> audio. Windows' own voices ([`crate::onecore`]) are
-//! the first engine; a local model (Kitten TTS) can be added behind the same trait.
+//! language, and text -> audio. Windows' own voices ([`crate::onecore`]) and the
+//! local Pocket TTS voices ([`crate::pocket`]) sit behind the same trait; [`Multi`]
+//! combines them.
 
 use std::fmt;
 
@@ -151,6 +152,22 @@ pub trait Engine {
         prosody: Prosody,
     ) -> Result<Audio, TtsError>;
 
+    /// Like [`Engine::synthesize`], but hands the audio over in blocks as it is made
+    /// (`block(samples, rate)`), so playback can start before the sentence is done.
+    /// `block` returns `false` to stop early. Engines that make a sentence at once give
+    /// one block.
+    fn stream(
+        &mut self,
+        text: &str,
+        voice_id: &str,
+        prosody: Prosody,
+        block: &mut dyn FnMut(&[i16], u32) -> bool,
+    ) -> Result<(), TtsError> {
+        let audio = self.synthesize(text, voice_id, prosody)?;
+        block(&audio.samples, audio.rate);
+        Ok(())
+    }
+
     /// The voice to use: `wanted` if it is installed and speaks `lang`, else the default.
     fn pick(&self, lang: Lang, wanted: Option<&str>) -> Result<Voice, TtsError> {
         if let Some(id) = wanted.filter(|w| !w.is_empty())
@@ -173,9 +190,65 @@ pub trait Engine {
     }
 }
 
-/// Builds an engine on the thread that will use it (WinRT objects and future
-/// ONNX sessions stay on one thread).
+/// Builds an engine on the thread that will use it (WinRT objects and ONNX
+/// sessions stay on one thread).
 pub type EngineFactory = Box<dyn Fn() -> Result<Box<dyn Engine>, TtsError> + Send + Sync>;
+
+/// Several engines as one: voices of all, the first engine's default where it has
+/// one, and each voice id goes to the engine that listed it (`<engine>:` prefix).
+pub struct Multi {
+    engines: Vec<Box<dyn Engine>>,
+    /// The voices of each engine, listed once: Windows takes a while to enumerate them.
+    voices: Vec<Vec<Voice>>,
+}
+
+impl Multi {
+    /// `engines` in order of preference for the default voice.
+    pub fn new(engines: Vec<Box<dyn Engine>>) -> Self {
+        let voices = engines.iter().map(|e| e.voices()).collect();
+        Self { engines, voices }
+    }
+
+    fn route(&mut self, voice_id: &str) -> Result<&mut Box<dyn Engine>, TtsError> {
+        let found = self
+            .voices
+            .iter()
+            .position(|vs| vs.iter().any(|v| v.id.eq_ignore_ascii_case(voice_id)));
+        match found {
+            Some(i) => Ok(&mut self.engines[i]),
+            None => Err(TtsError::NoVoice(voice_id.to_string())),
+        }
+    }
+}
+
+impl Engine for Multi {
+    fn voices(&self) -> Vec<Voice> {
+        self.voices.iter().flatten().cloned().collect()
+    }
+
+    fn default_voice(&self, lang: Lang) -> Option<Voice> {
+        self.engines.iter().find_map(|e| e.default_voice(lang))
+    }
+
+    fn synthesize(
+        &mut self,
+        text: &str,
+        voice_id: &str,
+        prosody: Prosody,
+    ) -> Result<Audio, TtsError> {
+        self.route(voice_id)?.synthesize(text, voice_id, prosody)
+    }
+
+    fn stream(
+        &mut self,
+        text: &str,
+        voice_id: &str,
+        prosody: Prosody,
+        block: &mut dyn FnMut(&[i16], u32) -> bool,
+    ) -> Result<(), TtsError> {
+        self.route(voice_id)?.stream(text, voice_id, prosody, block)
+    }
+}
 
 #[cfg(test)]
 pub(crate) mod fake {
@@ -230,6 +303,46 @@ pub(crate) mod fake {
                 rate: 1000,
             })
         }
+
+        /// Blocks of eight samples, like a streaming engine.
+        fn stream(
+            &mut self,
+            text: &str,
+            voice_id: &str,
+            prosody: Prosody,
+            block: &mut dyn FnMut(&[i16], u32) -> bool,
+        ) -> Result<(), TtsError> {
+            let audio = self.synthesize(text, voice_id, prosody)?;
+            for b in audio.samples.chunks(8) {
+                if !block(b, audio.rate) {
+                    break;
+                }
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn multi_routes_by_voice() {
+        let spoken: std::sync::Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+        let mut m = Multi::new(vec![Box::new(FakeEngine {
+            spoken: spoken.clone(),
+            delay_ms: 0,
+        })]);
+        assert_eq!(m.voices().len(), 3);
+        assert_eq!(m.default_voice(Lang::En).unwrap().name, "Cleo");
+        let mut blocks = 0;
+        m.stream("Hallo.", "fake:de-DE:Bernd", Prosody::default(), &mut |_, _| {
+            blocks += 1;
+            true
+        })
+        .unwrap();
+        assert_eq!(blocks, 1);
+        assert!(matches!(
+            m.synthesize("x", "anderswo:de-DE:X", Prosody::default()),
+            Err(TtsError::NoVoice(_))
+        ));
+        assert_eq!(spoken.lock().unwrap().as_slice(), ["fake:de-DE:Bernd|Hallo."]);
     }
 
     #[test]

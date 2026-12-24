@@ -11,6 +11,28 @@ description = "Read-aloud: Markdown answers to sentences, words a voice can read
 emberwick-core = { path = "../core" }
 hound = "3.5"
 pulldown-cmark = { version = "0.13", default-features = false }
+serde_json = "1"
+# Trigram language detection, pure Rust (MIT); limited to German and English.
+whatlang = { version = "0.18", default-features = false }
+# The local voices (Pocket TTS) run only in the runtime, which enables `pocket`; the app
+# and the pill list the installed voices without loading ONNX Runtime.
+emberwick-ort = { path = "../ort", optional = true }
+# Same version and pure-Rust features as the runtime (no Oniguruma, no clang).
+tokenizers = { version = "=1.0.0", default-features = false, features = [
+    "serialize",
+    "convert",
+    "normalizers",
+    "bpe",
+    "unigram",
+    "wordpiece",
+    "wordlevel",
+    "unicode-scripts",
+    "regex",
+], optional = true }
+
+[features]
+default = []
+pocket = ["dep:emberwick-ort", "dep:tokenizers"]
 
 [dependencies.windows]
 version = "0.101"

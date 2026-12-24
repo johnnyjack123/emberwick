@@ -1,11 +1,13 @@
 //! Reads text aloud while it is still arriving.
 //!
 //! Two threads: the synthesis thread splits the text into pieces
-//! ([`Segmenter`]), picks language and voice at the first piece and
-//! synthesises at most [`AHEAD`] pieces ahead of playback; the playback thread
-//! plays them one after the other through a [`Sink`]. Utterances queue up and
-//! are spoken in order. Stopping one skips its remaining pieces and fades out
-//! the one playing; every utterance ends with exactly one [`Event::Done`].
+//! ([`Segmenter`]), picks language and voice for each piece ([`PieceVoice`]: an
+//! answer may switch language between sentences) and synthesises at most [`AHEAD`]
+//! pieces ahead of playback; the playback thread plays them one after the other
+//! through a [`Sink`], starting with a piece's first block while the engine still
+//! makes the rest. Utterances queue up and are spoken in order. Stopping one skips its
+//! remaining pieces and fades out the one playing; every utterance ends with exactly
+//! one [`Event::Done`].
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -17,9 +19,9 @@ use std::time::{Duration, Instant};
 use emberwick_core::{info, warn};
 
 use crate::engine::{Audio, Engine, EngineFactory, Prosody, TtsError, Voice};
-use crate::lang::detect;
+use crate::lang::Tracker;
 use crate::normalize::Lang;
-use crate::player::{Flow, Sink, SinkFactory};
+use crate::player::{Flow, More, Sink, SinkFactory};
 use crate::segment::{Piece, Segmenter};
 
 /// Pieces synthesised ahead of the one playing.
@@ -34,7 +36,7 @@ const DETECT_CHARS: usize = 600;
 /// How to speak one utterance.
 #[derive(Clone, Debug, Default)]
 pub struct Request {
-    /// `None`: detected from the text, else [`Request::fallback`].
+    /// `None`: detected sentence by sentence, else [`Request::fallback`].
     pub lang: Option<Lang>,
     pub fallback: Option<Lang>,
     /// Voice ids chosen by the user per language; empty for the default voice.
@@ -51,6 +53,104 @@ impl Request {
             Lang::De => self.voice_de.as_deref(),
             Lang::En => self.voice_en.as_deref(),
         }
+        .filter(|v| !v.trim().is_empty())
+    }
+}
+
+fn other(lang: Lang) -> Lang {
+    match lang {
+        Lang::De => Lang::En,
+        Lang::En => Lang::De,
+    }
+}
+
+/// Language and voice for each piece of an utterance.
+pub struct PieceVoice {
+    tracker: Tracker,
+    voices: HashMap<Lang, Voice>,
+    warned: bool,
+}
+
+impl PieceVoice {
+    pub fn new() -> Self {
+        Self {
+            tracker: Tracker::default(),
+            voices: HashMap::new(),
+            warned: false,
+        }
+    }
+
+    /// The voice for `lang`: the one chosen for it; else the voice chosen for the other
+    /// language if the same engine has it in this one too (George speaks both); else
+    /// the default.
+    fn choose(engine: &dyn Engine, lang: Lang, req: &Request) -> Option<Voice> {
+        let voices = engine.voices();
+        let speaks = |v: &&Voice| v.lang() == Some(lang);
+        if let Some(id) = req.voice(lang)
+            && let Some(v) = voices
+                .iter()
+                .filter(speaks)
+                .find(|v| v.id.eq_ignore_ascii_case(id))
+        {
+            return Some(v.clone());
+        }
+        if let Some(id) = req.voice(other(lang))
+            && let Some(chosen) = voices.iter().find(|v| v.id.eq_ignore_ascii_case(id))
+            && let Some(v) = voices.iter().filter(speaks).find(|v| {
+                v.engine == chosen.engine && v.name.eq_ignore_ascii_case(&chosen.name)
+            })
+        {
+            return Some(v.clone());
+        }
+        engine.default_voice(lang)
+    }
+
+    /// Language (from `source`, the piece's written text, and `context`, the text so
+    /// far) and voice. Without a voice for the language the other language's voice
+    /// reads it, in that language's rules.
+    pub fn next(
+        &mut self,
+        engine: &dyn Engine,
+        req: &Request,
+        source: &str,
+        context: &str,
+    ) -> Result<(Lang, Voice), TtsError> {
+        let lang = match req.lang {
+            Some(l) => l,
+            None => self
+                .tracker
+                .next(source, context, req.fallback.unwrap_or(Lang::De)),
+        };
+        for l in [lang, other(lang)] {
+            if let Some(v) = self.voices.get(&l) {
+                return Ok((l, v.clone()));
+            }
+            if let Some(v) = Self::choose(engine, l, req) {
+                if l != lang && !self.warned {
+                    self.warned = true;
+                    warn!(
+                        "Vorlesen: keine Stimme für {}, {} liest",
+                        lang.code(),
+                        v.id
+                    );
+                }
+                self.voices.insert(l, v.clone());
+                return Ok((l, v));
+            }
+        }
+        Err(TtsError::NoVoice(
+            match lang {
+                Lang::De => emberwick_core::tr!("Deutsch", "German"),
+                Lang::En => emberwick_core::tr!("Englisch", "English"),
+            }
+            .into(),
+        ))
+    }
+}
+
+impl Default for PieceVoice {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -77,7 +177,8 @@ impl Reason {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    /// A piece starts playing. `start_ms` counts the utterance's audio before it.
+    /// A piece starts playing. `start_ms` counts the utterance's audio before it;
+    /// `duration_ms` is `None` while the voice is still making the piece.
     Segment {
         utterance: u64,
         index: u32,
@@ -85,7 +186,7 @@ pub enum Event {
         lang: Lang,
         voice: String,
         start_ms: u64,
-        duration_ms: u64,
+        duration_ms: Option<u64>,
     },
     Done {
         utterance: u64,
@@ -160,6 +261,8 @@ enum ToPlayer {
     End { id: u64, reason: Reason },
 }
 
+/// A piece whose first block is made; the rest follows through `rest` (closed at
+/// its end).
 struct Chunk {
     id: u64,
     index: u32,
@@ -167,8 +270,10 @@ struct Chunk {
     lang: Lang,
     voice: String,
     audio: Audio,
-    /// When the piece was complete, for the first piece's latency.
+    rest: Receiver<Vec<i16>>,
+    /// When the piece's text was complete, for the first piece's latency.
     ready: Instant,
+    /// Until the first block.
     synth_ms: u64,
 }
 
@@ -325,8 +430,7 @@ struct Utterance {
     last: bool,
     /// Text seen so far, for language detection.
     seen: String,
-    lang: Option<Lang>,
-    voice: Option<Voice>,
+    voice: PieceVoice,
     index: u32,
 }
 
@@ -385,8 +489,7 @@ fn synth_thread(
                         pieces: VecDeque::new(),
                         last: false,
                         seen: String::new(),
-                        lang: None,
-                        voice: None,
+                        voice: PieceVoice::new(),
                         index: 0,
                     };
                     u.feed(&text, last);
@@ -432,34 +535,13 @@ fn synth_thread(
             engine = load(&factory);
         }
         let result = match engine.as_mut() {
-            Some(e) => synthesize(e.as_mut(), u, &piece),
+            Some(e) => synthesize(e.as_mut(), u, &piece, ready, out, shared),
             None => Err(TtsError::Engine("nicht geladen".into())),
         };
         match result {
-            Ok(Some((text, audio, synth_ms))) => {
-                let (Some(lang), Some(voice)) = (u.lang, u.voice.as_ref()) else {
-                    continue;
-                };
-                let chunk = Chunk {
-                    id: u.id,
-                    index: u.index,
-                    text,
-                    lang,
-                    voice: voice.id.clone(),
-                    audio,
-                    ready,
-                    synth_ms,
-                };
-                u.index += 1;
-                if shared.stopping(u.id) {
-                    continue;
-                }
-                // Blocks while AHEAD pieces wait for playback.
-                if out.send(ToPlayer::Chunk(chunk)).is_err() {
-                    return;
-                }
-            }
-            Ok(None) => {}
+            Ok(true) => {}
+            // The player is gone.
+            Ok(false) => return,
             Err(e) => {
                 warn!("Vorlesen: {e}");
                 let id = u.id;
@@ -490,33 +572,71 @@ fn load(factory: &EngineFactory) -> Option<Box<dyn Engine>> {
     }
 }
 
-/// Text and audio of one piece; `None` if there is nothing to say.
+/// Synthesises one piece and hands it to the player block by block; `false` if the
+/// player is gone.
 fn synthesize(
     engine: &mut dyn Engine,
     u: &mut Utterance,
     piece: &Piece,
-) -> Result<Option<(String, Audio, u64)>, TtsError> {
-    let lang = *u.lang.get_or_insert_with(|| {
-        u.req
-            .lang
-            .or_else(|| detect(&u.seen))
-            .or(u.req.fallback)
-            .unwrap_or(Lang::De)
-    });
-    if u.voice.is_none() {
-        u.voice = Some(engine.pick(lang, u.req.voice(lang))?);
-    }
-    let Some(voice) = u.voice.as_ref() else {
-        return Ok(None);
-    };
+    ready: Instant,
+    out: &SyncSender<ToPlayer>,
+    shared: &Shared,
+) -> Result<bool, TtsError> {
+    let (lang, voice) = u.voice.next(engine, &u.req, piece.source(), &u.seen)?;
     let Some(text) = piece.speakable(lang) else {
-        return Ok(None);
+        return Ok(true);
     };
     let t = Instant::now();
-    let mut audio = engine.synthesize(&text, &voice.id, u.req.prosody)?;
-    let synth_ms = t.elapsed().as_millis() as u64;
-    audio.pad(GAP_MS);
-    Ok(Some((text, audio, synth_ms)))
+    let mut rest: Option<mpsc::Sender<Vec<i16>>> = None;
+    let mut rate = 0;
+    let mut alive = true;
+    let id = u.id;
+    let index = u.index;
+    engine.stream(&text, &voice.id, u.req.prosody, &mut |block, r| {
+        if shared.stopping(id) {
+            return false;
+        }
+        match &rest {
+            Some(tx) => {
+                let _ = tx.send(block.to_vec());
+            }
+            None => {
+                rate = r;
+                let (tx, rx) = mpsc::channel();
+                rest = Some(tx);
+                let chunk = Chunk {
+                    id,
+                    index,
+                    text: text.clone(),
+                    lang,
+                    voice: voice.id.clone(),
+                    audio: Audio {
+                        samples: block.to_vec(),
+                        rate: r,
+                    },
+                    rest: rx,
+                    ready,
+                    synth_ms: t.elapsed().as_millis() as u64,
+                };
+                // Blocks while AHEAD pieces wait for playback.
+                if out.send(ToPlayer::Chunk(chunk)).is_err() {
+                    alive = false;
+                    return false;
+                }
+            }
+        }
+        true
+    })?;
+    if let Some(tx) = rest {
+        u.index += 1;
+        let mut gap = Audio {
+            samples: Vec::new(),
+            rate,
+        };
+        gap.pad(GAP_MS);
+        let _ = tx.send(gap.samples);
+    }
+    Ok(alive)
 }
 
 fn player_thread(factory: SinkFactory, chunks: &Receiver<ToPlayer>, shared: &Shared) {
@@ -543,13 +663,25 @@ fn player_thread(factory: SinkFactory, chunks: &Receiver<ToPlayer>, shared: &Sha
             }
         };
         match msg {
-            ToPlayer::Chunk(c) => {
+            ToPlayer::Chunk(mut c) => {
                 if shared.stopping(c.id) {
                     continue;
                 }
                 let start_ms = position.get(&c.id).copied().unwrap_or(0);
-                let duration_ms = c.audio.duration_ms();
-                position.insert(c.id, start_ms + duration_ms);
+                // What the voice has made by now; complete for engines that make a
+                // piece at once, and usually for later pieces of a streaming one.
+                let mut ended = false;
+                loop {
+                    match c.rest.try_recv() {
+                        Ok(b) => c.audio.samples.extend(b),
+                        Err(mpsc::TryRecvError::Empty) => break,
+                        Err(mpsc::TryRecvError::Disconnected) => {
+                            ended = true;
+                            break;
+                        }
+                    }
+                }
+                let duration_ms = ended.then(|| c.audio.duration_ms());
                 (shared.events)(Event::Segment {
                     utterance: c.id,
                     index: c.index,
@@ -579,13 +711,29 @@ fn player_thread(factory: SinkFactory, chunks: &Receiver<ToPlayer>, shared: &Sha
                         );
                     }
                 };
+                let rest = &c.rest;
+                let mut more = || {
+                    if ended {
+                        return More::End;
+                    }
+                    match rest.try_recv() {
+                        Ok(b) => More::Samples(b),
+                        Err(mpsc::TryRecvError::Empty) => More::Later,
+                        Err(mpsc::TryRecvError::Disconnected) => {
+                            ended = true;
+                            More::End
+                        }
+                    }
+                };
                 open = true;
-                if let Err(e) = sink.play(&c.audio, &flow, &mut started) {
+                let mut audio = std::mem::take(&mut c.audio);
+                if let Err(e) = sink.play(&mut audio, &mut more, &flow, &mut started) {
                     warn!("Vorlesen: {e}");
                     shared.cancel(c.id, Reason::Error(e.to_string()));
                     sink.close();
                     open = false;
                 }
+                position.insert(c.id, start_ms + audio.duration_ms());
             }
             ToPlayer::End { id, reason } => {
                 position.remove(&id);

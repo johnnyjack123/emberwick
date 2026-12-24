@@ -472,8 +472,8 @@ pub struct WakeWord {
     pub only_on_ac: bool,
 }
 
-/// Sprachausgabe (läuft lokal mit den Stimmen von Windows).
-/// en: Speech output (runs locally with the Windows voices).
+/// Sprachausgabe (läuft lokal, mit eigenen Stimmen oder denen von Windows).
+/// en: Speech output (runs locally, with its own voices or the Windows ones).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Tts {

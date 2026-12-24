@@ -1,0 +1,12 @@
+# English words in German text that the German Pocket TTS model reads by German
+# spelling rules, and a spelling it reads closer to the English sound.
+# One word per line: `Word = Spelling`. Whole words only; a hyphen or any
+# non-letter ends a word, so "Update-Funktion" matches too. A word written with a
+# small first letter matches as well and keeps it small.
+#
+# Chosen by synthesising candidates and checking what speech recognition hears
+# (spikes/pocket-tts/RESULTS.md); please check new entries by ear.
+
+Copilot = Co-Pilot
+Update = Apdeit
+Updates = Apdeits

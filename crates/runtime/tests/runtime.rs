@@ -1110,6 +1110,67 @@ fn speech_output_streams_queues_stops_and_writes_files() {
     assert_eq!(&bytes[..4], b"RIFF");
 }
 
+/// The local voices, when the models folder has their packages: george speaks both
+/// languages, each sentence of a mixed answer in its own, and the model is freed when idle.
+#[test]
+fn local_voices_read_each_sentence_in_its_language() {
+    let dir = models_dir();
+    let ort = ort_dll().unwrap_or_default();
+    let flow = |lang: &str| dir.join(format!(r"tts\pocket-{lang}\flow_lm_int8.onnx"));
+    if !test_assets::available(&[
+        (test_assets::ORT, &ort),
+        (test_assets::POCKET_TTS, &dir.join(r"tts\pocket-mimi\mimi_decoder.onnx")),
+        (test_assets::POCKET_TTS, &flow("de")),
+        (test_assets::POCKET_TTS, &flow("en")),
+    ]) {
+        return;
+    }
+    let setup = Setup::new("[runtime.tts]\nidle_s = 2\n");
+    let mut c = setup.connect();
+    let voices = c.call("tts.voices", json!({})).unwrap();
+    assert_eq!(voices["defaults"]["de"], "pocket:de-DE:george", "{voices}");
+    assert_eq!(voices["defaults"]["en"], "pocket:en-US:george", "{voices}");
+
+    let wav = setup.dir.join("data").join("gemischt.wav");
+    let text = "Ich habe die Datei gefunden. The meeting starts at nine tomorrow morning. \
+                Danach kannst du sie öffnen.";
+    let r = c
+        .call("tts.speak", json!({ "text": text, "format": "text", "output": { "path": wav } }))
+        .unwrap();
+    let spoken: Vec<(&str, &str)> = r["segments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| (s["lang"].as_str().unwrap(), s["voice"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        spoken,
+        [("de", "pocket:de-DE:george"), ("en", "pocket:en-US:george"), ("de", "pocket:de-DE:george")],
+        "{r}"
+    );
+    assert_eq!(r["sample_rate"], 24_000);
+    assert!(r["duration_ms"].as_u64().unwrap() > 3_000, "{r}");
+
+    // Played (into nothing): the sentence starts before it is fully computed.
+    let u = c.call("tts.speak", json!({ "text": "Das ist ein kurzer Test." })).unwrap()["utterance"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let seen = until_done(&mut c, &u);
+    assert_eq!(done_reason(&seen, &u), "end");
+    assert!(seen.iter().any(|n| n.method == "tts.segment" && n.params["voice"] == "pocket:de-DE:george"));
+
+    let until = Instant::now() + Duration::from_secs(20);
+    loop {
+        let s = c.call("runtime.status", json!({})).unwrap();
+        if s["modules"]["tts"]["state"] == "idle" {
+            break;
+        }
+        assert!(Instant::now() < until, "tts bleibt geladen: {s}");
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
 /// User plus kernel time the process has used so far.
 fn cpu_time(pid: u32) -> Duration {
     use windows::Win32::Foundation::{CloseHandle, FILETIME};

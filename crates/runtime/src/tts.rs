@@ -1,5 +1,6 @@
-//! `tts.*`: reading text aloud for clients with Windows' voices, also while the
-//! text is still arriving (`tts.append`), or into a WAV file.
+//! `tts.*`: reading text aloud for clients, also while the text is still arriving
+//! (`tts.append`), or into a WAV file. The local Pocket TTS voices speak where they are
+//! installed (each sentence in its language), Windows' voices otherwise.
 //!
 //! One voice speaks at a time: utterances of all clients queue up in one
 //! [`Speaker`]. Each utterance belongs to the connection that started it; only
@@ -16,7 +17,7 @@ use emberwick_core::config::Config;
 use emberwick_core::i18n::Lang;
 use emberwick_core::{info, tr};
 use emberwick_runtime_client::protocol::method;
-use emberwick_tts::{Event, Prosody, Reason, Request, Speaker, onecore, render};
+use emberwick_tts::{Event, Prosody, Reason, Request, Speaker, render};
 
 use super::rpc::{self, Params, RpcError};
 use super::server::Conn;
@@ -112,12 +113,8 @@ fn load(state: &Arc<State>) -> Result<Arc<Speaker>, RpcError> {
     let weak = Arc::downgrade(state);
     let events = move |e: Event| on_event(&routes, &weak, e);
     let silent = std::env::var(ENV_SINK).is_ok_and(|v| v == "null");
-    let speaker = if silent {
-        emberwick_tts::silent_speaker(events)
-    } else {
-        emberwick_tts::speaker(events)
-    }
-    .map_err(|e| RpcError::unavailable(e.to_string()))?;
+    let speaker = emberwick_tts::all_voices_speaker(silent, events)
+        .map_err(|e| RpcError::unavailable(e.to_string()))?;
     speaker.warm_up();
     let speaker = Arc::new(speaker);
     *lock(&state.tts.speaker) = Arc::downgrade(&speaker);
@@ -147,6 +144,7 @@ fn on_event(routes: &Mutex<HashMap<u64, Route>>, state: &Weak<State>, e: Event) 
                         "lang": lang.code(),
                         "voice": voice,
                         "start_ms": start_ms,
+                        // null while the voice is still making the piece.
                         "duration_ms": duration_ms,
                     }),
                 ));
@@ -201,7 +199,7 @@ pub fn voices(state: &State, params: &Map<String, Value>) -> Result<Value, RpcEr
     let only = parse_lang(&p)?;
     let cfg = state.reload_config();
     modules::check(state.tts.service.module, &cfg)?;
-    let all = onecore::voices().map_err(engine_error)?;
+    let all = emberwick_tts::voices().map_err(engine_error)?;
     let mut defaults = Map::new();
     for lang in Lang::ALL {
         let configured = cfg
@@ -211,7 +209,7 @@ pub fn voices(state: &State, params: &Map<String, Value>) -> Result<Value, RpcEr
             .map(str::to_string);
         let default = match configured {
             Some(id) => Some(id),
-            None => onecore::default_voice(lang)
+            None => emberwick_tts::default_voice(lang)
                 .map_err(engine_error)?
                 .map(|v| v.id),
         };
@@ -279,7 +277,7 @@ fn parse_speak<'a>(p: &Params<'a>, cfg: &Config) -> Result<Speak<'a>, RpcError> 
         plain,
     };
     if let Some(id) = p.str("voice")?.filter(|v| !v.trim().is_empty()) {
-        let voices = onecore::voices().map_err(engine_error)?;
+        let voices = emberwick_tts::voices().map_err(engine_error)?;
         let Some(voice) = voices.iter().find(|v| v.id.eq_ignore_ascii_case(id.trim())) else {
             return Err(RpcError::invalid_params(tr!(
                 "Die Stimme „{id}“ ist nicht installiert (siehe tts.voices).",
@@ -365,7 +363,7 @@ pub fn speak(
     let run = state
         .tts
         .service
-        .run("onecore", || load(state), |speaker| Ok(speaker.clone()))?;
+        .run(engine_name(), || load(state), |speaker| Ok(speaker.clone()))?;
     let speaker = run.value;
     if !s.queue {
         for id in state.tts.of_connection(conn.id) {
@@ -393,9 +391,18 @@ pub fn speak(
     Ok(json!({ "utterance": name(id), "load_ms": run.load_ms }))
 }
 
+/// For `runtime.status`: which voices speak.
+fn engine_name() -> &'static str {
+    if emberwick_tts::pocket::voices(&emberwick_core::paths::models_dir()).is_empty() {
+        "onecore"
+    } else {
+        "pocket+onecore"
+    }
+}
+
 fn write_file(path: &Path, text: &str, req: &Request) -> Result<Value, RpcError> {
-    let mut engine = onecore::OneCore::new().map_err(engine_error)?;
-    let r = render::render(&mut engine, text, req).map_err(engine_error)?;
+    let mut engine = emberwick_tts::all_engines().map_err(engine_error)?;
+    let r = render::render(engine.as_mut(), text, req).map_err(engine_error)?;
     let wav = render::wav_bytes(&r.audio).map_err(|e| RpcError::failed(e.to_string()))?;
     emberwick_core::files::write_user_file(path, &wav).map_err(|e| {
         RpcError::invalid_input(tr!(
@@ -417,6 +424,8 @@ fn write_file(path: &Path, text: &str, req: &Request) -> Result<Value, RpcError>
         "voice": r.voice.id,
         "segments": r.parts.iter().map(|p| json!({
             "text": p.text,
+            "lang": p.lang.code(),
+            "voice": p.voice,
             "start_ms": p.start_ms,
             "duration_ms": p.duration_ms,
         })).collect::<Vec<_>>(),

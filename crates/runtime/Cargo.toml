@@ -20,7 +20,8 @@ emberwick-ocr = { path = "../ocr" }
 emberwick-ort = { path = "../ort" }
 emberwick-runtime-client = { path = "../runtime-client" }
 emberwick-speech = { path = "../speech" }
-emberwick-tts = { path = "../tts" }
+# The local voices (Pocket TTS) run only here, in the speech output module.
+emberwick-tts = { path = "../tts", features = ["pocket"] }
 # Same as crates/store: SQLite compiled with MSVC's cl.exe, FTS5 included.
 rusqlite = { version = "0.40", default-features = false, features = ["bundled"] }
 serde_json = "1"

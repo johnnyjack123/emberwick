@@ -38,6 +38,9 @@ pub const WAKEWORD_MODELS: &str = "wakeword";
 pub const WAKEWORD_AUDIO: &str = "wakeword-audio";
 /// A German Windows voice (OneCore), for read-aloud; not on the CI runners.
 pub const ONECORE_DE: &str = "onecore-de";
+/// The local voices (packages `tts-pocket-mimi`, `-de`, `-en`); not published yet, so not
+/// on the CI runners. Point `EMBERWICK_MODELS_DIR` at a folder that has them.
+pub const POCKET_TTS: &str = "pocket-tts";
 
 /// Whether every `(group, path)` of `needs` exists. If not, the calling test
 /// should return early; the skip is reported, or the test panics if a missing

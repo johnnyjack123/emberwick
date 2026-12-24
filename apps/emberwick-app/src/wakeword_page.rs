@@ -1334,7 +1334,7 @@ fn play(ui: &AppWindow, index: usize) {
     ui.global::<WakeState>().set_playing(true);
     let weak: Weak<AppWindow> = ui.as_weak();
     std::thread::spawn(move || {
-        let audio = emberwick_tts::Audio {
+        let mut audio = emberwick_tts::Audio {
             samples: pcm
                 .iter()
                 .map(|s| (s.clamp(-1.0, 1.0) * 32_767.0) as i16)
@@ -1342,7 +1342,8 @@ fn play(ui: &AppWindow, index: usize) {
             rate: RATE as u32,
         };
         let mut sink = (emberwick_tts::player::Wasapi::factory())();
-        if let Err(e) = sink.play(&audio, &|| emberwick_tts::player::Flow::Play, &mut || {}) {
+        let flow = || emberwick_tts::player::Flow::Play;
+        if let Err(e) = sink.play(&mut audio, &mut emberwick_tts::player::complete, &flow, &mut || {}) {
             warn!("Wiedergabe der Aufnahme fehlgeschlagen: {e}");
         }
         sink.close();

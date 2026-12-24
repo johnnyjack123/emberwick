@@ -36,13 +36,30 @@ pub enum Flow {
     Stop,
 }
 
+/// More of a piece that is still being made: asked whenever the player has room.
+#[derive(Debug, PartialEq, Eq)]
+pub enum More {
+    Samples(Vec<i16>),
+    /// Nothing new yet; ask again.
+    Later,
+    /// The piece is complete.
+    End,
+}
+
+/// For audio that is complete from the start.
+pub fn complete() -> More {
+    More::End
+}
+
 pub trait Sink {
-    /// Plays `audio` to its end and returns `true`, or returns `false` early once
-    /// `flow` says [`Flow::Stop`]. While `flow` says [`Flow::Pause`] it holds.
-    /// `started` is called once the first samples are in the device.
+    /// Plays `audio`, extended by what `more` delivers, to its end and returns `true`,
+    /// or returns `false` early once `flow` says [`Flow::Stop`]. While `flow` says
+    /// [`Flow::Pause`] it holds. `started` is called once the first samples are in the
+    /// device.
     fn play(
         &mut self,
-        audio: &Audio,
+        audio: &mut Audio,
+        more: &mut dyn FnMut() -> More,
         flow: &dyn Fn() -> Flow,
         started: &mut dyn FnMut(),
     ) -> Result<bool, TtsError>;
@@ -71,10 +88,22 @@ impl NullSink {
     }
 }
 
+/// Takes everything `more` has now; `true` once the piece is complete.
+fn pull(audio: &mut Audio, more: &mut dyn FnMut() -> More) -> bool {
+    loop {
+        match more() {
+            More::Samples(s) => audio.samples.extend(s),
+            More::Later => return false,
+            More::End => return true,
+        }
+    }
+}
+
 impl Sink for NullSink {
     fn play(
         &mut self,
-        audio: &Audio,
+        audio: &mut Audio,
+        more: &mut dyn FnMut() -> More,
         flow: &dyn Fn() -> Flow,
         started: &mut dyn FnMut(),
     ) -> Result<bool, TtsError> {
@@ -82,10 +111,27 @@ impl Sink for NullSink {
         started();
         let step = (audio.rate as usize * STEP_MS as usize / 1000).max(1);
         let mut pos = 0;
+        let mut ended = false;
         // Paced against a clock: sleeping a fixed step per step would add each
         // sleep's overshoot and stretch the audio.
         let mut t0 = Instant::now();
-        while pos < audio.samples.len() {
+        loop {
+            if !ended {
+                ended = pull(audio, more);
+            }
+            if pos >= audio.samples.len() {
+                if ended {
+                    break;
+                }
+                // Waiting for the voice: the clock waits too (a real device would play silence).
+                let p = Instant::now();
+                std::thread::sleep(Duration::from_millis(2));
+                t0 += p.elapsed();
+                if flow() == Flow::Stop {
+                    return Ok(false);
+                }
+                continue;
+            }
             match flow() {
                 Flow::Stop => return Ok(false),
                 Flow::Pause => {
@@ -131,7 +177,8 @@ const FADE_MS: u32 = 15;
 impl Sink for Wasapi {
     fn play(
         &mut self,
-        audio: &Audio,
+        audio: &mut Audio,
+        more: &mut dyn FnMut() -> More,
         flow: &dyn Fn() -> Flow,
         started: &mut dyn FnMut(),
     ) -> Result<bool, TtsError> {
@@ -149,7 +196,7 @@ impl Sink for Wasapi {
             let Some(stream) = self.stream.as_mut() else {
                 continue;
             };
-            match stream.play(audio, &mut pos, flow, &mut started) {
+            match stream.play(audio, more, &mut pos, flow, &mut started) {
                 Ok(done) => return Ok(done),
                 // Headphones unplugged: continue on the new default device.
                 Err(e) if e.code() == AUDCLNT_E_DEVICE_INVALIDATED && !reopened => {
@@ -368,13 +415,18 @@ impl Stream {
 
     fn play(
         &mut self,
-        audio: &Audio,
+        audio: &mut Audio,
+        more: &mut dyn FnMut() -> More,
         pos: &mut usize,
         flow: &dyn Fn() -> Flow,
         started: &mut Option<&mut dyn FnMut()>,
     ) -> windows::core::Result<bool> {
         let queue = self.frames(QUEUE_MS);
+        let mut ended = false;
         loop {
+            if !ended {
+                ended = pull(audio, more);
+            }
             match flow() {
                 Flow::Play => {}
                 Flow::Pause => {
@@ -400,6 +452,11 @@ impl Stream {
                 }
             }
             if *pos >= audio.samples.len() {
+                if !ended {
+                    // The voice is still making the rest; the device plays what it has.
+                    self.wait(5);
+                    continue;
+                }
                 // Everything is queued: wait until it was heard.
                 // SAFETY: running stream on this thread.
                 if unsafe { self.client.GetCurrentPadding()? } == 0 {
@@ -438,11 +495,20 @@ mod tests {
         let mut sink = NullSink::default();
         let mut started = 0;
         let done = sink
-            .play(&audio(500), &|| Flow::Play, &mut || started += 1)
+            .play(&mut audio(500), &mut complete, &|| Flow::Play, &mut || started += 1)
             .unwrap();
         assert!(done);
         assert_eq!(started, 1);
         assert_eq!(sink.samples.load(Ordering::Relaxed), 8000);
+    }
+
+    #[test]
+    fn null_sink_plays_what_arrives_later() {
+        let mut sink = NullSink::default();
+        let mut blocks = vec![More::End, More::Samples(vec![1; 300]), More::Later, More::Samples(vec![1; 200])];
+        let mut more = || blocks.pop().unwrap_or(More::End);
+        assert!(sink.play(&mut audio(10), &mut more, &|| Flow::Play, &mut || ()).unwrap());
+        assert_eq!(sink.samples.load(Ordering::Relaxed), 160 + 500);
     }
 
     #[test]
@@ -457,7 +523,11 @@ mod tests {
                 Flow::Play
             }
         };
-        assert!(!sink.play(&audio(500), &flow, &mut || ()).unwrap());
+        assert!(
+            !sink
+                .play(&mut audio(500), &mut complete, &flow, &mut || ())
+                .unwrap()
+        );
         assert_eq!(sink.samples.load(Ordering::Relaxed), 3 * 160);
     }
 
@@ -472,9 +542,12 @@ mod tests {
                 ((i as f32 * 440.0 * std::f32::consts::TAU / rate as f32).sin() * 3000.0) as i16
             })
             .collect();
-        let tone = Audio { samples, rate };
+        let mut tone = Audio { samples, rate };
         let mut sink = Wasapi::default();
-        assert!(sink.play(&tone, &|| Flow::Play, &mut || ()).unwrap());
+        assert!(
+            sink.play(&mut tone, &mut complete, &|| Flow::Play, &mut || ())
+                .unwrap()
+        );
         sink.close();
     }
 }
