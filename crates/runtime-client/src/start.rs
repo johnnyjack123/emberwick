@@ -83,21 +83,28 @@ pub fn registered_path(name: &str) -> Option<PathBuf> {
 /// Starts the runtime ([`runtime_exe`] with `--runtime`) without waiting for it.
 /// A second start while one runs is harmless: the newcomer exits. It breaks away
 /// from the client's job object (terminals, IDEs, Electron apps use them), so it
-/// can serve other clients after this one has exited.
+/// can serve other clients after this one has exited. Logged in the client's log:
+/// a runtime that vanished without a word in its own log shows up here as the
+/// moment the next client found it gone.
 pub fn start_runtime() -> Result<(), Error> {
     let exe = runtime_exe().ok_or(Error::NotInstalled)?;
     // Breaking away fails in jobs that forbid it; then the runtime lives with
     // the client's job.
-    spawn(&exe, CREATE_BREAKAWAY_FROM_JOB)
+    let pid = spawn(&exe, CREATE_BREAKAWAY_FROM_JOB)
         .or_else(|_| spawn(&exe, PROCESS_CREATION_FLAGS(0)))
-        .map_err(|e| Error::Start(format!("{}: {e}", exe.display())))
+        .map_err(|e| Error::Start(format!("{}: {e}", exe.display())))?;
+    emberwick_core::info!(
+        "Laufzeit lief nicht, gestartet: {} (PID {pid})",
+        exe.display()
+    );
+    Ok(())
 }
 
 /// `CreateProcessW` without handle inheritance: `std::process::Command` passes on
 /// every inheritable handle, e.g. the client's redirected stdout, and a shell
 /// waiting for that pipe would then wait for the runtime to exit.
-fn spawn(exe: &Path, flags: PROCESS_CREATION_FLAGS) -> windows::core::Result<()> {
-    spawn_program(exe, app::ARG_RUNTIME, flags).map(|_| ())
+fn spawn(exe: &Path, flags: PROCESS_CREATION_FLAGS) -> windows::core::Result<u32> {
+    spawn_program(exe, app::ARG_RUNTIME, flags)
 }
 
 /// Starts `exe` with `args` without waiting and without passing on handles; its
