@@ -37,8 +37,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, DefWindowProcW, DestroyWindow, DispatchMessageW, KillTimer,
     MSG, MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, PM_REMOVE, PeekMessageW,
     PostQuitMessage, QS_ALLINPUT, RegisterWindowMessageW, SetTimer, TranslateMessage, WM_APP,
-    WM_CLOSE, WM_CONTEXTMENU, WM_COPYDATA, WM_DESTROY, WM_ENDSESSION, WM_HOTKEY, WM_QUIT, WM_TIMER,
-    WS_EX_TOOLWINDOW, WS_POPUP,
+    WM_CLOSE, WM_CONTEXTMENU, WM_COPYDATA, WM_DESTROY, WM_ENDSESSION, WM_HOTKEY,
+    WM_QUERYENDSESSION, WM_QUIT, WM_TIMER, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use windows::core::w;
 
@@ -211,7 +211,7 @@ pub fn run(opts: Options) -> i32 {
 
     let code = daemon.run_loop();
     daemon.shutdown();
-    info!("Beendet");
+    info!("Beendet (Code {code})");
     code
 }
 
@@ -661,6 +661,29 @@ impl Daemon {
     }
 }
 
+/// Why Windows ends the session, from the `lParam` of `WM_QUERYENDSESSION` and
+/// `WM_ENDSESSION`. `ENDSESSION_CLOSEAPP`: an installer or update frees files through
+/// the Restart Manager, which ends the process if it does not exit.
+fn end_reason(lparam: LPARAM) -> String {
+    const CLOSEAPP: isize = 0x1;
+    const CRITICAL: isize = 0x4000_0000;
+    const LOGOFF: isize = 0x8000_0000;
+    let mut parts = Vec::new();
+    if lparam.0 & CLOSEAPP != 0 {
+        parts.push("Programm soll schließen (Restart Manager)");
+    }
+    if lparam.0 & CRITICAL != 0 {
+        parts.push("erzwungen");
+    }
+    if lparam.0 & LOGOFF != 0 {
+        parts.push("Abmelden");
+    }
+    if parts.is_empty() {
+        parts.push("Herunterfahren oder Neustart");
+    }
+    format!("{}, lParam {:#x}", parts.join(", "), lparam.0)
+}
+
 fn mode_for(action: KeyAction) -> Option<WorkerMode> {
     match action {
         KeyAction::Assistant => Some(WorkerMode::Assist),
@@ -737,13 +760,23 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             }
             LRESULT(0)
         }
+        WM_QUERYENDSESSION => {
+            info!("Windows fragt, ob die Sitzung enden darf ({})", end_reason(lparam));
+            LRESULT(1)
+        }
+        // Logged here, not in the event loop: Windows may end the process as soon as
+        // this returns.
         WM_ENDSESSION => {
             if wparam.0 != 0 {
+                info!("Windows beendet die Sitzung ({}), räume auf", end_reason(lparam));
                 push(Event::EndSession);
+            } else {
+                info!("Ende der Sitzung abgebrochen");
             }
             LRESULT(0)
         }
         WM_CLOSE => {
+            info!("WM_CLOSE erhalten (etwa taskkill ohne /F), beende");
             push(Event::Command {
                 cmd: Command::Quit,
                 sender: None,
@@ -762,5 +795,21 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         // SAFETY: default handling for everything else.
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_end_reasons_are_named() {
+        assert_eq!(
+            end_reason(LPARAM(0)),
+            "Herunterfahren oder Neustart, lParam 0x0"
+        );
+        assert!(end_reason(LPARAM(0x1)).starts_with("Programm soll schließen (Restart Manager)"));
+        let logoff = end_reason(LPARAM(0x8000_0000 | 0x4000_0000));
+        assert!(logoff.starts_with("erzwungen, Abmelden"), "{logoff}");
     }
 }
