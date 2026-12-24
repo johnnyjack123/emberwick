@@ -871,10 +871,12 @@ pub fn field(path: &str) -> FieldOverride {
         "runtime.tts.idle_s" => FieldOverride {
             label: Some(UNLOAD_AFTER),
             help: Some(t(
-                "So lange nach dem Vorlesen bleibt die Sprachausgabe im Arbeitsspeicher (mit den \
-                 eigenen Stimmen rund 300 MB, mit denen von Windows rund 20 MB).",
-                "How long speech output stays in memory after reading aloud (about 300 MB with \
-                 the own voices, about 20 MB with the Windows ones).",
+                "So lange nach dem Vorlesen bleibt die Sprachausgabe im Arbeitsspeicher: mit den \
+                 eigenen Stimmen rund 250 MB für eine Sprache, rund 400 MB für beide; mit denen \
+                 von Windows rund 20 MB.",
+                "How long speech output stays in memory after reading aloud: with the own voices \
+                 about 250 MB for one language, about 400 MB for both; with the Windows ones \
+                 about 20 MB.",
             )),
             glyph: CLOCK,
             control: Some(Control::Number {

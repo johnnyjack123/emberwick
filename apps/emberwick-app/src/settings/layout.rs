@@ -77,8 +77,8 @@ impl Block {
                 runtime = runtime
             ),
             Block::TtsShare => tr!(
-                "Die {runtime} stellt die Sprachausgabe auch anderen Programmen auf diesem Gerät bereit. Der Assistent liest mit seiner eigenen vor und bleibt davon unberührt.",
-                "The {runtime} offers speech output to other programs on this device too. The assistant reads aloud with its own and is not affected.",
+                "Die {runtime} stellt die Sprachausgabe auch anderen Programmen auf diesem Gerät bereit. Die eigenen Stimmen laufen nur in ihr: Ist das Modul aus, liest auch der Assistent mit den Stimmen von Windows vor.",
+                "The {runtime} offers speech output to other programs on this device too. The own voices run only in it: with the module off, the assistant reads aloud with the Windows voices too.",
                 runtime = runtime
             ),
             Block::WakeShare => tr!(

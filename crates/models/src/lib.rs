@@ -410,8 +410,8 @@ pub static PACKAGES: &[Package] = &[
         id: "tts-pocket-de",
         name: Text::new("Vorlesen: Pocket TTS, Deutsch (int8)", "Read aloud: Pocket TTS, German (int8)"),
         purpose: Text::new(
-            "Natürlich klingende Stimmen, die auf dem Rechner laufen: George, Vera, Caro Davy und Bill Boerst. Beginnt nach etwa 0,1 s zu sprechen und braucht dabei etwa 300 MB Arbeitsspeicher.",
-            "Natural-sounding voices that run on this PC: George, Vera, Caro Davy and Bill Boerst. Starts speaking after about 0.1 s and uses about 300 MB of memory meanwhile.",
+            "Natürlich klingende Stimmen, die auf dem Rechner laufen: George, Vera, Caro Davy und Bill Boerst. Beginnt fast sofort zu sprechen und braucht dabei etwa 250 MB Arbeitsspeicher, zusammen mit Englisch etwa 400 MB.",
+            "Natural-sounding voices that run on this PC: George, Vera, Caro Davy and Bill Boerst. Starts speaking almost at once and uses about 250 MB of memory meanwhile, about 400 MB together with English.",
         ),
         glyph: "\u{E767}",
         folder: "tts/pocket-de",
