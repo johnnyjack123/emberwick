@@ -74,8 +74,9 @@ Download `emberwick-setup-arm64.exe` or `emberwick-setup-x64.exe` from the
 [latest release](https://github.com/johnnyjack123/emberwick/releases) (the first ones are previews) and run
 it. It installs to `%LOCALAPPDATA%\Programs\Emberwick`, downloads the text recognition model with SHA-256
 checks and can be removed from *Settings › Apps*. Speech recognition, the voices and the search models come
-from the app's *Models* page (or `--models`, below). The setup is signed with Emberwick's own certificate, so Windows
-SmartScreen shows an unknown publisher. Every build on `main` also leaves both setups as artifacts of the
+from the app's *Models* page (or `--models`, below). The setup itself is not code-signed, so Windows SmartScreen warns
+about an unknown publisher (*More info › Run anyway*); the app package inside is signed with Emberwick's
+own certificate. Every build on `main` also leaves both setups as artifacts of the
 GitHub Actions workflow `Build` (kept for 7 days).
 
 `emberwick-setup.exe --dry-run --target <folder>` walks through the whole setup without changing the
