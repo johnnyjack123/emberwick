@@ -9,6 +9,7 @@
 
 pub mod bench;
 pub mod instance;
+pub mod rows;
 pub mod script;
 pub mod translations;
 pub mod win;

@@ -16,6 +16,7 @@ use emberwick_core::app;
 use emberwick_core::config::Config;
 use emberwick_core::ipc::{self, Command, HotkeyState};
 use emberwick_core::tr;
+use emberwick_fluent::rows;
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, VecModel};
 
 use crate::ui::{self, Severity};
@@ -222,9 +223,9 @@ fn show_rows() {
         };
         let notes = logic::of_kind(&c.folders, Kind::Notes);
         let photos = logic::of_kind(&c.folders, Kind::Photos);
-        c.rows.set_vec(notes.iter().map(|f| row(f, Kind::Notes)).collect::<Vec<_>>());
-        c.photo_rows
-            .set_vec(photos.iter().map(|f| row(f, Kind::Photos)).collect::<Vec<_>>());
+        // In place: the page polls every second while a folder syncs.
+        rows::update_eq(&c.rows, notes.iter().map(|f| row(f, Kind::Notes)).collect());
+        rows::update_eq(&c.photo_rows, photos.iter().map(|f| row(f, Kind::Photos)).collect());
     });
 }
 

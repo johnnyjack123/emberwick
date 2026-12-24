@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use emberwick_core::config::{Config, EmbedModelKind};
 use emberwick_core::{app, error, files, info, tr, warn};
+use emberwick_fluent::rows;
 use emberwick_fluent::{instance, win};
 use emberwick_models::modules::{MODULES, Module};
 use emberwick_models::{PACKAGES, Package, State, human_size};
@@ -61,6 +62,8 @@ struct Ctl {
     snapshot: Snapshot,
     modules: Rc<VecModel<ModuleRow>>,
     packages: Rc<VecModel<PackageRow>>,
+    apps: Rc<VecModel<AppRow>>,
+    indexes: Rc<VecModel<IndexRow>>,
     /// Running downloads, checks, installs and uninstalls, by package or module id.
     jobs: HashMap<String, Arc<AtomicBool>>,
     /// Progress of a module's install or uninstall: fraction and text.
@@ -120,6 +123,11 @@ pub fn run(options: &Options, started: Instant) -> i32 {
         .set_modules(ModelRc::from(modules.clone()));
     ui.global::<ModelsState>()
         .set_packages(ModelRc::from(packages.clone()));
+    // Refreshed in place every few seconds: see `emberwick_fluent::rows::update`.
+    let apps = Rc::new(VecModel::<AppRow>::default());
+    let indexes = Rc::new(VecModel::<IndexRow>::default());
+    ui.global::<ApprovalsState>().set_apps(ModelRc::from(apps.clone()));
+    ui.global::<IndexState>().set_indexes(ModelRc::from(indexes.clone()));
     CTL.with(|c| {
         *c.borrow_mut() = Some(Ctl {
             worker: Worker::spawn(rpc),
@@ -128,6 +136,8 @@ pub fn run(options: &Options, started: Instant) -> i32 {
             snapshot: Snapshot::default(),
             modules,
             packages,
+            apps,
+            indexes,
             jobs: HashMap::new(),
             module_progress: HashMap::new(),
             bad: HashMap::new(),
@@ -503,7 +513,7 @@ fn show_local(ui: &ManagerWindow) {
             EmbedModelKind::Gemma => 0,
             EmbedModelKind::E5 => 1,
         });
-        let rows: Vec<PackageRow> = PACKAGES
+        let package_rows: Vec<PackageRow> = PACKAGES
             .iter()
             .enumerate()
             .map(|(i, p)| {
@@ -516,7 +526,7 @@ fn show_local(ui: &ManagerWindow) {
                 package_row(p, &dir, &c.config, c.bad.get(p.id))
             })
             .collect();
-        c.packages.set_vec(rows);
+        rows::update_eq(&c.packages, package_rows);
     });
     models.set_switch_note(
         tr!(
@@ -592,20 +602,22 @@ fn show_remote(ui: &ManagerWindow) {
             .and_then(|r| r.as_ref().ok())
             .and_then(|v| v["folders"].as_array().cloned())
             .unwrap_or_default();
-        let rows: Vec<ModuleRow> = MODULES
+        let module_rows: Vec<ModuleRow> = MODULES
             .iter()
             .map(|m| module_row(m, status.map(|s| &s["modules"][m.id]), &folders, &dir, c))
             .collect();
-        c.modules.set_vec(rows);
+        rows::update_eq(&c.modules, module_rows);
 
         let approvals_known = matches!(c.snapshot.approvals, Some(Ok(_)));
         let approvals = ui.global::<ApprovalsState>();
-        approvals.set_apps(ModelRc::new(VecModel::from(app_rows(&folders))));
+        rows::update(&c.apps, app_rows(&folders), |a, b| {
+            (&a.name, &a.exe, &a.dir) == (&b.name, &b.exe, &b.dir) && rows::same_rows(&a.folders, &b.folders)
+        });
         approvals.set_loaded(approvals_known);
         let index = ui.global::<IndexState>();
-        let rows: Vec<IndexRow> = folders.iter().map(index_row).collect();
-        let syncing = rows.iter().any(|r| r.syncing);
-        index.set_indexes(ModelRc::new(VecModel::from(rows)));
+        let index_rows: Vec<IndexRow> = folders.iter().map(index_row).collect();
+        let syncing = index_rows.iter().any(|r| r.syncing);
+        rows::update_eq(&c.indexes, index_rows);
         index.set_loaded(approvals_known);
         syncing
     })

@@ -130,7 +130,7 @@ pub fn rescan(ui: &AppWindow) {
                 status_row(p, &dir, &c.config, c.bad.get(p.id))
             })
             .collect();
-        c.rows.set_vec(rows);
+        emberwick_fluent::rows::update_eq(&c.rows, rows);
     });
     let extra = models::extra_files(&dir);
     state.set_extra(if extra.is_empty() {

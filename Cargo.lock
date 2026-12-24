@@ -1413,6 +1413,7 @@ version = "0.1.0"
 dependencies = [
  "embed-resource",
  "emberwick-core",
+ "emberwick-fluent",
  "emberwick-markdown",
  "emberwick-models",
  "emberwick-net",
