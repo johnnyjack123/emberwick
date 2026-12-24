@@ -73,10 +73,10 @@ impl Default for Config {
 pub struct Hotkeys {
     /// Die Copilot-Taste startet den Assistenten bzw. die Bildschirmsuche.
     /// Dafür muss die App in den Windows-Einstellungen als Anbieter der Copilot-Taste
-    /// ausgewählt sein (Einstellungen › Personalisierung › Texteingabe).
+    /// ausgewählt sein (Einstellungen › Bluetooth und Geräte › Tastatur).
     /// en: The Copilot key starts the assistant or screen search. The app must be
-    /// chosen as the Copilot key provider in Windows (Settings › Personalization ›
-    /// Text input).
+    /// chosen as the Copilot key provider in Windows (Settings › Bluetooth & devices ›
+    /// Keyboard).
     pub copilot_key: bool,
     /// Was beim kurzen Tippen auf die Copilot-Taste passiert.
     /// en: What a short tap on the Copilot key does.

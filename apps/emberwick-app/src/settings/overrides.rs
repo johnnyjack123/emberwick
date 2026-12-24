@@ -253,10 +253,13 @@ pub fn field(path: &str) -> FieldOverride {
         "hotkeys.copilot_key" => FieldOverride {
             label: Some(t("Copilot-Taste verwenden", "Use the Copilot key")),
             help: Some(t(
-                "Dafür muss die App in Windows als Anbieter der Copilot-Taste ausgewählt sein \
-                 (Einstellungen › Personalisierung › Texteingabe).",
-                "The app must be chosen as the Copilot key provider in Windows \
-                 (Settings › Personalization › Text input).",
+                "Dafür muss die App in Windows als Anbieter der Copilot-Taste ausgewählt sein: \
+                 Einstellungen › Bluetooth und Geräte › Tastatur › „Copilot-Taste auf der \
+                 Tastatur anpassen“ (in älteren Windows-Versionen unter Personalisierung › \
+                 Texteingabe).",
+                "The app must be chosen as the Copilot key provider in Windows: Settings › \
+                 Bluetooth & devices › Keyboard › \"Customize Copilot key on keyboard\" (in \
+                 older versions of Windows under Personalization › Text input).",
             )),
             glyph: KEYBOARD,
             ..o()

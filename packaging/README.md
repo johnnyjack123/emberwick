@@ -18,8 +18,8 @@ Kontextmenü des Explorers von Windows 11 (siehe „Explorer-Kontextmenü“).
 
 ## Ablauf der Copilot-Taste
 
-1. Nutzer wählt „Emberwick“ unter *Einstellungen › Personalisierung › Texteingabe ›
-   Copilot-Taste auf der Tastatur anpassen*.
+1. Nutzer wählt „Emberwick“ unter *Einstellungen › Bluetooth und Geräte › Tastatur ›
+   Copilot-Taste auf der Tastatur anpassen* (früher *Personalisierung › Texteingabe*).
 2. Läuft `emberwick.exe` bereits, schickt Windows die Taste als Fenstermeldung `WM_APP + 1` an dessen
    verstecktes Fenster („Fast Path“): `wParam` 0 = Tippen, 1 = Halten beginnt, 2 = Halten endet.
 3. Läuft nichts, startet Windows `emberwick.exe emberwick-copilotkey://?state=Tap|Down|Up`. Das neue
@@ -280,8 +280,8 @@ einmal zu drücken: Ein Low-Level-Tastatur-Hook (nur solange die Frage offen ist
 LWin+LShift+F23, schluckt es und schickt eine unbelegte Taste (vkE8) hinterher, damit das Loslassen
 von Win nicht das Startmenü öffnet.
 
-Welche App die Taste öffnet, wählt der Nutzer unter *Einstellungen › Personalisierung › Texteingabe ›
-Copilot-Taste auf der Tastatur anpassen*. Gespeichert wird das unter
+Welche App die Taste öffnet, wählt der Nutzer unter *Einstellungen › Bluetooth und Geräte › Tastatur ›
+Copilot-Taste auf der Tastatur anpassen* (früher *Personalisierung › Texteingabe*). Gespeichert wird das unter
 `HKCU\Software\Microsoft\Windows\Shell\BrandedKey` (`BrandedKeyChoiceType` = `App`,
 `AppAumid` = `<Paketfamilie>!App`). Die Paketfamilie (`Emberwick.App_<Herausgeber-ID>`) leitet Windows
 aus Paketname und Herausgeber ab; das Setup liest sie aus der Registrierung bzw. berechnet sie
@@ -289,7 +289,13 @@ aus Paketname und Herausgeber ab; das Setup liest sie aus der Registrierung bzw.
 **Lesen** („Check if your app is the user's target … by querying“) und verlangt, die Wahl des Nutzers
 zu respektieren; Administratoren steuern sie über die Richtlinie `WindowsAI/SetCopilotHardwareKey`.
 Das Setup schreibt dort deshalb nichts: Es liest den Wert und zeigt, falls die Taste noch nicht zur App
-führt, einen Knopf, der die Einstellungsseite öffnet (`ms-settings:personalization-textinput`).
+führt, einen Knopf, der die Einstellung öffnet (`ms-settings:personalization-textinput-copilot-hardwarekey`).
+Das ist ein Link auf die Einstellung selbst, nicht auf eine Seite: Windows hat sie von *Personalisierung ›
+Texteingabe* (`ms-settings:personalization-textinput`) nach *Bluetooth und Geräte › Tastatur*
+(`ms-settings:devices-keyboard`) verschoben, und `SystemSettings.dll` löst den Link dorthin auf, wo sie
+gerade steht (Tabelle der Links in `SystemSettings.dll`, Seite der Einstellung
+`SystemSettings_Personalize_TextInput_CopilotHardwareKeyboardChoice` in
+`C:\Windows\ImmersiveControlPanel\Settings\AllSystemSettings_*.xml`, Build 26300).
 
 Offen: Das Paket bringt einen eigenen Startmenü-Eintrag „Emberwick“ mit (startet `emberwick.exe`),
 neben der Verknüpfung auf die Client-App. Ihn auszublenden (`AppListEntry="none"`) ist ungetestet,

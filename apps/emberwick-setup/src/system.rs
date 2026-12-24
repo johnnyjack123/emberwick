@@ -606,8 +606,11 @@ pub fn copilot_key_opens(aumid: &str) -> bool {
     kind.as_deref() == Some("App") && app.is_some_and(|a| a.eq_ignore_ascii_case(aumid))
 }
 
-/// Settings page with „Copilot-Taste auf der Tastatur anpassen“.
-pub const COPILOT_SETTINGS_URI: &str = "ms-settings:personalization-textinput";
+/// The setting „Copilot-Taste auf der Tastatur anpassen“ itself. A link to the
+/// setting, not to a page: Windows 11 moved it from Personalization › Text input to
+/// Bluetooth & devices › Keyboard, and SystemSettings.dll resolves this link to
+/// wherever the setting lives (`SystemSettings_Personalize_TextInput_CopilotHardwareKeyboardChoice`).
+pub const COPILOT_SETTINGS_URI: &str = "ms-settings:personalization-textinput-copilot-hardwarekey";
 
 /// Whether no other program holds `chord` right now: registers and releases it.
 pub fn hotkey_is_free(chord: &Chord) -> bool {
