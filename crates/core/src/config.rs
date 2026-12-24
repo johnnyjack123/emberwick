@@ -760,9 +760,11 @@ pub struct RuntimeIndex {
     /// en: The search data is removed from memory after this many seconds without a request.
     pub idle_s: u32,
     /// Einlesen neuer Notizen und Fotos. Sparsam rechnet mit zwei Threads im Energiesparmodus von
-    /// Windows, der Rechner bleibt kühl und leise; schnell nutzt alle Leistungskerne. Beides nur am Netzteil.
+    /// Windows, der Rechner bleibt kühl und leise; schnell nutzt alle Kerne bis auf zwei, etwa viermal
+    /// so schnell, für Notizen mit bis zu 1 GB mehr Arbeitsspeicher. Beides nur am Netzteil.
     /// en: Reading new notes and photos. Economical computes on two threads in Windows' efficiency
-    /// mode and keeps the computer cool and quiet; fast uses all performance cores. Both only while plugged in.
+    /// mode and keeps the computer cool and quiet; fast uses all cores but two, about four times as
+    /// fast, with up to 1 GB more memory for notes. Both only while plugged in.
     pub speed: IndexSpeed,
 }
 

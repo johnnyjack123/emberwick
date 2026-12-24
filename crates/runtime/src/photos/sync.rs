@@ -5,7 +5,8 @@
 //! stopped sync resumes where it was. Photos are opened for reading only.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use serde_json::{Value, json};
@@ -30,6 +31,12 @@ pub trait Model {
     fn id(&self) -> String;
     /// A unit vector for a decoded photo (`decode::to_chw`).
     fn embed(&mut self, chw: Vec<f32>) -> Result<Vec<f32>, String>;
+    /// Photos of a batch decoded at once before the model sees them. With fast indexing
+    /// the model is quick enough (~60 ms a photo) that decoding one after another took
+    /// almost half the time.
+    fn decoders(&self) -> usize {
+        1
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -180,6 +187,12 @@ fn embed(
         if batch.is_empty() {
             return Ok(None);
         }
+        let path = |rel: &str| root.join(rel.replace('/', "\\"));
+        // One decoder decodes each photo just before the model needs it, as before.
+        let mut decoded = (model.decoders() > 1).then(|| {
+            let paths: Vec<PathBuf> = batch.iter().map(|(_, rel)| path(rel)).collect();
+            decode_all(&paths, model.decoders()).into_iter()
+        });
         let mut results = Vec::with_capacity(batch.len());
         let mut stop = None;
         let mut failed = None;
@@ -192,8 +205,11 @@ fn embed(
                 stop = Some(Stop::Battery);
                 break;
             }
-            let path = root.join(rel.replace('/', "\\"));
-            match wic.decode(&path) {
+            let d = match decoded.as_mut() {
+                Some(all) => all.next().flatten().unwrap_or_else(|| wic.decode(&path(&rel))),
+                None => wic.decode(&path(&rel)),
+            };
+            match d {
                 Ok(d) => match model.embed(decode::to_chw(&d.rgb)) {
                     Ok(v) => {
                         let found = table.map(|t| t.tag(&v)).unwrap_or_default();
@@ -240,6 +256,45 @@ fn embed(
             return Ok(stop);
         }
     }
+}
+
+type Decoded = Result<decode::Decoded, Failure>;
+
+/// Decodes `paths` in their order on up to `threads` threads, each with its own WIC
+/// factory; `None` for a path no thread got to (no factory, no thread).
+fn decode_all(paths: &[PathBuf], threads: usize) -> Vec<Option<Decoded>> {
+    let threads = threads.clamp(1, paths.len().max(1));
+    let next = AtomicUsize::new(0);
+    let done: Vec<Vec<(usize, Decoded)>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..threads)
+            .map(|_| {
+                let next = &next;
+                let work = move || {
+                    let mut out = Vec::new();
+                    let Ok(own) = Wic::new() else {
+                        return out;
+                    };
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(path) = paths.get(i) else {
+                            return out;
+                        };
+                        out.push((i, own.decode(path)));
+                    }
+                };
+                std::thread::Builder::new().name("photo-decode".into()).spawn_scoped(scope, work)
+            })
+            .collect();
+        handles
+            .into_iter()
+            .filter_map(|h| h.ok()?.join().ok())
+            .collect()
+    });
+    let mut out: Vec<Option<Decoded>> = paths.iter().map(|_| None).collect();
+    for (i, d) in done.into_iter().flatten() {
+        out[i] = Some(d);
+    }
+    out
 }
 
 /// Tags every stored vector again if the table changed; returns how many photos.
@@ -368,6 +423,48 @@ pub(crate) mod tests {
         let r = sync(&mut db, &root, None, None, &power);
         assert_eq!((r.removed, r.added, r.stopped, r.counts.pending), (1, 1, Some(Stop::NoModel), 1));
         assert!(!r.complete);
+    }
+
+    #[test]
+    fn photos_decoded_at_once_come_out_as_one_by_one() {
+        let dir = TestDir::new("photo-sync-decoders");
+        let root = dir.join("Fotos");
+        for (i, (w, h)) in [(320, 240), (300, 300), (240, 320), (400, 300), (300, 200), (256, 256)].into_iter().enumerate() {
+            write_quadrants(&root.join(format!("{i}.jpg")), w, h, (i == 2).then_some(6), false);
+        }
+        files::write(root.join("kaputt.jpg"), b"kein JPEG").unwrap();
+        write_quadrants(&root.join("klein.png"), 32, 32, None, true);
+        files::write(root.join("handy.heic"), b"kein HEIC").unwrap();
+
+        /// The fake model with several decoders.
+        struct Parallel(FakeModel);
+        impl Model for Parallel {
+            fn id(&self) -> String {
+                self.0.id()
+            }
+            fn embed(&mut self, chw: Vec<f32>) -> Result<Vec<f32>, String> {
+                self.0.embed(chw)
+            }
+            fn decoders(&self) -> usize {
+                3
+            }
+        }
+        let power = FakePower::new(true);
+        let mut one = Db::open(&dir.join("one.db")).unwrap();
+        let r1 = sync(&mut one, &root, Some(&mut FakeModel { calls: 0 }), None, &power);
+        let mut many = Db::open(&dir.join("many.db")).unwrap();
+        let mut parallel = Parallel(FakeModel { calls: 0 });
+        let r2 = sync(&mut many, &root, Some(&mut parallel), None, &power);
+        assert_eq!((r2.embedded, parallel.0.calls, r2.complete), (6, 6, true));
+        assert_eq!(r1.counts.skipped_json(), r2.counts.skipped_json());
+        for i in 0..6 {
+            let (a, b) = (
+                store::by_path(&one, &format!("{i}.jpg")).unwrap().unwrap(),
+                store::by_path(&many, &format!("{i}.jpg")).unwrap().unwrap(),
+            );
+            assert_eq!((a.width, a.height, &a.taken), (b.width, b.height, &b.taken), "{i}.jpg");
+            assert_eq!(store::vector_of(&one, a.id, DIM).unwrap(), store::vector_of(&many, b.id, DIM).unwrap());
+        }
     }
 
     #[test]

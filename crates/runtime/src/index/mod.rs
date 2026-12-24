@@ -663,6 +663,8 @@ fn worker(state: Arc<State>) {
 struct ServiceModel<'a> {
     state: &'a State,
     cfg: Config,
+    /// Extra sessions for fast indexing, dropped with the model after the notes.
+    parallel: embed::Parallel,
 }
 
 impl sync::Model for ServiceModel<'_> {
@@ -692,6 +694,26 @@ impl sync::Model for ServiceModel<'_> {
             .run(&embed::service_key(cfg), || embed::load(cfg), |e| e.embed(doc_text).map(|(v, _)| v))
             .map(|r| r.value)
             .map_err(|e| e.message)
+    }
+
+    fn plan(&mut self, pending: usize) -> Option<usize> {
+        self.parallel.plan(&self.cfg, pending)
+    }
+
+    fn embed_many(&mut self, texts: &[String]) -> Vec<Result<Vec<f32>, String>> {
+        let cfg = &self.cfg;
+        let Some(workers) = self.parallel.workers(cfg) else {
+            return sync::embed_each(self, texts);
+        };
+        // Only the tokenizer runs under the service's lock: a search waits for that, not
+        // for the whole batch.
+        let tokenized = self.state.embed.run(&embed::service_key(cfg), || embed::load(cfg), |e| {
+            Ok(texts.iter().map(|t| e.token_ids(t)).collect::<Vec<_>>())
+        });
+        match tokenized {
+            Ok(seqs) => workers.embed(&seqs.value),
+            Err(e) => vec![Err(e.message)],
+        }
     }
 }
 
@@ -742,12 +764,22 @@ fn sync_one(state: &Arc<State>, id: &str) {
     let with_photos = content.contains(&Content::Photos);
     let model_ready = notes && cfg.runtime.embed.enabled && modules::check(state.embed.module, &cfg).is_ok();
     let photo_model_ready = with_photos && photos::model_ready(state, &cfg);
-    let mut model = ServiceModel { state, cfg: cfg.clone() };
-    // Efficiency mode only while there is work for a model, and only if the user did
-    // not ask for fast indexing; then this thread runs at normal priority as well, or
-    // the model's other threads would wait for it.
+    let mut model = ServiceModel {
+        state,
+        cfg: cfg.clone(),
+        parallel: embed::Parallel::default(),
+    };
+    // Efficiency mode only while there is work for a model; with fast indexing high QoS
+    // instead, and this thread at normal priority as well, or the model's other threads
+    // would wait for it.
     let working = (model_ready || photo_model_ready) && state.index.power.on_ac();
-    let _eco = (working && crate::power::index_eco(&cfg)).then(|| state.index.eco.background());
+    let _qos = working.then(|| {
+        if crate::power::index_eco(&cfg) {
+            state.index.eco.background()
+        } else {
+            state.index.eco.fast()
+        }
+    });
     let _foreground = (working && !crate::power::index_eco(&cfg)).then(crate::power::ForegroundThread::begin);
     let mut last_note = Instant::now() - PROGRESS_EVERY;
     let mut last_phase = None;
@@ -788,6 +820,8 @@ fn sync_one(state: &Arc<State>, id: &str) {
         }
         Ok(None)
     };
+    // The workers' memory is not needed for the photos.
+    drop(model);
     let photo_report = if with_photos && result.is_ok() {
         Some(sync_photos(state, id, &folder, &mut db, &cfg, photo_model_ready))
     } else {

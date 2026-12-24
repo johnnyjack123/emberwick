@@ -29,7 +29,8 @@ pub const MAX_FILES: usize = 200_000;
 /// Deeper than this, folders are not entered (and loops are impossible anyway,
 /// since links are never followed).
 const MAX_DEPTH: usize = 64;
-/// Vectors committed together; a stop loses at most this many.
+/// Vectors committed together when the model embeds one at a time; a stop loses at most
+/// this many.
 const EMBED_BATCH: usize = 16;
 
 /// What the sync needs from the embedding model.
@@ -41,6 +42,30 @@ pub trait Model {
     fn doc_text(&self, title: &str, text: &str) -> String;
     /// A unit vector.
     fn embed(&mut self, doc_text: &str) -> Result<Vec<f32>, String>;
+    /// Called once before `pending` chunks are embedded: how many texts each
+    /// [`Model::embed_many`] call should get, `None` for one at a time.
+    fn plan(&mut self, _pending: usize) -> Option<usize> {
+        None
+    }
+    /// Unit vectors for `texts`, in their order; a model that runs several at once
+    /// overrides it. May end early, but only after an error.
+    fn embed_many(&mut self, texts: &[String]) -> Vec<Result<Vec<f32>, String>> {
+        embed_each(self, texts)
+    }
+}
+
+/// [`Model::embed_many`] one text after another, stopping at the first error.
+pub fn embed_each<M: Model + ?Sized>(m: &mut M, texts: &[String]) -> Vec<Result<Vec<f32>, String>> {
+    let mut out = Vec::with_capacity(texts.len());
+    for text in texts {
+        let v = m.embed(text);
+        let failed = v.is_err();
+        out.push(v);
+        if failed {
+            break;
+        }
+    }
+    out
 }
 
 /// A note file as the directory lists it.
@@ -434,7 +459,8 @@ fn read_one(
     Ok(())
 }
 
-/// Embeds the chunks still without a vector, a few at a time.
+/// Embeds the chunks still without a vector, a few at a time (as many as the model
+/// runs at once, if it runs several).
 fn embed_pending(
     db: &mut Db,
     m: &mut dyn Model,
@@ -444,29 +470,29 @@ fn embed_pending(
 ) -> Result<(), String> {
     let counts = db.counts()?;
     let total = (counts.chunks - counts.embedded) as usize;
+    let per_batch = m.plan(total).unwrap_or(EMBED_BATCH).max(1);
     let mut done = 0;
     loop {
         if let Some(s) = stopped(hooks) {
             r.stopped = Some(s);
             return Ok(());
         }
-        let batch = db.pending(EMBED_BATCH)?;
+        let batch = db.pending(per_batch)?;
         if batch.is_empty() {
             return Ok(());
         }
+        let texts: Vec<String> = batch.iter().map(|p| m.doc_text(&p.title, &p.text)).collect();
         let mut rows = Vec::with_capacity(batch.len());
         let mut failed = None;
-        for p in batch {
-            let text = m.doc_text(&p.title, &p.text);
-            match m.embed(&text) {
-                Ok(v) => rows.push((p.id, chunk_hash(model_id, &text), vector::to_blob(&v))),
+        for ((p, text), v) in batch.iter().zip(&texts).zip(m.embed_many(&texts)) {
+            match v {
+                Ok(v) => rows.push((p.id, chunk_hash(model_id, text), vector::to_blob(&v))),
                 Err(e) => {
-                    failed = Some(e);
-                    break;
+                    failed.get_or_insert(e);
                 }
             }
         }
-        // What was embedded is kept even if the next one failed.
+        // What was embedded is kept even if another one failed.
         db.set_vectors(&rows)?;
         r.chunks_embedded += rows.len();
         done += rows.len();
@@ -681,6 +707,69 @@ pub(crate) mod tests {
         assert_eq!((r.added, r.unchanged), (30, 10));
         assert!(r.complete);
         assert_eq!(db.counts().unwrap().files, 40);
+    }
+
+    #[test]
+    fn a_failed_section_keeps_the_rest_of_its_batch() {
+        /// Embeds several at once and fails on one text while `fail` is set.
+        struct Batches {
+            inner: FakeModel,
+            fail: bool,
+            planned: Vec<usize>,
+            calls: Vec<usize>,
+        }
+        impl Model for Batches {
+            fn id(&self) -> String {
+                self.inner.id()
+            }
+            fn chunk(&mut self, title: &str, text: &str, markdown: bool) -> Result<(NoteMeta, Vec<Chunk>), String> {
+                self.inner.chunk(title, text, markdown)
+            }
+            fn doc_text(&self, title: &str, text: &str) -> String {
+                self.inner.doc_text(title, text)
+            }
+            fn embed(&mut self, _: &str) -> Result<Vec<f32>, String> {
+                unreachable!("embed_many is overridden")
+            }
+            fn plan(&mut self, pending: usize) -> Option<usize> {
+                self.planned.push(pending);
+                Some(5)
+            }
+            fn embed_many(&mut self, texts: &[String]) -> Vec<Result<Vec<f32>, String>> {
+                self.calls.push(texts.len());
+                texts
+                    .iter()
+                    .map(|t| match self.fail && t.contains("Nummer 7 ") {
+                        true => Err("kaputt".to_string()),
+                        false => self.inner.embed(t),
+                    })
+                    .collect()
+            }
+        }
+        let dir = TestDir::new("sync-batches");
+        let data = TestDir::new("sync-batches-db");
+        for i in 0..12 {
+            write(&dir, &format!("n{i:02}.md"), &format!("# Notiz {i}\n\nInhalt Nummer {i} mit Wörtern.\n"));
+        }
+        let mut db = Db::open(&db::db_path(data.path(), "test")).unwrap();
+        let power = FakePower::new(true);
+        let mut m = Batches { inner: FakeModel::default(), fail: true, planned: Vec::new(), calls: Vec::new() };
+        let cancel = || false;
+        let mut progress = |_: Phase, _: usize, _: usize| {};
+        let mut changed = || {};
+        let hooks = Hooks { power: &power, cancel: &cancel, progress: &mut progress, changed: &mut changed };
+        let err = run(&mut db, dir.path(), Some(&mut m), hooks).unwrap_err();
+        assert_eq!(err, "kaputt");
+        assert_eq!((m.planned.as_slice(), m.calls.as_slice()), (&[12][..], &[5, 5][..]), "stops after the failed batch");
+        assert_eq!(db.counts().unwrap().embedded, 9, "the batch's other four are kept");
+
+        m.fail = false;
+        m.calls.clear();
+        let r = sync(&mut db, dir.path(), Some(&mut m), &power);
+        assert!(r.complete, "{r:?}");
+        assert_eq!((r.chunks_embedded, m.planned.as_slice(), m.calls.as_slice()), (3, &[12, 3][..], &[3][..]));
+        let counts = db.counts().unwrap();
+        assert_eq!(counts.embedded, counts.chunks);
     }
 
     /// Removes what the guard may not touch (denied names, the junction) before

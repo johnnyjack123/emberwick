@@ -3,17 +3,21 @@
 //!
 //! Clients say what a text is (`query` or `document`); the runtime adds the
 //! prefixes the model was trained with, so a client never depends on the model.
-//! One text per run (batch 1): the prototype found batching saves little on this CPU.
+//! One text per run (batch 1): batching saves little on this CPU, and padded batches
+//! give slightly different vectors (cosine 0.998 to the same text alone).
 //! Two threads by default, which leave the machine responsive while the index is
-//! built in the background; every performance core with fast indexing
-//! ([`crate::power::index_threads`]).
+//! built in the background ([`crate::power::index_threads`]). More threads hardly help
+//! a single section (Gemma: 1.6× faster with 7 threads, 10 cores spinning give 1.4×),
+//! so fast indexing runs several sections at once instead, each on its own
+//! single-threaded session ([`Workers`]).
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::{Value, json};
 
 use emberwick_core::config::{Config, EmbedModelKind};
-use emberwick_core::{files, tr};
+use emberwick_core::{files, info, tr, warn};
 use emberwick_ort::ort;
 use ort::session::Session;
 use ort::session::builder::GraphOptimizationLevel;
@@ -64,6 +68,9 @@ pub struct Spec {
     pub dim: usize,
     /// Dimensions a vector may be cut to (Matryoshka); the first is the full size.
     pub dims: &'static [usize],
+    /// Private memory of one more session in [`Workers`], measured (weights after
+    /// prepacking plus what a run needs).
+    worker_mb: usize,
 }
 
 pub static GEMMA: Spec = Spec {
@@ -79,6 +86,7 @@ pub static GEMMA: Spec = Spec {
     max_len: 512,
     dim: 768,
     dims: &[768, 512, 256, 128],
+    worker_mb: 80,
 };
 
 pub static E5: Spec = Spec {
@@ -94,6 +102,7 @@ pub static E5: Spec = Spec {
     max_len: 512,
     dim: 384,
     dims: &[384],
+    worker_mb: 130,
 };
 
 pub fn spec(kind: EmbedModelKind) -> &'static Spec {
@@ -212,68 +221,61 @@ pub struct Embedder {
     pad: u32,
 }
 
-impl Embedder {
-    pub fn load(spec: &'static Spec, models_dir: &Path, ort_dll: &Path, threads: usize) -> Result<Self, RpcError> {
-        let dir = spec.dir(models_dir);
-        let model = dir.join(spec.onnx);
-        // ONNX Runtime opens the graph and its external weights itself.
-        for f in std::iter::once(spec.onnx).chain(spec.data) {
-            emberwick_ort::check_file(&dir.join(f))
-                .map_err(|e| RpcError::unavailable(format!("{}: {e}", dir.join(f).display())))?;
-        }
-        let tok = Tokenizer::load(&dir.join("tokenizer.json"), spec.max_len).map_err(RpcError::unavailable)?;
-        let env = emberwick_ort::environment(ort_dll).map_err(|e| RpcError::unavailable(e.to_string()))?;
-        // Builder errors are not Send; converting inside the closure drops them.
-        let build = || -> ort::Result<Session> {
-            // Spinning workers would burn cores between the runs of a slow index build.
-            Session::builder(&env)?
-                .with_execution_providers([ort::ep::CPU::default().with_arena_allocator(true).build()])?
-                .with_optimization_level(GraphOptimizationLevel::All)?
-                .with_intra_threads(threads)?
-                .with_inter_threads(1)?
-                .with_intra_op_spinning(false)?
-                .with_memory_pattern(false)?
-                .commit_from_file(&model)
-        };
-        let session = build().map_err(|e| RpcError::unavailable(format!("{}: {e}", model.display())))?;
-        let mut inputs = Vec::new();
-        for i in session.inputs() {
-            match i.name() {
-                "input_ids" | "attention_mask" | "token_type_ids" => inputs.push(i.name().to_string()),
-                other => {
-                    return Err(RpcError::unavailable(format!(
-                        "{}: unbekannter Modelleingang {other}",
-                        model.display()
-                    )));
-                }
+/// Arena allocator for the session: the one session keeps it; the worker sessions drop
+/// it, which saved ~10 MB each at the same speed.
+#[derive(Clone, Copy)]
+enum Arena {
+    On,
+    Off,
+}
+
+/// A session of the model with `threads` intra-op threads and the names of its inputs.
+fn session(spec: &Spec, models_dir: &Path, ort_dll: &Path, threads: usize, arena: Arena) -> Result<(Session, Vec<String>), RpcError> {
+    let dir = spec.dir(models_dir);
+    let model = dir.join(spec.onnx);
+    // ONNX Runtime opens the graph and its external weights itself.
+    for f in std::iter::once(spec.onnx).chain(spec.data) {
+        emberwick_ort::check_file(&dir.join(f))
+            .map_err(|e| RpcError::unavailable(format!("{}: {e}", dir.join(f).display())))?;
+    }
+    let env = emberwick_ort::environment(ort_dll).map_err(|e| RpcError::unavailable(e.to_string()))?;
+    // Builder errors are not Send; converting inside the closure drops them.
+    let build = || -> ort::Result<Session> {
+        // Spinning workers would burn cores between the runs of a slow index build.
+        Session::builder(&env)?
+            .with_execution_providers([ort::ep::CPU::default()
+                .with_arena_allocator(matches!(arena, Arena::On))
+                .build()])?
+            .with_optimization_level(GraphOptimizationLevel::All)?
+            .with_intra_threads(threads)?
+            .with_inter_threads(1)?
+            .with_intra_op_spinning(false)?
+            .with_memory_pattern(false)?
+            .commit_from_file(&model)
+    };
+    let session = build().map_err(|e| RpcError::unavailable(format!("{}: {e}", model.display())))?;
+    let mut inputs = Vec::new();
+    for i in session.inputs() {
+        match i.name() {
+            "input_ids" | "attention_mask" | "token_type_ids" => inputs.push(i.name().to_string()),
+            other => {
+                return Err(RpcError::unavailable(format!(
+                    "{}: unbekannter Modelleingang {other}",
+                    model.display()
+                )));
             }
         }
-        let pad = tok.pad_id();
-        Ok(Self { spec, tok, session, inputs, pad })
     }
+    Ok((session, inputs))
+}
 
-    /// A unit vector of the full dimension for a text already in the model's format;
-    /// whether the text was cut to the model's length.
-    pub fn embed(&mut self, text: &str) -> Result<(Vec<f32>, bool), RpcError> {
-        let (mut ids, truncated) = self.tok.encode(text).map_err(RpcError::failed)?;
-        if ids.is_empty() {
-            ids.push(self.pad);
-        }
-        let v = self.run(&ids).map_err(|e| RpcError::failed(e.to_string()))?;
-        if v.len() != self.spec.dim {
-            return Err(RpcError::failed(format!(
-                "Das Modell lieferte {} statt {} Dimensionen.",
-                v.len(),
-                self.spec.dim
-            )));
-        }
-        Ok((v, truncated))
-    }
-
-    fn run(&mut self, ids: &[u32]) -> ort::Result<Vec<f32>> {
-        let l = ids.len();
+/// One text (token ids with the special tokens) through a session: a unit vector of the
+/// model's full dimension.
+fn infer(session: &mut Session, inputs: &[String], spec: &Spec, ids: &[u32]) -> Result<Vec<f32>, String> {
+    let l = ids.len();
+    let mut run = || -> ort::Result<Vec<f32>> {
         let mut feed: Vec<(String, ort::session::SessionInputValue)> = Vec::new();
-        for name in &self.inputs {
+        for name in inputs {
             let v: Vec<i64> = match name.as_str() {
                 "input_ids" => ids.iter().map(|&t| t as i64).collect(),
                 "attention_mask" => vec![1; l],
@@ -281,8 +283,8 @@ impl Embedder {
             };
             feed.push((name.clone(), Tensor::from_array(([1usize, l], v))?.into()));
         }
-        let out = self.session.run(feed)?;
-        let mut v = match self.spec.pooling {
+        let out = session.run(feed)?;
+        Ok(match spec.pooling {
             Pooling::Output(name) => {
                 let (_, data) = out[name].try_extract_tensor::<f32>()?;
                 data.to_vec()
@@ -297,9 +299,207 @@ impl Embedder {
                 acc.iter_mut().for_each(|a| *a /= l.max(1) as f32);
                 acc
             }
-        };
-        vector::normalize(&mut v);
-        Ok(v)
+        })
+    };
+    let mut v = run().map_err(|e| e.to_string())?;
+    if v.len() != spec.dim {
+        return Err(format!("Das Modell lieferte {} statt {} Dimensionen.", v.len(), spec.dim));
+    }
+    vector::normalize(&mut v);
+    Ok(v)
+}
+
+impl Embedder {
+    pub fn load(spec: &'static Spec, models_dir: &Path, ort_dll: &Path, threads: usize) -> Result<Self, RpcError> {
+        let dir = spec.dir(models_dir);
+        let tok = Tokenizer::load(&dir.join("tokenizer.json"), spec.max_len).map_err(RpcError::unavailable)?;
+        let (session, inputs) = session(spec, models_dir, ort_dll, threads, Arena::On)?;
+        let pad = tok.pad_id();
+        Ok(Self { spec, tok, session, inputs, pad })
+    }
+
+    /// A unit vector of the full dimension for a text already in the model's format;
+    /// whether the text was cut to the model's length.
+    pub fn embed(&mut self, text: &str) -> Result<(Vec<f32>, bool), RpcError> {
+        let (mut ids, truncated) = self.tok.encode(text).map_err(RpcError::failed)?;
+        if ids.is_empty() {
+            ids.push(self.pad);
+        }
+        let v = infer(&mut self.session, &self.inputs, self.spec, &ids).map_err(RpcError::failed)?;
+        Ok((v, truncated))
+    }
+
+    /// The token ids [`Embedder::embed`] would run, for [`Workers`].
+    pub fn token_ids(&self, text: &str) -> Result<Vec<u32>, String> {
+        let (mut ids, _) = self.tok.encode(text)?;
+        if ids.is_empty() {
+            ids.push(self.pad);
+        }
+        Ok(ids)
+    }
+}
+
+/// A unit vector, or why a text got none.
+pub type Embedded = Result<Vec<f32>, String>;
+
+/// Upper bound for the memory of all [`Workers`] sessions together.
+const WORKERS_MB: usize = 1024;
+/// Fewer sections than this per worker do not pay for loading its session (about as
+/// long as one section takes).
+const SECTIONS_PER_WORKER: usize = 4;
+
+/// Extra sessions of the model with one thread each, so a fast sync embeds as many
+/// sections at once as it has workers (Gemma, 120 sections: 10 workers 33 sections/s,
+/// one session with 7 threads 7 sections/s). Loaded for one sync and dropped after it,
+/// since each costs [`Spec::worker_mb`] of memory.
+pub struct Workers {
+    spec: &'static Spec,
+    sessions: Vec<Session>,
+    inputs: Vec<String>,
+}
+
+impl Workers {
+    /// `n` sessions, loaded in parallel (each prepacks its weights for a few hundred ms).
+    pub fn load(spec: &'static Spec, models_dir: &Path, ort_dll: &Path, n: usize) -> Result<Self, RpcError> {
+        let loaded: Vec<Result<(Session, Vec<String>), RpcError>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..n.max(1))
+                .map(|_| scope.spawn(|| session(spec, models_dir, ort_dll, 1, Arena::Off)))
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().unwrap_or_else(|_| Err(RpcError::failed("Sitzung nicht geladen."))))
+                .collect()
+        });
+        let mut sessions = Vec::with_capacity(loaded.len());
+        let mut inputs = Vec::new();
+        for l in loaded {
+            let (s, i) = l?;
+            sessions.push(s);
+            inputs = i;
+        }
+        Ok(Self { spec, sessions, inputs })
+    }
+
+    pub fn len(&self) -> usize {
+        self.sessions.len()
+    }
+
+    /// Unit vectors for token sequences ([`Embedder::token_ids`]), in their order; an
+    /// error in `seqs` stays that error. Each worker takes the next sequence, longest
+    /// first, so none is left with a long one at the end.
+    pub fn embed(&mut self, seqs: &[Result<Vec<u32>, String>]) -> Vec<Embedded> {
+        let mut order: Vec<usize> = (0..seqs.len()).filter(|&i| seqs[i].is_ok()).collect();
+        order.sort_by_key(|&i| std::cmp::Reverse(seqs[i].as_ref().map_or(0, Vec::len)));
+        let next = AtomicUsize::new(0);
+        let (spec, inputs) = (self.spec, &self.inputs);
+        let done: Vec<Vec<(usize, Embedded)>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = self
+                .sessions
+                .iter_mut()
+                .take(order.len())
+                .map(|session| {
+                    let (next, order) = (&next, &order);
+                    let work = move || {
+                        let mut out = Vec::new();
+                        while let Some(&i) = order.get(next.fetch_add(1, Ordering::Relaxed)) {
+                            if let Ok(ids) = &seqs[i] {
+                                out.push((i, infer(session, inputs, spec, ids)));
+                            }
+                        }
+                        out
+                    };
+                    std::thread::Builder::new().name("embed-worker".into()).spawn_scoped(scope, work)
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| match h {
+                    Ok(h) => h.join().unwrap_or_default(),
+                    Err(_) => Vec::new(),
+                })
+                .collect()
+        });
+        let mut out: Vec<Embedded> = seqs
+            .iter()
+            .map(|s| match s {
+                Ok(_) => Err("nicht eingebettet".to_string()),
+                Err(e) => Err(e.clone()),
+            })
+            .collect();
+        for (i, v) in done.into_iter().flatten() {
+            out[i] = v;
+        }
+        out
+    }
+}
+
+impl Drop for Workers {
+    fn drop(&mut self) {
+        self.sessions.clear();
+        // Hundreds of MB were in use a moment ago; give them back to Windows now.
+        emberwick_speech::diag::compact_heap();
+    }
+}
+
+/// How many [`Workers`] a sync with `pending` sections gets: what the settings allow
+/// ([`crate::power::index_workers`]), at least a few sections each, and no more than
+/// [`WORKERS_MB`] or a quarter of the free memory. 1 or less means no workers.
+pub fn workers_for(cfg: &Config, pending: usize) -> usize {
+    let mb = spec(cfg.runtime.embed.model).worker_mb.max(1);
+    let memory = (WORKERS_MB.min(crate::power::available_mb() / 4) / mb).max(1);
+    crate::power::index_workers(cfg)
+        .min(pending / SECTIONS_PER_WORKER)
+        .min(memory)
+}
+
+/// The workers for the model the settings name.
+pub fn load_workers(cfg: &Config, n: usize) -> Result<Workers, RpcError> {
+    Workers::load(
+        spec(cfg.runtime.embed.model),
+        &emberwick_core::paths::models_dir(),
+        &emberwick_core::paths::ort_dll(),
+        n,
+    )
+}
+
+/// The workers of one sync: planned for its pending sections, loaded on first use.
+#[derive(Default)]
+pub struct Parallel {
+    want: usize,
+    workers: Option<Workers>,
+}
+
+impl Parallel {
+    /// Sections per batch for `pending` of them with these settings; `None`: one at a
+    /// time on the model itself.
+    pub fn plan(&mut self, cfg: &Config, pending: usize) -> Option<usize> {
+        self.want = workers_for(cfg, pending);
+        // A few sections per worker and batch, so the slowest one finishes soon after the
+        // others; a stop still waits only about a second.
+        (self.want > 1).then_some(self.want * SECTIONS_PER_WORKER)
+    }
+
+    /// The planned workers, loaded now if needed; `None` without (planned so, or loading
+    /// failed: then the sync goes on one section at a time).
+    pub fn workers(&mut self, cfg: &Config) -> Option<&mut Workers> {
+        if self.want > 1 && self.workers.is_none() {
+            let started = std::time::Instant::now();
+            match load_workers(cfg, self.want) {
+                Ok(w) => {
+                    info!(
+                        "Einbetten mit {} Arbeitern, geladen in {} ms",
+                        w.len(),
+                        started.elapsed().as_millis()
+                    );
+                    self.workers = Some(w);
+                }
+                Err(e) => {
+                    warn!("Arbeiter zum Einbetten nicht geladen: {}", e.message);
+                    self.want = 1;
+                }
+            }
+        }
+        self.workers.as_mut()
     }
 }
 
@@ -539,6 +739,63 @@ pub(crate) mod tests {
         let long = "Wort ".repeat(2000);
         let (_, cut) = e.embed(&spec.doc_text("", &long)).unwrap();
         assert!(cut, "long text is cut to the model length");
+    }
+
+    /// Workers give the vectors the model gives, in the order of the texts, also when
+    /// one of them could not be tokenized.
+    fn workers_embed_like_the_model(spec: &'static Spec) {
+        let Some(mut e) = embedder(spec) else {
+            return;
+        };
+        let texts = [
+            spec.doc_text("Linsensuppe", "Rote Linsen mit Karotten, Kreuzkümmel und Zitrone kochen."),
+            spec.doc_text("", "Kurz."),
+            spec.doc_text("Fahrrad", &"Die Kette ölen und den Reifendruck vor der Tour prüfen. ".repeat(20)),
+            spec.query_text("bike maintenance"),
+            spec.doc_text("Steuer", "Belege sammeln."),
+        ];
+        let mut seqs: Vec<Result<Vec<u32>, String>> = texts.iter().map(|t| e.token_ids(t)).collect();
+        seqs.insert(2, Err("kaputt".into()));
+        let models = emberwick_core::paths::models_dir();
+        let mut w = Workers::load(spec, &models, &emberwick_core::paths::ort_dll(), 3).unwrap_or_else(|e| panic!("{}", e.message));
+        assert_eq!(w.len(), 3);
+        let got = w.embed(&seqs);
+        assert_eq!(got.len(), seqs.len());
+        assert_eq!(got[2], Err("kaputt".to_string()));
+        let got: Vec<Vec<f32>> = got.into_iter().filter_map(Result::ok).collect();
+        for (text, v) in texts.iter().zip(&got) {
+            let (want, _) = e.embed(text).unwrap();
+            let dot: f32 = want.iter().zip(v).map(|(a, b)| a * b).sum();
+            assert!(dot > 0.999, "{}: {dot} for {text}", spec.name);
+        }
+    }
+
+    #[test]
+    fn gemma_workers_embed_like_the_model() {
+        workers_embed_like_the_model(&GEMMA);
+    }
+
+    #[test]
+    fn e5_workers_embed_like_the_model() {
+        workers_embed_like_the_model(&E5);
+    }
+
+    #[test]
+    fn workers_only_pay_off_for_many_sections() {
+        use emberwick_core::config::IndexSpeed;
+        let mut cfg = Config::default();
+        assert!(workers_for(&cfg, 1000) <= 1, "economical indexing has none");
+        cfg.runtime.index.speed = IndexSpeed::Fast;
+        assert_eq!(workers_for(&cfg, SECTIONS_PER_WORKER - 1), 0);
+        let many = workers_for(&cfg, 1000);
+        assert!((1..=crate::power::fast_cores()).contains(&many), "{many}");
+        assert!(many * GEMMA.worker_mb <= WORKERS_MB.max(GEMMA.worker_mb));
+        let mut p = Parallel::default();
+        assert_eq!(p.plan(&cfg, 2), None, "two sections run on the model itself");
+        assert!(p.workers(&cfg).is_none());
+        if many > 1 {
+            assert_eq!(p.plan(&cfg, 1000), Some(many * SECTIONS_PER_WORKER));
+        }
     }
 
     #[test]

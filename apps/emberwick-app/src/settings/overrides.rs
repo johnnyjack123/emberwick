@@ -812,11 +812,13 @@ pub fn field(path: &str) -> FieldOverride {
             label: Some(t("Einlesen", "Reading in")),
             help: Some(t(
                 "Sparsam rechnet mit zwei Threads im Energiesparmodus von Windows: Der Rechner bleibt \
-                 kühl und leise, große Ordner brauchen aber Stunden. Schnell nutzt alle \
-                 Leistungskerne. Beides nur am Netzteil; gilt für Notizen und Fotos.",
+                 kühl und leise, große Ordner brauchen aber Stunden. Schnell nutzt alle Kerne bis auf \
+                 zwei und ist etwa viermal so schnell, braucht für Notizen aber bis zu 1 GB mehr \
+                 Arbeitsspeicher. Beides nur am Netzteil; gilt für Notizen und Fotos.",
                 "Economical computes on two threads in Windows' efficiency mode: the computer stays \
-                 cool and quiet, but large folders take hours. Fast uses all performance cores. \
-                 Both only while plugged in; applies to notes and photos.",
+                 cool and quiet, but large folders take hours. Fast uses all cores but two and is about \
+                 four times as fast, but needs up to 1 GB more memory for notes. Both only while \
+                 plugged in; applies to notes and photos.",
             )),
             glyph: SPEED,
             ..o()

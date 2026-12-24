@@ -140,7 +140,19 @@ impl sync::Model for VisionModel<'_> {
             .map(|r| r.value)
             .map_err(|e| e.message)
     }
+
+    fn decoders(&self) -> usize {
+        decoders(&self.cfg)
+    }
 }
+
+/// Photos decoded at once with these settings. At most [`MAX_DECODERS`]: a large photo
+/// takes up to ~50 MB while it is decoded (12 MP HEIC).
+pub fn decoders(cfg: &Config) -> usize {
+    crate::power::index_workers(cfg).min(MAX_DECODERS)
+}
+
+const MAX_DECODERS: usize = 4;
 
 /// Whether the photos can be embedded now (module on, model complete).
 pub fn model_ready(state: &State, cfg: &Config) -> bool {
