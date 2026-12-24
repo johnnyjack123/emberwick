@@ -7,8 +7,9 @@
 //! against the upstream metadata (Hugging Face LFS ids, GitHub blob ids) on
 //! 2026-12-22. A moved or replaced upstream file therefore fails verification
 //! instead of silently loading something else. Files we made ourselves (the photo search's
-//! text tower) are release assets of this repository, checked by downloading them again
-//! on 2026-12-24. Packages not uploaded yet ([`Package::published`] false) are built
+//! text tower, the local voices) are release assets of this repository, checked by
+//! downloading them again on 2026-12-24. Packages not uploaded yet
+//! ([`Package::published`] false) are built
 //! locally and checked against the same table, but never downloaded.
 
 pub mod download;
@@ -174,8 +175,8 @@ const HF_SIGLIP: &str = "https://huggingface.co/onnx-community/siglip2-base-patc
 const GH_SIGLIP: &str = "https://github.com/johnnyjack123/emberwick/releases/download/models-siglip2-b16-224-v1";
 // Self-made from Kyutai's Pocket TTS (CC BY 4.0): ONNX exports, int8 flow model, voice states
 // in float16; how is in `spikes/pocket-tts/RESULTS.md` and each package's NOTICE.md. One
-// release per package, because the language packages share file names. NOT PUBLISHED YET:
-// the release tags below do not exist until the licence review is done (`published: false`).
+// release per package, because the language packages share file names. Published on
+// 2026-12-24 after the licence review.
 const GH_POCKET_MIMI: &str = "https://github.com/johnnyjack123/emberwick/releases/download/models-pocket-tts-mimi-v1";
 const GH_POCKET_DE: &str = "https://github.com/johnnyjack123/emberwick/releases/download/models-pocket-tts-de-v1";
 const GH_POCKET_EN: &str = "https://github.com/johnnyjack123/emberwick/releases/download/models-pocket-tts-en-v1";
@@ -398,7 +399,7 @@ pub static PACKAGES: &[Package] = &[
         license: "CC-BY-4.0",
         terms: None,
         languages: Languages::Independent,
-        published: false,
+        published: true,
         files: &[
             file!("tts/pocket-mimi/LICENSE.txt", 18_657, "9ba9550ad48438d0836ddab3da480b3b69ffa0aac7b7878b5a0039e7ab429411", GH_POCKET_MIMI, "LICENSE.txt"),
             file!("tts/pocket-mimi/mimi_decoder.onnx", 41_272_537, "fcc7475c53becb57869ff75272fecc4cb6fbf4013ca10168e97d3064264bc5d1", GH_POCKET_MIMI, "mimi_decoder.onnx"),
@@ -420,7 +421,7 @@ pub static PACKAGES: &[Package] = &[
         license: "CC-BY-4.0",
         terms: None,
         languages: Languages::Only(&["de"]),
-        published: false,
+        published: true,
         files: &[
             file!("tts/pocket-de/config.json", 2_251, "2914603e90b9e6893f33f4d8a017ddca803eea59b36418b598fb1d63e7988daa", GH_POCKET_DE, "config.json"),
             file!("tts/pocket-de/flow_lm_int8.onnx", 102_150_629, "9a03480080a6ef0e993c1b9108491025e84a9a7175bd6ef6b3c544639c0f8701", GH_POCKET_DE, "flow_lm_int8.onnx"),
@@ -448,7 +449,7 @@ pub static PACKAGES: &[Package] = &[
         license: "CC-BY-4.0",
         terms: None,
         languages: Languages::Only(&["en"]),
-        published: false,
+        published: true,
         files: &[
             file!("tts/pocket-en/config.json", 2_106, "b74c43f7965196d736e07eba539b7d6fb4417482f4d9ab0597bacbc72031a713", GH_POCKET_EN, "config.json"),
             file!("tts/pocket-en/flow_lm_int8.onnx", 102_150_629, "1a8f71ad95172ea8e410d82b5a81dd73c97ba9924028d3b43eb02042d54035b8", GH_POCKET_EN, "flow_lm_int8.onnx"),
@@ -788,9 +789,9 @@ mod tests {
     fn unpublished_packages_are_not_downloaded() {
         let tmp = files::TestDir::new("models-unpublished");
         let dir = tmp.join("models");
-        let p = Package::by_id("tts-pocket-mimi").unwrap();
-        assert!(!p.published);
-        let r = download(p, &dir, &[], &std::sync::atomic::AtomicBool::new(false), &mut |_, _| {});
+        // Every package is published now; the guard still has to hold for the next one.
+        let p = Package { published: false, terms: None, ..*Package::by_id("tts-pocket-mimi").unwrap() };
+        let r = download(&p, &dir, &[], &std::sync::atomic::AtomicBool::new(false), &mut |_, _| {});
         assert_eq!(r, Err(not_published()));
         assert!(!files::is_dir(&dir), "nothing was created");
     }

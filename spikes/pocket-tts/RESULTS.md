@@ -18,8 +18,8 @@ Laufzeit. Ergebnis: Pocket TTS von Kyutai (6 Schichten, flow LM int8, Mimi-Decod
   den Modellkarten der App und der Laufzeit-Verwaltung, unter Allgemein › Modelle und Lizenzen und in der README.
 - Kyutais Modellkarte nennt untersagte Nutzungen (u. a. Stimmen ohne Einwilligung nachahmen, Täuschung); in
   `docs/runtime-api.md` zur Information wiedergegeben. Emberwick klont keine Stimmen.
-- **Noch nicht veröffentlicht.** Die Pakete stehen im Katalog mit `published: false`; der Download meldet das,
-  die Karten zeigen „noch nicht veröffentlicht“. Veröffentlichen erst nach der Lizenzprüfung durch den Nutzer.
+- **Veröffentlicht am 24.12.2026** nach der Lizenzprüfung durch den Nutzer: Releases `models-pocket-tts-mimi-v1`,
+  `-de-v1` und `-en-v1`; die Prüfsummen aller 21 Dateien stimmen mit dem Katalog überein.
 
 ## Export (`build.ps1`, `scripts/`)
 

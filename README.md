@@ -93,7 +93,7 @@ Emberwick downloads these models on request; they keep their own licenses:
 | Parakeet TDT 0.6B v3 (int8 ONNX export) | speech recognition | [NVIDIA](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), ONNX by [istupakov](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx) | CC-BY-4.0 |
 | Silero VAD | detecting speech | [snakers4/silero-vad](https://github.com/snakers4/silero-vad) | MIT |
 | Whisper small (optional, not built in by default) | speech recognition | [whisper.cpp models](https://huggingface.co/ggerganov/whisper.cpp) | MIT |
-| Pocket TTS by Kyutai (German and English, converted to ONNX; not published yet) | reading aloud | [kyutai/pocket-tts-without-voice-cloning](https://huggingface.co/kyutai/pocket-tts-without-voice-cloning) | CC-BY-4.0 |
+| Pocket TTS by Kyutai (German and English, converted to ONNX) | reading aloud | [kyutai/pocket-tts-without-voice-cloning](https://huggingface.co/kyutai/pocket-tts-without-voice-cloning) | CC-BY-4.0 |
 | Voices george and vera (VCTK p315, p229), caro_davy and bill_boerst (Voice-Zero, LibriVox) | reading aloud | [kyutai/tts-voices](https://huggingface.co/kyutai/tts-voices) | CC-BY-4.0, CC0 |
 | ONNX Runtime 1.32 | running the models | [microsoft/onnxruntime](https://github.com/microsoft/onnxruntime) | MIT |
 
