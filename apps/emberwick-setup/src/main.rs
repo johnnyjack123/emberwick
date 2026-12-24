@@ -214,6 +214,10 @@ fn silent_install(env: Env, payload: &Payload, args: &Args) -> i32 {
         autostart,
         models: args.models.unwrap_or(Models::Ocr),
     };
+    // Choosing it on the command line is the consent; the log keeps what it was.
+    if let Some(t) = ui::terms(req.models) {
+        info!("Nutzungsbedingungen: {} ({})", t.note.de, t.url);
+    }
     match install::run(&env, payload, &req, &Progress::default(), None) {
         Ok(out) => {
             if out.copilot == Copilot::ChooseInSettings {

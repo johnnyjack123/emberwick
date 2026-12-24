@@ -1,4 +1,4 @@
-//! The local models the OCR and speech engines need: where they come from, whether
+//! The local models the OCR, speech and embedding engines need: where they come from, whether
 //! they are present, verification and download. Shared by the client app, the
 //! installer and the local AI runtime (whose [`modules`] own these packages), so
 //! all of them agree on the same pinned files.
@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 use windows::core::HSTRING;
 
-use emberwick_core::config::{Config, OcrEngineKind, SpeechEngineKind};
+use emberwick_core::config::{Config, EmbedModelKind, OcrEngineKind, SpeechEngineKind};
 use emberwick_core::i18n::Text;
 use emberwick_core::files;
 use emberwick_core::tr;
@@ -52,9 +52,28 @@ pub struct Package {
     pub source: Text,
     pub source_url: &'static str,
     pub license: &'static str,
+    /// Terms beyond an open-source licence that the user accepts by downloading; shown
+    /// next to every download of the package.
+    pub terms: Option<Terms>,
     pub files: &'static [ModelFile],
     pub in_use: fn(&Config) -> bool,
 }
+
+/// A licence the user should read before downloading, with where to read it.
+pub struct Terms {
+    pub note: Text,
+    pub url: &'static str,
+}
+
+/// The Gemma Terms of Use cover EmbeddingGemma: use and redistribution are allowed, but
+/// the use restrictions (Prohibited Use Policy) travel with the model.
+pub const GEMMA_TERMS: Terms = Terms {
+    note: Text::new(
+        "EmbeddingGemma steht unter den Gemma Terms of Use von Google. Mit dem Herunterladen stimmst du ihnen und der Gemma Prohibited Use Policy zu.",
+        "EmbeddingGemma is provided under Google's Gemma Terms of Use. By downloading it you agree to them and to the Gemma Prohibited Use Policy.",
+    ),
+    url: "https://ai.google.dev/gemma/terms",
+};
 
 const HF_DET: &str = "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/e6f4fa85f00e168c862bc462aebca69eef9b3d3d";
 const HF_REC: &str = "https://huggingface.co/PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx/resolve/89d3a50e2c27e2e7cceeab0e944c25c807d5db4f";
@@ -62,6 +81,11 @@ const HF_PARAKEET: &str = "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3
 const HF_WHISPER: &str =
     "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1";
 const GH_SILERO: &str = "https://raw.githubusercontent.com/snakers4/silero-vad/63d4a2a7bfce8cd9bb39ed8fa0afcb5236d73e01";
+const HF_GEMMA: &str = "https://huggingface.co/onnx-community/embeddinggemma-300m-ONNX/resolve/5090578d9565bb06545b4552f76e6bc2c93e4a66";
+const HF_E5_ONNX: &str = "https://huggingface.co/Xenova/multilingual-e5-small/resolve/761b726dd34fb83930e26aab4e9ac3899aa1fa78";
+// The original tokenizer, against which the spike checked the token ids (Xenova's copy is a
+// different file).
+const HF_E5: &str = "https://huggingface.co/intfloat/multilingual-e5-small/resolve/614241f622f53c4eeff9890bdc4f31cfecc418b3";
 
 macro_rules! file {
     ($rel:literal, $size:literal, $sha:literal, $base:expr, $remote:literal) => {
@@ -90,6 +114,7 @@ pub static PACKAGES: &[Package] = &[
         source: Text::new("PaddlePaddle bei Hugging Face", "PaddlePaddle on Hugging Face"),
         source_url: "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx",
         license: "Apache-2.0",
+        terms: None,
         files: &[
             file!("ocr/PP-OCRv5_mobile_det_onnx/inference.onnx", 4_826_518, "a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d", HF_DET, "inference.onnx"),
             file!("ocr/PP-OCRv5_mobile_det_onnx/inference.yml", 903, "98069072e1b6b37d727fd9d9f11725faa46d6ea0de012f2ed26caea011c37699", HF_DET, "inference.yml"),
@@ -110,6 +135,7 @@ pub static PACKAGES: &[Package] = &[
         source: Text::new("snakers4/silero-vad bei GitHub (v6.3)", "snakers4/silero-vad on GitHub (v6.3)"),
         source_url: "https://github.com/snakers4/silero-vad",
         license: "MIT",
+        terms: None,
         files: &[file!("stt/silero-vad/silero_vad.onnx", 2_204_103, "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31", GH_SILERO, "src/silero_vad/data/silero_vad.onnx")],
         in_use: |_| true,
     },
@@ -128,6 +154,7 @@ pub static PACKAGES: &[Package] = &[
         ),
         source_url: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx",
         license: "CC-BY-4.0",
+        terms: None,
         files: &[
             file!("stt/parakeet-tdt-0.6b-v3-int8/nemo128.onnx", 138_778, "52a876971ab68a567d3654ae5790234601146ca2808381204e00fdc5b99a3c07", HF_PARAKEET, "nemo128.onnx"),
             file!("stt/parakeet-tdt-0.6b-v3-int8/encoder-model.int8.onnx", 636_386_400, "e8d4ad9e39f32d3fa75d7b688bd125fb9e4e471f84ef633254d8407982c80642", HF_PARAKEET, "encoder-model.int8.onnx"),
@@ -149,8 +176,48 @@ pub static PACKAGES: &[Package] = &[
         source: Text::new("ggerganov/whisper.cpp bei Hugging Face", "ggerganov/whisper.cpp on Hugging Face"),
         source_url: "https://huggingface.co/ggerganov/whisper.cpp",
         license: "MIT",
+        terms: None,
         files: &[file!("stt/whisper/ggml-small-q8_0.bin", 264_464_607, "49c8fb02b65e6049d5fa6c04f81f53b867b5ec9540406812c643f177317f779f", HF_WHISPER, "ggml-small-q8_0.bin")],
         in_use: |c| c.speech.engine == SpeechEngineKind::Whisper,
+    },
+    Package {
+        id: "embed-gemma",
+        name: Text::new("Semantische Suche: EmbeddingGemma 300M (4 Bit)", "Semantic search: EmbeddingGemma 300M (4-bit)"),
+        purpose: Text::new(
+            "Findet Notizen nach ihrer Bedeutung, auch wenn andere Wörter darin stehen, auf Deutsch, Englisch und über die Sprachen hinweg. Braucht beim Indexieren etwa 230 MB Arbeitsspeicher.",
+            "Finds notes by their meaning, even when they use other words, in German, English and across languages. Uses about 230 MB of memory while indexing.",
+        ),
+        glyph: "\u{E721}",
+        folder: "embed/embeddinggemma-300m",
+        source: Text::new("ONNX-Export von Google EmbeddingGemma (onnx-community) bei Hugging Face", "ONNX export of Google EmbeddingGemma (onnx-community) on Hugging Face"),
+        source_url: "https://huggingface.co/onnx-community/embeddinggemma-300m-ONNX",
+        license: "Gemma Terms of Use",
+        terms: Some(GEMMA_TERMS),
+        files: &[
+            file!("embed/embeddinggemma-300m/model_q4.onnx", 519_322, "ad1dfee81a70f7944b9b9d1cc6e48075b832881cf33fab2f2b248be78f3f0043", HF_GEMMA, "onnx/model_q4.onnx"),
+            file!("embed/embeddinggemma-300m/model_q4.onnx_data", 196_725_760, "599962c3143b040de2dd05e5975be3e9091dd067cacc6a8f7186e3203bab9e02", HF_GEMMA, "onnx/model_q4.onnx_data"),
+            file!("embed/embeddinggemma-300m/tokenizer.json", 20_323_312, "4dda02faaf32bc91031dc8c88457ac272b00c1016cc679757d1c441b248b9c47", HF_GEMMA, "tokenizer.json"),
+        ],
+        in_use: |c| c.runtime.embed.model == EmbedModelKind::Gemma,
+    },
+    Package {
+        id: "embed-e5",
+        name: Text::new("Semantische Suche: multilingual-e5-small (int8)", "Semantic search: multilingual-e5-small (int8)"),
+        purpose: Text::new(
+            "Kleinere Alternative zu EmbeddingGemma: indexiert fünf- bis siebenmal schneller, findet etwas weniger, vor allem über Sprachgrenzen. Braucht etwa 400 MB Arbeitsspeicher.",
+            "Smaller alternative to EmbeddingGemma: indexes five to seven times faster, finds a little less, especially across languages. Uses about 400 MB of memory.",
+        ),
+        glyph: "\u{E721}",
+        folder: "embed/multilingual-e5-small",
+        source: Text::new("intfloat/multilingual-e5-small (ONNX von Xenova) bei Hugging Face", "intfloat/multilingual-e5-small (ONNX by Xenova) on Hugging Face"),
+        source_url: "https://huggingface.co/intfloat/multilingual-e5-small",
+        license: "MIT",
+        terms: None,
+        files: &[
+            file!("embed/multilingual-e5-small/model_quantized.onnx", 118_308_185, "f80102d3f2a1229f387d3c81909990d8945513e347b0eab049f7de3c6f98c193", HF_E5_ONNX, "onnx/model_quantized.onnx"),
+            file!("embed/multilingual-e5-small/tokenizer.json", 17_082_730, "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39", HF_E5, "tokenizer.json"),
+        ],
+        in_use: |c| c.runtime.embed.model == EmbedModelKind::E5,
     },
 ];
 
@@ -421,7 +488,12 @@ mod tests {
                 assert!(f.url().ends_with(file_name(f.rel)) || f.rel.ends_with("silero_vad.onnx"));
             }
         }
-        // The paths the engines load from (emberwick-ocr, emberwick-speech) must be covered.
+        // Only Gemma's own terms need a note; everything else is an open licence.
+        for p in PACKAGES {
+            assert_eq!(p.terms.is_some(), p.license.starts_with("Gemma"), "{}", p.id);
+        }
+        // The paths the engines load from (emberwick-ocr, emberwick-speech, the runtime's
+        // embeddings) must be covered.
         let rels: Vec<&str> = PACKAGES
             .iter()
             .flat_map(|p| p.files.iter().map(|f| f.rel))
@@ -432,6 +504,8 @@ mod tests {
             "stt/silero-vad/silero_vad.onnx",
             "stt/parakeet-tdt-0.6b-v3-int8/encoder-model.int8.onnx",
             "stt/whisper/ggml-small-q8_0.bin",
+            "embed/embeddinggemma-300m/model_q4.onnx_data",
+            "embed/multilingual-e5-small/model_quantized.onnx",
         ] {
             assert!(rels.contains(&needed), "{needed}");
         }

@@ -501,7 +501,7 @@ fn modules_follow_their_switches() {
         .iter()
         .map(|m| m["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, ["ocr", "stt"]);
+    assert_eq!(ids, ["ocr", "stt", "embed", "index"]);
     let stt = &list["modules"][1];
     assert_eq!(stt["name"]["de"], "Spracherkennung");
     assert!(

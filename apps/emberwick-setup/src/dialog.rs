@@ -12,12 +12,12 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{
     TASKDIALOG_BUTTON, TASKDIALOG_COMMON_BUTTON_FLAGS, TASKDIALOGCONFIG, TASKDIALOGCONFIG_0,
     TASKDIALOGCONFIG_1, TD_ERROR_ICON, TD_INFORMATION_ICON, TD_WARNING_ICON, TDE_CONTENT,
-    TDE_MAIN_INSTRUCTION, TDF_ALLOW_DIALOG_CANCELLATION, TDF_CALLBACK_TIMER,
+    TDE_MAIN_INSTRUCTION, TDF_ALLOW_DIALOG_CANCELLATION, TDF_CALLBACK_TIMER, TDF_ENABLE_HYPERLINKS,
     TDF_SHOW_MARQUEE_PROGRESS_BAR, TDF_USE_COMMAND_LINKS, TDF_USE_HICON_MAIN,
     TDF_VERIFICATION_FLAG_CHECKED, TDM_CLICK_BUTTON, TDM_ENABLE_BUTTON, TDM_NAVIGATE_PAGE,
     TDM_SET_BUTTON_ELEVATION_REQUIRED_STATE, TDM_SET_ELEMENT_TEXT, TDM_SET_MARQUEE_PROGRESS_BAR,
     TDM_SET_PROGRESS_BAR_MARQUEE, TDM_SET_PROGRESS_BAR_POS, TDM_SET_PROGRESS_BAR_RANGE,
-    TDN_BUTTON_CLICKED, TDN_CREATED, TDN_NAVIGATED, TDN_RADIO_BUTTON_CLICKED, TDN_TIMER,
+    TDN_BUTTON_CLICKED, TDN_CREATED, TDN_HYPERLINK_CLICKED, TDN_NAVIGATED, TDN_RADIO_BUTTON_CLICKED, TDN_TIMER,
     TDN_VERIFICATION_CLICKED, TaskDialogIndirect,
 };
 use windows::Win32::UI::WindowsAndMessaging::{HICON, IDCANCEL, LoadIconW, SendMessageW};
@@ -64,6 +64,9 @@ pub struct Page {
     pub icon: Icon,
     /// Custom buttons that get the UAC shield.
     pub shield: Vec<i32>,
+    /// `<a href="…">` in content, expanded text and footer becomes a link. Off by
+    /// default: other text (paths, error messages) must not turn into markup.
+    pub links: bool,
 }
 
 #[derive(Debug)]
@@ -73,6 +76,8 @@ pub enum Event {
     Button(i32),
     Radio(i32),
     Verification(bool),
+    /// A link of a page with `links` was clicked; its href.
+    Link(String),
     /// Every ~200 ms.
     Timer,
 }
@@ -230,6 +235,9 @@ impl Host<'_> {
         if page.bar == Bar::Marquee {
             flags |= TDF_SHOW_MARQUEE_PROGRESS_BAR;
         }
+        if page.links {
+            flags |= TDF_ENABLE_HYPERLINKS;
+        }
         let mut common = TASKDIALOG_COMMON_BUTTON_FLAGS(0);
         if page.cancel {
             common.0 |= 8;
@@ -326,7 +334,7 @@ unsafe extern "system" fn callback(
     hwnd: HWND,
     msg: u32,
     wparam: WPARAM,
-    _lparam: LPARAM,
+    lparam: LPARAM,
     data: isize,
 ) -> HRESULT {
     // SAFETY: `data` is the Host that `run` keeps alive for the whole dialog; the
@@ -346,6 +354,14 @@ unsafe extern "system" fn callback(
         }
         m if m == TDN_RADIO_BUTTON_CLICKED.0 => Event::Radio(wparam.0 as i32),
         m if m == TDN_VERIFICATION_CLICKED.0 => Event::Verification(wparam.0 != 0),
+        m if m == TDN_HYPERLINK_CLICKED.0 => {
+            // SAFETY: for this notification lparam is the href, a NUL-terminated string
+            // valid during the callback.
+            match unsafe { PCWSTR(lparam.0 as *const u16).to_string() } {
+                Ok(href) => Event::Link(href),
+                Err(_) => return S_OK,
+            }
+        }
         m if m == TDN_TIMER.0 => {
             if let Some(secs) = host.close_after
                 && host.started.elapsed().as_secs() >= secs as u64

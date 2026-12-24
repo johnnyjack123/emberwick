@@ -1,4 +1,4 @@
-// Modelle: which OCR and speech models are present, and downloads.
+// Modelle: which OCR, speech and embedding models are present, and downloads.
 
 import { ScrollView, Button, ProgressIndicator } from "std-widgets.slint";
 import { Theme, Glyph } from "theme.slint";
@@ -17,6 +17,8 @@ export struct ModelPackage {
     files: string,
     source: string,
     license: string,
+    // Terms beyond an open licence (Gemma); shown next to the download button.
+    terms: string,
     progress: float,
     in-use: bool,
 }
@@ -31,6 +33,7 @@ export global ModelsState {
     callback verify(string);
     callback open-folder(string);
     callback open-source(string);
+    callback open-terms(string);
     callback rescan();
 }
 
@@ -128,6 +131,25 @@ component PackageCard inherits Card {
                 }
             }
         }
+        if pkg.terms != "": HorizontalLayout {
+            padding-left: 36px;
+            spacing: 4px;
+            alignment: start;
+            Text {
+                text: pkg.terms;
+                font-size: 12px;
+                color: Theme.text-secondary;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+            IconButton {
+                glyph: Glyph.open;
+                text: @tr("Bedingungen lesen");
+                height: 28px;
+                horizontal-stretch: 0;
+                clicked => { ModelsState.open-terms(pkg.id); }
+            }
+        }
         if busy: HorizontalLayout {
             padding-left: 36px;
             ProgressIndicator {
@@ -184,7 +206,7 @@ export component ModelsPage inherits ScrollView {
             text: @tr("Modelle");
         }
         Text {
-            text: @tr("Texterkennung und Spracherkennung laufen auf diesem Gerät. Die Modelle dafür liegen in einem Ordner auf der Festplatte.");
+            text: @tr("Texterkennung, Spracherkennung und die semantische Suche laufen auf diesem Gerät. Die Modelle dafür liegen in einem Ordner auf der Festplatte.");
             color: Theme.text-secondary;
             wrap: word-wrap;
         }

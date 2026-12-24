@@ -469,6 +469,12 @@ pub struct Runtime {
     /// Modul Spracherkennung.
     /// en: Speech recognition module.
     pub stt: RuntimeStt,
+    /// Modul Einbettungen.
+    /// en: Embeddings module.
+    pub embed: RuntimeEmbed,
+    /// Modul Semantische Suche.
+    /// en: Semantic search module.
+    pub index: RuntimeIndex,
 }
 
 // One table per module (`[runtime.ocr]`, `[runtime.stt]`), so modules switch
@@ -517,6 +523,58 @@ impl Default for RuntimeStt {
         Self {
             enabled: true,
             idle_s: 120,
+        }
+    }
+}
+
+/// Modul Einbettungen.
+/// en: Embeddings module.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RuntimeEmbed {
+    /// Andere Programme dürfen Texte in Vektoren umwandeln lassen, die Grundlage der semantischen Suche.
+    /// en: Other programs may have texts turned into vectors, the basis of semantic search.
+    pub enabled: bool,
+    /// Einbettungsmodell. EmbeddingGemma findet mehr, auch über Sprachgrenzen hinweg; multilingual-e5
+    /// braucht viel weniger Rechenzeit. Ein Wechsel baut die Suchindizes neu auf.
+    /// en: Embedding model. EmbeddingGemma finds more, also across languages; multilingual-e5 needs
+    /// much less computing time. Switching rebuilds the search indexes.
+    pub model: EmbedModelKind,
+    /// Das Modell wird nach so vielen Sekunden ohne Anfrage aus dem Arbeitsspeicher entfernt.
+    /// en: The model is removed from memory after this many seconds without a request.
+    pub idle_s: u32,
+}
+
+/// Modul Semantische Suche.
+/// en: Semantic search module.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RuntimeIndex {
+    /// Andere Programme dürfen Ordner, die du ihnen freigibst, nach Bedeutung durchsuchen lassen.
+    /// en: Other programs may search folders you share with them by meaning.
+    pub enabled: bool,
+    /// Die Suchdaten werden nach so vielen Sekunden ohne Anfrage aus dem Arbeitsspeicher entfernt.
+    /// en: The search data is removed from memory after this many seconds without a request.
+    pub idle_s: u32,
+}
+
+impl Default for RuntimeEmbed {
+    fn default() -> Self {
+        // Gemma takes ~1.5 s to load; a search session asks again within minutes.
+        Self {
+            enabled: true,
+            model: EmbedModelKind::Gemma,
+            idle_s: 180,
+        }
+    }
+}
+
+impl Default for RuntimeIndex {
+    fn default() -> Self {
+        // Only the vectors of the searched folders (a few MB); reloading them takes milliseconds.
+        Self {
+            enabled: true,
+            idle_s: 300,
         }
     }
 }
@@ -618,6 +676,7 @@ pub fn choice_options(name: &str) -> Option<&'static [(&'static str, Text)]> {
         "SpeechEngineKind" => SpeechEngineKind::OPTIONS,
         "OcrEngineKind" => OcrEngineKind::OPTIONS,
         "Charset" => Charset::OPTIONS,
+        "EmbedModelKind" => EmbedModelKind::OPTIONS,
         "LensHandoff" => LensHandoff::OPTIONS,
         "Theme" => Theme::OPTIONS,
         "UiLanguage" => UiLanguage::OPTIONS,
@@ -709,6 +768,14 @@ choice!(
     Charset {
         Latin = "latin" / Text::new("Lateinisch", "Latin"),
         Full = "full" / Text::new("Alle Zeichen", "All characters"),
+    }
+);
+
+choice!(
+    /// Embedding model of the semantic search.
+    EmbedModelKind {
+        Gemma = "gemma" / Text::new("EmbeddingGemma 300M (genauer)", "EmbeddingGemma 300M (more accurate)"),
+        E5 = "e5" / Text::new("multilingual-e5-small (schneller)", "multilingual-e5-small (faster)"),
     }
 );
 
@@ -967,6 +1034,9 @@ mod tests {
         assert_eq!(c.general.language, UiLanguage::Auto);
         assert!(c.runtime.ocr.enabled && c.runtime.stt.enabled);
         assert_eq!((c.runtime.ocr.idle_s, c.runtime.stt.idle_s), (60, 120));
+        assert!(c.runtime.embed.enabled && c.runtime.index.enabled);
+        assert_eq!(c.runtime.embed.model, EmbedModelKind::Gemma);
+        assert_eq!((c.runtime.embed.idle_s, c.runtime.index.idle_s), (180, 300));
     }
 
     #[test]
@@ -980,6 +1050,7 @@ mod tests {
         c.assistant.extended_metadata = true;
         c.assistant.system_prompt = "Zeile 1\n\"Zitat\" und Umlaute äöü".into();
         c.speech.engine = SpeechEngineKind::Whisper;
+        c.runtime.embed.model = EmbedModelKind::E5;
         c.ui.theme = Theme::Dark;
         let (back, problems) = Config::from_toml(&c.to_toml());
         assert!(problems.is_empty(), "{problems:?}");
@@ -999,6 +1070,8 @@ mod tests {
             "[speech]",
             "[runtime.ocr]",
             "[runtime.stt]",
+            "[runtime.embed]",
+            "[runtime.index]",
             "[general]",
         ] {
             assert!(text.contains(header), "{header} missing");
@@ -1198,6 +1271,7 @@ mod tests {
             "LensHandoff",
             "Theme",
             "UiLanguage",
+            "EmbedModelKind",
         ];
         let src = include_str!("config.rs");
         assert_eq!(

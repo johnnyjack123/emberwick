@@ -72,6 +72,7 @@ const CLOUD: &str = "\u{E753}";
 const LINK: &str = "\u{E71B}";
 const TAG: &str = "\u{E8EC}";
 const INFO: &str = "\u{E946}";
+const SEARCH: &str = "\u{E721}";
 
 /// The service a setting belongs to, by its dotted path; such settings are
 /// shown only while that service is chosen.
@@ -169,6 +170,24 @@ pub fn section(path: &str) -> Option<(Text, Text)> {
             t(
                 "Abschalten behält die Modelle; sie bleiben für den Assistenten installiert.",
                 "Turning it off keeps the models; they stay installed for the assistant.",
+            ),
+        ),
+        "runtime.embed" => (
+            t("Modul Einbettungen", "Embeddings module"),
+            t(
+                "Wandelt Texte in Vektoren um; die semantische Suche und andere Programme \
+                 nutzen es. Das Modell steht unter „Modelle“.",
+                "Turns texts into vectors; semantic search and other programs use it. The \
+                 model is on the Models page.",
+            ),
+        ),
+        "runtime.index" => (
+            t("Modul Semantische Suche", "Semantic search module"),
+            t(
+                "Ein Programm sieht nur die Ordner, die du ihm freigegeben hast. Der Index \
+                 wird alle 15 Minuten aktualisiert, neue Notizen nur am Netzteil.",
+                "A program only sees the folders you shared with it. The index is updated \
+                 every 15 minutes, new notes only while plugged in.",
             ),
         ),
         "ui" => (t("Darstellung", "Appearance"), NO_TEXT),
@@ -562,6 +581,49 @@ pub fn field(path: &str) -> FieldOverride {
         "runtime.stt.enabled" => FieldOverride {
             label: Some(SHARE_WITH_PROGRAMS),
             glyph: MIC,
+            ..o()
+        },
+        "runtime.embed.enabled" => FieldOverride {
+            label: Some(SHARE_WITH_PROGRAMS),
+            glyph: SEARCH,
+            ..o()
+        },
+        "runtime.index.enabled" => FieldOverride {
+            label: Some(SHARE_WITH_PROGRAMS),
+            glyph: SEARCH,
+            ..o()
+        },
+        "runtime.embed.model" => FieldOverride {
+            label: Some(t("Modell", "Model")),
+            glyph: SEARCH,
+            ..o()
+        },
+        "runtime.embed.idle_s" => FieldOverride {
+            label: Some(UNLOAD_AFTER),
+            help: Some(t(
+                "So lange ohne Anfrage bleibt das Modell im Arbeitsspeicher (rund 230 MB).",
+                "How long the model stays in memory without a request (about 230 MB).",
+            )),
+            glyph: CLOCK,
+            control: Some(Control::Number {
+                min: 5,
+                max: 3600,
+                unit: SECONDS,
+            }),
+            ..o()
+        },
+        "runtime.index.idle_s" => FieldOverride {
+            label: Some(UNLOAD_AFTER),
+            help: Some(t(
+                "So lange ohne Anfrage bleiben die Suchdaten im Arbeitsspeicher.",
+                "How long the search data stays in memory without a request.",
+            )),
+            glyph: CLOCK,
+            control: Some(Control::Number {
+                min: 5,
+                max: 3600,
+                unit: SECONDS,
+            }),
             ..o()
         },
         "runtime.ocr.idle_s" => FieldOverride {

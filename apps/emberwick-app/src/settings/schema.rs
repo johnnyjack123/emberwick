@@ -400,7 +400,12 @@ mod tests {
             config::UiLanguage::ALL,
             config::UiLanguage::as_str,
         );
-        assert_eq!(CHOICES.len(), 12, "a new choice needs a check here");
+        check(
+            "EmbedModelKind",
+            config::EmbedModelKind::ALL,
+            config::EmbedModelKind::as_str,
+        );
+        assert_eq!(CHOICES.len(), 13, "a new choice needs a check here");
     }
 
     #[test]

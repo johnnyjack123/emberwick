@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use emberwick_core::config::{Config, SpeechEngineKind};
+use emberwick_core::config::{Config, EmbedModelKind, SpeechEngineKind};
 
 use crate::{Package, State};
 
@@ -69,6 +69,48 @@ pub static MODULES: &[Module] = &[
         enabled: |c| c.runtime.stt.enabled,
         idle_s: |c| c.runtime.stt.idle_s,
         default_idle_s: 120,
+    },
+    Module {
+        id: "embed",
+        name_de: "Einbettungen",
+        name_en: "Embeddings",
+        description_de: "Wandelt Texte in Vektoren für die semantische Suche um (EmbeddingGemma oder multilingual-e5).",
+        description_en: "Turns texts into vectors for semantic search (EmbeddingGemma or multilingual-e5).",
+        methods: &["embed.texts"],
+        notifications: &[],
+        packages: &["embed-gemma", "embed-e5"],
+        required: |c| match c.runtime.embed.model {
+            EmbedModelKind::Gemma => vec!["embed-gemma"],
+            EmbedModelKind::E5 => vec!["embed-e5"],
+        },
+        data: &["modules/embed"],
+        enabled: |c| c.runtime.embed.enabled,
+        idle_s: |c| c.runtime.embed.idle_s,
+        default_idle_s: 180,
+    },
+    // Owns no model: keyword search works without one, searching by meaning uses the
+    // `embed` module. Its data folder holds the databases and the folder approvals.
+    Module {
+        id: "index",
+        name_de: "Semantische Suche",
+        name_en: "Semantic search",
+        description_de: "Durchsucht Ordner mit Notizen, die du einem Programm freigibst, nach Bedeutung oder Stichwort; hält den Index im Hintergrund aktuell.",
+        description_en: "Searches folders of notes you share with a program by meaning or keyword; keeps the index up to date in the background.",
+        methods: &[
+            "index.add_folder",
+            "index.remove",
+            "index.list",
+            "index.status",
+            "index.sync",
+            "index.search",
+        ],
+        notifications: &["index.progress"],
+        packages: &[],
+        required: |_| Vec::new(),
+        data: &["index"],
+        enabled: |c| c.runtime.index.enabled,
+        idle_s: |c| c.runtime.index.idle_s,
+        default_idle_s: 300,
     },
 ];
 
@@ -185,6 +227,10 @@ mod tests {
             stt.idle_unload(&cfg),
             Duration::from_secs(MIN_IDLE_S as u64)
         );
+        let embed = Module::by_id("embed").unwrap();
+        assert_eq!((embed.required)(&cfg), ["embed-gemma"]);
+        cfg.runtime.embed.model = EmbedModelKind::E5;
+        assert_eq!((embed.required)(&cfg), ["embed-e5"]);
     }
 
     #[test]
@@ -193,7 +239,8 @@ mod tests {
         let dir = tmp.join("models");
         let cfg = Config::default();
         for m in MODULES {
-            assert!(!m.installed(&cfg, &dir));
+            // A module without models (the index) is always installed.
+            assert_eq!(m.installed(&cfg, &dir), (m.required)(&cfg).is_empty(), "{}", m.id);
             assert_eq!(m.missing(&cfg, &dir).len(), (m.required)(&cfg).len());
         }
     }

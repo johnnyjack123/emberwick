@@ -171,7 +171,7 @@ vertrauenswürdig (Entfernen bräuchte wieder Adminrechte).
 | Aufruf | Wirkung |
 |---|---|
 | `emberwick-setup.exe` | Installieren oder Aktualisieren mit Dialog |
-| `emberwick-setup.exe --silent [--copilot-key yes\|no] [--models keine\|ocr\|alle] [--autostart\|--no-autostart]` | ohne Dialog; Exit-Code 0 = gut, 1 = Fehler, 3 = Client-App offen |
+| `emberwick-setup.exe --silent [--copilot-key yes\|no] [--models keine\|ocr\|alle\|suche] [--autostart\|--no-autostart]` | ohne Dialog; Exit-Code 0 = gut, 1 = Fehler, 3 = Client-App offen. `suche` lädt zusätzlich EmbeddingGemma für die semantische Suche; wer es wählt, stimmt den Gemma Terms of Use zu (https://ai.google.dev/gemma/terms) |
 | `emberwick-setup.exe --dry-run --target <Ordner> [--models-dir <Ordner>] …` | Probelauf (auch mit Dialog): entpackt nur nach `<Ordner>` und protokolliert jede Änderung am System in `<Ordner>\setup.log`, statt sie auszuführen. Modelle werden ohne `--models-dir` nur geprüft |
 | `uninstall.exe [--uninstall] [--silent] [--delete-data]` | Entfernen |
 

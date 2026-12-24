@@ -86,19 +86,29 @@ pub fn init(ui: &AppWindow, config: &Config) {
     });
     let w = ui.as_weak();
     state.on_open_source(move |id| {
-        if let Some(p) = Package::by_id(&id)
-            && !emberwick_ui::clipboard::open_url(p.source_url)
-        {
-            ui::toast(
-                &w.unwrap(),
-                tr!(
-                    "Der Link kann nicht geöffnet werden.",
-                    "Can't open the link."
-                ),
-                Severity::Warning,
-            );
+        if let Some(p) = Package::by_id(&id) {
+            open_link(&w.unwrap(), p.source_url);
         }
     });
+    let w = ui.as_weak();
+    state.on_open_terms(move |id| {
+        if let Some(t) = Package::by_id(&id).and_then(|p| p.terms.as_ref()) {
+            open_link(&w.unwrap(), t.url);
+        }
+    });
+}
+
+fn open_link(ui: &AppWindow, url: &str) {
+    if !emberwick_ui::clipboard::open_url(url) {
+        ui::toast(
+            ui,
+            tr!(
+                "Der Link kann nicht geöffnet werden.",
+                "Can't open the link."
+            ),
+            Severity::Warning,
+        );
+    }
 }
 
 /// The page became visible (or the user asked): read the folder again.
@@ -204,6 +214,7 @@ fn status_row(
         files: p.file_list(dir).into(),
         source: p.source.get().into(),
         license: p.license.into(),
+        terms: p.terms.as_ref().map(|t| t.note.get()).unwrap_or_default().into(),
         progress: 0.0,
         in_use: (p.in_use)(config),
     }

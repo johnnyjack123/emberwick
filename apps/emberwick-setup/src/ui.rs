@@ -25,6 +25,7 @@ const B_INSTALL: i32 = 100;
 const R_OCR: i32 = 101;
 const R_ALL: i32 = 102;
 const R_NONE: i32 = 103;
+const R_SEARCH: i32 = 104;
 const B_NO_KEY: i32 = 110;
 const B_USE_KEY: i32 = 120;
 const B_HOTKEY: i32 = 121;
@@ -248,9 +249,14 @@ impl Wizard {
         if let Some(note) = self.dry_run_note() {
             footer = format!("{note}\n{footer}");
         }
+        // The search choice downloads EmbeddingGemma: its terms stand next to the choice.
+        if let Some(t) = terms(Models::Search) {
+            footer = format!("{}\n{footer}", terms_link(t));
+        }
         Page {
             main,
             content: intro,
+            links: true,
             radios: vec![
                 (
                     R_OCR,
@@ -269,6 +275,14 @@ impl Wizard {
                     ),
                 ),
                 (
+                    R_SEARCH,
+                    tr!(
+                        "Dazu die semantische Suche in Notizen ({size})",
+                        "Plus semantic search in notes ({size})",
+                        size = size(Models::Search.packages())
+                    ),
+                ),
+                (
                     R_NONE,
                     tr!(
                         "Jetzt keine Modelle laden (geht später in der App)",
@@ -280,6 +294,7 @@ impl Wizard {
             default_radio: match self.models {
                 Models::Ocr => R_OCR,
                 Models::All => R_ALL,
+                Models::Search => R_SEARCH,
                 Models::None => R_NONE,
             },
             verification: Some((
@@ -690,10 +705,18 @@ impl Flow for Wizard {
             (Stage::Start, Event::Radio(id)) => {
                 self.models = match id {
                     R_ALL => Models::All,
+                    R_SEARCH => Models::Search,
                     R_NONE => Models::None,
                     _ => Models::Ocr,
                 };
                 Reply::Default
+            }
+            (_, Event::Link(href)) => {
+                // Only the pages' own web links; nothing else is ever turned into one.
+                if href.starts_with("https://") && !system::open(&href) {
+                    warn!("Link {href} lässt sich nicht öffnen");
+                }
+                Reply::Stay
             }
             (Stage::Start, Event::Verification(on)) => {
                 match self.kind {
@@ -762,16 +785,37 @@ impl Flow for Wizard {
     }
 }
 
-/// OCR by default; everything if speech is already there (an update).
+/// OCR by default; on an update whatever is already there.
 fn default_models(env: &Env) -> Models {
     let complete = |id| {
         Package::by_id(id).is_some_and(|p| p.scan(&env.layout.models_dir).state == State::Complete)
     };
-    if complete("parakeet") {
+    if complete("embed-gemma") && complete("parakeet") {
+        Models::Search
+    } else if complete("parakeet") {
         Models::All
     } else {
         Models::Ocr
     }
+}
+
+/// The extra terms of a model choice (Gemma's), if any.
+pub fn terms(choice: Models) -> Option<&'static emberwick_models::Terms> {
+    choice
+        .packages()
+        .iter()
+        .filter_map(|id| Package::by_id(id))
+        .find_map(|p| p.terms.as_ref())
+}
+
+/// The note with its link, for a page with `links`.
+fn terms_link(t: &emberwick_models::Terms) -> String {
+    tr!(
+        "Semantische Suche: {note} <a href=\"{url}\">Bedingungen lesen</a>",
+        "Semantic search: {note} <a href=\"{url}\">Read the terms</a>",
+        note = t.note,
+        url = t.url
+    )
 }
 
 /// The log file, as a footer line.
