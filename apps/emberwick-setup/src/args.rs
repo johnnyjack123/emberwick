@@ -44,12 +44,23 @@ pub enum Models {
 impl Models {
     /// Package ids of `emberwick_models::PACKAGES`.
     pub fn packages(self) -> &'static [&'static str] {
+        // The assistant reads aloud with George by default, and an answer may switch
+        // between German and English sentence by sentence, so both voice packages come along.
+        const ASSISTANT: [&str; 7] =
+            ["ocr", "vad", "parakeet", "wakeword", "tts-pocket-mimi", "tts-pocket-de", "tts-pocket-en"];
+        const SEARCH: [&str; 8] = [
+            "ocr", "vad", "parakeet", "wakeword", "tts-pocket-mimi", "tts-pocket-de", "tts-pocket-en", "embed-gemma",
+        ];
+        const PHOTOS: [&str; 9] = [
+            "ocr", "vad", "parakeet", "wakeword", "tts-pocket-mimi", "tts-pocket-de", "tts-pocket-en", "embed-gemma",
+            "photos",
+        ];
         match self {
             Models::None => &[],
             Models::Ocr => &["ocr"],
-            Models::Assistant => &["ocr", "vad", "parakeet", "wakeword"],
-            Models::Search => &["ocr", "vad", "parakeet", "wakeword", "embed-gemma"],
-            Models::Photos => &["ocr", "vad", "parakeet", "wakeword", "embed-gemma", "photos"],
+            Models::Assistant => &ASSISTANT,
+            Models::Search => &SEARCH,
+            Models::Photos => &PHOTOS,
         }
     }
 }
@@ -281,7 +292,6 @@ mod tests {
             for id in m.packages() {
                 let pkg = emberwick_models::Package::by_id(id);
                 assert!(pkg.is_some(), "{id}");
-                // An unpublished package (the local voices) cannot be downloaded yet.
                 assert!(pkg.is_some_and(|p| p.published), "{id}");
             }
         }
