@@ -65,6 +65,11 @@ name_pair!(
     ASSIST_WINDOW_CLASS_W = "Emberwick.Worker.Assist"
 );
 name_pair!(
+    /// IPC window of the `--launcher` worker.
+    LAUNCHER_WINDOW_CLASS,
+    LAUNCHER_WINDOW_CLASS_W = "Emberwick.Worker.Launcher"
+);
+name_pair!(
     /// Full-screen overlay of the `--circle` worker.
     CIRCLE_OVERLAY_CLASS,
     CIRCLE_OVERLAY_CLASS_W = "Emberwick.Overlay.Circle"
@@ -73,6 +78,11 @@ name_pair!(
     /// Input pill of the `--assist` worker.
     ASSIST_OVERLAY_CLASS,
     ASSIST_OVERLAY_CLASS_W = "Emberwick.Overlay.Assist"
+);
+name_pair!(
+    /// Search window of the `--launcher` worker.
+    LAUNCHER_OVERLAY_CLASS,
+    LAUNCHER_OVERLAY_CLASS_W = "Emberwick.Overlay.Launcher"
 );
 name_pair!(
     /// Window title of the hidden daemon window.
@@ -97,6 +107,12 @@ pub const COPILOT_HOLD_STOP: usize = 2;
 /// Command-line switches of `emberwick.exe`.
 pub const ARG_CIRCLE: &str = "--circle";
 pub const ARG_ASSIST: &str = "--assist";
+/// The search window on the launcher hotkey.
+pub const ARG_LAUNCHER: &str = "--launcher";
+/// With [`ARG_LAUNCHER`]: searches only this folder (`--folder <path>`).
+pub const ARG_FOLDER: &str = "--folder";
+/// The client app opens on this page (`--page suche`).
+pub const ARG_PAGE: &str = "--page";
 /// How a worker was triggered (`tap`, `hold`, `menu`, `hotkey`, `ipc`).
 pub const ARG_VIA: &str = "--via";
 /// Runs the local AI runtime (in `emberwick.exe` and in its own `emberwick-runtime.exe`).
@@ -112,6 +128,11 @@ pub const ARG_CONSENT: &str = "--consent";
 
 // The local AI runtime is a product of its own: clients start it on demand and it
 // exits when idle; the daemon above has nothing to do with it.
+
+/// How Emberwick's own programs introduce themselves to the runtime (`runtime.hello`).
+/// The app and the launcher send the same name from the same folder, so the runtime
+/// treats them as one program and a folder approved in one is approved in the other.
+pub const RUNTIME_CLIENT_NAME: &str = "Emberwick";
 
 /// Named pipe of the local AI runtime: `\\.\pipe\` + this name + `.` + the user's SID
 /// ([`crate::paths::runtime_pipe`]), so every signed-in user has their own runtime.

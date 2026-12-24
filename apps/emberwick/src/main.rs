@@ -17,6 +17,7 @@
 mod assist;
 mod circle;
 mod daemon;
+mod launcher;
 mod process;
 mod win;
 mod worker;
@@ -32,6 +33,8 @@ pub enum Via {
     Menu,
     Hotkey,
     Ipc,
+    /// The assistant asked from the launcher: no dictation.
+    Launcher,
 }
 
 impl Via {
@@ -42,6 +45,7 @@ impl Via {
             Via::Menu => "menu",
             Via::Hotkey => "hotkey",
             Via::Ipc => "ipc",
+            Via::Launcher => "launcher",
         }
     }
 }
@@ -67,6 +71,7 @@ fn command_by_name(name: &str) -> Option<Command> {
     match name {
         "circle" => Some(Command::OpenCircle),
         "assist" => Some(Command::OpenAssist),
+        "launcher" => Some(Command::OpenLauncher),
         "reload" => Some(Command::ConfigChanged),
         "app" => Some(Command::ShowApp),
         "quit" => Some(Command::Quit),
@@ -93,6 +98,11 @@ impl Launch {
             match arg.as_str() {
                 a if a == app::ARG_CIRCLE => mode = Some(WorkerMode::Circle),
                 a if a == app::ARG_ASSIST => mode = Some(WorkerMode::Assist),
+                a if a == app::ARG_LAUNCHER => mode = Some(WorkerMode::Launcher),
+                // Read by the launcher itself.
+                a if a == app::ARG_FOLDER => {
+                    it.next();
+                }
                 a if a == app::ARG_VIA => via = it.next().cloned().unwrap_or(via),
                 "--for" => run_for = it.next().and_then(|v| v.parse().ok()),
                 "--quit" => send = Some(Some(Command::Quit)),
@@ -193,6 +203,14 @@ mod tests {
                 via: "ipc".into()
             }
         );
+        assert_eq!(
+            parse(&["--launcher", "--folder", r"C:\Notizen", "--via", "hotkey"]),
+            Launch::Worker {
+                mode: WorkerMode::Launcher,
+                via: "hotkey".into()
+            }
+        );
+        assert_eq!(parse(&["--send", "launcher"]), Launch::Send(Some(Command::OpenLauncher)));
         assert_eq!(parse(&["--quit"]), Launch::Send(Some(Command::Quit)));
         assert_eq!(
             parse(&["--send", "reload"]),

@@ -3,7 +3,8 @@
 //!
 //! Everything arrives as a window message: the Copilot key (shell fast path or the
 //! hook fallback), IPC (`WM_COPYDATA`), the tray, hotkeys and timers. The extra
-//! hotkey can stand in for the Copilot key: tap and hold map to the same actions. The window
+//! hotkey can stand in for the Copilot key: tap and hold map to the same actions; the
+//! launcher hotkey toggles the search window. The window
 //! procedure only queues [`Event`]s; the loop handles them after dispatch, so the
 //! handlers may freely call APIs that pump messages (menus, cross-process sends)
 //! without re-entering themselves.
@@ -18,7 +19,7 @@ mod workers;
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
 use windows::Win32::Foundation::{
     ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, WAIT_OBJECT_0, WPARAM,
@@ -43,7 +44,7 @@ use windows::core::w;
 use emberwick_core::app::{self, WM_COPILOT_KEY};
 use emberwick_core::config::{Config, HotkeyAction, KeyAction};
 use emberwick_core::hotkey::Chord;
-use emberwick_core::ipc::{self, Command, WorkerMode};
+use emberwick_core::ipc::{self, Command, HotkeyState, WorkerMode};
 use emberwick_core::{error, info, warn};
 
 use crate::win::{self, OwnedHandle};
@@ -66,6 +67,7 @@ const MEMORY_REPORT_MS: u32 = 10_000;
 /// Key release shows up within a frame; the timer is idle outside a hold.
 const HOLD_POLL_MS: u32 = 15;
 const HOTKEY_ID: i32 = 1;
+const LAUNCHER_HOTKEY_ID: i32 = 2;
 /// NIN_SELECT | NINF_KEY: the icon was activated with the keyboard.
 const NIN_KEYSELECT: u32 = NIN_SELECT | 0x1;
 
@@ -82,6 +84,9 @@ enum Event {
     TaskbarCreated,
     Timer(usize),
     Hotkey,
+    LauncherHotkey,
+    /// A question for the assistant (from the launcher).
+    Ask(String),
     EndSession,
 }
 
@@ -91,6 +96,10 @@ thread_local! {
 
 /// Registered message the shell broadcasts when Explorer (and the taskbar) restarts.
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
+
+/// How the launcher hotkey is registered ([`HotkeyState::to_result`]); the window
+/// procedure answers the app's query from it without waiting for the event loop.
+static LAUNCHER_HOTKEY: AtomicUsize = AtomicUsize::new(3);
 
 fn push(event: Event) {
     EVENTS.with(|q| q.borrow_mut().push_back(event));
@@ -169,6 +178,7 @@ pub fn run(opts: Options) -> i32 {
         hold_watch: None,
         hotkey: None,
         hotkey_press: None,
+        launcher_hotkey: None,
     };
     if !daemon.tray.add() {
         warn!("Tray-Symbol konnte nicht angelegt werden (Explorer läuft nicht?)");
@@ -238,6 +248,8 @@ struct Daemon {
     /// A press of the extra hotkey that is still being told apart (tap or hold),
     /// or a hold of it that has not ended yet.
     hotkey_press: Option<HotkeyPress>,
+    /// The registered launcher hotkey.
+    launcher_hotkey: Option<Chord>,
 }
 
 /// Keeps chord and action of the press, so a config reload in the middle of a
@@ -318,6 +330,17 @@ impl Daemon {
             Event::Timer(TIMER_HOTKEY_POLL) => self.poll_hotkey(),
             Event::Timer(_) => {}
             Event::Hotkey => self.on_hotkey(),
+            Event::LauncherHotkey => {
+                if self.launcher_hotkey.is_some() {
+                    self.trigger(WorkerMode::Launcher, Command::OpenLauncher, Via::Hotkey);
+                }
+            }
+            Event::Ask(text) => {
+                info!("Frage an den Assistenten ({} Zeichen)", text.chars().count());
+                // SAFETY: plain call; the launcher had the foreground and hands it on.
+                let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+                self.workers.ask(text, self.hwnd);
+            }
             Event::EndSession => self.shutdown(),
         }
     }
@@ -357,6 +380,9 @@ impl Daemon {
             }
             Command::OpenCircle => self.trigger(WorkerMode::Circle, cmd, via),
             Command::OpenAssist | Command::AskAbout => self.trigger(WorkerMode::Assist, cmd, via),
+            Command::OpenLauncher => self.trigger(WorkerMode::Launcher, cmd, via),
+            // Answered in the window procedure.
+            Command::QueryLauncherHotkey => {}
             Command::ConfigChanged => self.reload_config(),
             Command::ShowApp => workers::launch_client(),
             Command::Quit => self.quit(),
@@ -548,7 +574,39 @@ impl Daemon {
             }
         }
 
+        self.register_launcher_hotkey();
         autostart::sync(self.config.general.autostart);
+    }
+
+    /// After the extra hotkey, which keeps its combination if both are the same.
+    fn register_launcher_hotkey(&mut self) {
+        let l = &self.config.launcher;
+        let state = if !l.enabled || l.hotkey.trim().is_empty() {
+            HotkeyState::Off
+        } else {
+            match Chord::parse(l.hotkey.trim()) {
+                Ok(chord) => {
+                    let mods = HOT_KEY_MODIFIERS(chord.modifiers) | MOD_NOREPEAT;
+                    // SAFETY: own window.
+                    match unsafe { RegisterHotKey(Some(self.hwnd), LAUNCHER_HOTKEY_ID, mods, chord.vk) } {
+                        Ok(()) => {
+                            info!("Launcher auf {chord} aktiv");
+                            self.launcher_hotkey = Some(chord);
+                            HotkeyState::Registered
+                        }
+                        Err(e) => {
+                            warn!("Launcher-Tastenkürzel {chord} ist bereits belegt: {e}");
+                            HotkeyState::Taken
+                        }
+                    }
+                }
+                Err(e) => {
+                    warn!("Launcher-Tastenkürzel ungültig: {e}");
+                    HotkeyState::Off
+                }
+            }
+        };
+        LAUNCHER_HOTKEY.store(state.to_result(), Ordering::Relaxed);
     }
 
     fn unregister_hotkey(&mut self) {
@@ -556,6 +614,11 @@ impl Daemon {
             // SAFETY: registered on this window above.
             let _ = unsafe { UnregisterHotKey(Some(self.hwnd), HOTKEY_ID) };
         }
+        if self.launcher_hotkey.take().is_some() {
+            // SAFETY: registered on this window above.
+            let _ = unsafe { UnregisterHotKey(Some(self.hwnd), LAUNCHER_HOTKEY_ID) };
+        }
+        LAUNCHER_HOTKEY.store(HotkeyState::Off.to_result(), Ordering::Relaxed);
     }
 
     fn quit(&mut self) {
@@ -601,9 +664,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         }
         WM_COPYDATA => {
             // SAFETY: lparam belongs to the WM_COPYDATA being handled.
+            let sender = (wparam.0 != 0).then_some(HWND(wparam.0 as *mut _));
             match unsafe { ipc::decode_copydata(lparam) } {
+                Some(Command::QueryLauncherHotkey) => LRESULT(LAUNCHER_HOTKEY.load(Ordering::Relaxed) as isize),
                 Some(cmd) => {
-                    let sender = (wparam.0 != 0).then_some(HWND(wparam.0 as *mut _));
                     push(Event::Command {
                         cmd,
                         sender,
@@ -611,7 +675,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     });
                     LRESULT(1)
                 }
-                None => LRESULT(0),
+                // SAFETY: as above.
+                None => match unsafe { ipc::decode_ask(lparam) } {
+                    Some(text) => {
+                        push(Event::Ask(text));
+                        LRESULT(1)
+                    }
+                    None => LRESULT(0),
+                },
             }
         }
         WM_TRAY => {
@@ -624,8 +695,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         WM_HOTKEY => {
-            if wparam.0 as i32 == HOTKEY_ID {
-                push(Event::Hotkey);
+            match wparam.0 as i32 {
+                HOTKEY_ID => push(Event::Hotkey),
+                LAUNCHER_HOTKEY_ID => push(Event::LauncherHotkey),
+                _ => {}
             }
             LRESULT(0)
         }

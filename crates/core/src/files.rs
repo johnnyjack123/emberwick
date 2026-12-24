@@ -222,6 +222,9 @@ pub enum Role {
     Circle,
     /// `--assist`: the pill.
     Assist,
+    /// `--launcher`: the search window. No data folder but its own cache: every
+    /// result it opens gets a grant of its own.
+    Launcher,
     /// `emberwick-app.exe`: history, settings and models.
     App,
     /// The local AI runtime.
@@ -247,6 +250,7 @@ impl Role {
             Role::Daemon => "daemon",
             Role::Circle => "circle",
             Role::Assist => "assist",
+            Role::Launcher => "launcher",
             Role::App => "app",
             Role::Runtime => "runtime",
             Role::Manager | Role::ManagerConsent => "manager",
@@ -457,6 +461,18 @@ pub fn policy(role: &Role, l: &Layout) -> Vec<RootSpec> {
         ],
         // The dialog only reads the language and the theme; the answer goes over the pipe.
         Role::ManagerConsent => vec![logs, config_read],
+        Role::Launcher => vec![
+            logs,
+            config_read,
+            // Only the list of programs in Start, so they show before the shell has
+            // listed them again (~0.35 s); no `delete`, nothing of the user's.
+            spec(
+                "launcher-cache",
+                l.cache_dir().join(paths::LAUNCHER_CACHE),
+                perms(&[r, c, m]),
+                true,
+            ),
+        ],
         Role::Rpc => vec![config_read],
         Role::Setup(s) => setup_policy(s),
         Role::Elevated(own_exe) => vec![logs, spec("setup-exe", own_exe.clone(), r, false)],

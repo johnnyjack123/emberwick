@@ -27,6 +27,7 @@ fn every_role_gets_only_its_folders() {
         n
     };
     assert_eq!(names(Role::Daemon), ["config", "logs"]);
+    assert_eq!(names(Role::Launcher), ["config", "launcher-cache", "logs"]);
     assert_eq!(
         names(Role::Circle),
         ["config", "handoff", "lens", "logs", "models", "onnxruntime"]
@@ -71,6 +72,7 @@ fn every_role_gets_only_its_folders() {
         Role::Daemon,
         Role::Circle,
         Role::Assist,
+        Role::Launcher,
         Role::Runtime,
         Role::ManagerConsent,
         Role::Rpc,
@@ -93,6 +95,7 @@ fn paths_outside_the_roots_are_refused() {
         Role::Daemon,
         Role::Circle,
         Role::Assist,
+        Role::Launcher,
         Role::App,
         Role::Runtime,
     ] {
@@ -467,4 +470,41 @@ fn short_names_are_spelled_out() {
     let rest = Path::new("not yet").join("x.txt");
     assert_eq!(long_path(&short.join(&rest)), long_path(&dir).join(&rest));
     assert!(long_path(&short).ends_with("a rather long folder name"));
+}
+
+#[test]
+fn the_launcher_opens_only_what_it_was_granted() {
+    let dir = TestDir::new("launcher");
+    let l = layout(&dir);
+    let g = build(&Role::Launcher, &l).unwrap();
+    // Settings: read, never written.
+    assert!(g.read(l.config_dir.join("config.toml")).is_ok());
+    assert_eq!(
+        code(g.write(l.config_dir.join("config.toml"), b"x")),
+        Code::PermissionMissing
+    );
+    // Its cache, without delete; no other data folder: history, models, the index
+    // and the assistant's cache stay closed.
+    let own = l.cache_dir().join("launcher").join("apps.json");
+    g.write(&own, b"[]").unwrap();
+    g.write(&own, b"[[\"Rechner\",\"calc\"]]").unwrap();
+    assert!(g.read(&own).is_ok());
+    assert_eq!(code(g.delete_file(&own)), Code::PermissionMissing);
+    for closed in [
+        l.cache_dir().join("other.bin"),
+        l.history_dir().join("history.db"),
+        l.models_dir.join("ocr").join("det.onnx"),
+        l.index_dir().join("folders.json"),
+    ] {
+        assert_eq!(code(g.read(&closed)), Code::OutsideRoots, "{}", closed.display());
+    }
+    // A note the user picks in the results: readable only while its grant lives.
+    let note = dir.join("Tresor").join("Brot.md");
+    write_user_file(&note, b"# Brot").unwrap();
+    let granted = g.grant(&note, Perms::READ).unwrap();
+    assert!(g.check(Op::Read, &note, None).is_ok());
+    assert_eq!(code(g.write(&note, b"x")), Code::PermissionMissing);
+    assert_eq!(code(g.read(dir.join("Tresor").join("Andere.md"))), Code::OutsideRoots);
+    drop(granted);
+    assert_eq!(code(g.read(&note)), Code::OutsideRoots);
 }

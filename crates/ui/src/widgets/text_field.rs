@@ -70,6 +70,8 @@ pub struct TextField {
     max_len: usize,
     on_submit: Option<SubmitFn>,
     now: f64,
+    /// Replaces the body font (the launcher's large search box).
+    format: Option<IDWriteTextFormat>,
 }
 
 const PAD_X: f32 = 11.0;
@@ -106,7 +108,14 @@ impl TextField {
             max_len: 4000,
             on_submit: None,
             now: 0.0,
+            format: None,
         }
+    }
+
+    /// Lays the text out in `format` instead of the body font.
+    pub fn with_format(mut self, format: IDWriteTextFormat) -> Self {
+        self.format = Some(format);
+        self
     }
 
     pub fn with_style(mut self, style: TextFieldStyle) -> Self {
@@ -348,9 +357,12 @@ impl TextField {
         if self.layout.is_none() {
             let (t, comp) = self.display_text();
             unsafe {
-                let l = gfx
-                    .dwrite
-                    .CreateTextLayout(&t, &fonts.body, 100_000.0, 1_000.0)?;
+                let l = gfx.dwrite.CreateTextLayout(
+                    &t,
+                    self.format.as_ref().unwrap_or(&fonts.body),
+                    100_000.0,
+                    1_000.0,
+                )?;
                 if let Some((start, len)) = comp {
                     l.SetUnderline(
                         true,
@@ -371,8 +383,12 @@ impl TextField {
         if self.placeholder_layout.is_none() {
             let w = crate::text::wide(&self.placeholder);
             self.placeholder_layout = Some(unsafe {
-                gfx.dwrite
-                    .CreateTextLayout(&w, &fonts.body, 100_000.0, 1_000.0)?
+                gfx.dwrite.CreateTextLayout(
+                    &w,
+                    self.format.as_ref().unwrap_or(&fonts.body),
+                    100_000.0,
+                    1_000.0,
+                )?
             });
         }
         Ok(())

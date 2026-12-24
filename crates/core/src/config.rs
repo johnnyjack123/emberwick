@@ -29,6 +29,7 @@ pub struct Config {
     /// en: Version of the file format. Maintained by the app.
     pub schema_version: u32,
     pub hotkeys: Hotkeys,
+    pub launcher: Launcher,
     pub assistant: Assistant,
     pub speech: Speech,
     pub tts: Tts,
@@ -45,6 +46,7 @@ impl Default for Config {
         Self {
             schema_version: SCHEMA_VERSION,
             hotkeys: Hotkeys::default(),
+            launcher: Launcher::default(),
             assistant: Assistant::default(),
             speech: Speech::default(),
             tts: Tts::default(),
@@ -91,6 +93,51 @@ pub struct Hotkeys {
     /// Was das zusätzliche Tastenkürzel startet.
     /// en: What the additional shortcut starts.
     pub extra_hotkey_action: HotkeyAction,
+}
+
+/// Launcher: ein Suchfenster für Apps, Dateien und Notizen.
+/// en: Launcher: a search window for apps, files and notes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Launcher {
+    /// Launcher mit dem Tastenkürzel öffnen.
+    /// en: Open the launcher with the shortcut.
+    pub enabled: bool,
+    /// Tastenkürzel für den Launcher. Ein zweiter Druck schließt ihn wieder.
+    /// en: Shortcut for the launcher. Pressing it again closes it.
+    pub hotkey: String,
+    /// Apps aus dem Startmenü finden.
+    /// en: Find apps from the Start menu.
+    pub apps: bool,
+    /// Dateien und Ordner nach ihrem Namen finden (über die Windows-Suche).
+    /// en: Find files and folders by name (through Windows Search).
+    pub files: bool,
+    /// Notizen nach ihrer Bedeutung finden, in den Ordnern unten.
+    /// en: Find notes by their meaning, in the folders below.
+    pub notes: bool,
+    /// „Assistent fragen“ als letzten Eintrag anbieten.
+    /// en: Offer "Ask the assistant" as the last entry.
+    pub ask_assistant: bool,
+    /// „Im Web suchen“ als letzten Eintrag anbieten.
+    /// en: Offer "Search the web" as the last entry.
+    pub web_search: bool,
+}
+
+/// The launcher's default shortcut, as Spotlight and PowerToys Run have taught it.
+pub const DEFAULT_LAUNCHER_HOTKEY: &str = "Alt+Leertaste";
+
+impl Default for Launcher {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            hotkey: DEFAULT_LAUNCHER_HOTKEY.into(),
+            apps: true,
+            files: true,
+            notes: true,
+            ask_assistant: true,
+            web_search: true,
+        }
+    }
 }
 
 /// Suggested extra hotkeys for keyboards without a Copilot key, best first. The
@@ -1000,6 +1047,7 @@ impl Config {
         let config = Config {
             schema_version: SCHEMA_VERSION,
             hotkeys: section(&table, "hotkeys", &mut problems),
+            launcher: section(&table, "launcher", &mut problems),
             assistant: section(&table, "assistant", &mut problems),
             speech: section(&table, "speech", &mut problems),
             tts: section(&table, "tts", &mut problems),
@@ -1288,6 +1336,21 @@ mod tests {
         let (c, problems) = Config::from_toml(text);
         assert!(problems.is_empty(), "{problems:?}");
         assert_eq!(c.hotkeys.extra_hotkey_action, HotkeyAction::Assistant);
+    }
+
+    #[test]
+    fn the_launcher_has_its_own_section() {
+        let (c, problems) = Config::from_toml("");
+        assert!(problems.is_empty());
+        assert!(c.launcher.enabled && c.launcher.notes);
+        assert!(crate::hotkey::Chord::parse(&c.launcher.hotkey).is_ok());
+        let (c, problems) =
+            Config::from_toml("[launcher]\nhotkey = \"Strg+Leertaste\"\nfiles = false\nenabled = 3\n");
+        assert_eq!(c.launcher.hotkey, "Strg+Leertaste");
+        assert!(!c.launcher.files);
+        assert!(c.launcher.enabled, "a broken value falls back to its default");
+        assert_eq!(problems.len(), 1);
+        assert!(Config::default().to_toml().contains("[launcher]"));
     }
 
     #[test]

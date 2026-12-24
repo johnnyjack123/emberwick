@@ -5,6 +5,8 @@
 //! learns the sender's window from `wParam`.
 //!
 //! Wire format: `dwData` = [`MAGIC`], payload = `[PROTOCOL_VERSION, code, args…]`.
+//! A question for the assistant (from the launcher) has its own tag, [`MAGIC_ASK`],
+//! with `[PROTOCOL_VERSION, UTF-8 text…]`.
 
 use std::fmt;
 
@@ -20,6 +22,10 @@ use crate::app;
 /// Arbitrary tag that rejects stray `WM_COPYDATA` from other programs.
 pub const MAGIC: usize = 0x7A3C_9E01;
 pub const PROTOCOL_VERSION: u8 = 1;
+/// Tag of a question for the assistant ([`send_ask`]).
+pub const MAGIC_ASK: usize = 0x7A3C_9E02;
+/// Longest question that travels; the pill's own field takes no more either.
+pub const MAX_ASK_BYTES: usize = 16 * 1024;
 
 /// How long a sender waits for the receiver before giving up.
 pub const SEND_TIMEOUT_MS: u32 = 2000;
@@ -29,6 +35,7 @@ pub const SEND_TIMEOUT_MS: u32 = 2000;
 pub enum WorkerMode {
     Circle,
     Assist,
+    Launcher,
 }
 
 impl WorkerMode {
@@ -36,6 +43,7 @@ impl WorkerMode {
         match self {
             WorkerMode::Circle => app::ARG_CIRCLE,
             WorkerMode::Assist => app::ARG_ASSIST,
+            WorkerMode::Launcher => app::ARG_LAUNCHER,
         }
     }
 
@@ -43,6 +51,7 @@ impl WorkerMode {
         match self {
             WorkerMode::Circle => app::CIRCLE_WINDOW_CLASS_W,
             WorkerMode::Assist => app::ASSIST_WINDOW_CLASS_W,
+            WorkerMode::Launcher => app::LAUNCHER_WINDOW_CLASS_W,
         }
     }
 
@@ -50,6 +59,54 @@ impl WorkerMode {
         match self {
             WorkerMode::Circle => "circle",
             WorkerMode::Assist => "assist",
+            WorkerMode::Launcher => "launcher",
+        }
+    }
+
+    fn code(self) -> u8 {
+        match self {
+            WorkerMode::Circle => 1,
+            WorkerMode::Assist => 2,
+            WorkerMode::Launcher => 3,
+        }
+    }
+
+    fn from_code(code: u8) -> Option<WorkerMode> {
+        match code {
+            1 => Some(WorkerMode::Circle),
+            2 => Some(WorkerMode::Assist),
+            3 => Some(WorkerMode::Launcher),
+            _ => None,
+        }
+    }
+}
+
+/// The launcher hotkey as the daemon registered it; the answer to
+/// [`Command::QueryLauncherHotkey`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HotkeyState {
+    Registered,
+    /// Another program holds the combination.
+    Taken,
+    /// The launcher or its hotkey is switched off, or the setting is invalid.
+    Off,
+}
+
+impl HotkeyState {
+    pub fn to_result(self) -> usize {
+        match self {
+            HotkeyState::Registered => 1,
+            HotkeyState::Taken => 2,
+            HotkeyState::Off => 3,
+        }
+    }
+
+    pub fn from_result(r: usize) -> Option<HotkeyState> {
+        match r {
+            1 => Some(HotkeyState::Registered),
+            2 => Some(HotkeyState::Taken),
+            3 => Some(HotkeyState::Off),
+            _ => None,
         }
     }
 }
@@ -82,6 +139,11 @@ pub enum Command {
     /// circle worker left in [`crate::paths::handoff_dir`]. The payload does
     /// not fit the three-byte wire format, hence the files.
     AskAbout,
+    /// Start the launcher, or close it if it is open (the hotkey toggles it).
+    OpenLauncher,
+    /// App → daemon: how the launcher hotkey is registered. The answer is the
+    /// message result ([`HotkeyState`], see [`query`]).
+    QueryLauncherHotkey,
 }
 
 impl Command {
@@ -95,11 +157,11 @@ impl Command {
             Command::ConfigChanged => (6, 0),
             Command::ShowApp => (7, 0),
             Command::Quit => (8, 0),
-            Command::WorkerReady(WorkerMode::Circle) => (9, 1),
-            Command::WorkerReady(WorkerMode::Assist) => (9, 2),
+            Command::WorkerReady(m) => (9, m.code()),
             Command::AskAbout => (10, 0),
-            Command::WorkerLeaving(WorkerMode::Circle) => (11, 1),
-            Command::WorkerLeaving(WorkerMode::Assist) => (11, 2),
+            Command::WorkerLeaving(m) => (11, m.code()),
+            Command::OpenLauncher => (12, 0),
+            Command::QueryLauncherHotkey => (13, 0),
         };
         [PROTOCOL_VERSION, code, arg]
     }
@@ -121,17 +183,11 @@ impl Command {
             6 => Command::ConfigChanged,
             7 => Command::ShowApp,
             8 => Command::Quit,
-            9 => match arg {
-                1 => Command::WorkerReady(WorkerMode::Circle),
-                2 => Command::WorkerReady(WorkerMode::Assist),
-                _ => return None,
-            },
+            9 => Command::WorkerReady(WorkerMode::from_code(arg)?),
             10 => Command::AskAbout,
-            11 => match arg {
-                1 => Command::WorkerLeaving(WorkerMode::Circle),
-                2 => Command::WorkerLeaving(WorkerMode::Assist),
-                _ => return None,
-            },
+            11 => Command::WorkerLeaving(WorkerMode::from_code(arg)?),
+            12 => Command::OpenLauncher,
+            13 => Command::QueryLauncherHotkey,
             _ => return None,
         })
     }
@@ -208,9 +264,47 @@ pub fn find_daemon() -> Option<HWND> {
 /// Sends `cmd` to `target` and waits until it is handled. `sender` is passed as
 /// `wParam`, as `WM_COPYDATA` specifies.
 pub fn send(target: HWND, sender: Option<HWND>, cmd: Command) -> Result<(), IpcError> {
-    let payload = cmd.encode();
+    match query(target, sender, cmd)? {
+        1 => Ok(()),
+        _ => Err(IpcError::Rejected),
+    }
+}
+
+/// Like [`send`], returning the receiver's answer (0: not handled).
+pub fn query(target: HWND, sender: Option<HWND>, cmd: Command) -> Result<usize, IpcError> {
+    let result = send_raw(target, sender, MAGIC, &cmd.encode())?;
+    if result == 0 {
+        return Err(IpcError::Rejected);
+    }
+    Ok(result)
+}
+
+/// Asks the assistant `text`: to the daemon, which opens the pill with it, or from
+/// the daemon to the pill.
+pub fn send_ask(target: HWND, sender: Option<HWND>, text: &str) -> Result<(), IpcError> {
+    let mut payload = Vec::with_capacity(text.len().min(MAX_ASK_BYTES) + 1);
+    payload.push(PROTOCOL_VERSION);
+    payload.extend_from_slice(truncate_utf8(text, MAX_ASK_BYTES).as_bytes());
+    match send_raw(target, sender, MAGIC_ASK, &payload)? {
+        1 => Ok(()),
+        _ => Err(IpcError::Rejected),
+    }
+}
+
+fn truncate_utf8(s: &str, max: usize) -> &str {
+    if s.len() <= max {
+        return s;
+    }
+    let mut end = max;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+fn send_raw(target: HWND, sender: Option<HWND>, tag: usize, payload: &[u8]) -> Result<usize, IpcError> {
     let data = COPYDATASTRUCT {
-        dwData: MAGIC,
+        dwData: tag,
         cbData: payload.len() as u32,
         lpData: payload.as_ptr() as *mut _,
     };
@@ -228,10 +322,9 @@ pub fn send(target: HWND, sender: Option<HWND>, cmd: Command) -> Result<(), IpcE
             Some(&mut result),
         )
     };
-    match (ok.0, result) {
-        (0, _) => Err(IpcError::Timeout),
-        (_, 1) => Ok(()),
-        _ => Err(IpcError::Rejected),
+    match ok.0 {
+        0 => Err(IpcError::Timeout),
+        _ => Ok(result),
     }
 }
 
@@ -239,6 +332,36 @@ pub fn send(target: HWND, sender: Option<HWND>, cmd: Command) -> Result<(), IpcE
 pub fn send_to_daemon(cmd: Command) -> Result<(), IpcError> {
     let hwnd = find_daemon().ok_or(IpcError::NotRunning)?;
     send(hwnd, None, cmd)
+}
+
+/// Decodes a received question ([`send_ask`]); `None` for anything else.
+///
+/// # Safety
+/// `lparam` must be the `lParam` of a `WM_COPYDATA` message being handled right now.
+pub unsafe fn decode_ask(lparam: LPARAM) -> Option<String> {
+    let data = lparam.0 as *const COPYDATASTRUCT;
+    if data.is_null() {
+        return None;
+    }
+    // SAFETY: per the caller, `lparam` points to a COPYDATASTRUCT valid for this call.
+    let data = unsafe { &*data };
+    if data.dwData != MAGIC_ASK || data.lpData.is_null() || data.cbData as usize > MAX_ASK_BYTES + 1 {
+        return None;
+    }
+    // SAFETY: the system guarantees `cbData` readable bytes at `lpData`.
+    let payload = unsafe { std::slice::from_raw_parts(data.lpData as *const u8, data.cbData as usize) };
+    decode_ask_payload(payload)
+}
+
+fn decode_ask_payload(payload: &[u8]) -> Option<String> {
+    let [version, text @ ..] = payload else {
+        return None;
+    };
+    if *version != PROTOCOL_VERSION {
+        return None;
+    }
+    let text = std::str::from_utf8(text).ok()?.trim();
+    (!text.is_empty()).then(|| text.to_string())
 }
 
 /// Decodes a received `WM_COPYDATA`. Returns `None` for messages that are not ours;
@@ -273,8 +396,12 @@ mod tests {
     };
     use windows::core::w;
 
-    const ALL: [Command; 13] = [
+    const ALL: [Command; 17] = [
         Command::AskAbout,
+        Command::OpenLauncher,
+        Command::QueryLauncherHotkey,
+        Command::WorkerReady(WorkerMode::Launcher),
+        Command::WorkerLeaving(WorkerMode::Launcher),
         Command::OpenCircle,
         Command::OpenAssist,
         Command::CopilotTap,
@@ -303,6 +430,24 @@ mod tests {
         assert_eq!(Command::decode(&[PROTOCOL_VERSION + 1, 1, 0]), None);
         assert_eq!(Command::decode(&[PROTOCOL_VERSION, 200, 0]), None);
         assert_eq!(Command::decode(&[PROTOCOL_VERSION, 9, 7]), None);
+    }
+
+    #[test]
+    fn questions_travel_whole_and_never_too_long() {
+        let mut p = vec![PROTOCOL_VERSION];
+        p.extend_from_slice("  Wie spät ist es in Tokio? ".as_bytes());
+        assert_eq!(decode_ask_payload(&p).as_deref(), Some("Wie spät ist es in Tokio?"));
+        assert_eq!(decode_ask_payload(&[PROTOCOL_VERSION, b' ']), None);
+        assert_eq!(decode_ask_payload(&[PROTOCOL_VERSION + 1, b'a']), None);
+        assert_eq!(decode_ask_payload(&[PROTOCOL_VERSION, 0xff]), None);
+        let long = "ä".repeat(MAX_ASK_BYTES);
+        let cut = truncate_utf8(&long, MAX_ASK_BYTES);
+        assert_eq!(cut.len(), MAX_ASK_BYTES);
+        assert_eq!(truncate_utf8("aä", 2), "a");
+        for s in [HotkeyState::Registered, HotkeyState::Taken, HotkeyState::Off] {
+            assert_eq!(HotkeyState::from_result(s.to_result()), Some(s));
+        }
+        assert_eq!(HotkeyState::from_result(0), None);
     }
 
     #[test]

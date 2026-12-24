@@ -1,4 +1,4 @@
-//! Worker modes (`--circle`, `--assist`): short-lived processes the daemon
+//! Worker modes (`--circle`, `--assist`, `--launcher`): short-lived processes the daemon
 //! starts on demand and that exit once their window closes.
 //!
 //! This module holds what both modes share: logging, priority, and the
@@ -24,6 +24,7 @@ pub fn run(mode: WorkerMode, via: &str) -> i32 {
     emberwick_core::files::init(match mode {
         WorkerMode::Circle => emberwick_core::files::Role::Circle,
         WorkerMode::Assist => emberwick_core::files::Role::Assist,
+        WorkerMode::Launcher => emberwick_core::files::Role::Launcher,
     });
     // Snapshot modes render before any config is read; `--lang` still applies.
     if let Some(lang) = emberwick_core::i18n::from_args() {
@@ -48,6 +49,7 @@ pub fn run(mode: WorkerMode, via: &str) -> i32 {
     let code = match mode {
         WorkerMode::Circle => crate::circle::run(&ipc, via),
         WorkerMode::Assist => crate::assist::run(&ipc, via),
+        WorkerMode::Launcher => crate::launcher::run(&ipc, via),
     };
     info!("Worker {} beendet", mode.name());
     code
@@ -57,6 +59,8 @@ thread_local! {
     /// Filled by the IPC window procedure, which runs on the UI thread inside
     /// the UI's message pump; drained by the scene.
     static INBOX: RefCell<VecDeque<Command>> = const { RefCell::new(VecDeque::new()) };
+    /// Questions for the assistant (from the launcher), oldest first.
+    static QUESTIONS: RefCell<VecDeque<String>> = const { RefCell::new(VecDeque::new()) };
     /// Called after a command was queued, typically `emberwick_ui::host::Waker::wake`,
     /// so a sleeping frame loop picks the command up at once.
     static ON_COMMAND: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
@@ -95,6 +99,17 @@ impl Ipc {
         INBOX.with(|q| q.borrow_mut().drain(..).collect())
     }
 
+    /// Questions received since the last call, oldest first.
+    pub fn take_questions(&self) -> Vec<String> {
+        QUESTIONS.with(|q| q.borrow_mut().drain(..).collect())
+    }
+
+    /// Asks the assistant `text` through the daemon, which opens the pill with it.
+    pub fn ask_assistant(&self, text: &str) -> Result<(), IpcError> {
+        let daemon = ipc::find_daemon().ok_or(IpcError::NotRunning)?;
+        ipc::send_ask(daemon, Some(self.hwnd), text)
+    }
+
     /// Registers what to call when a command arrives (replaces the previous one).
     pub fn on_command(&self, f: impl Fn() + 'static) {
         ON_COMMAND.with(|c| *c.borrow_mut() = Some(Box::new(f)));
@@ -119,11 +134,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     match msg {
         WM_COPYDATA => {
             // SAFETY: lparam belongs to the WM_COPYDATA being handled.
-            let Some(cmd) = (unsafe { ipc::decode_copydata(lparam) }) else {
+            if let Some(cmd) = unsafe { ipc::decode_copydata(lparam) } {
+                info!("Befehl erhalten: {cmd:?}");
+                INBOX.with(|q| q.borrow_mut().push_back(cmd));
+            // SAFETY: as above.
+            } else if let Some(text) = unsafe { ipc::decode_ask(lparam) } {
+                info!("Frage erhalten ({} Zeichen)", text.chars().count());
+                QUESTIONS.with(|q| q.borrow_mut().push_back(text));
+            } else {
                 return LRESULT(0);
-            };
-            info!("Befehl erhalten: {cmd:?}");
-            INBOX.with(|q| q.borrow_mut().push_back(cmd));
+            }
             // try_borrow: the callback must not re-enter if it pumps messages.
             ON_COMMAND.with(|c| {
                 if let Ok(c) = c.try_borrow()

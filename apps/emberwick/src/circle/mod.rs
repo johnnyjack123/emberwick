@@ -16,6 +16,8 @@
 
 mod gesture;
 mod handoff;
+
+pub use handoff::text_search_url;
 mod scene;
 mod shot;
 mod snapshot;

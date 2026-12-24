@@ -31,9 +31,18 @@ use super::pill::{
     Setup, Turn, WIDTH,
 };
 
-const DPI: f32 = 144.0;
+pub(crate) const DPI: f32 = 144.0;
 /// Desktop size in DIPs (a 1920x1200 monitor at 150 %).
-const DESK: (f32, f32) = (1280.0, 800.0);
+pub(crate) const DESK: (f32, f32) = (1280.0, 800.0);
+
+/// Where a window sits on the synthetic desktop.
+#[derive(Clone, Copy)]
+pub(crate) enum Place {
+    /// The pill: centred above the taskbar.
+    AboveTaskbar,
+    /// Centred, its top edge this many DIPs down (the launcher).
+    Top(f32),
+}
 
 // Sample conversation in the snapshot's language (`--lang`), so both are reviewed.
 const ANSWER: Text = Text::new(
@@ -139,6 +148,7 @@ pub fn render_all(dir: &Path, opts: &Options) -> Result<()> {
                 off.client,
                 off.tooltip.as_ref(),
                 &path,
+                Place::AboveTaskbar,
             )?;
         }
     }
@@ -351,7 +361,7 @@ fn synthetic_thumb() -> Pixels {
 
 /// A plain fake desktop: gradient wallpaper and two windows, so the blur
 /// and tint have something to work on. Never the real screen.
-fn desktop(gfx: &Gfx, mode: Mode) -> Result<ID2D1Bitmap1> {
+pub(crate) fn desktop(gfx: &Gfx, mode: Mode) -> Result<ID2D1Bitmap1> {
     let s = DPI / 96.0;
     let (w, h) = DESK;
     let bmp = gfx.create_target_bitmap((w * s) as u32, (h * s) as u32, DPI)?;
@@ -426,10 +436,11 @@ fn desktop(gfx: &Gfx, mode: Mode) -> Result<ID2D1Bitmap1> {
     Ok(bmp)
 }
 
-/// Places the pill bottom-centre above the taskbar and imitates DWM's
-/// acrylic (blurred backdrop, tint, noise), border and shadow. A tooltip is
-/// placed the way the live popup places it.
-fn compose(
+/// Places the window on the desktop and imitates DWM's acrylic (blurred
+/// backdrop, tint, noise), border and shadow. A tooltip is placed the way the
+/// live popup places it.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn compose(
     gfx: &Gfx,
     theme: &Theme,
     desk: &ID2D1Bitmap1,
@@ -437,12 +448,17 @@ fn compose(
     client: (f32, f32),
     tip: Option<&Tooltip>,
     path: &Path,
+    at: Place,
 ) -> Result<()> {
     let s = DPI / 96.0;
     let margin = 40.0;
+    let top = match at {
+        Place::AboveTaskbar => DESK.1 - 48.0 - 12.0 - client.1,
+        Place::Top(y) => y,
+    };
     let place = xywh(
         ((DESK.0 - client.0) / 2.0).round(),
-        (DESK.1 - 48.0 - 12.0 - client.1).round(),
+        top.round(),
         client.0,
         client.1,
     );

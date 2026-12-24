@@ -1,4 +1,4 @@
-//! Short-lived worker processes (`emberwick.exe --circle` / `--assist`).
+//! Short-lived worker processes (`emberwick.exe --circle` / `--assist` / `--launcher`).
 //!
 //! At most one per mode. They run in a job object that kills them when the daemon
 //! goes away, so nothing is orphaned; processes *they* start (the browser for Lens)
@@ -34,21 +34,37 @@ struct Worker {
     pid: u32,
     /// IPC window, known once the worker reported in.
     hwnd: Option<HWND>,
-    /// Commands that arrived before the worker was ready.
-    pending: Vec<Command>,
+    /// What arrived before the worker was ready.
+    pending: Vec<Delivery>,
     /// Window closed, still finishing background work: takes no more
     /// commands, and a new request starts a fresh worker next to it.
     leaving: bool,
 }
 
+/// What a worker is handed: a command, or a question for the assistant.
+#[derive(Clone, Debug)]
+enum Delivery {
+    Cmd(Command),
+    Ask(String),
+}
+
 impl Worker {
     fn deliver(&mut self, cmd: Command, daemon: HWND) {
-        match self.hwnd {
-            Some(hwnd) => match ipc::send(hwnd, Some(daemon), cmd) {
-                Ok(()) => info!("{cmd:?} an Worker {} weitergegeben", self.mode.name()),
-                Err(e) => warn!("{cmd:?} an Worker {} fehlgeschlagen: {e}", self.mode.name()),
-            },
-            None => self.pending.push(cmd),
+        self.hand(Delivery::Cmd(cmd), daemon);
+    }
+
+    fn hand(&mut self, d: Delivery, daemon: HWND) {
+        let Some(hwnd) = self.hwnd else {
+            self.pending.push(d);
+            return;
+        };
+        let (what, sent) = match &d {
+            Delivery::Cmd(cmd) => (format!("{cmd:?}"), ipc::send(hwnd, Some(daemon), *cmd)),
+            Delivery::Ask(text) => ("Frage".to_string(), ipc::send_ask(hwnd, Some(daemon), text)),
+        };
+        match sent {
+            Ok(()) => info!("{what} an Worker {} weitergegeben", self.mode.name()),
+            Err(e) => warn!("{what} an Worker {} fehlgeschlagen: {e}", self.mode.name()),
         }
     }
 }
@@ -68,15 +84,24 @@ impl Workers {
 
     /// Starts the worker for `mode`, or forwards `cmd` to it if it already runs.
     pub fn trigger(&mut self, mode: WorkerMode, cmd: Command, via: Via, daemon: HWND) {
+        self.start_or_hand(mode, Delivery::Cmd(cmd), via, daemon);
+    }
+
+    /// Asks the assistant `text`: the open pill takes it, or a new one starts with it.
+    pub fn ask(&mut self, text: String, daemon: HWND) {
+        self.start_or_hand(WorkerMode::Assist, Delivery::Ask(text), Via::Launcher, daemon);
+    }
+
+    fn start_or_hand(&mut self, mode: WorkerMode, d: Delivery, via: Via, daemon: HWND) {
         if let Some(worker) = self.active(mode) {
-            worker.deliver(cmd, daemon);
+            worker.hand(d, daemon);
             return;
         }
         match self.spawn(mode, via) {
             Ok(mut worker) => {
                 // The worker learns what started it (OpenCircle, CopilotHoldStart,
-                // AskAbout, ...) as its first command once it reports in.
-                worker.pending.push(cmd);
+                // AskAbout, a question, ...) as its first delivery once it reports in.
+                worker.pending.push(d);
                 info!(
                     "Worker {} gestartet (PID {}, via {})",
                     mode.name(),
@@ -151,8 +176,8 @@ impl Workers {
             return;
         };
         worker.hwnd = Some(hwnd);
-        for cmd in std::mem::take(&mut worker.pending) {
-            worker.deliver(cmd, daemon);
+        for d in std::mem::take(&mut worker.pending) {
+            worker.hand(d, daemon);
         }
     }
 

@@ -1339,10 +1339,22 @@ impl<'a> Pill<'a> {
                 info!("Einstellungen neu geladen");
             }
             Command::OpenCircle
+            | Command::OpenLauncher
+            | Command::QueryLauncherHotkey
             | Command::ShowApp
             | Command::WorkerReady(_)
             | Command::WorkerLeaving(_) => {}
         }
+    }
+
+    /// A question from the launcher: asked at once, as if typed and sent.
+    fn on_question(&mut self, text: String, cx: &mut Cx) {
+        let first = !std::mem::replace(&mut self.seen_first_command, true);
+        info!("Frage aus dem Launcher (erste Übergabe: {first})");
+        if !first {
+            self.activate();
+        }
+        self.submit(text, cx);
     }
 
     fn autopilot(&mut self, cx: &mut Cx) {
@@ -2024,6 +2036,9 @@ impl Scene for Pill<'_> {
             if let Some(ipc) = self.ipc {
                 for cmd in ipc.take_commands() {
                     self.on_command(cmd, cx);
+                }
+                for q in ipc.take_questions() {
+                    self.on_question(q, cx);
                 }
             }
             while self.sims.first().is_some_and(|(at, _)| *at <= self.t) {

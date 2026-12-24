@@ -13,7 +13,7 @@ mod mock;
 mod options;
 mod pill;
 mod read_aloud;
-mod snapshot;
+pub(crate) mod snapshot;
 mod voice;
 
 use std::collections::VecDeque;
@@ -42,7 +42,7 @@ use pill::{Pill, Setup};
 pub struct Wake(Arc<OnceLock<Waker>>);
 
 impl Wake {
-    fn bind(&self, w: Waker) {
+    pub(crate) fn bind(&self, w: Waker) {
         let _ = self.0.set(w);
     }
 
@@ -109,7 +109,9 @@ pub fn run(ipc: &Ipc, via: &str) -> i32 {
         Mode::Continuous
     };
     let mut wavs: VecDeque<_> = opts.wav.iter().cloned().collect();
-    let voice = (!opts.no_mic || !opts.wav.is_empty())
+    // A question typed in the launcher needs no microphone.
+    let dictate = !opts.no_mic && via != crate::Via::Launcher.as_str();
+    let voice = (dictate || !opts.wav.is_empty())
         .then(|| pill::start_voice(&config, mode, &mut wavs, &opts, &wake));
 
     let history = Some(history::Writer::start(&config.history));

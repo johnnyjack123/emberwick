@@ -546,6 +546,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 push(hwnd, WinEvent::KeyUp { vk: wp.0 as u16 });
                 DefWindowProcW(hwnd, msg, wp, lp)
             }
+            // None of these windows has a menu: releasing Alt after a shortcut
+            // such as Alt+Space must not leave the keyboard in menu mode.
+            WM_SYSCOMMAND if (wp.0 & 0xFFF0) as u32 == SC_KEYMENU => LRESULT(0),
             WM_CHAR => {
                 let u = wp.0 as u16;
                 if (0xD800..0xDC00).contains(&u) {

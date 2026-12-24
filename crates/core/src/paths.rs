@@ -140,6 +140,13 @@ pub fn cache_dir() -> PathBuf {
     data_dir().join(CACHE)
 }
 
+/// The launcher's own cache (the programs in Start), inside [`cache_dir`].
+pub fn launcher_cache_dir() -> PathBuf {
+    cache_dir().join(LAUNCHER_CACHE)
+}
+
+pub const LAUNCHER_CACHE: &str = "launcher";
+
 pub fn logs_dir() -> PathBuf {
     data_dir().join(LOGS)
 }

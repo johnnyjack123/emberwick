@@ -1397,6 +1397,7 @@ dependencies = [
  "emberwick-net",
  "emberwick-ocr",
  "emberwick-runtime",
+ "emberwick-runtime-client",
  "emberwick-speech",
  "emberwick-store",
  "emberwick-tts",
