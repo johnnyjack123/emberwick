@@ -38,16 +38,27 @@ der Launcher bleibt so lange offen.
 **Mechanismus.** Das neue Menü von Windows 11 zeigt nur Einträge von Apps mit Paket-Identität:
 `desktop4:FileExplorerContextMenus` im Manifest nennt für `Directory` und `Directory\Background` eine COM-Klasse
 (`{621C4D24-7FB9-4FA9-BB47-0C3F56E3BA13}`, `app::EXPLORER_COMMAND_CLSID`), `com:SurrogateServer` deren DLL
-`emberwick_shell.dll` im Programmordner (Crate `apps/emberwick-shell`). Explorer lädt die DLL **in seinen Prozess**
-und fragt `IExplorerCommand` nach Titel, Symbol (das von `emberwick.exe`) und Zustand; versteckt wird der Eintrag bei
-mehreren markierten Einträgen, Dateien, ZIP-Ordnern und Orten, die kein Ordner auf der Festplatte sind (Dieser PC,
-Bibliotheken). Ein solcher Eintrag steht auch im klassischen Menü („Weitere Optionen anzeigen“).
+`emberwick_shell.dll` im Programmordner (Crate `apps/emberwick-shell`). Explorer fragt `IExplorerCommand` nach Titel,
+Symbol (das von `emberwick.exe`) und Zustand; versteckt wird der Eintrag bei mehreren markierten Einträgen, Dateien,
+ZIP-Ordnern und markierten Orten, die kein Ordner auf der Festplatte sind (Dieser PC, Bibliotheken). Ein solcher
+Eintrag steht auch im klassischen Menü („Weitere Optionen anzeigen“).
 
-- **In-Process statt eigenem Prozess:** Eine Klasse in einem eigenen Prozess (`com:ExeServer`) kostete bei jedem
-  Rechtsklick einen Prozessstart. Die DLL lädt einmal pro Explorer-Prozess, in 3–10 ms (Release-DLL
-  2,6 ms, Test `apps/emberwick-shell/tests/dll.rs` mit kaltem Dateicache 10 ms); Titel und Zustand kosten danach
-  unter 1 ms, den Titel liest sie einmal pro Menü aus den Einstellungen. Sie startet keinen Thread und schreibt kein
-  Protokoll.
+- **Wo die DLL läuft:** Auf Build 26300 lädt Explorer **jeden** Menü-Handler aus einem Paket nicht in seinen Prozess,
+  sondern in einen COM-Surrogat-Prozess je Klasse (`dllhost.exe /Processid:{CLSID}`, in Explorer steckt dafür
+  `OOPContextMenuExt.dll`). Windows legt dafür einen „Desktop-AppX-Container“ des Pakets an (Ereignisanzeige
+  *Microsoft-Windows-AppModel-Runtime/Admin*, Ereignisse 210/211/217); die Surrogate von PowerToys, Notepad, VS Code
+  usw. laufen auf diesem Rechner genauso. Ältere Builds laden die DLL in `explorer.exe`. Die DLL lädt in 3–10 ms
+  (Release-DLL 2,6 ms, Test `apps/emberwick-shell/tests/dll.rs` mit kaltem Dateicache 10 ms); Titel und Zustand
+  kosten danach unter 1 ms (erster Titel mit Lesen der Einstellungen gut 1 ms), den Titel liest sie einmal pro Menü
+  aus den Einstellungen. Sie startet keinen Thread und schreibt kein Protokoll.
+- **Nie zurück in den Explorer, solange das Menü entsteht:** Explorer wartet auf Titel, Symbol und Zustand, womöglich
+  auf dem UI-Thread, dem die Ansicht gehört. `GetState` entscheidet deshalb nur aus der Auswahl; den Hintergrund
+  eines offenen Ordners zeigt es immer an, ohne die Ansicht (`IObjectWithSite`, `IFolderView`) zu fragen. Erst
+  `Invoke` fragt sie nach dem Ordner; zeigt sie keinen Ordner auf der Festplatte (Dieser PC, Bibliotheken), öffnet
+  der Klick den Launcher ohne Ordner. Die Klasse ist nicht agil (`Agile = false`, wie die Befehle der Shell): COM
+  ruft sie nur in ihrem Apartment auf. Der Test `the_menu_never_waits_for_explorers_blocked_ui_thread` spielt das
+  nach (Ansicht in einem blockierten STA, Handler in einem anderen); mit dem alten `GetState` lief er in die
+  Zeitgrenze.
 - **Architektur:** `explorer.exe` ist auf ARM64-Windows (Build 26300) ein reines ARM64-Programm, kein ARM64X/ARM64EC,
   und lädt reine ARM64-Erweiterungen (OneDrive, Google Drive, PowerToys). Deshalb reicht eine normale
   `aarch64-pc-windows-msvc`-DLL, kein `arm64ec`-Ziel; das x64-Setup bringt eine x64-DLL für x64-Windows. Ein
@@ -59,6 +70,25 @@ Bibliotheken). Ein solcher Eintrag steht auch im klassischen Menü („Weitere O
   Update oder die Deinstallation sie bald löschen kann. Hält Explorer sie noch, legt ein Update sie als
   `emberwick_shell.dll.old` (dann `.1.old`, `.2.old` …) beiseite; die Deinstallation löscht sie beim nächsten
   Anmelden (HKCU `RunOnce`, Wert `EmberwickCleanup`; ein neues Setup davor nimmt ihn zurück).
+
+**Vorfall 24.12. (installierter Stand 0dbcfce).** Beim ersten Rechtsklick auf einen Ordner hing Explorer kurz; zur
+selben Zeit verschwanden Hintergrundprozess und Laufzeit ohne Protokollzeile, ohne Absturzbericht (keine Ereignisse
+1000/1001/1002, kein WER-Bericht) und ohne Panic. Die App blieb und startete die Laufzeit eine Sekunde später neu.
+Befund aus *AppModel-Runtime/Admin*: 11:50:40,572 Container für `Emberwick.App` angelegt, Prozess 35500 (dem
+Muster nach der Surrogat für `emberwick_shell.dll`) hinzugefügt; 11:50:41,707 Container zerstört. Die Laufzeit starb zwischen
+11:50:40,943 (letzte Zeile) und 11:50:41,945 (die App fand sie nicht mehr). Gestorben sind genau die Prozesse mit
+der Paket-Identität `Emberwick.App` (`emberwick.exe`: Hintergrundprozess und Laufzeit, beide bei PSM als
+Desktop-AppX-Prozesse angemeldet, Ereignisse 201/219); `emberwick-app.exe` hat keine Identität und lief weiter. Die
+Surrogate anderer Pakete laufen tagelang, unserer endete nach 1,1 s. Schluss: Windows hat beim Abbau des Containers
+alle Prozesse des Pakets beendet, von außen (`TerminateProcess`, daher keine Spur in unseren Protokollen). Ob der
+Surrogat zuerst hing (Explorer gab auf) oder nach dem Menü regulär endete, lässt sich nachträglich nicht trennen;
+ein Rechtsklick zum Nachprüfen ist auf diesem Rechner tabu. Gegenmaßnahmen: das Menü fragt den Explorer nicht mehr
+zurück (s. o.); die App startet einen fehlenden Hintergrundprozess und protokolliert, wann und mit welchem Exit-Code
+er endet; Clients protokollieren, wenn sie die Laufzeit neu starten; Panics landen im Protokoll. Offen, auf einem
+Testrechner zu prüfen: ob jedes Ende des Surrogats (auch ein reguläres nach dem Menü) die Paket-Prozesse mitnimmt,
+und ob `uap10:RuntimeBehavior="packagedClassicApp"` an `com:Extension` (das Beispiel von Microsoft setzt es nicht)
+den Container erst erzeugt. Falls ja, braucht die Laufzeit einen Start ohne Paket-Identität
+(`emberwick-runtime.exe`).
 
 **Wann welches Menü.** Das Paket setzt voraus, dass der Rechner dem Zertifikat vertraut, und das braucht einmal
 Administratorrechte. Das Setup fragt dafür weiterhin nur, wenn die Copilot-Taste gewählt wird („ohne

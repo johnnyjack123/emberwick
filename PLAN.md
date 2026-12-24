@@ -232,10 +232,12 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
   - Explorer: Ins Suchfeld des Explorers kann sich kein Programm einklinken (keine offizielle Schnittstelle).
     Stattdessen ein Kontextmenü-Eintrag an Ordnern („Mit Emberwick durchsuchen“, `IExplorerCommand` über das
     vorhandene Paket), der den Launcher auf diesen Ordner eingegrenzt öffnet.
-    - Stand: gebaut (`apps/emberwick-shell`, `emberwick_shell.dll`), noch nicht im echten Explorer geprüft. Explorer
-      lädt die DLL in seinen Prozess; `explorer.exe` ist auf Build 26300 reines ARM64 (kein ARM64X/EC), eine
-      normale `aarch64`-DLL genügt. Laden 3–10 ms einmal je Explorer-Prozess, Titel und Zustand < 1 ms (Test
-      `tests/dll.rs`). Eigenes Profil `shell` mit `panic = "unwind"`, jede COM-Methode fängt Panics.
+    - Stand: gebaut (`apps/emberwick-shell`, `emberwick_shell.dll`). Erster Versuch im echten Explorer (24.12.):
+      Explorer hing kurz, Hintergrundprozess und Laufzeit verschwanden mit dem Container des Handlers; Analyse und
+      Gegenmaßnahmen in `packaging/README.md` („Explorer-Kontextmenü“, „Vorfall 24.12.“). Build 26300 lädt die DLL
+      nicht in Explorer, sondern in ein eigenes `dllhost.exe`; `explorer.exe` ist dort reines ARM64 (kein
+      ARM64X/EC), eine normale `aarch64`-DLL genügt. Laden 3–10 ms einmal je Prozess, Titel und Zustand < 1 ms
+      (Test `tests/dll.rs`). Eigenes Profil `shell` mit `panic = "unwind"`, jede COM-Methode fängt Panics.
     - Das Windows-11-Menü braucht das Paket, das Paket ein vertrautes Zertifikat (einmal UAC). Das Setup fragt
       dafür weiter nur mit der Copilot-Taste; ist das Zertifikat schon vertraut, registriert es das Paket auch ohne.
       Sonst ein statischer Eintrag unter `HKCU\Software\Classes\Directory\shell` (nur „Weitere Optionen
