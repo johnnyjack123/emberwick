@@ -226,12 +226,24 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
       Notizen behalten ihre Vektoren (der alte Titel steckt noch im eingebetteten Text, bis sie sich ändern).
       Versteckt heißt: Name beginnt mit einem Punkt (das Windows-Attribut „versteckt“ wird nicht geprüft). Ordner,
       die die Daten der Laufzeit enthalten (etwa das ganze Benutzerprofil), und ganze Laufwerke lehnt die Laufzeit ab.
-    - Offen: Explorer-Kontextmenü. Erledigt: Fotos (`kind`, siehe „Fotosuche und Schlagwörter“); Verwaltung: Zustimmungsdialog, Widerruf und
-      Indexstand als eigene App, der Installer trägt `Manager` ein, und die installierte Laufzeit ignoriert alle
-      `EMBERWICK_*`-Überschreibungen, sodass kein Client über seine Umgebung die Zustimmung umgeht.
+    - Erledigt: Fotos (`kind`, siehe „Fotosuche und Schlagwörter“), Explorer-Kontextmenü (unten); Verwaltung:
+      Zustimmungsdialog, Widerruf und Indexstand als eigene App, der Installer trägt `Manager` ein, und die installierte
+      Laufzeit ignoriert alle `EMBERWICK_*`-Überschreibungen, sodass kein Client über seine Umgebung die Zustimmung umgeht.
   - Explorer: Ins Suchfeld des Explorers kann sich kein Programm einklinken (keine offizielle Schnittstelle).
     Stattdessen ein Kontextmenü-Eintrag an Ordnern („Mit Emberwick durchsuchen“, `IExplorerCommand` über das
     vorhandene Paket), der den Launcher auf diesen Ordner eingegrenzt öffnet.
+    - Stand: gebaut (`apps/emberwick-shell`, `emberwick_shell.dll`), noch nicht im echten Explorer geprüft. Explorer
+      lädt die DLL in seinen Prozess; `explorer.exe` ist auf Build 26300 reines ARM64 (kein ARM64X/EC), eine
+      normale `aarch64`-DLL genügt. Laden 3–10 ms einmal je Explorer-Prozess, Titel und Zustand < 1 ms (Test
+      `tests/dll.rs`). Eigenes Profil `shell` mit `panic = "unwind"`, jede COM-Methode fängt Panics.
+    - Das Windows-11-Menü braucht das Paket, das Paket ein vertrautes Zertifikat (einmal UAC). Das Setup fragt
+      dafür weiter nur mit der Copilot-Taste; ist das Zertifikat schon vertraut, registriert es das Paket auch ohne.
+      Sonst ein statischer Eintrag unter `HKCU\Software\Classes\Directory\shell` (nur „Weitere Optionen
+      anzeigen“), nie beides. Details in `packaging/README.md` („Explorer-Kontextmenü“).
+    - Der Launcher zeigt den Ordner als Chip im Suchfeld. Liegt er außerhalb der freigegebenen Ordner (oder enthält
+      er nur welche), bietet er „Ordner für die Suche hinzufügen“ an und bleibt offen, während die
+      Laufzeit-Verwaltung fragt. `index.search` mit `folder` durchsucht jetzt auch die freigegebenen Ordner, die in
+      einem nicht freigegebenen liegen.
 - **Fotosuche und Schlagwörter** (Ergebnis von `spikes/photo-search`, Prototyp 8): eigenes Modul in der Laufzeit.
   - Modell: SigLIP 2 B/16 (224 px, Apache-2.0), beide Türme 4 Bit (MatMulNBits), die 256k-Tokentabelle des
     Textturms als int8 (selbst erzeugt, ~350 MB Download). Nie die dynamischen int8-Exporte (R@1 fällt von 0,69
@@ -441,7 +453,7 @@ Ein Suchfenster wie Spotlight: Alt+Leertaste öffnet es, ein zweiter Druck, Esc 
   aufgenommen wie die anderen) und startet `emberwick.exe --launcher` als Worker wie die Pille; danach beendet sich
   das Fenster. Ist die Kombination belegt (etwa von PowerToys Run), steht das im Protokoll und auf der Seite „Suche“
   (der Hintergrundprozess beantwortet `QueryLauncherHotkey`). `--launcher --folder <Pfad>` sucht nur in einem
-  Ordner (für das spätere Explorer-Kontextmenü).
+  Ordner (Explorer-Kontextmenü, siehe Phase 7).
 - **Quellen**, in Abschnitten nach ihrem besten Treffer geordnet, Aktionen immer zuletzt:
   - Apps aus `FOLDERID_AppsFolder` (Startmenü inklusive Store-Apps), unscharfe Suche mit Präfix, Wortanfängen,
     Initialen und Umlauten in jeder Schreibweise (ü/u/ue, ß/ss). Das Startmenü aufzuzählen dauert ~0,35 s; die
@@ -479,7 +491,7 @@ Ein Suchfenster wie Spotlight: Alt+Leertaste öffnet es, ein zweiter Druck, Esc 
   nicht eigens gemessen: kalt lädt es ~1,2 s statt 0,6 s (Tabelle oben), warm 17–21 ms statt 2–3 ms je Anfrage.
   `ORDER BY System.Search.Rank` in der Windows-Suche kostet bei kurzen Anfragen bis 195 ms, deshalb nach Datum.
 - **Offen:** Tastatur und Fokus nach Alt+Leertaste von Hand prüfen (Alt loslassen darf kein Menü öffnen; die Fenster
-  schlucken `SC_KEYMENU`), Obsidian-Öffnen mit echtem Tresor, Explorer-Kontextmenü (`--folder`), Symbole der Apps
+  schlucken `SC_KEYMENU`), Obsidian-Öffnen mit echtem Tresor, Explorer-Kontextmenü im echten Explorer, Symbole der Apps
   (bisher ein gemeinsames Glyph), Verlauf und häufig gewählte Treffer höher ranken.
 
 ## Phase 0: Prototypen (`spikes/`)

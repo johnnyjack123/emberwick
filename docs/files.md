@@ -27,6 +27,7 @@ umbenennen und löschen nur zum Rotieren (`*.log` → `*.old.log`).
 | Laufzeit-Verwaltung (`emberwick-runtime-manager.exe`) | Protokolle; Einstellungen L Ä (Schalter der Module und Einbettungsmodell; die Datei legt das Setup an, die Verwaltung legt nichts daneben an); Modelle L A Ä U X (Downloads wie in der App, Deinstallieren eines Moduls löscht seine Modelldateien); `index\` und `modules\` nur X (Deinstallieren löscht die Datenordner eines Moduls, nachdem die Runtime die Freigaben widerrufen hat; gelesen oder geschrieben wird darin nichts) |
 | Zustimmungsdialog (`--consent <id>`) | Protokolle; Einstellungen L (Sprache, Farbschema); die Antwort geht über die Pipe |
 | `--rpc`, `--index-sync` | Einstellungen L |
+| Explorer-Kontextmenü (`emberwick_shell.dll` in `explorer.exe`) | Einstellungen L (nur die Sprache des Titels), ohne Ordner anzulegen und ohne Protokoll. Den Ordner, auf den der Nutzer klickt, liest die DLL nicht: Explorer reicht ihn als Shell-Objekt, die DLL gibt nur den Pfad an `emberwick.exe --launcher --folder` weiter |
 | Setup und Deinstallation | Protokoll; beim Installieren werden fehlende Ordner angelegt, beim Deinstallieren keine; Programmordner L A Ä U X; Einstellungen L A Ä; das eigene Programm L; Arbeitsordner `%TEMP%\Emberwick\setup-<pid>` L A Ä U X (nur fürs Registrieren des Pakets angelegt); die beiden Startmenü-Verknüpfungen („Emberwick“, „Emberwick Runtime“) als einzelne Dateien L Ä X; Modelle L A Ä U X (im Probelauf ohne `--models-dir` nur L); eine Einstellungsquelle außerhalb L |
 | Zertifikatshelfer (Setup mit Adminrechten) | Protokoll; das eigene Programm L |
 | Werkzeuge (`emberwick-pack`, Beispiele) | keine; jede Datei von der Kommandozeile einzeln freigegeben |
@@ -58,6 +59,8 @@ ONNX Runtime (DLL und Modelle), SQLite (Datenbank mit `-wal`, `-shm`, `-journal`
 Fotos der Fotosuche; PNGs werden im Speicher kodiert und über `files::write` geschrieben), die Shell (Vorschaubilder
 der Fotos im Launcher), der Standardbrowser (Lens-Seite), die Standard-App für Anhänge und Ergebnisse des Launchers
 (`ShellExecute`), der Modellordner im Explorer (Verwaltung) und die Startmenü-Verknüpfungen (`IPersistFile::Save`).
+Die Explorer-DLL startet `emberwick.exe` aus ihrem eigenen Ordner (`CreateProcessW`); das ist ein Programmstart wie
+die anderen Starts von `emberwick.exe`, kein Dateizugriff.
 
 ## Sicherheitsnetze
 
@@ -89,6 +92,10 @@ der Fotos im Launcher), der Standardbrowser (Lens-Seite), die Standard-App für 
 - `paths::temp_dir()` liest `std::env::temp_dir()`, nur um den Pfad zu bilden.
 - `system::delete_after_exit`: Nach dem Beenden löscht `cmd` das Deinstallationsprogramm und die Markierung und
   entfernt den dann leeren Programmordner mit `rd` ohne `/s`.
+- Aufräumen nach der Deinstallation (`uninstall::cleanup_line`, HKCU `RunOnce`, Wert `EmberwickCleanup`): Hat
+  Explorer `emberwick_shell.dll` noch geladen, lässt sie sich umbenennen, aber nicht löschen. Dann löscht `cmd` beim
+  nächsten Anmelden im Programmordner `emberwick_shell.dll*` und die Markierung und entfernt den dann leeren Ordner
+  mit `rd` ohne `/s`; fehlt der Ordner, läuft nichts. Ein neues Setup davor nimmt den Eintrag zurück.
 
 ## Aktualisierungen
 

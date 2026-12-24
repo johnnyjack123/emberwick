@@ -4,11 +4,12 @@ Windows reicht die Copilot-Taste nur an Apps mit **Paket-Identität** weiter (�
 provider“). `emberwick.exe` bekommt diese Identität über ein **Sparse-Paket** („packaged with external
 location“): Das Paket enthält nur Manifest, Logos und den Ordner `Public`; die Programmdatei bleibt
 in ihrem Ordner (`-ExternalLocation`). Das `<msix>`-Element im eingebetteten Manifest von `emberwick.exe`
-(`apps/emberwick/app.manifest`) verbindet beides.
+(`apps/emberwick/app.manifest`) verbindet beides. Dasselbe Paket bringt den Eintrag „Mit Emberwick durchsuchen“ ins
+Kontextmenü des Explorers von Windows 11 (siehe „Explorer-Kontextmenü“).
 
 | Datei | Zweck |
 |---|---|
-| `AppxManifest.xml` | Paket `Emberwick.App`, Herausgeber `CN=Emberwick`, Protokoll `emberwick-copilotkey`, Erweiterung `com.microsoft.windows.copilotkeyprovider` |
+| `AppxManifest.xml` | Paket `Emberwick.App`, Herausgeber `CN=Emberwick`, Protokoll `emberwick-copilotkey`, Erweiterung `com.microsoft.windows.copilotkeyprovider`, Explorer-Kontextmenü (`windows.fileExplorerContextMenus` mit der COM-Klasse aus `emberwick_shell.dll`) |
 | `Assets/` | Paket-Logos, kopiert aus `icon/out/` (siehe `icon/README.md`, ebenso `apps/emberwick/res/emberwick.ico`) |
 | `Public/` | Pflichtordner der Erweiterung (`PublicFolder`) |
 | `register-dev.ps1` / `unregister-dev.ps1` | Registrierung im Entwicklermodus, ohne Signatur (entfernt auch die signierte Variante) |
@@ -24,6 +25,63 @@ in ihrem Ordner (`-ExternalLocation`). Das `<msix>`-Element im eingebetteten Man
 3. Läuft nichts, startet Windows `emberwick.exe emberwick-copilotkey://?state=Tap|Down|Up`. Das neue
    `emberwick.exe` wird dann selbst zum Hintergrundprozess, oder reicht den Befehl per IPC weiter,
    falls doch schon einer läuft.
+
+## Explorer-Kontextmenü
+
+Rechtsklick auf einen Ordner oder in einen offenen Ordner zeigt „Mit Emberwick durchsuchen“ („Search with
+Emberwick“, Sprache nach `general.language`). Der Eintrag startet `emberwick.exe --launcher --via explorer --folder
+<Ordner>`: Der Launcher sucht dann nur dort (Dateien über die Windows-Suche, Notizen über die semantische Suche der
+Laufzeit), zeigt den Ordner als Chip im Suchfeld und bietet „Ordner für die Suche hinzufügen“ an, solange der Ordner
+nicht (oder nur mit Unterordnern) für die Notizsuche freigegeben ist. Die Rückfrage stellt die Laufzeit-Verwaltung;
+der Launcher bleibt so lange offen.
+
+**Mechanismus.** Das neue Menü von Windows 11 zeigt nur Einträge von Apps mit Paket-Identität:
+`desktop4:FileExplorerContextMenus` im Manifest nennt für `Directory` und `Directory\Background` eine COM-Klasse
+(`{621C4D24-7FB9-4FA9-BB47-0C3F56E3BA13}`, `app::EXPLORER_COMMAND_CLSID`), `com:SurrogateServer` deren DLL
+`emberwick_shell.dll` im Programmordner (Crate `apps/emberwick-shell`). Explorer lädt die DLL **in seinen Prozess**
+und fragt `IExplorerCommand` nach Titel, Symbol (das von `emberwick.exe`) und Zustand; versteckt wird der Eintrag bei
+mehreren markierten Einträgen, Dateien, ZIP-Ordnern und Orten, die kein Ordner auf der Festplatte sind (Dieser PC,
+Bibliotheken). Ein solcher Eintrag steht auch im klassischen Menü („Weitere Optionen anzeigen“).
+
+- **In-Process statt eigenem Prozess:** Eine Klasse in einem eigenen Prozess (`com:ExeServer`) kostete bei jedem
+  Rechtsklick einen Prozessstart. Die DLL lädt einmal pro Explorer-Prozess, in 3–10 ms (Release-DLL
+  2,6 ms, Test `apps/emberwick-shell/tests/dll.rs` mit kaltem Dateicache 10 ms); Titel und Zustand kosten danach
+  unter 1 ms, den Titel liest sie einmal pro Menü aus den Einstellungen. Sie startet keinen Thread und schreibt kein
+  Protokoll.
+- **Architektur:** `explorer.exe` ist auf ARM64-Windows (Build 26300) ein reines ARM64-Programm, kein ARM64X/ARM64EC,
+  und lädt reine ARM64-Erweiterungen (OneDrive, Google Drive, PowerToys). Deshalb reicht eine normale
+  `aarch64-pc-windows-msvc`-DLL, kein `arm64ec`-Ziel; das x64-Setup bringt eine x64-DLL für x64-Windows. Ein
+  x64-Setup auf einem ARM64-PC kann Explorer nicht bedienen (die x64-DLL lädt nicht in den ARM64-Explorer); das Setup
+  schreibt dann den klassischen Eintrag.
+- **Panics:** Das Release-Profil bricht bei einem Panic ab, was Explorer beenden würde. Die DLL wird deshalb mit dem
+  Profil `shell` gebaut (`panic = "unwind"`), und jede COM-Methode fängt Panics ab und meldet `E_UNEXPECTED`.
+- **Entladen:** `DllCanUnloadNow` meldet `S_OK`, sobald kein Objekt mehr lebt, damit Explorer die DLL freigibt und ein
+  Update oder die Deinstallation sie bald löschen kann. Hält Explorer sie noch, legt ein Update sie als
+  `emberwick_shell.dll.old` (dann `.1.old`, `.2.old` …) beiseite; die Deinstallation löscht sie beim nächsten
+  Anmelden (HKCU `RunOnce`, Wert `EmberwickCleanup`; ein neues Setup davor nimmt ihn zurück).
+
+**Wann welches Menü.** Das Paket setzt voraus, dass der Rechner dem Zertifikat vertraut, und das braucht einmal
+Administratorrechte. Das Setup fragt dafür weiterhin nur, wenn die Copilot-Taste gewählt wird („ohne
+Administratorrechte“ bleibt sonst wahr):
+
+| Fall | Explorer-Eintrag |
+|---|---|
+| Copilot-Taste gewählt und Zertifikat vertraut (UAC beim ersten Mal) | Windows-11-Menü über das Paket |
+| keine Copilot-Taste, Zertifikat schon vertraut (frühere Installation) | Paket wird trotzdem registriert, ohne Rückfrage: Windows-11-Menü |
+| keine Copilot-Taste, kein Vertrauen, UAC abgelehnt, unsigniertes Setup | statischer Eintrag unter `HKCU\Software\Classes\Directory\shell\Emberwick` und `…\Directory\Background\shell\Emberwick` (nur „Weitere Optionen anzeigen“) |
+
+Nie beide: Bedient ein registriertes Paket die Klasse (`HKCR\PackagedCom\ClassIndex\{621C4D24-…}` hat einen
+Unterschlüssel `Emberwick.App_…`), entfernt das Setup den statischen Eintrag. Der statische Eintrag ruft
+`"<Programmordner>\emberwick.exe" --launcher --via explorer --folder "%V"` auf; `%V` steht am Ende, weil Explorer ein
+Laufwerk als `"C:\"` übergibt, was die C-Laufzeit als `C:"` liest (der Launcher macht daraus wieder `C:\`).
+
+**Prüfen ohne Explorer:** `cargo test -p emberwick-shell` erzeugt die Klasse über ihre Klassenfabrik, spielt Explorer
+mit Attrappen (Auswahl, Hintergrund eines Ordners) und prüft die Kommandozeile, ohne etwas zu starten;
+`tests/dll.rs` lädt die gebaute DLL wie Explorer und misst. Die Registrierung zeigt `--dry-run` im Protokoll.
+
+**Prüfen im Explorer** (nach einer Installation mit Paket): Rechtsklick auf einen Ordner → „Mit Emberwick
+durchsuchen“ direkt im Menü; dasselbe auf freier Fläche in einem offenen Ordner; „Weitere Optionen anzeigen“ zeigt
+den Eintrag genau einmal; mehrere markierte Ordner, eine Datei, eine ZIP-Datei und „Dieser PC“ zeigen ihn nicht.
 
 ## Entwickler-Registrierung (ohne Signatur)
 
@@ -123,7 +181,7 @@ powershell -ExecutionPolicy Bypass -File packaging\build-setup.ps1 -Arch x64  # 
 
 In einem Worktree zusätzlich `-OnnxRuntime <Pfad zur onnxruntime.dll im Haupt-Checkout>` angeben.
 Das Skript baut `emberwick.exe`, `emberwick-app.exe`, `emberwick-runtime-manager.exe` und `emberwick-setup.exe`
-(Release), stempelt das Manifest mit
+(Release) sowie `emberwick_shell.dll` (Profil `shell`), stempelt das Manifest mit
 Architektur und Version (`0.1.<Tage seit 2025-01-01>.<Minute des Tages, UTC>`, damit jedes neue Setup
 das installierte Paket an Ort und Stelle aktualisieren kann), packt und signiert das Paket mit dem
 Zertifikat aus dem Benutzerspeicher (wie `register-signed.ps1`) und hängt Programme, ONNX Runtime,
@@ -148,13 +206,17 @@ Alles für den angemeldeten Nutzer und ohne Adminrechte, außer dem Zertifikat (
 
 1. beendet einen laufenden Hintergrundprozess (`Command::Quit` wie `emberwick.exe --quit`) und wartet darauf;
    ist die Client-App oder die Laufzeit-Verwaltung offen, bittet es, sie zu schließen (und macht von selbst weiter),
-2. entpackt `emberwick.exe`, `emberwick-app.exe`, `emberwick-runtime-manager.exe`, `onnxruntime.dll` und `Public\` nach
-   `%LOCALAPPDATA%\Programs\Emberwick\` und legt sich selbst ohne Nutzlast als `uninstall.exe` dazu,
+2. entpackt `emberwick.exe`, `emberwick-app.exe`, `emberwick-runtime-manager.exe`, `emberwick_shell.dll`,
+   `onnxruntime.dll` und `Public\` nach `%LOCALAPPDATA%\Programs\Emberwick\` und legt sich selbst ohne Nutzlast als
+   `uninstall.exe` dazu (eine laufende oder von Explorer geladene Datei weicht als `.old`, `.1.old` … aus),
 3. legt im Startmenü „Emberwick.lnk“ für die Client-App und „Emberwick Runtime.lnk“ für die Laufzeit-Verwaltung an,
 4. nur mit Copilot-Taste: vertraut der Rechner dem Zertifikat noch nicht, startet es sich selbst mit
    `--trust-certificate` per UAC und trägt das Zertifikat aus der eigenen Nutzlast in
    `LocalMachine\TrustedPeople` ein (kein Pfad als Argument). Dann registriert es das Paket mit
-   `ExternalLocation` = Programmordner, als Aktualisierung an Ort und Stelle, falls es schon da ist,
+   `ExternalLocation` = Programmordner, als Aktualisierung an Ort und Stelle, falls es schon da ist. Ohne
+   Copilot-Taste registriert es das Paket nur, wenn das Zertifikat schon vertraut ist (ohne Rückfrage, für das
+   Explorer-Kontextmenü), sonst entfernt es ein eigenes; danach richtet es den Explorer-Eintrag ein (Paket oder
+   statischer Eintrag, siehe „Explorer-Kontextmenü“),
 5. schreibt `general.autostart`, `hotkeys.copilot_key` und, ohne Copilot-Taste, ein freies
    Tastenkürzel (`Strg+Alt+Leertaste`, sonst die nächste Alternative aus `DEFAULT_EXTRA_HOTKEYS`;
    ein vorhandenes bleibt) in `%APPDATA%\Emberwick\config.toml`,
@@ -167,7 +229,7 @@ Alles für den angemeldeten Nutzer und ohne Adminrechte, außer dem Zertifikat (
 
 Ein erneuter Start aktualisiert an Ort und Stelle und fragt nicht noch einmal nach der Copilot-Taste
 (die Wahl steht im Deinstallationseintrag). `uninstall.exe` entfernt Programmordner, beide Verknüpfungen,
-Autostart, den Eintrag der Laufzeit, Deinstallationseintrag, die geplante Aufgabe für den Suchindex (`\Emberwick\Index Sync <SID>`, legt
+den statischen Explorer-Eintrag, Autostart, den Eintrag der Laufzeit, Deinstallationseintrag, die geplante Aufgabe für den Suchindex (`\Emberwick\Index Sync <SID>`, legt
 die Laufzeit mit dem ersten freigegebenen Ordner an) und das Paket (nur, wenn es auf den Programmordner zeigt) und fragt,
 ob Verlauf, Einstellungen, Modelle und API-Schlüssel auch weg sollen. Das Zertifikat bleibt
 vertrauenswürdig (Entfernen bräuchte wieder Adminrechte).
