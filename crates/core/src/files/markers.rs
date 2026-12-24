@@ -21,7 +21,7 @@ use std::ffi::OsString;
 use std::io::{self, Write};
 use std::os::windows::ffi::OsStringExt;
 use std::os::windows::io::AsRawHandle;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 
 use windows::Win32::Foundation::HANDLE;
@@ -59,6 +59,10 @@ pub(super) fn add_own(dir: &Path) {
 }
 
 fn is_own(path: &Path) -> bool {
+    // The comparison is lexical: a path that climbs back out with `..` is never own.
+    if path.components().any(|c| matches!(c, Component::ParentDir)) {
+        return false;
+    }
     let lower = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
     let path = lower(path);
     OWN.lock()
@@ -242,5 +246,21 @@ fn final_path(file: &std::fs::File) -> io::Result<PathBuf> {
             return Ok(PathBuf::from(OsString::from_wide(&buf)));
         }
         buf.resize(n, 0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_paths_below_an_own_folder_are_own() {
+        let own = PathBuf::from(r"C:\Users\x\AppData\Local\EmberwickOwnTest");
+        add_own(&own);
+        assert!(is_own(&own.join("models")));
+        assert!(is_own(Path::new(r"c:\users\x\appdata\local\emberwickowntest\a")));
+        assert!(!is_own(&own.join("..").join("Other")));
+        assert!(!is_own(&own.join("models").join("..").join("..").join("Other")));
+        assert!(!is_own(Path::new(r"C:\Users\x\AppData\Local\EmberwickOwnTest2")));
     }
 }
