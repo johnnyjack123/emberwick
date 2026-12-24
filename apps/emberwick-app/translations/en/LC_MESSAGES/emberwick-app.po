@@ -236,6 +236,9 @@ msgstr "Folders for the notes search"
 msgid "Notizen in diesen Ordnern findet der Launcher nach ihrer Bedeutung, nicht nur nach Wörtern. Sie werden auf diesem Gerät indexiert und alle 15 Minuten abgeglichen; neue Notizen nur am Netzteil."
 msgstr "The launcher finds notes in these folders by their meaning, not just by their words. They're indexed on this device and synced every 15 minutes; new notes only while plugged in."
 
+msgid "Beim Einbetten zählt der Fortschritt Textabschnitte, nicht Notizen: Jede Notiz wird in Abschnitte geteilt, und jeder bekommt einen eigenen Vektor. Darum sind es mehr Abschnitte als Notizen."
+msgstr "While embedding, the progress counts text sections, not notes: each note is split into sections, and each gets a vector of its own. That's why there are more sections than notes."
+
 msgid "Ordner werden geladen …"
 msgstr "Loading folders…"
 

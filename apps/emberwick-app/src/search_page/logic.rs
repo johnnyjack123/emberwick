@@ -7,6 +7,7 @@ use std::path::Path;
 
 use emberwick_core::app::{DISPLAY_NAME, RUNTIME_DISPLAY_NAME};
 use emberwick_core::config::Config;
+use emberwick_core::i18n::int;
 use emberwick_core::ipc::HotkeyState;
 use emberwick_core::time::LocalTime;
 use emberwick_core::tr;
@@ -221,18 +222,21 @@ impl Folder {
                 Tone::Busy,
             ),
             "syncing" => {
+                let (done, total) = (int(self.done), int(self.total));
                 let text = match self.phase.as_str() {
                     "read" => tr!(
                         "Notizen werden gelesen ({done} von {total})",
                         "Reading notes ({done} of {total})",
-                        done = self.done,
-                        total = self.total
+                        done = done,
+                        total = total
                     ),
+                    // The runtime counts text sections here, not notes: each note is
+                    // split, and each section gets a vector of its own.
                     "embed" => tr!(
-                        "Notizen werden eingebettet ({done} von {total})",
-                        "Embedding notes ({done} of {total})",
-                        done = self.done,
-                        total = self.total
+                        "Notizen werden eingebettet: {done} von {total} Textabschnitten",
+                        "Embedding notes: {done} of {total} text sections",
+                        done = done,
+                        total = total
                     ),
                     // The notes are done; the folder's photos follow.
                     "photos" | "tags" => tr!("Fotos werden abgeglichen …", "Syncing photos…").into(),
@@ -245,12 +249,12 @@ impl Folder {
                     "no_model" => tr!(
                         "{n} Notizen warten auf das Einbettungsmodell.",
                         "{n} notes are waiting for the embedding model.",
-                        n = self.pending_files
+                        n = int(self.pending_files)
                     ),
                     _ => tr!(
                         "{n} Notizen warten aufs Netzteil; neue Notizen werden nur am Netzteil eingebettet.",
                         "{n} notes are waiting for power; new notes are only embedded while plugged in.",
-                        n = self.pending_files
+                        n = int(self.pending_files)
                     ),
                 };
                 (text, Tone::Waiting)
@@ -302,8 +306,8 @@ impl Folder {
                     "photos" => tr!(
                         "Fotos werden eingelesen ({done} von {total})",
                         "Reading photos ({done} of {total})",
-                        done = self.done,
-                        total = self.total
+                        done = int(self.done),
+                        total = int(self.total)
                     ),
                     "tags" => tr!(
                         "Schlagwörter werden vorbereitet (einmalig, etwa eine Minute) …",
@@ -788,7 +792,7 @@ mod tests {
         assert!(ready.progress() < 0.0);
 
         let syncing = &folders[1];
-        assert_eq!(syncing.status().0, "Notizen werden eingebettet (30 von 120)");
+        assert_eq!(syncing.status().0, "Notizen werden eingebettet: 30 von 120 Textabschnitten");
         assert!((syncing.progress() - 0.25).abs() < 1e-6);
         assert_eq!(syncing.detail(), "3 Notizen · noch nie ganz abgeglichen");
 
@@ -801,8 +805,33 @@ mod tests {
         assert!(!needs_poll(&[]));
 
         let _l = scoped(Lang::En);
-        assert_eq!(syncing.status().0, "Embedding notes (30 of 120)");
+        assert_eq!(syncing.status().0, "Embedding notes: 30 of 120 text sections");
         assert_eq!(pending.detail(), "1 note · never fully synced");
+    }
+
+    #[test]
+    fn large_counts_get_thousands_separators() {
+        let f = Folder {
+            state: "syncing".into(),
+            phase: "embed".into(),
+            done: 1234,
+            total: 5678,
+            ..Folder::default()
+        };
+        let photos = Folder {
+            phase: "photos".into(),
+            done: 1500,
+            total: 12000,
+            ..f.clone()
+        };
+        {
+            let _l = scoped(Lang::De);
+            assert_eq!(f.status().0, "Notizen werden eingebettet: 1.234 von 5.678 Textabschnitten");
+            assert_eq!(photos.photo_status().0, "Fotos werden eingelesen (1.500 von 12.000)");
+        }
+        let _l = scoped(Lang::En);
+        assert_eq!(f.status().0, "Embedding notes: 1,234 of 5,678 text sections");
+        assert_eq!(photos.photo_status().0, "Reading photos (1,500 of 12,000)");
     }
 
     #[test]
