@@ -17,8 +17,12 @@
 //!
 //! [`protocol`] holds what the runtime itself shares with its clients: framing,
 //! error codes, method names. The protocol is described in `docs/runtime-api.md`.
+//! [`consent`] is the flow of the runtime manager's consent dialog, [`overrides`] the
+//! development variables an installed runtime or manager ignores.
 
 mod client;
+pub mod consent;
+pub mod overrides;
 pub mod protocol;
 mod start;
 

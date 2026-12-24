@@ -315,7 +315,29 @@ impl Client {
     /// The first time, the user is asked; the call waits for the answer (up to two
     /// minutes).
     pub fn add_folder(&mut self, folder: &std::path::Path) -> Result<Value, Error> {
+        self.allow_foreground();
         self.call(method::INDEX_ADD_FOLDER, json!({ "path": folder }))
+    }
+
+    /// Lets the runtime bring the consent dialog it starts to the front. Windows only
+    /// lets the program the user is working in hand the foreground on; without this the
+    /// dialog may open behind it and only flash in the taskbar.
+    fn allow_foreground(&self) {
+        use std::os::windows::io::AsRawHandle;
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::System::Pipes::GetNamedPipeServerProcessId;
+        use windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
+        let mut pid = 0u32;
+        // SAFETY: the pipe handle stays open for the call; both calls only take values.
+        unsafe {
+            if GetNamedPipeServerProcessId(HANDLE(self.pipe.as_raw_handle()), &mut pid).is_ok()
+                && pid != 0
+            {
+                // Fails when this program is not in the foreground itself; then nothing
+                // can be handed on anyway.
+                let _ = AllowSetForegroundWindow(pid);
+            }
+        }
     }
 
     /// `index.search` over this program's folders; `options` adds `mode`, `k`,
