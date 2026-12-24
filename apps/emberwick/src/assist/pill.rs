@@ -60,6 +60,8 @@ use crate::worker::Ipc;
 
 pub const WIDTH: f32 = 600.0;
 pub const INPUT_H: f32 = 56.0;
+/// The app's tab with the assistant's settings (`--page`, see `apps/emberwick-app`).
+const SETTINGS_PAGE: &str = "assistent";
 const HEADER_H: f32 = 44.0;
 pub const MAX_H: f32 = 520.0;
 /// Room for the "thinking" line before the first token arrives.
@@ -1283,23 +1285,24 @@ impl<'a> Pill<'a> {
         }
     }
 
+    /// The app on the assistant's tab; an app that is open already switches to it.
     fn open_settings(&mut self) {
-        let sent = self.ipc.map(|ipc| ipc.send_to_daemon(Command::ShowApp));
-        match sent {
-            Some(Ok(())) => info!("App über den Hintergrundprozess geöffnet"),
-            _ => {
-                // No daemon (started by hand): start the app ourselves.
-                let exe = emberwick_core::paths::client_exe();
-                if std::process::Command::new(&exe).spawn().is_err() {
-                    self.set_banner(
-                        BannerKind::Error,
-                        tr!(
-                            "Die App mit den Einstellungen konnte nicht geöffnet werden.",
-                            "Couldn't open the settings app."
-                        ),
-                        None,
-                    );
-                }
+        let exe = emberwick_core::paths::client_exe();
+        let started = std::process::Command::new(&exe)
+            .args([emberwick_core::app::ARG_PAGE, SETTINGS_PAGE])
+            .spawn();
+        match started {
+            Ok(_) => info!("App auf der Seite {SETTINGS_PAGE} geöffnet"),
+            Err(e) => {
+                warn!("App nicht startbar: {e}");
+                self.set_banner(
+                    BannerKind::Error,
+                    tr!(
+                        "Die App mit den Einstellungen konnte nicht geöffnet werden.",
+                        "Couldn't open the settings app."
+                    ),
+                    None,
+                );
             }
         }
     }
