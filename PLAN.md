@@ -76,7 +76,7 @@ Der Arbeitsprozess beendet sich nach jeder Nutzung. So gibt Windows garantiert a
 | 4 – Pille | Live-Transkript, Bildschirm-Bestätigung (Text/Bild), Streaming, Rückfragen, Verlauf | ✅ mit Testaudio, Testbild und Test-Server durchgespielt: erstes Bild nach 56–88 ms, Pille 17,5–21 MB privat, Diktat bis ~775 MB, danach 33 MB (ONNX Runtime bleibt bis Prozessende), OCR bis 183 MB; Sprechende → Anfrage ~1,0–1,25 s, Halten loslassen → Anfrage 0,23 s. Schließt beim Klick daneben; eine laufende Antwort holt der Prozess ohne Fenster zu Ende und speichert sie im Verlauf. Eigene Stimme, echter Schlüssel und Fokus nach der Copilot-Taste noch von Hand prüfen |
 | 5 – Client-App | Verlauf, Einstellungen, Modell-Downloads | ✅ Slint mit Software-Renderer: Fenster nach ~30 ms, 14 MB privat. Verlauf mit Suche und Export, alle Einstellungen aus dem Schema erzeugt, API-Key nur im Anmeldeinformationsspeicher, Modell-Downloads mit SHA-256 (nur Silero real getestet). Echter Key, Downloads großer Modelle und Tastenkürzel-Aufnahme noch von Hand prüfen |
 | 6 – Feinschliff | RAM-Ziele messen, mehrere Monitore/DPI, Admin-Fenster; Installer `emberwick-setup.exe` für arm64 und x64 (`packaging/build-setup.ps1`, siehe `packaging/README.md`): installiert pro Nutzer ohne Adminrechte, Autostart, Startmenü, Deinstallation, Modelle zum Auswählen; fragt nach der Copilot-Taste und erkennt sie, indem man sie einmal drückt (Windows bietet keine Abfrage). Nur dann Zertifikat nach UAC-Abfrage in `TrustedPeople` und Paket registrieren, sonst ein freies Tastenkürzel; Halten beim zusätzlichen Tastenkürzel erkennen, damit Push-to-Talk auch ohne Copilot-Taste geht; DLLs der Worker verzögert laden (Hintergrundprozess wieder ~2 MB); `speech.language` und `ocr.engine = windows` sind noch ohne Wirkung | Installer gebaut und im Probelauf (`--dry-run --target`) mit allen Seiten geprüft, Modell-Download und Reparatur echt getestet; die echte Installation macht der Nutzer. Tastenkürzel unterscheidet Tippen und Halten (300 ms; Ablauf per Unit-Test geprüft, an der Tastatur noch von Hand prüfen). Rest offen |
-| 7 – Lokale KI-Laufzeit | siehe „Phase 7: eigene lokale KI-Laufzeit“ | Schritt 1 ✅ (Branch `feat/runtime-core`): Laufzeit-Kern mit Modulen `ocr` und `stt`, Start bei Bedarf, Rust-Client, `--rpc`, API-Doku `docs/runtime-api.md`. Im Leerlauf 0 MB (kein Prozess), gestartet ohne Modelle 1,8 MB privat; Messwerte unten. Schritt 2 ✅ (Spike). Schritt 3 ✅ (Branch `feat/semantic-search`): Module `embed` und `index`, Freigaben je Programm mit Zustimmung über die Laufzeit-Verwaltung, Abgleich über die Aufgabenplanung; 2.000 Notizen: Suche warm 25–30 ms (Gemma) bzw. ~11 ms (e5), Abgleich ohne Änderung 0,33 s; Messwerte unter „Semantische Suche“. Verwaltung ✅ (Branch `feat/runtime-manager`): eigene App „Emberwick Runtime“ mit Zustimmungsdialog, Modulen, Modellen, Freigaben und Index; Dialog erstes Bild nach 41–63 ms, 6,2 MB privat; Hauptfenster nach 23–32 ms, 12 MB privat; Messwerte unter „Verwaltung“. Schritte 4–5 offen |
+| 7 – Lokale KI-Laufzeit | siehe „Phase 7: eigene lokale KI-Laufzeit“ | Schritt 1 ✅ (Branch `feat/runtime-core`): Laufzeit-Kern mit Modulen `ocr` und `stt`, Start bei Bedarf, Rust-Client, `--rpc`, API-Doku `docs/runtime-api.md`. Im Leerlauf 0 MB (kein Prozess), gestartet ohne Modelle 1,8 MB privat; Messwerte unten. Schritt 2 ✅ (Spike). Schritt 3 ✅ (Branch `feat/semantic-search`): Module `embed` und `index`, Freigaben je Programm mit Zustimmung über die Laufzeit-Verwaltung, Abgleich über die Aufgabenplanung; 2.000 Notizen: Suche warm 25–30 ms (Gemma) bzw. ~11 ms (e5), Abgleich ohne Änderung 0,33 s; Messwerte unter „Semantische Suche“. Verwaltung ✅ (Branch `feat/runtime-manager`): eigene App „Emberwick Runtime“ mit Zustimmungsdialog, Modulen, Modellen, Freigaben und Index; Dialog erstes Bild nach 41–63 ms, 6,2 MB privat; Hauptfenster nach 23–32 ms, 12 MB privat; Messwerte unter „Verwaltung“. Fotosuche ✅ (Branch `feat/photos`): Modul `photos` (SigLIP 2), Fotoordner mit eigener Zustimmung, Abschnitt „Fotos“ im Launcher; 0,43 CPU-s je Foto, Anfrage warm 66–69 ms, kalt 1,5 s; Messwerte unter „Fotosuche und Schlagwörter“. Schritte 4–5 offen |
 | 8 – Launcher | Suchfenster auf Alt+Leertaste (`emberwick.exe --launcher`, kurzlebig wie die Pille): Apps, Dateien aus der Windows-Suche, Notizen über die Laufzeit, „Assistent fragen“, Websuche; Seite „Suche“ in der Client-App | ✅ (Branch `feat/launcher`): an DWM übergeben nach 46–51 ms, 21–23 MB privat, Apps sofort (Cache), Dateien nach ~25 ms, Notizen nach Bedeutung warm ~0,2 s, kalt ~1 s; Hintergrundprozess 2,9 MB. Messwerte unter „Launcher“. Tastatur, Fokus nach Alt+Leertaste und Obsidian-Öffnen noch von Hand prüfen |
 | später | NPU-Experimente, Windows-OCR als zweite Engine | offen |
 
@@ -226,7 +226,7 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
       Notizen behalten ihre Vektoren (der alte Titel steckt noch im eingebetteten Text, bis sie sich ändern).
       Versteckt heißt: Name beginnt mit einem Punkt (das Windows-Attribut „versteckt“ wird nicht geprüft). Ordner,
       die die Daten der Laufzeit enthalten (etwa das ganze Benutzerprofil), und ganze Laufwerke lehnt die Laufzeit ab.
-    - Offen: Fotos (`kind`); Explorer-Kontextmenü. Erledigt (Verwaltung): Zustimmungsdialog, Widerruf und
+    - Offen: Explorer-Kontextmenü. Erledigt: Fotos (`kind`, siehe „Fotosuche und Schlagwörter“); Verwaltung: Zustimmungsdialog, Widerruf und
       Indexstand als eigene App, der Installer trägt `Manager` ein, und die installierte Laufzeit ignoriert alle
       `EMBERWICK_*`-Überschreibungen, sodass kein Client über seine Umgebung die Zustimmung umgeht.
   - Explorer: Ins Suchfeld des Explorers kann sich kein Programm einklinken (keine offizielle Schnittstelle).
@@ -248,6 +248,56 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
     Textmodell eingebettet (35–70 ms). Bildbeschreibungen (Florence-2) als gemeinsamer Raum sind deutlich
     schlechter und 15–18× teurer. Dazu `photos.similar` und `photos.tags`.
   - Fotoordner sind für die Laufzeit read-only-Wurzeln in fsguard.
+  - **Stand (Branch `feat/photos`):** Modul `photos` in der Laufzeit, Paket `photos` (Modellseite der App, Setup
+    `--models fotos`), Fotoordner auf der Seite „Suche“ der App, Abschnitt „Fotos“ im Launcher, Fotos auf den Seiten
+    „Module“, „Freigaben“ und „Index“ der Verwaltung. API in `docs/runtime-api.md` (`index.add_folder` mit
+    `kind: "photos"`, `index.search` mit `kind: "photo"`, `photos.similar`, `photos.tags`).
+    - Modelldateien: Bildturm (`vision_model_q4.onnx`) und Tokenizer von onnx-community bei Hugging Face, auf den
+      Commit `dedd1e35` festgelegt; der selbst erzeugte Textturm (`text_model_q4g8.onnx`, int8-Tokentabelle, 253 MB,
+      SHA-256 `add9fdb8…79aa`) ist ein Asset des Releases `models-siglip2-b16-224-v1` dieses Repos, nie im Git.
+    - Fotos liegen in derselben Datenbank je Ordner wie die Notizen, aber in eigenen Tabellen (`photos`,
+      `photos_fts`, Schema 2; Schema 1 wird ohne Neuaufbau erweitert). Jede Art braucht ihre eigene Zustimmung: Eine
+      Freigabe für Notizen erlaubt keine Fotos und umgekehrt; der Dialog sagt, was gelesen wird.
+    - Abgleich wie bei den Notizen, mit den Phasen `photos` (nur der Bildturm geladen) und danach `tags`: Der Bildturm
+      wird entladen, der Textturm rechnet einmal die Tabelle der Schlagwörter (242 Begriffe, Deutsch und Englisch, je
+      zwei Vorlagen; danach im Cache `modules\photos\tags-<hash>.bin`), dann bekommen alle Fotos ihre Schlagwörter.
+      Gespeichert ab Kosinus 0,08 (höchstens 10), gezeigt und per Stichwort auffindbar ab 0,09. Umbenannte Fotos
+      (gleiche Größe und Änderungszeit) behalten ihren Vektor. HEIC ohne HEVC-Erweiterung zählt als `heic_codec`; die
+      App nennt dann die „HEVC-Videoerweiterungen“ aus dem Microsoft Store.
+    - `index.search` rankt jede Art für sich (getrennte Vektorräume), Notizen zuerst; `min_score` schneidet schwache
+      Treffer ab. Der Launcher fragt ab drei Zeichen nach höchstens sechs Fotos mit `min_score` 0,095: Auf 400 Fotos
+      aus XM3600 erreichen passende Anfragen 0,10–0,12, fremde Wörter wie „pdf“, „chrome“ oder „editor“ 0,07–0,09.
+      Die Fotos stehen als Leiste mit Vorschaubildern der Shell (`IShellItemImageFactory`, im Hintergrund geladen);
+      ←/→ wählt, Enter öffnet, Strg+Enter zeigt das Foto im Explorer.
+    - Schreibende SQLite-Transaktionen nehmen die Schreibsperre sofort (`BEGIN IMMEDIATE`): Eine aufgeschobene
+      Transaktion, die erst liest, scheiterte sofort mit „database is locked“, wenn eine Statusabfrage die frische
+      Datenbank gleichzeitig anlegte (im Fototest aufgefallen, betraf auch die Notizen).
+    - **Messwerte** (Profil `ci` = Release ohne LTO, Snapdragon X Elite, am Netzteil, Bildschirm aus; 300 Fotos aus
+      `spikes/photo-search/testdata`, eigene Laufzeit mit eigenem Datenordner):
+
+      | | |
+      |---|---|
+      | Einlesen (2 Threads, nur Bildturm) | 300 Fotos in 68 s, 129 CPU-s: 0,43 CPU-s je Foto mit Laden des Modells; 10.000 Fotos ≈ 38 min |
+      | Arbeitsspeicher beim Einlesen (privat / Working Set) | 118 / 125 MB |
+      | Tabelle der Schlagwörter (einmalig, Textturm) | 34 s, 66 CPU-s, Spitze 383 MB privat |
+      | Laufzeit nach dem Abgleich (Modelle entladen) | 23 MB privat |
+      | Anfrage kalt (Laufzeit nicht gestartet, Textturm 1,37 s) | 1,50 s |
+      | Anfrage warm: Text einbetten + suchen | 66–69 ms + 4–5 ms; Laufzeit mit Textturm 299 MB privat |
+      | Launcher: an DWM übergeben, mit Abschnitt „Fotos“ | 44–53 ms (wie ohne Fotos) |
+      | Launcher: erste Fotos nach dem Start, Laufzeit warm / kalt | 337–348 ms (150 ms Entprellung, Suche 73 ms) / 1,65 s |
+      | Launcher: erstes Vorschaubild nach den Treffern | 30 ms (Shell kalt 151 ms) |
+      | Launcher privat beim ersten Bild / Spitze mit Vorschaubildern | 21,7–23,2 / 24–26 MB |
+
+      Qualität im Integrationstest (15 Fotos aus fünf Kategorien): „Katze“, „eine Katze“, „Pizza“, „pizza on a plate“,
+      „Hund“ und „a dog“ finden alle drei Fotos ihrer Kategorie zuerst, „Fahrrad“ und „Berge“ die ersten zwei;
+      Schlagwörter einer Katze: Katze 0,110, Orange 0,100, Haustier 0,091. Der Hintergrundprozess bleibt unverändert
+      (er lädt weder Fotos noch Vorschaubilder) und wurde nicht neu gemessen, weil ein echter Hintergrundprozess den
+      Autostart-Wert schreibt. Mit ausgeschaltetem Bildschirm hält DWM Bilder zurück (ein Bildwechsel in 5 s); die
+      Zeit bis zum Anzeigen der Treffer schwankt deshalb, die Zeiten oben sind die der Ereignisse im Protokoll.
+    - Offen: echte Fotobibliothek (HEIC vom Handy, RAW mit der „Raw Image Extension“) testet der Nutzer; Text in Fotos
+      (`photo_text` über OCR); x64 nicht gemessen. Auf der Seite „Suche“ der App reicht der Scrollbereich nicht ganz
+      bis zum Ende (schon auf `main`: Slint zählt die Höhe der Karten zu knapp); kleine Mausrad-Schritte erreichen die
+      Schalter des Launchers, ein großer Sprung nicht.
 - **Weckwort („Hey …“):** Die Sprachaktivierung von Windows (`ConversationalAgent`) ist ein „Limited Access
   Feature“. Sie braucht einen Freischalt-Token und ein Schlüsselwortmodell von Microsoft, ist für uns also nicht
   nutzbar. Stattdessen ein eigenes, optionales Modul (Spike `spikes/wakeword`, Prototyp 6):
