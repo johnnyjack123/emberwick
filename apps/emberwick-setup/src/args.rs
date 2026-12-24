@@ -28,7 +28,8 @@ pub enum Models {
     None,
     /// Text recognition, needed to select text in the screen search.
     Ocr,
-    /// Plus speech recognition (voice activity detection and Parakeet).
+    /// Plus speech recognition (voice activity detection and Parakeet) and the
+    /// wake word's feature models, which use the same voice activity detection.
     All,
     /// Plus the embedding model of the semantic search (EmbeddingGemma, under the
     /// Gemma Terms of Use).
@@ -41,8 +42,8 @@ impl Models {
         match self {
             Models::None => &[],
             Models::Ocr => &["ocr"],
-            Models::All => &["ocr", "vad", "parakeet"],
-            Models::Search => &["ocr", "vad", "parakeet", "embed-gemma"],
+            Models::All => &["ocr", "vad", "parakeet", "wakeword"],
+            Models::Search => &["ocr", "vad", "parakeet", "wakeword", "embed-gemma"],
         }
     }
 }
@@ -274,5 +275,9 @@ mod tests {
         };
         assert!(with_terms(Models::Search));
         assert!(!with_terms(Models::All) && !with_terms(Models::Ocr));
+        // The wake word needs the voice activity detection it comes with.
+        for m in [Models::All, Models::Search] {
+            assert!(m.packages().contains(&"wakeword") && m.packages().contains(&"vad"));
+        }
     }
 }

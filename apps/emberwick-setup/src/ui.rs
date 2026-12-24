@@ -269,8 +269,8 @@ impl Wizard {
                 (
                     R_ALL,
                     tr!(
-                        "Texterkennung und Spracheingabe für den Assistenten ({size})",
-                        "Text recognition and voice input for the assistant ({size})",
+                        "Texterkennung, Spracheingabe und Weckwort für den Assistenten ({size})",
+                        "Text recognition, voice input and wake word for the assistant ({size})",
                         size = size(Models::All.packages())
                     ),
                 ),
