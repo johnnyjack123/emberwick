@@ -29,6 +29,8 @@ struct Com(bool);
 
 impl Com {
     fn init() -> Com {
+        // Leaving must not tear the apartment down under another thread.
+        emberwick_core::com::keep_mta();
         // SAFETY: plain call; balanced in Drop when it succeeded.
         Com(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok())
     }
