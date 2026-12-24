@@ -1,22 +1,35 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "From fsguard's docs/consumer/renovate.json (v0.1.0), narrowed to Emberwick: only fsguard is updated. Renovate's cargo manager updates Cargo.toml and Cargo.lock together (the CI builds with --locked); the regex manager keeps FSGUARD_TAG in the workflows in step.",
+  "description": "From fsguard's docs/consumer/renovate.json (v1.0.0), narrowed to Emberwick: only fsguard, pinned by commit with its tag as a comment, in crates/core/Cargo.toml and in the workflows (FSGUARD_REF). Renovate writes the commit and the comment together but not Cargo.lock: the CI builds with --locked, so run `cargo update -p fsguard` on the PR's branch (packaging/README.md, 'Updates von fsguard').",
   "extends": [
     "config:recommended"
   ],
   "customManagers": [
     {
       "customType": "regex",
-      "description": "tag of the fsguard tools (update check, bypass scan) in workflows",
+      "description": "fsguard in Cargo.toml: rev = \"<commit>\" # vX.Y.Z (or tag = \"vX.Y.Z\")",
+      "managerFilePatterns": [
+        "/(^|/)Cargo\\.toml$/"
+      ],
+      "matchStrings": [
+        "fsguard\\s*=\\s*\\{[^}]*\\brev\\s*=\\s*\"(?<currentDigest>[0-9a-f]{40})\"[^}]*\\}[ \\t]*#[ \\t]*(?<currentValue>v\\d+\\.\\d+\\.\\d+)",
+        "fsguard\\s*=\\s*\\{[^}]*\\btag\\s*=\\s*\"(?<currentValue>v[^\"]+)\""
+      ],
+      "depNameTemplate": "johnnyjack123/fsguard",
+      "datasourceTemplate": "github-releases"
+    },
+    {
+      "customType": "regex",
+      "description": "commit of the fsguard tools (update check, bypass scan) in workflows: FSGUARD_REF: <commit> # vX.Y.Z (or FSGUARD_TAG: vX.Y.Z)",
       "managerFilePatterns": [
         "/(^|/)\\.github/workflows/[^/]+\\.ya?ml$/"
       ],
       "matchStrings": [
-        "FSGUARD_TAG:\\s*v(?<currentValue>\\S+)"
+        "FSGUARD_REF:\\s*[\"']?(?<currentDigest>[0-9a-f]{40})[\"']?[ \\t]*#[ \\t]*(?<currentValue>v\\d+\\.\\d+\\.\\d+)",
+        "FSGUARD_TAG:\\s*(?<currentValue>v\\d+\\.\\d+\\.\\d+)"
       ],
       "depNameTemplate": "johnnyjack123/fsguard",
-      "datasourceTemplate": "github-tags",
-      "extractVersionTemplate": "^v(?<version>.*)$"
+      "datasourceTemplate": "github-releases"
     }
   ],
   "packageRules": [
@@ -28,7 +41,7 @@
       "enabled": false
     },
     {
-      "description": "One PR per fsguard release, Cargo.toml, Cargo.lock and workflows together; the build workflow decides.",
+      "description": "One reviewed PR per fsguard release (Cargo.toml and workflows together), opened two days after GitHub published the release; the build workflow decides.",
       "matchPackageNames": [
         "johnnyjack123/fsguard"
       ],
@@ -38,19 +51,35 @@
         "fsguard"
       ],
       "automerge": false,
-      "minimumReleaseAge": "2 days"
+      "minimumReleaseAge": "2 days",
+      "minimumReleaseAgeBehaviour": "timestamp-required",
+      "internalChecksFilter": "strict"
     },
     {
-      "description": "Patch releases merge on their own once the build workflow is green; minor and major releases wait for review.",
+      "description": "Patch releases merge on their own once the release is two days old and the build workflow is green; minor and major releases wait for review.",
       "matchPackageNames": [
         "johnnyjack123/fsguard"
       ],
       "matchUpdateTypes": [
         "patch"
       ],
+      "minimumReleaseAge": "2 days",
       "automerge": true,
       "automergeType": "pr",
       "platformAutomerge": true
+    },
+    {
+      "description": "A new commit for an unchanged fsguard version means that its tag was moved.",
+      "matchPackageNames": [
+        "johnnyjack123/fsguard"
+      ],
+      "matchUpdateTypes": [
+        "digest"
+      ],
+      "automerge": false,
+      "prBodyNotes": [
+        "**The commit of an fsguard release changed while its version did not: the tag was moved. Do not merge this; report it to the fsguard maintainers.**"
+      ]
     }
   ]
 }

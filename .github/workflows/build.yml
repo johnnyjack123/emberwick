@@ -135,10 +135,11 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          FSGUARD_TAG: v0.1.0 # Renovate keeps it in step with Cargo.toml
+          # By commit, like crates/core/Cargo.toml; Renovate keeps both and the tag comments in step.
+          FSGUARD_REF: e87a538a2387a3b1158b54f274f3964a7fe098e9 # v1.0.0
         run: |
-          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github.raw" \
-            "https://api.github.com/repos/johnnyjack123/fsguard/contents/tools/bypass_scan.py?ref=$FSGUARD_TAG" \
+          curl -fsSL --proto '=https' -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github.raw" \
+            "https://api.github.com/repos/johnnyjack123/fsguard/contents/tools/bypass_scan.py?ref=$FSGUARD_REF" \
             -o "$RUNNER_TEMP/bypass_scan.py"
           python -I "$RUNNER_TEMP/bypass_scan.py" . --format github
 
