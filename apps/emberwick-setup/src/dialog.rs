@@ -393,6 +393,9 @@ pub fn run(flow: &mut dyn Flow, title: &str, close_after: Option<u32>) -> i32 {
         this: 0,
     }));
     let mut button = 0i32;
+    // Without somewhere to report it, the dialog shows the verification checkbox disabled;
+    // the flow learns its state from TDN_VERIFICATION_CLICKED instead.
+    let mut verified = windows::core::BOOL(0);
     // SAFETY: `host` is valid until the Box is rebuilt below; the config and
     // everything it points to live in it, and the callback only runs inside
     // TaskDialogIndirect.
@@ -401,7 +404,7 @@ pub fn run(flow: &mut dyn Flow, title: &str, close_after: Option<u32>) -> i32 {
         let built = (*host).build(first);
         let config = &built.config as *const TASKDIALOGCONFIG;
         (*host).pages.push(built);
-        let shown = TaskDialogIndirect(config, Some(&mut button), None, None);
+        let shown = TaskDialogIndirect(config, Some(&mut button), None, Some(&mut verified));
         drop(Box::from_raw(host));
         shown
     };
