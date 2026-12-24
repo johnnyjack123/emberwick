@@ -1,0 +1,298 @@
+//! Indexed folders and the programs each one is approved for, in
+//! `index\folders.json` of the runtime's data folder.
+//!
+//! A folder is indexed once, however many programs use it; each program sees only
+//! the folders approved for it. A program is its executable plus the name it gives
+//! in `runtime.hello`: scripts share an interpreter, so the name tells them apart,
+//! and a program cannot claim another's approval by borrowing its name.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+use emberwick_core::files;
+
+/// A client program.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct App {
+    /// From `runtime.hello` (`client`), without the version; may be empty.
+    pub name: String,
+    /// Full path of the client's executable, from the pipe.
+    pub exe: String,
+}
+
+impl App {
+    pub fn same(&self, other: &App) -> bool {
+        self.name.eq_ignore_ascii_case(&other.name) && same_path(&self.exe, &other.exe)
+    }
+
+    pub fn to_json(&self) -> Value {
+        json!({ "name": self.name, "exe": self.exe })
+    }
+
+    pub fn from_json(v: &Value) -> Option<App> {
+        Some(App {
+            name: v.get("name")?.as_str()?.to_string(),
+            exe: v.get("exe")?.as_str()?.to_string(),
+        })
+    }
+}
+
+/// How an approval came about.
+pub const VIA_CONSENT: &str = "consent";
+pub const VIA_DEV: &str = "dev-auto-approve";
+
+#[derive(Clone, Debug)]
+pub struct Approval {
+    pub app: App,
+    pub approved_ms: i64,
+    pub via: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct Folder {
+    /// Stable: derived from the path, also the database's file name.
+    pub id: String,
+    pub path: PathBuf,
+    pub added_ms: i64,
+    pub apps: Vec<Approval>,
+}
+
+impl Folder {
+    pub fn approved_for(&self, app: &App) -> bool {
+        self.apps.iter().any(|a| a.app.same(app))
+    }
+}
+
+/// Case-insensitive comparison of Windows paths in their long form.
+pub fn same_path(a: &str, b: &str) -> bool {
+    normalize(Path::new(a)) == normalize(Path::new(b))
+}
+
+/// The form paths are compared in: long names, lower case, no trailing separator.
+pub fn normalize(path: &Path) -> String {
+    let long = files::long_path(path);
+    let s = long.to_string_lossy().replace('/', "\\").to_lowercase();
+    let s = s.trim_end_matches('\\');
+    // `C:` alone means the current folder of that drive; keep the root's separator.
+    if s.ends_with(':') { format!("{s}\\") } else { s.to_string() }
+}
+
+/// `inner` is `outer` or below it.
+pub fn is_within(inner: &Path, outer: &Path) -> bool {
+    let (i, o) = (normalize(inner), normalize(outer));
+    i == o || i.starts_with(&format!("{}\\", o.trim_end_matches('\\')))
+}
+
+pub fn folder_id(path: &Path) -> String {
+    let digest = Sha256::digest(normalize(path).as_bytes());
+    digest[..8].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+pub struct Registry {
+    file: PathBuf,
+    pub folders: Vec<Folder>,
+}
+
+/// What [`Registry::revoke`] did.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Revoked {
+    /// Approvals taken back.
+    pub approvals: usize,
+    /// No program was left, so the folder is no longer indexed.
+    pub folder_removed: bool,
+}
+
+impl Registry {
+    pub const FILE: &'static str = "folders.json";
+
+    /// Reads `<index_dir>\folders.json`; a missing or unreadable file is an empty registry.
+    pub fn load(index_dir: &Path) -> Registry {
+        let file = index_dir.join(Self::FILE);
+        let mut r = Registry {
+            file,
+            folders: Vec::new(),
+        };
+        let Ok(text) = files::read_to_string(&r.file) else {
+            return r;
+        };
+        let Ok(v) = serde_json::from_str::<Value>(&text) else {
+            emberwick_core::warn!("{} ist beschädigt und wird ersetzt", r.file.display());
+            return r;
+        };
+        for f in v["folders"].as_array().into_iter().flatten() {
+            let (Some(id), Some(path)) = (f["id"].as_str(), f["path"].as_str()) else {
+                continue;
+            };
+            let apps = f["apps"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|a| {
+                    Some(Approval {
+                        app: App::from_json(&a["app"])?,
+                        approved_ms: a["approved_ms"].as_i64().unwrap_or(0),
+                        via: a["via"].as_str().unwrap_or(VIA_CONSENT).to_string(),
+                    })
+                })
+                .collect();
+            r.folders.push(Folder {
+                id: id.to_string(),
+                path: PathBuf::from(path),
+                added_ms: f["added_ms"].as_i64().unwrap_or(0),
+                apps,
+            });
+        }
+        r
+    }
+
+    pub fn save(&self) -> Result<(), String> {
+        let folders: Vec<Value> = self
+            .folders
+            .iter()
+            .map(|f| {
+                json!({
+                    "id": f.id,
+                    "path": f.path.display().to_string(),
+                    "added_ms": f.added_ms,
+                    "apps": f.apps.iter().map(|a| json!({
+                        "app": a.app.to_json(),
+                        "approved_ms": a.approved_ms,
+                        "via": a.via,
+                    })).collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        let text = serde_json::to_string_pretty(&json!({ "version": 1, "folders": folders }))
+            .map_err(|e| e.to_string())?;
+        if let Some(dir) = self.file.parent() {
+            files::create_dirs(dir).map_err(|e| e.to_string())?;
+        }
+        files::write(&self.file, text).map_err(|e| e.to_string())
+    }
+
+    pub fn by_id(&self, id: &str) -> Option<&Folder> {
+        self.folders.iter().find(|f| f.id == id)
+    }
+
+    pub fn by_path(&self, path: &Path) -> Option<&Folder> {
+        let n = normalize(path);
+        self.folders.iter().find(|f| normalize(&f.path) == n)
+    }
+
+    pub fn for_app(&self, app: &App) -> Vec<&Folder> {
+        self.folders.iter().filter(|f| f.approved_for(app)).collect()
+    }
+
+    /// Approves `path` for `app`, adding the folder if it is new. Returns the folder
+    /// and whether the folder was new.
+    pub fn approve(&mut self, path: &Path, app: &App, via: &str, now_ms: i64) -> (Folder, bool) {
+        let n = normalize(path);
+        let pos = match self.folders.iter().position(|f| normalize(&f.path) == n) {
+            Some(i) => i,
+            None => {
+                self.folders.push(Folder {
+                    id: folder_id(path),
+                    path: path.to_path_buf(),
+                    added_ms: now_ms,
+                    apps: Vec::new(),
+                });
+                self.folders.len() - 1
+            }
+        };
+        let created = self.folders[pos].apps.is_empty();
+        let f = &mut self.folders[pos];
+        if !f.approved_for(app) {
+            f.apps.push(Approval {
+                app: app.clone(),
+                approved_ms: now_ms,
+                via: via.to_string(),
+            });
+        }
+        (f.clone(), created)
+    }
+
+    /// Takes back `app`'s approval of the folder `id`, or every approval if `app` is
+    /// `None`. A folder no program uses any more is dropped.
+    pub fn revoke(&mut self, id: &str, app: Option<&App>) -> Option<Revoked> {
+        let pos = self.folders.iter().position(|f| f.id == id)?;
+        let f = &mut self.folders[pos];
+        let before = f.apps.len();
+        match app {
+            Some(app) => f.apps.retain(|a| !a.app.same(app)),
+            None => f.apps.clear(),
+        }
+        let approvals = before - f.apps.len();
+        let folder_removed = f.apps.is_empty();
+        if folder_removed {
+            self.folders.remove(pos);
+        }
+        Some(Revoked {
+            approvals,
+            folder_removed,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use emberwick_core::files::TestDir;
+
+    fn app(name: &str, exe: &str) -> App {
+        App {
+            name: name.into(),
+            exe: exe.into(),
+        }
+    }
+
+    #[test]
+    fn approvals_are_per_program_and_survive_a_restart() {
+        let dir = TestDir::new("registry");
+        let vault = dir.join("Tresor");
+        files::create_dirs(&vault).unwrap();
+        let obsidian = app("Obsidian", r"C:\Programme\Obsidian\Obsidian.exe");
+        let script = app("mein-skript", r"C:\Python\python.exe");
+        let mut r = Registry::load(dir.path());
+        assert!(r.folders.is_empty());
+        let (f, created) = r.approve(&vault, &obsidian, VIA_CONSENT, 1);
+        assert!(created);
+        assert_eq!(f.id, folder_id(&vault));
+        assert_eq!(f.id.len(), 16);
+        // Same folder, spelled differently: no second index.
+        let spelled = PathBuf::from(format!("{}\\", vault.display().to_string().to_uppercase()));
+        let (g, created) = r.approve(&spelled, &script, VIA_DEV, 2);
+        assert!(!created);
+        assert_eq!(g.id, f.id);
+        assert_eq!(r.folders.len(), 1);
+        r.save().unwrap();
+
+        let mut r = Registry::load(dir.path());
+        let f = r.by_id(&f.id).unwrap().clone();
+        assert!(f.approved_for(&obsidian) && f.approved_for(&script));
+        assert_eq!(f.apps[1].via, VIA_DEV);
+        // The name alone does not make another program the same one.
+        assert!(!f.approved_for(&app("Obsidian", r"C:\Temp\fake.exe")));
+        assert!(!f.approved_for(&app("anderes-skript", r"C:\Python\python.exe")));
+        assert!(f.approved_for(&app("obsidian", r"c:\programme\obsidian\OBSIDIAN.EXE")));
+        assert_eq!(r.for_app(&script).len(), 1);
+
+        let rev = r.revoke(&f.id, Some(&obsidian)).unwrap();
+        assert_eq!(rev, Revoked { approvals: 1, folder_removed: false });
+        assert!(r.for_app(&obsidian).is_empty());
+        let rev = r.revoke(&f.id, Some(&script)).unwrap();
+        assert!(rev.folder_removed, "no program left");
+        assert!(r.folders.is_empty());
+        assert!(r.revoke(&f.id, None).is_none());
+    }
+
+    #[test]
+    fn paths_compare_without_case_and_trailing_separators() {
+        assert!(same_path(r"C:\Notizen\", r"c:\notizen"));
+        assert!(is_within(Path::new(r"C:\Notizen\Projekte"), Path::new(r"C:\Notizen")));
+        assert!(is_within(Path::new(r"C:\Notizen"), Path::new(r"C:\Notizen\")));
+        assert!(!is_within(Path::new(r"C:\Notizen2"), Path::new(r"C:\Notizen")));
+        assert!(is_within(Path::new(r"C:\Notizen"), Path::new(r"C:\")));
+    }
+}

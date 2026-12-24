@@ -158,3 +158,30 @@ fn attach_console() {
         }
     }
 }
+
+/// `--index-sync`, started by the scheduled task: asks the runtime (starting it if
+/// needed) to bring every search index up to date and exits at once; the runtime
+/// syncs on its own and exits when it is done.
+pub fn index_sync() -> i32 {
+    emberwick_core::files::init(emberwick_core::files::Role::Rpc);
+    let mut client = match Client::connect() {
+        Ok(c) => c,
+        Err(e) => {
+            emberwick_core::warn!("Indexabgleich: Laufzeit nicht erreichbar: {e}");
+            return 3;
+        }
+    };
+    let result = client
+        .hello("index-sync")
+        .and_then(|_| client.call(emberwick_runtime_client::protocol::method::INDEX_SYNC, json!({ "all": true })));
+    match result {
+        Ok(v) => {
+            emberwick_core::info!("Indexabgleich angestoßen: {v}");
+            0
+        }
+        Err(e) => {
+            emberwick_core::warn!("Indexabgleich: {e}");
+            1
+        }
+    }
+}

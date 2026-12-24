@@ -1,6 +1,6 @@
-//! The local AI runtime: OCR and speech recognition for other programs, over
-//! JSON-RPC on a named pipe (`docs/runtime-api.md`). A product of its own: it
-//! does not need the apps or their resident process.
+//! The local AI runtime: OCR, speech recognition, embeddings and semantic search
+//! for other programs, over JSON-RPC on a named pipe (`docs/runtime-api.md`). A
+//! product of its own: it does not need the apps or their resident process.
 //!
 //! - Clients start it on demand (`emberwick_runtime_client`) and it exits when it has
 //!   neither clients nor loaded models, so an idle installation costs no memory.
@@ -12,23 +12,32 @@
 //! - One instance per pipe name, guarded by a mutex. To exit, the runtime first
 //!   stops accepting (the pipe name disappears), then releases the mutex: a client
 //!   that comes in between starts the next instance, which waits for the mutex.
-//! - [`cli`] is `--rpc`, a command-line client for tests and scripts.
+//! - The `index` module keeps search indexes of folders the user approved for a
+//!   program ([`index`], approvals in [`consent`]); a scheduled task wakes the runtime
+//!   to sync them, and it exits again when done.
+//! - [`cli`] is `--rpc`, a command-line client for tests and scripts, and
+//!   `--index-sync`, what the scheduled task runs.
 
 pub mod cli;
+mod consent;
+mod embed;
 mod handle;
 mod image;
+mod index;
 mod memory;
 mod modules;
 mod ocr;
 mod pipe;
+mod power;
 mod rpc;
 mod server;
 mod service;
 mod stt;
+mod vector;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{
@@ -64,7 +73,11 @@ pub struct State {
     config: Mutex<Config>,
     pub ocr: Service<PaddleOcr>,
     pub stt: Service<stt::Models>,
+    pub embed: Service<embed::Embedder>,
+    pub index: index::Index,
     clients: AtomicUsize,
+    /// Open connections, for notifications that are not replies (`index.progress`).
+    connections: Mutex<Vec<Weak<server::Conn>>>,
     next_connection: AtomicU32,
     /// Wakes the main loop when a deadline may have moved.
     changed: OwnedHandle,
@@ -87,13 +100,22 @@ impl State {
     fn new(config: Config) -> windows::core::Result<Self> {
         // SAFETY: anonymous auto-reset event.
         let changed = OwnedHandle(unsafe { CreateEventW(None, false, false, None)? });
-        let (ocr, stt) = (module("ocr"), module("stt"));
+        let (ocr, stt, embed) = (module("ocr"), module("stt"), module("embed"));
+        let index = module("index");
         Ok(Self {
             started: Instant::now(),
             ocr: Service::new(ocr, idle_unload(ocr, &config)),
             stt: Service::new(stt, idle_unload(stt, &config)),
+            embed: Service::new(embed, idle_unload(embed, &config)),
+            index: index::Index::new(
+                index,
+                idle_unload(index, &config),
+                power::from_env(),
+                index::task_from_env(),
+            ),
             config: Mutex::new(config),
             clients: AtomicUsize::new(0),
+            connections: Mutex::new(Vec::new()),
             next_connection: AtomicU32::new(1),
             changed,
         })
@@ -117,6 +139,11 @@ impl State {
             .set_idle_unload(idle_unload(self.ocr.module, &config));
         self.stt
             .set_idle_unload(idle_unload(self.stt.module, &config));
+        self.embed
+            .set_idle_unload(idle_unload(self.embed.module, &config));
+        self.index
+            .vectors
+            .set_idle_unload(idle_unload(self.index.vectors.module, &config));
         *self.config.lock().unwrap_or_else(PoisonError::into_inner) = config.clone();
         // Idle deadlines may have moved (a module switched off unloads now).
         self.changed();
@@ -133,8 +160,20 @@ impl State {
         let _ = unsafe { SetEvent(self.changed.0) };
     }
 
+    /// The connections that are still open.
+    pub fn connections(&self) -> Vec<Arc<server::Conn>> {
+        let mut list = self.connections.lock().unwrap_or_else(PoisonError::into_inner);
+        list.retain(|c| c.strong_count() > 0);
+        list.iter().filter_map(Weak::upgrade).filter(|c| c.is_open()).collect()
+    }
+
     fn active(&self) -> bool {
-        self.clients() > 0 || self.ocr.active() || self.stt.active()
+        self.clients() > 0
+            || self.ocr.active()
+            || self.stt.active()
+            || self.embed.active()
+            || self.index.vectors.active()
+            || self.index.busy()
     }
 }
 
@@ -269,8 +308,13 @@ fn serve(pipe: &str, state: &Arc<State>) -> i32 {
 
     loop {
         let now = Instant::now();
-        let mut deadline = [state.ocr.deadline(), state.stt.deadline()]
-            .into_iter()
+        let mut deadline = [
+            state.ocr.deadline(),
+            state.stt.deadline(),
+            state.embed.deadline(),
+            state.index.vectors.deadline(),
+        ]
+        .into_iter()
             .flatten()
             .min();
         if state.active() {
@@ -320,7 +364,12 @@ fn serve(pipe: &str, state: &Arc<State>) -> i32 {
         }
 
         let now = Instant::now();
-        for service in [&state.ocr as &dyn Unload, &state.stt] {
+        for service in [
+            &state.ocr as &dyn Unload,
+            &state.stt,
+            &state.embed,
+            &state.index.vectors,
+        ] {
             if service.unload_if_idle(now) {
                 info!(
                     "{} entladen; {}",
@@ -384,6 +433,11 @@ fn serve_client(pipe: OwnedHandle, state: &Arc<State>) {
     let id = state.next_connection.fetch_add(1, Ordering::Relaxed);
     let conn = Arc::new(server::Conn::new(pipe, id, client_pid));
     state.clients.fetch_add(1, Ordering::SeqCst);
+    state
+        .connections
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(Arc::downgrade(&conn));
     let thread_state = state.clone();
     let spawned = std::thread::Builder::new()
         .name(format!("client-{id}"))

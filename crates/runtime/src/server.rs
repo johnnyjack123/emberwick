@@ -14,8 +14,9 @@ use emberwick_runtime_client::protocol::{
 };
 
 use super::rpc::{self, Params, Request, RpcError};
-use super::{State, modules, ocr, pipe, stt};
+use super::{State, embed, index, modules, ocr, pipe, stt};
 use crate::handle::OwnedHandle;
+use crate::index::registry::App;
 
 /// Model requests of one connection that may run or wait at the same time.
 const MAX_IN_FLIGHT: usize = 8;
@@ -24,8 +25,13 @@ pub struct Conn {
     pipe: OwnedHandle,
     pub id: u32,
     pub client_pid: u32,
+    /// Full path of the client's executable, empty if Windows cannot tell. With
+    /// [`Conn::app`] what approvals are bound to.
+    pub exe: String,
     /// Set by `runtime.hello`, for the log.
     name: Mutex<String>,
+    /// The client name from `runtime.hello`, without the version.
+    app_name: Mutex<String>,
     write: Mutex<Option<pipe::Overlapped>>,
     closed: AtomicBool,
     in_flight: AtomicUsize,
@@ -37,7 +43,9 @@ impl Conn {
             pipe,
             id,
             client_pid,
+            exe: process_image(client_pid).unwrap_or_default(),
             name: Mutex::new(String::new()),
+            app_name: Mutex::new(String::new()),
             write: Mutex::new(pipe::Overlapped::new().ok()),
             closed: AtomicBool::new(false),
             in_flight: AtomicUsize::new(0),
@@ -46,6 +54,18 @@ impl Conn {
 
     pub fn is_open(&self) -> bool {
         !self.closed.load(Ordering::Relaxed)
+    }
+
+    /// The program on the other end, as approvals know it.
+    pub fn app(&self) -> App {
+        App {
+            name: self
+                .app_name
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone(),
+            exe: self.exe.clone(),
+        }
     }
 
     /// Writes one message as a line. Replies from several threads never
@@ -156,7 +176,20 @@ fn handle_line(conn: &Arc<Conn>, state: &Arc<State>, line: &[u8]) {
         method::HELLO => conn.reply(&req.id, hello(conn, state, &req.params)),
         method::STATUS => conn.reply(&req.id, Ok(status(state))),
         method::MODULES => conn.reply(&req.id, Ok(list_modules(state))),
-        method::OCR_RECOGNIZE | method::STT_TRANSCRIBE => spawn_model_request(conn, state, req),
+        method::OCR_RECOGNIZE
+        | method::STT_TRANSCRIBE
+        | method::EMBED_TEXTS
+        | method::INDEX_ADD_FOLDER
+        | method::INDEX_REMOVE
+        | method::INDEX_LIST
+        | method::INDEX_STATUS
+        | method::INDEX_SYNC
+        | method::INDEX_SEARCH
+        | method::CONSENT_LIST
+        | method::CONSENT_GET
+        | method::CONSENT_ANSWER
+        | method::APPROVALS_LIST
+        | method::APPROVALS_REVOKE => spawn_model_request(conn, state, req),
         other => conn.reply(
             &req.id,
             Err(RpcError::new(
@@ -195,8 +228,21 @@ fn spawn_model_request(conn: &Arc<Conn>, state: &Arc<State>, req: Request) {
         .name(format!("request-{}", conn.id))
         .spawn(move || {
             let started = Instant::now();
+            let p = &req.params;
             let outcome = match req.method.as_str() {
-                method::OCR_RECOGNIZE => ocr_recognize(&state, &req.params),
+                method::OCR_RECOGNIZE => ocr_recognize(&state, p),
+                method::EMBED_TEXTS => embed_texts(&state, p),
+                method::INDEX_ADD_FOLDER => index::add_folder(&state, &conn, p),
+                method::INDEX_REMOVE => index::remove(&state, &conn, p),
+                method::INDEX_LIST => index::list(&state, &conn),
+                method::INDEX_STATUS => index::status(&state, &conn, p),
+                method::INDEX_SYNC => index::sync_request(&state, &conn, p),
+                method::INDEX_SEARCH => index::search_request(&state, &conn, p),
+                method::CONSENT_LIST => index::consent_list(&state, &conn),
+                method::CONSENT_GET => index::consent_get(&state, &conn, p),
+                method::CONSENT_ANSWER => index::consent_answer(&state, &conn, p),
+                method::APPROVALS_LIST => index::approvals_list(&state, &conn),
+                method::APPROVALS_REVOKE => index::approvals_revoke(&state, &conn, p),
                 _ => stt_transcribe(&conn, &state, &req),
             };
             match &outcome {
@@ -250,12 +296,18 @@ fn hello(conn: &Conn, state: &State, params: &Map<String, Value>) -> Result<Valu
         .filter(|c| !c.is_control())
         .take(32)
         .collect();
+    *conn.app_name.lock().unwrap_or_else(PoisonError::into_inner) = name.clone();
     *conn.name.lock().unwrap_or_else(PoisonError::into_inner) = if version.is_empty() {
         name
     } else {
         format!("{name} {version}")
     };
-    info!("Client #{} stellt sich vor: {}", conn.id, conn.label());
+    info!(
+        "Client #{} stellt sich vor: {} ({})",
+        conn.id,
+        conn.label(),
+        if conn.exe.is_empty() { "Programm unbekannt" } else { &conn.exe }
+    );
     let cfg = state.config();
     Ok(json!({
         "runtime": app::RUNTIME_DISPLAY_NAME,
@@ -264,6 +316,8 @@ fn hello(conn: &Conn, state: &State, params: &Map<String, Value>) -> Result<Valu
         "modules": {
             "ocr": modules::summary(&state.ocr, &cfg),
             "stt": modules::summary(&state.stt, &cfg),
+            "embed": modules::summary(&state.embed, &cfg),
+            "index": modules::summary(&state.index.vectors, &cfg),
         },
         "limits": {
             "max_message_bytes": MAX_MESSAGE_BYTES,
@@ -290,6 +344,8 @@ pub fn status(state: &State) -> Value {
         "modules": {
             "ocr": modules::status(&state.ocr, &cfg, "paddle"),
             "stt": modules::status(&state.stt, &cfg, stt::engine_kind(&cfg).id()),
+            "embed": modules::status(&state.embed, &cfg, embed::spec(cfg.runtime.embed.model).name),
+            "index": modules::status(&state.index.vectors, &cfg, "sqlite"),
         },
     })
 }
@@ -373,4 +429,46 @@ fn stt_transcribe(conn: &Arc<Conn>, state: &State, req: &Request) -> Result<Valu
             .saturating_sub(run.queued_ms + run.load_ms.unwrap_or(0)),
     });
     Ok(result)
+}
+
+fn embed_texts(state: &State, params: &Map<String, Value>) -> Result<Value, RpcError> {
+    let req = embed::parse(&Params::new(params))?;
+    let cfg = state.reload_config();
+    modules::check(state.embed.module, &cfg)?;
+    let started = Instant::now();
+    let run = state.embed.run(&embed::key(&cfg), || embed::load(&cfg), |e| embed::texts(e, &req))?;
+    state.changed();
+    let mut result = run.value;
+    result["timing_ms"] = json!({
+        "queued": run.queued_ms,
+        "load": run.load_ms,
+        "embed": (started.elapsed().as_millis() as u64)
+            .saturating_sub(run.queued_ms + run.load_ms.unwrap_or(0)),
+    });
+    Ok(result)
+}
+
+/// The executable of process `pid`, for binding approvals to programs.
+fn process_image(pid: u32) -> Option<String> {
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
+    };
+    if pid == 0 {
+        return None;
+    }
+    // SAFETY: plain calls; the handle is closed by OwnedHandle.
+    unsafe {
+        let process = OwnedHandle(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?);
+        let mut buf = vec![0u16; 32 * 1024];
+        let mut len = buf.len() as u32;
+        QueryFullProcessImageNameW(
+            process.0,
+            PROCESS_NAME_WIN32,
+            windows::core::PWSTR(buf.as_mut_ptr()),
+            &mut len,
+        )
+        .ok()?;
+        Some(String::from_utf16_lossy(&buf[..len as usize]))
+    }
 }

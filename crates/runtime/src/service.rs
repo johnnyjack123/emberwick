@@ -153,8 +153,18 @@ impl<E> Service<E> {
     /// Drops the model if nobody used it for the idle period and returns the
     /// memory to Windows. Returns whether it did.
     pub fn unload_if_idle(&self, now: Instant) -> bool {
+        self.unload(|info| now >= info.last_used + info.idle_unload)
+    }
+
+    /// Drops the model now unless a request uses it: after background work that
+    /// loaded it, so an index sync does not keep it for the whole idle period.
+    pub fn unload_unused(&self) -> bool {
+        self.unload(|_| true)
+    }
+
+    fn unload(&self, due: impl FnOnce(&Info) -> bool) -> bool {
         let info = lock(&self.info);
-        if !info.loaded || info.users > 0 || now < info.last_used + info.idle_unload {
+        if !info.loaded || info.users > 0 || !due(&info) {
             return false;
         }
         // A request that just took the model holds this lock; try again later.

@@ -198,6 +198,26 @@ impl<'a> Params<'a> {
         self.map.get(key).is_some_and(|v| !v.is_null())
     }
 
+    /// A list of strings.
+    pub fn str_list(&self, key: &str) -> Result<Option<Vec<String>>, RpcError> {
+        let bad = || {
+            RpcError::invalid_params(tr!(
+                "Parameter „{name}“ muss eine Liste von Texten sein.",
+                "Parameter \"{name}\" must be a list of strings.",
+                name = self.name(key)
+            ))
+        };
+        match self.map.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::Array(list)) => list
+                .iter()
+                .map(|t| t.as_str().map(str::to_string).ok_or_else(bad))
+                .collect::<Result<Vec<_>, _>>()
+                .map(Some),
+            Some(_) => Err(bad()),
+        }
+    }
+
     pub fn object(&self, key: &str) -> Result<Params<'a>, RpcError> {
         match self.map.get(key) {
             Some(Value::Object(map)) => Ok(Params {

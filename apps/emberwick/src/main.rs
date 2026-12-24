@@ -60,6 +60,7 @@ enum Launch {
     Send(Option<Command>),
     Runtime,
     Rpc(Vec<String>),
+    IndexSync,
 }
 
 fn command_by_name(name: &str) -> Option<Command> {
@@ -78,6 +79,7 @@ impl Launch {
         match args.first().map(String::as_str) {
             Some(a) if a == app::ARG_RUNTIME => return Launch::Runtime,
             Some(a) if a == app::ARG_RPC => return Launch::Rpc(args[1..].to_vec()),
+            Some(a) if a == app::ARG_INDEX_SYNC => return Launch::IndexSync,
             _ => {}
         }
         let mut initial = None;
@@ -129,6 +131,7 @@ fn main() {
         },
         Launch::Runtime => emberwick_runtime::run(),
         Launch::Rpc(args) => emberwick_runtime::cli::run(&args),
+        Launch::IndexSync => emberwick_runtime::cli::index_sync(),
         Launch::Daemon {
             initial,
             run_for,
@@ -197,6 +200,7 @@ mod tests {
         );
         assert_eq!(parse(&["--send", "nonsense"]), Launch::Send(None));
         assert_eq!(parse(&["--runtime"]), Launch::Runtime);
+        assert_eq!(parse(&["--index-sync"]), Launch::IndexSync);
         assert_eq!(
             parse(&["--rpc", "runtime.status", "{}"]),
             Launch::Rpc(vec!["runtime.status".into(), "{}".into()])

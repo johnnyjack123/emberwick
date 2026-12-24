@@ -60,6 +60,8 @@ struct Setup {
     _tmp: TestDir,
     grace_ms: u32,
     started: Mutex<Vec<Child>>,
+    /// Extra environment of the runtimes it starts.
+    env: Vec<(String, String)>,
 }
 
 impl Setup {
@@ -85,19 +87,34 @@ impl Setup {
             _tmp: tmp,
             grace_ms,
             started: Mutex::new(Vec::new()),
+            env: Vec::new(),
         }
     }
 
+    fn env(mut self, key: &str, value: impl Into<String>) -> Setup {
+        self.env.push((key.to_string(), value.into()));
+        self
+    }
+
     fn command(&self) -> Command {
+        let mut cmd = self.program();
+        cmd.arg("--runtime");
+        cmd
+    }
+
+    /// `emberwick-runtime.exe` with this setup's pipe, folders and environment.
+    fn program(&self) -> Command {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_emberwick-runtime"));
-        cmd.arg("--runtime")
-            .env("EMBERWICK_RUNTIME_PIPE", &self.pipe)
+        cmd.env("EMBERWICK_RUNTIME_PIPE", &self.pipe)
             .env("EMBERWICK_CONFIG_DIR", self.dir.join("config"))
             .env("EMBERWICK_DATA_DIR", self.dir.join("data"))
             .env("EMBERWICK_MODELS_DIR", models_dir())
             .env("EMBERWICK_RUNTIME_GRACE_MS", self.grace_ms.to_string());
         if let Some(dll) = ort_dll() {
             cmd.env("EMBERWICK_ORT_DLL", dll);
+        }
+        for (k, v) in &self.env {
+            cmd.env(k, v);
         }
         cmd
     }
@@ -578,4 +595,288 @@ fn a_client_never_gets_lost_while_the_runtime_comes_and_goes() {
         pids.len() > 1,
         "die Laufzeit beendete sich nie zwischendurch"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Semantic search: approvals, consent, sync and search
+// ---------------------------------------------------------------------------
+
+/// A runtime for the index tests: no scheduled task, mains power, the test program
+/// as the runtime manager, and the small model if it is there.
+fn index_setup(consent_ms: u32) -> (Setup, bool) {
+    let ort = ort_dll().unwrap_or_default();
+    let e5 = models_dir().join(r"embed\multilingual-e5-small\model_quantized.onnx");
+    let model = test_assets::available(&[(test_assets::ORT, &ort), (test_assets::EMBED_E5, &e5)]);
+    let config = if model {
+        "[runtime.embed]\nmodel = \"e5\"\n"
+    } else {
+        "[runtime.embed]\nenabled = false\n"
+    };
+    let setup = Setup::new(config)
+        .env("EMBERWICK_INDEX_TASK", "off")
+        .env("EMBERWICK_POWER", "ac")
+        .env("EMBERWICK_CONSENT_TIMEOUT_MS", consent_ms.to_string())
+        .env(
+            "EMBERWICK_RUNTIME_MANAGER",
+            std::env::current_exe().unwrap().display().to_string(),
+        );
+    (setup, model)
+}
+
+fn notes(dir: &Path) {
+    for (rel, text) in [
+        ("Rezepte/Brot.md", "# Brot\n\nSauerteig über Nacht gehen lassen, dann bei 250 Grad backen.\n"),
+        ("Rezepte/Suppe.md", "# Suppe\n\nKürbis, Ingwer und Kokosmilch eine halbe Stunde köcheln.\n"),
+        ("Reisen.md", "# Reisen\n\n## Norwegen\n\nFjorde, Fähren und Mitternachtssonne im Juni.\n"),
+        ("Arbeit/Meeting.md", "# Projekt Alpha\n\nDas Kickoff mit dem Kunden ist am Montag um neun.\n"),
+    ] {
+        let p = dir.join(rel);
+        files::create_dirs(p.parent().unwrap()).unwrap();
+        files::write(&p, text).unwrap();
+    }
+}
+
+fn app(setup: &Setup, name: &str) -> Client {
+    let mut c = setup.client();
+    c.hello(name).unwrap();
+    c
+}
+
+/// The consent request the manager sees next.
+fn next_request(manager: &mut Client) -> Value {
+    let until = Instant::now() + Duration::from_secs(15);
+    loop {
+        let list = manager.call("runtime.consent.list", json!({})).unwrap();
+        if let Some(r) = list["requests"].as_array().and_then(|r| r.first()) {
+            return r.clone();
+        }
+        assert!(Instant::now() < until, "keine Anfrage");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Asks for `folder` as `name` while the manager answers `allow`.
+fn add_with_answer(setup: &Setup, client: &mut Client, folder: &Path, allow: bool) -> Result<Value, Error> {
+    std::thread::scope(|s| {
+        let asking = s.spawn(|| client.call("index.add_folder", json!({ "path": folder })));
+        let mut manager = app(setup, "manager");
+        let req = next_request(&mut manager);
+        assert_eq!(req["kind"], "index.folder");
+        assert!(req["expires_in_ms"].as_u64().unwrap() > 1000);
+        let shown = req["folder"].as_str().unwrap().to_lowercase();
+        assert_eq!(shown, files::long_path(folder).display().to_string().to_lowercase());
+        manager
+            .call("runtime.consent.answer", json!({ "id": req["id"], "allow": allow }))
+            .unwrap();
+        asking.join().unwrap()
+    })
+}
+
+fn wait_ready(c: &mut Client, index: &str) -> Value {
+    let until = Instant::now() + Duration::from_secs(120);
+    loop {
+        let s = c.call("index.status", json!({ "index": index })).unwrap();
+        if s["state"] == "ready" {
+            return s;
+        }
+        assert!(Instant::now() < until, "Index wird nicht fertig: {s}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn result_paths(r: &Value) -> Vec<String> {
+    r["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| h["relative_path"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn folders_need_consent_and_stay_with_their_program() {
+    let (setup, model) = index_setup(20_000);
+    let vault = TestDir::new("index-vault");
+    notes(vault.path());
+    let mut a = app(&setup, "app-a");
+
+    // Another program may not answer for the user.
+    let refused = std::thread::scope(|s| {
+        let asking = s.spawn(|| a.call("index.add_folder", json!({ "path": vault.path() })));
+        let mut manager = app(&setup, "manager");
+        let req = next_request(&mut manager);
+        assert_eq!(req["app"]["name"], "app-a");
+        assert_eq!(
+            req["app"]["exe"].as_str().unwrap().to_lowercase(),
+            std::env::current_exe().unwrap().display().to_string().to_lowercase()
+        );
+        let out = setup
+            .program()
+            .args(["--rpc", "runtime.consent.answer"])
+            .arg(json!({ "id": req["id"], "allow": true }).to_string())
+            .output()
+            .unwrap();
+        let answer = String::from_utf8_lossy(&out.stdout).to_string();
+        manager
+            .call("runtime.consent.answer", json!({ "id": req["id"], "allow": true }))
+            .unwrap();
+        // Answered once: the id is used up.
+        assert_eq!(
+            rpc_code(manager.call("runtime.consent.answer", json!({ "id": req["id"], "allow": false }))),
+            code::NOT_FOUND
+        );
+        (out.status.code(), answer, asking.join().unwrap().unwrap())
+    });
+    let (exit, answer, added) = refused;
+    assert_eq!(exit, Some(1), "{answer}");
+    assert!(answer.contains(&code::NOT_MANAGER.to_string()), "{answer}");
+    assert_eq!((added["created"].as_bool(), added["approved"].as_str()), (Some(true), Some("now")));
+    let id = added["index"].as_str().unwrap().to_string();
+
+    // Approved once is approved: no second question.
+    let again = a.call("index.add_folder", json!({ "path": vault.path() })).unwrap();
+    assert_eq!((again["index"].as_str(), again["approved"].as_str()), (Some(id.as_str()), Some("before")));
+    assert_eq!(a.call("index.list", json!({})).unwrap()["indexes"].as_array().unwrap().len(), 1);
+
+    // Another program sees none of it, and a user who says no is final.
+    let mut b = app(&setup, "app-b");
+    assert!(b.call("index.list", json!({})).unwrap()["indexes"].as_array().unwrap().is_empty());
+    assert_eq!(rpc_code(b.call("index.status", json!({ "index": id }))), code::NOT_APPROVED);
+    let none = b.call("index.search", json!({ "query": "Brot", "mode": "keyword" })).unwrap();
+    assert!(none["results"].as_array().unwrap().is_empty() && none["indexes"].as_array().unwrap().is_empty());
+    assert_eq!(
+        rpc_code(b.call("index.search", json!({ "query": "Brot", "folder": vault.path() }))),
+        code::NOT_APPROVED
+    );
+    assert_eq!(
+        rpc_code(add_with_answer(&setup, &mut b, vault.path(), false)),
+        code::CONSENT_DENIED
+    );
+    assert_eq!(rpc_code(b.call("index.sync", json!({ "index": id }))), code::NOT_APPROVED);
+    // (Every client of this test is the manager; the next test has none.)
+
+    if model {
+        let s = wait_ready(&mut a, &id);
+        assert_eq!(s["files"], 4);
+        assert!(s["synced_at"].as_i64().unwrap() > 0);
+        let r = a.call("index.search", json!({ "query": "Wie backe ich Brot?" })).unwrap();
+        assert_eq!(result_paths(&r)[0], "Rezepte/Brot.md", "{r}");
+        let top = &r["results"][0];
+        assert!(top["synced_at"].as_i64().unwrap() > 0);
+        assert!(top["path"].as_str().unwrap().ends_with(r"Rezepte\Brot.md"));
+        assert!(top["snippet"].as_str().unwrap().contains("Sauerteig"));
+        println!("Suche (e5): {} ms", r["timing_ms"]);
+
+        let r = a.call("index.search", json!({ "query": "Fjorde", "mode": "keyword" })).unwrap();
+        assert_eq!(result_paths(&r)[0], "Reisen.md");
+        assert_eq!(r["results"][0]["heading"], "Norwegen");
+        let r = a.call("index.search", json!({ "query": "Fähren im Urlaub", "mode": "hybrid" })).unwrap();
+        assert_eq!(result_paths(&r)[0], "Reisen.md");
+        // A subfolder of an approved folder narrows the search.
+        let r = a
+            .call("index.search", json!({ "query": "Urlaub im Norden", "folder": vault.join("Rezepte") }))
+            .unwrap();
+        assert!(result_paths(&r).iter().all(|p| p.starts_with("Rezepte/")), "{r}");
+
+        // A deleted note is not offered, even before the next sync.
+        files::delete_file(vault.join(r"Rezepte\Brot.md")).unwrap();
+        let r = a.call("index.search", json!({ "query": "Brot backen" })).unwrap();
+        assert!(!result_paths(&r).contains(&"Rezepte/Brot.md".to_string()), "{r}");
+        let queued = a.call("index.sync", json!({})).unwrap();
+        assert_eq!(queued["indexes"][0], id.as_str());
+        let mut notified = false;
+        let until = Instant::now() + Duration::from_secs(60);
+        while Instant::now() < until && !notified {
+            let _ = a.call("runtime.status", json!({}));
+            notified = a
+                .take_notifications()
+                .iter()
+                .any(|n| n.method == "index.progress" && n.params["phase"] == "done");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(notified, "index.progress meldet das Ende");
+        assert_eq!(wait_ready(&mut a, &id)["files"], 3);
+    } else {
+        eprintln!("multilingual-e5-small fehlt; Suche übersprungen");
+    }
+
+    // The manager sees and revokes approvals; with the last one the index goes.
+    let mut manager = app(&setup, "manager");
+    let list = manager.call("runtime.approvals.list", json!({})).unwrap();
+    let folder = &list["folders"][0];
+    assert_eq!(folder["index"], id.as_str());
+    assert_eq!(folder["apps"].as_array().unwrap().len(), 1);
+    assert_eq!(folder["apps"][0]["via"], "consent");
+    let db = setup.dir.join("data").join("index").join(format!("{id}.db"));
+    assert!(files::is_file(&db));
+    let revoked = manager
+        .call("runtime.approvals.revoke", json!({ "index": id, "app": folder["apps"][0] }))
+        .unwrap();
+    assert_eq!((revoked["revoked"].as_u64(), revoked["index_deleted"].as_bool()), (Some(1), Some(true)));
+    assert!(a.call("index.list", json!({})).unwrap()["indexes"].as_array().unwrap().is_empty());
+    let until = Instant::now() + Duration::from_secs(10);
+    while files::is_file(&db) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!files::is_file(&db), "the database goes with the last approval");
+}
+
+#[test]
+fn consent_times_out_and_folders_are_checked() {
+    let (setup, _) = index_setup(1500);
+    let vault = TestDir::new("index-timeout");
+    notes(vault.path());
+    let mut a = app(&setup, "app-a");
+    let started = Instant::now();
+    assert_eq!(
+        rpc_code(a.call("index.add_folder", json!({ "path": vault.path() }))),
+        code::CONSENT_TIMEOUT
+    );
+    assert!(started.elapsed() >= Duration::from_millis(1500));
+    assert!(a.call("index.list", json!({})).unwrap()["indexes"].as_array().unwrap().is_empty());
+
+    for (path, want) in [
+        ("Notizen", code::INVALID_PARAMS),
+        (r"C:\", code::INVALID_PARAMS),
+        (r"C:\gibt\es\nicht", code::INVALID_INPUT),
+    ] {
+        assert_eq!(rpc_code(a.call("index.add_folder", json!({ "path": path }))), want, "{path}");
+    }
+    // The runtime's own data is never indexed: its databases would index themselves.
+    let data = setup.dir.join("data");
+    assert_eq!(rpc_code(a.call("index.add_folder", json!({ "path": data }))), code::INVALID_PARAMS);
+    assert_eq!(rpc_code(a.call("index.add_folder", json!({ "path": setup.dir }))), code::INVALID_PARAMS);
+    assert_eq!(rpc_code(a.call("index.search", json!({ "query": "" }))), code::INVALID_PARAMS);
+    assert_eq!(
+        rpc_code(a.call("index.search", json!({ "query": "x", "mode": "fuzzy" }))),
+        code::INVALID_PARAMS
+    );
+
+    // Without a manager nobody can say yes.
+    let (setup, _) = index_setup(20_000);
+    let setup = setup.env("EMBERWICK_RUNTIME_MANAGER", r"C:\gibt\es\nicht\manager.exe");
+    let mut a = app(&setup, "app-a");
+    assert_eq!(
+        rpc_code(a.call("index.add_folder", json!({ "path": vault.path() }))),
+        code::CONSENT_UNAVAILABLE
+    );
+    assert_eq!(rpc_code(a.call("runtime.consent.list", json!({}))), code::NOT_MANAGER);
+    assert_eq!(rpc_code(a.call("runtime.approvals.list", json!({}))), code::NOT_MANAGER);
+    assert_eq!(
+        rpc_code(a.call("runtime.approvals.revoke", json!({ "index": "0" }))),
+        code::NOT_MANAGER
+    );
+
+    // The development switch approves without asking, and says so.
+    let (setup, _) = index_setup(20_000);
+    let setup = setup
+        .env("EMBERWICK_RUNTIME_MANAGER", r"C:\gibt\es\nicht\manager.exe")
+        .env("EMBERWICK_DEV_AUTO_APPROVE", "1");
+    let mut a = app(&setup, "app-a");
+    let added = a.call("index.add_folder", json!({ "path": vault.path() })).unwrap();
+    assert_eq!(added["approved"], "now");
+    let id = added["index"].as_str().unwrap();
+    let removed = a.call("index.remove", json!({ "index": id })).unwrap();
+    assert_eq!(removed["index_deleted"], true);
+    assert_eq!(rpc_code(a.call("index.remove", json!({ "index": id }))), code::NOT_APPROVED);
 }
