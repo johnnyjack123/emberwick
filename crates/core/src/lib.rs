@@ -4,6 +4,7 @@
 //! logging framework, nothing that allocates at startup beyond what is used.
 
 pub mod app;
+pub mod com;
 pub mod config;
 pub mod files;
 pub mod hotkey;

@@ -667,6 +667,9 @@ fn reg_string(root: HKEY, subkey: &str, value: &str) -> Option<String> {
 /// Uses the shell's own resolution (honours UserChoice, per-user and
 /// machine-wide registrations) instead of re-implementing it.
 fn assoc_command(assoc: &str, protocol: bool) -> Option<String> {
+    // The lookup may use shell COM objects; this thread has no apartment of its
+    // own, so it relies on the implicit MTA.
+    emberwick_core::com::keep_mta();
     let flags = ASSOCF(
         (if protocol {
             ASSOCF_IS_PROTOCOL
@@ -789,6 +792,8 @@ fn open_with_https_handler(url: &str, info: &BrowserInfo) -> Result<()> {
 }
 
 fn shell_open(url: &str) -> Result<()> {
+    // As in `assoc_command`: shell extensions may be COM objects.
+    emberwick_core::com::keep_mta();
     let r = unsafe {
         ShellExecuteW(
             None,

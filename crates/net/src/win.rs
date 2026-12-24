@@ -11,6 +11,8 @@ pub struct ComGuard {
 
 impl ComGuard {
     pub fn init() -> windows::core::Result<ComGuard> {
+        // Leaving must not tear the apartment down under another thread.
+        emberwick_core::com::keep_mta();
         let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         if hr == RPC_E_CHANGED_MODE {
             // Thread is already STA (e.g. a UI thread). WIC works there too,
