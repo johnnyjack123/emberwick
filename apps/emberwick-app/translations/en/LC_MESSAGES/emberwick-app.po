@@ -177,6 +177,9 @@ msgstr "Checking…"
 msgid "Ein"
 msgstr "On"
 
+msgid "Probe hören"
+msgstr "Play sample"
+
 msgid "Aus"
 msgstr "Off"
 

@@ -31,6 +31,7 @@ pub struct Config {
     pub hotkeys: Hotkeys,
     pub assistant: Assistant,
     pub speech: Speech,
+    pub tts: Tts,
     pub ocr: Ocr,
     pub circle: Circle,
     pub history: History,
@@ -46,6 +47,7 @@ impl Default for Config {
             hotkeys: Hotkeys::default(),
             assistant: Assistant::default(),
             speech: Speech::default(),
+            tts: Tts::default(),
             ocr: Ocr::default(),
             circle: Circle::default(),
             history: History::default(),
@@ -148,6 +150,9 @@ pub struct Assistant {
     /// Wie der Bildschirm standardmäßig mitgeschickt wird. Jede Freigabe wird trotzdem bestätigt.
     /// en: How the screen is sent by default. Every share is still confirmed.
     pub screen_context: ScreenContext,
+    /// Antworten vorlesen. Vorlesen lässt sich jederzeit mit Esc oder dem Lautsprecher-Knopf beenden.
+    /// en: Read answers aloud. Reading stops any time with Esc or the speaker button.
+    pub read_aloud: ReadAloud,
     /// Erweiterte Metadaten. Unter jeder Antwort auch Anbieter, Tarif und alle Token-Zahlen zeigen.
     /// en: Extended metadata. Also show provider, pricing and all token counts under every answer.
     pub extended_metadata: bool,
@@ -179,6 +184,7 @@ impl Default for Assistant {
             reasoning_effort: ReasoningEffort::Low,
             system_prompt: DEFAULT_SYSTEM_PROMPT.get().into(),
             screen_context: ScreenContext::Text,
+            read_aloud: ReadAloud::Voice,
             extended_metadata: false,
         }
     }
@@ -392,6 +398,51 @@ impl Default for Speech {
     }
 }
 
+/// Sprachausgabe (läuft lokal mit den Stimmen von Windows).
+/// en: Speech output (runs locally with the Windows voices).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Tts {
+    /// Stimme für deutsche Texte. Leer = Standardstimme.
+    /// en: Voice for German text. Empty = default voice.
+    pub voice_de: String,
+    /// Stimme für englische Texte. Leer = Standardstimme.
+    /// en: Voice for English text. Empty = default voice.
+    pub voice_en: String,
+    /// Sprechtempo in Prozent. 100 = normal.
+    /// en: Speaking rate in percent. 100 = normal.
+    pub rate: u32,
+}
+
+impl Default for Tts {
+    fn default() -> Self {
+        Self {
+            voice_de: String::new(),
+            voice_en: String::new(),
+            rate: 100,
+        }
+    }
+}
+
+impl Tts {
+    pub const MIN_RATE: u32 = 50;
+    pub const MAX_RATE: u32 = 200;
+
+    /// The rate as a factor of the voice's normal speed.
+    pub fn rate_factor(&self) -> f32 {
+        self.rate.clamp(Self::MIN_RATE, Self::MAX_RATE) as f32 / 100.0
+    }
+
+    /// The chosen voice id for a language; `None` = the default voice.
+    pub fn voice(&self, lang: Lang) -> Option<&str> {
+        let v = match lang {
+            Lang::De => self.voice_de.trim(),
+            Lang::En => self.voice_en.trim(),
+        };
+        (!v.is_empty()).then_some(v)
+    }
+}
+
 /// Texterkennung (läuft lokal).
 /// en: Text recognition (runs locally).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -475,6 +526,9 @@ pub struct Runtime {
     /// Modul Semantische Suche.
     /// en: Semantic search module.
     pub index: RuntimeIndex,
+    /// Modul Sprachausgabe.
+    /// en: Speech output module.
+    pub tts: RuntimeTts,
 }
 
 // One table per module (`[runtime.ocr]`, `[runtime.stt]`), so modules switch
@@ -504,6 +558,29 @@ pub struct RuntimeStt {
     /// Das Modell wird nach so vielen Sekunden ohne Anfrage aus dem Arbeitsspeicher entfernt.
     /// en: The model is removed from memory after this many seconds without a request.
     pub idle_s: u32,
+}
+
+/// Modul Sprachausgabe.
+/// en: Speech output module.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RuntimeTts {
+    /// Andere Programme dürfen Texte vorlesen lassen.
+    /// en: Other programs may have text read aloud.
+    pub enabled: bool,
+    /// Die Sprachausgabe wird nach so vielen Sekunden ohne Anfrage aus dem Arbeitsspeicher entfernt.
+    /// en: Speech output is removed from memory after this many seconds without a request.
+    pub idle_s: u32,
+}
+
+impl Default for RuntimeTts {
+    fn default() -> Self {
+        // Windows' voices load in ~0.1 s and take ~20 MB.
+        Self {
+            enabled: true,
+            idle_s: 30,
+        }
+    }
 }
 
 impl Default for RuntimeOcr {
@@ -680,6 +757,7 @@ pub fn choice_options(name: &str) -> Option<&'static [(&'static str, Text)]> {
         "LensHandoff" => LensHandoff::OPTIONS,
         "Theme" => Theme::OPTIONS,
         "UiLanguage" => UiLanguage::OPTIONS,
+        "ReadAloud" => ReadAloud::OPTIONS,
         _ => return None,
     })
 }
@@ -784,6 +862,18 @@ choice!(
     LensHandoff {
         File = "file" / Text::new("Lokale Datei im Browser", "Local file in the browser"),
         Server = "server" / Text::new("Lokaler Server", "Local server"),
+    }
+);
+
+choice!(
+    /// When the assistant reads its answers aloud.
+    ReadAloud {
+        Off = "off" / Text::new("Nie", "Never"),
+        Voice = "voice" / Text::new(
+            "Wenn die Frage gesprochen wurde",
+            "When the question was spoken",
+        ),
+        Always = "always" / Text::new("Immer", "Always"),
     }
 );
 
@@ -912,6 +1002,7 @@ impl Config {
             hotkeys: section(&table, "hotkeys", &mut problems),
             assistant: section(&table, "assistant", &mut problems),
             speech: section(&table, "speech", &mut problems),
+            tts: section(&table, "tts", &mut problems),
             ocr: section(&table, "ocr", &mut problems),
             circle: section(&table, "circle", &mut problems),
             history: section(&table, "history", &mut problems),
@@ -1037,6 +1128,22 @@ mod tests {
         assert!(c.runtime.embed.enabled && c.runtime.index.enabled);
         assert_eq!(c.runtime.embed.model, EmbedModelKind::Gemma);
         assert_eq!((c.runtime.embed.idle_s, c.runtime.index.idle_s), (180, 300));
+        assert_eq!(c.assistant.read_aloud, ReadAloud::Voice);
+        assert_eq!((c.tts.rate, c.tts.voice(Lang::De)), (100, None));
+        assert!(c.runtime.tts.enabled);
+        assert_eq!(c.runtime.tts.idle_s, 30);
+    }
+
+    #[test]
+    fn read_aloud_settings_are_read() {
+        let (c, problems) = Config::from_toml(
+            "[assistant]\nread_aloud = \"always\"\n[tts]\nvoice_en = \" onecore:en-US:Zira \"\nrate = 500\n",
+        );
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(c.assistant.read_aloud, ReadAloud::Always);
+        assert_eq!(c.tts.voice(Lang::En), Some("onecore:en-US:Zira"));
+        assert_eq!(c.tts.voice(Lang::De), None);
+        assert_eq!(c.tts.rate_factor(), 2.0, "clamped");
     }
 
     #[test]
@@ -1272,6 +1379,7 @@ mod tests {
             "Theme",
             "UiLanguage",
             "EmbedModelKind",
+            "ReadAloud",
         ];
         let src = include_str!("config.rs");
         assert_eq!(

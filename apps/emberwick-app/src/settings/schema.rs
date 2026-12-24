@@ -290,7 +290,8 @@ mod tests {
                 | Control::Hotkey
                 | Control::Model { .. }
                 | Control::Language
-                | Control::Price => value.is_str(),
+                | Control::Price
+                | Control::Voice(_) => value.is_str(),
             };
             assert!(
                 ok,
@@ -405,7 +406,12 @@ mod tests {
             config::EmbedModelKind::ALL,
             config::EmbedModelKind::as_str,
         );
-        assert_eq!(CHOICES.len(), 13, "a new choice needs a check here");
+        check(
+            "ReadAloud",
+            config::ReadAloud::ALL,
+            config::ReadAloud::as_str,
+        );
+        assert_eq!(CHOICES.len(), 14, "a new choice needs a check here");
     }
 
     #[test]

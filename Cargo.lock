@@ -1415,6 +1415,7 @@ dependencies = [
  "emberwick-models",
  "emberwick-net",
  "emberwick-store",
+ "emberwick-tts",
  "emberwick-ui",
  "raw-window-handle",
  "rusqlite",

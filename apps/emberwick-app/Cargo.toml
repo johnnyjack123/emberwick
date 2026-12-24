@@ -22,6 +22,7 @@ renderer-femtovg-wgpu = ["slint/renderer-femtovg-wgpu"]
 [dependencies]
 emberwick-core = { path = "../../crates/core" }
 emberwick-store = { path = "../../crates/store" }
+emberwick-tts = { path = "../../crates/tts" }
 emberwick-markdown = { path = "../../crates/markdown" }
 emberwick-models = { path = "../../crates/models" }
 emberwick-net = { path = "../../crates/net", features = ["gzip"] }

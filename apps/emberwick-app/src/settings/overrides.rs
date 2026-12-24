@@ -6,8 +6,8 @@
 //! Add an entry only for a shorter label, limits, a unit or a special control.
 
 use emberwick_core::app::{ASSISTANT, SCREEN_SEARCH};
-use emberwick_core::config::AiService;
-use emberwick_core::i18n::Text;
+use emberwick_core::config::{AiService, Tts};
+use emberwick_core::i18n::{Lang, Text};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Control {
@@ -33,6 +33,8 @@ pub enum Control {
     Language,
     /// US dollars per million tokens, or empty for "unknown".
     Price,
+    /// One of the installed voices of a language, or empty for the default one.
+    Voice(Lang),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -73,6 +75,8 @@ const LINK: &str = "\u{E71B}";
 const TAG: &str = "\u{E8EC}";
 const INFO: &str = "\u{E946}";
 const SEARCH: &str = "\u{E721}";
+const SPEAKER: &str = "\u{E767}";
+const SPEED: &str = "\u{EC4A}";
 
 /// The service a setting belongs to, by its dotted path; such settings are
 /// shown only while that service is chosen.
@@ -188,6 +192,24 @@ pub fn section(path: &str) -> Option<(Text, Text)> {
                  wird alle 15 Minuten aktualisiert, neue Notizen nur am Netzteil.",
                 "A program only sees the folders you shared with it. The index is updated \
                  every 15 minutes, new notes only while plugged in.",
+            ),
+        ),
+        "runtime.tts" => (
+            t("Modul Sprachausgabe", "Speech output module"),
+            t(
+                "Liest Texte mit den Stimmen von Windows vor; es gibt nichts herunterzuladen.",
+                "Reads text aloud with the Windows voices; there is nothing to download.",
+            ),
+        ),
+        "tts" => (
+            t("Sprachausgabe", "Speech output"),
+            t(
+                "Der Assistent liest Antworten mit den Stimmen von Windows vor, lokal auf diesem \
+                 Gerät. Weitere Stimmen kommen mit den Sprachpaketen von Windows (Einstellungen › \
+                 Zeit und Sprache › Sprache).",
+                "The assistant reads answers aloud with the Windows voices, locally on this \
+                 device. More voices come with the Windows language packs (Settings › Time & \
+                 language › Language).",
             ),
         ),
         "ui" => (t("Darstellung", "Appearance"), NO_TEXT),
@@ -473,6 +495,46 @@ pub fn field(path: &str) -> FieldOverride {
             glyph: SHIELD,
             ..o()
         },
+        "assistant.read_aloud" => FieldOverride {
+            label: Some(t("Antworten vorlesen", "Read answers aloud")),
+            help: Some(t(
+                "Vorgelesen wird schon, während die Antwort entsteht. Esc, Tippen oder der \
+                 Lautsprecher-Knopf beenden das Vorlesen; Strg+Umschalt+U liest eine Antwort \
+                 vor oder hört auf.",
+                "Reading starts while the answer is still being written. Esc, typing or the \
+                 speaker button stop it; Ctrl+Shift+U reads an answer aloud or stops.",
+            )),
+            glyph: SPEAKER,
+            ..o()
+        },
+        "tts.voice_de" => FieldOverride {
+            label: Some(t("Stimme für Deutsch", "Voice for German")),
+            help: Some(NO_TEXT),
+            glyph: SPEAKER,
+            control: Some(Control::Voice(Lang::De)),
+            ..o()
+        },
+        "tts.voice_en" => FieldOverride {
+            label: Some(t("Stimme für Englisch", "Voice for English")),
+            help: Some(t(
+                "Die Sprache jeder Antwort wird erkannt; die passende Stimme liest sie vor.",
+                "The language of each answer is detected; the matching voice reads it.",
+            )),
+            glyph: SPEAKER,
+            control: Some(Control::Voice(Lang::En)),
+            ..o()
+        },
+        "tts.rate" => FieldOverride {
+            label: Some(t("Sprechtempo", "Speaking rate")),
+            help: Some(t("100 % ist normal.", "100% is normal.")),
+            glyph: SPEED,
+            control: Some(Control::Number {
+                min: Tts::MIN_RATE as i64,
+                max: Tts::MAX_RATE as i64,
+                unit: t("%", "%"),
+            }),
+            ..o()
+        },
         "speech.engine" => FieldOverride {
             label: Some(t("Erkennungsmodell", "Recognition model")),
             glyph: MIC,
@@ -617,6 +679,25 @@ pub fn field(path: &str) -> FieldOverride {
             help: Some(t(
                 "So lange ohne Anfrage bleiben die Suchdaten im Arbeitsspeicher.",
                 "How long the search data stays in memory without a request.",
+            )),
+            glyph: CLOCK,
+            control: Some(Control::Number {
+                min: 5,
+                max: 3600,
+                unit: SECONDS,
+            }),
+            ..o()
+        },
+        "runtime.tts.enabled" => FieldOverride {
+            label: Some(SHARE_WITH_PROGRAMS),
+            glyph: SPEAKER,
+            ..o()
+        },
+        "runtime.tts.idle_s" => FieldOverride {
+            label: Some(UNLOAD_AFTER),
+            help: Some(t(
+                "So lange nach dem Vorlesen bleibt die Sprachausgabe im Arbeitsspeicher (rund 20 MB).",
+                "How long speech output stays in memory after reading aloud (about 20 MB).",
             )),
             glyph: CLOCK,
             control: Some(Control::Number {

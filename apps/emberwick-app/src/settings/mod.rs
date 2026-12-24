@@ -8,8 +8,8 @@ pub mod schema;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use emberwick_core::config::{Config, Theme};
-use emberwick_core::i18n;
+use emberwick_core::config::{Config, Theme, Tts};
+use emberwick_core::i18n::{self, Lang, Text};
 use emberwick_core::ipc::{self, Command, IpcError};
 use emberwick_core::tr;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
@@ -17,7 +17,7 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use crate::catalog::Catalog;
 use crate::ui::{self, Severity};
 use crate::{AppWindow, ModelRow, SettingRow, SettingsState};
-use form::{Form, ModelInfo};
+use form::{Form, ModelInfo, Voices};
 use overrides::Control;
 use schema::Item;
 
@@ -34,14 +34,22 @@ struct Ctl {
 
 thread_local! {
     static CTL: RefCell<Option<Ctl>> = const { RefCell::new(None) };
+    /// Speaks the samples of the voice fields; dropped once it is quiet.
+    static PREVIEW: RefCell<Option<emberwick_tts::Speaker>> = const { RefCell::new(None) };
 }
+
+const SAMPLE: Text = Text::new(
+    "Hallo! So klinge ich, wenn ich dir Antworten vorlese.",
+    "Hello! This is how I sound when I read answers to you.",
+);
 
 fn with<R>(f: impl FnOnce(&mut Ctl) -> R) -> Option<R> {
     CTL.with(|c| c.borrow_mut().as_mut().map(f))
 }
 
 pub fn init(ui: &AppWindow, loaded: &emberwick_core::config::Loaded) {
-    let form = Form::new(&loaded.config);
+    let mut form = Form::new(&loaded.config);
+    form.voices = Voices::installed();
     let rows = Rc::new(VecModel::<SettingRow>::default());
     let state = ui.global::<SettingsState>();
     state.set_rows(ModelRc::from(rows.clone()));
@@ -95,6 +103,8 @@ pub fn init(ui: &AppWindow, loaded: &emberwick_core::config::Loaded) {
     state.on_chord_from_key(|text, ctrl, alt, shift, meta| {
         form::chord_from_key(&text, ctrl, alt, shift, meta).into()
     });
+    let w = ui.as_weak();
+    state.on_preview_voice(move |key| preview_voice(&w.unwrap(), &key));
     let w = ui.as_weak();
     state.on_save(move || save(&w.unwrap()));
     let w = ui.as_weak();
@@ -251,6 +261,16 @@ fn row_for(item: &Item, form: &Form, models: &dyn ModelInfo) -> SettingRow {
                     row.unit = tr!("$ / Mio.", "$ / M").into();
                     row.placeholder = tr!("unbekannt", "unknown").into();
                 }
+                Control::Voice(lang) => {
+                    row.kind = 11;
+                    let labels: Vec<SharedString> = form
+                        .voices
+                        .options(*lang)
+                        .into_iter()
+                        .map(|(_, label)| SharedString::from(label))
+                        .collect();
+                    row.choices = ModelRc::new(VecModel::from(labels));
+                }
             }
             apply(&mut row, &form.row(&field.path, models));
         }
@@ -290,7 +310,7 @@ fn refresh(ui: &AppWindow) {
             let Some(mut row) = c.rows.row_data(i) else {
                 continue;
             };
-            if !matches!(row.kind, 1..=7 | 10) {
+            if !matches!(row.kind, 1..=7 | 10 | 11) {
                 continue;
             }
             let state = c.form.row(&row.key, &c.catalog);
@@ -312,6 +332,79 @@ fn update_flags(ui: &AppWindow) {
     let state = ui.global::<SettingsState>();
     state.set_dirty(dirty);
     state.set_has_errors(errors);
+}
+
+/// Reads a sample sentence with the voice and rate currently in the form.
+fn preview_voice(ui: &AppWindow, key: &str) {
+    let lang = match key {
+        "tts.voice_de" => Lang::De,
+        "tts.voice_en" => Lang::En,
+        _ => return,
+    };
+    let Some((voice, rate)) = with(|c| {
+        let voice = c.form.str_value(key).trim().to_string();
+        let rate = c
+            .form
+            .value("tts.rate")
+            .and_then(|v| v.as_integer())
+            .unwrap_or(100);
+        (voice, rate)
+    }) else {
+        return;
+    };
+    let tts = Tts {
+        rate: rate.clamp(Tts::MIN_RATE as i64, Tts::MAX_RATE as i64) as u32,
+        ..Tts::default()
+    };
+    let req = emberwick_tts::Request {
+        lang: Some(lang),
+        voice_de: Some(voice.clone()),
+        voice_en: Some(voice),
+        prosody: emberwick_tts::Prosody {
+            rate: tts.rate_factor(),
+            volume: 1.0,
+        },
+        ..Default::default()
+    };
+    PREVIEW.with(|p| {
+        let mut p = p.borrow_mut();
+        if p.is_none() {
+            let weak = ui.as_weak();
+            let events = move |e: emberwick_tts::Event| {
+                let emberwick_tts::Event::Done { reason, .. } = e else {
+                    return;
+                };
+                let _ = weak.upgrade_in_event_loop(move |ui| {
+                    if let emberwick_tts::Reason::Error(e) = reason {
+                        ui::toast(&ui, &e, Severity::Warning);
+                    }
+                    release_preview();
+                });
+            };
+            match emberwick_tts::speaker(events) {
+                Ok(s) => *p = Some(s),
+                Err(e) => {
+                    ui::toast(ui, &e.to_string(), Severity::Warning);
+                    return;
+                }
+            }
+        }
+        if let Some(speaker) = p.as_ref() {
+            speaker.stop_all(emberwick_tts::Reason::Replaced);
+            speaker.speak(SAMPLE.of(lang), true, req);
+        }
+    });
+}
+
+fn release_preview() {
+    PREVIEW.with(|p| {
+        let quiet = p.borrow().as_ref().is_some_and(|s| !s.is_speaking());
+        if quiet {
+            // Dropped outside the borrow: it waits for its threads.
+            let speaker = p.borrow_mut().take();
+            drop(speaker);
+        }
+    });
 }
 
 fn preview_theme(ui: &AppWindow) {

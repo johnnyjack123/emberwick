@@ -6,7 +6,8 @@ import { Theme, Glyph } from "theme.slint";
 import { Icon, IconButton, InfoBar, PageTitle, Card, Badge } from "widgets.slint";
 
 // kind: 0 section, 1 switch, 2 choice, 3 text, 4 multi-line text, 5 number,
-// 6 hotkey, 7 model, 8 sub-section, 9 API key card, 10 price.
+// 6 hotkey, 7 model, 8 sub-section, 9 API key card, 10 price, 11 voice (a choice
+// with a button to hear it).
 // A key card uses key = service, checked = key stored, text = masked key,
 // help = status line, note = result of the last action.
 export struct SettingRow {
@@ -48,6 +49,8 @@ export global SettingsState {
     callback toggled(string, bool);
     callback edited(string, string);
     callback chosen(string, int);
+    // Speaks a sample sentence with the voice of the row.
+    callback preview-voice(string);
     callback save();
     callback discard();
     callback reset-defaults();
@@ -462,6 +465,28 @@ component SettingCard inherits Card {
                         current-index: entry.choice;
                         selected(value) => { SettingsState.chosen(entry.key, self.current-index); }
                         accessible-label: entry.label;
+                    }
+                }
+                if entry.kind == 11: HorizontalLayout {
+                    alignment: end;
+                    horizontal-stretch: 0;
+                    spacing: 8px;
+                    VerticalLayout {
+                        alignment: center;
+                        ComboBox {
+                            min-width: 200px;
+                            model: entry.choices;
+                            current-index: entry.choice;
+                            selected(value) => { SettingsState.chosen(entry.key, self.current-index); }
+                            accessible-label: entry.label;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Button {
+                            text: @tr("Probe hören");
+                            clicked => { SettingsState.preview-voice(entry.key); }
+                        }
                     }
                 }
                 if entry.kind == 3: VerticalLayout {

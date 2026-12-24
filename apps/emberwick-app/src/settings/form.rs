@@ -36,8 +36,59 @@ impl ModelInfo for NoCatalog {
     }
 }
 
+/// The installed voices, for the voice fields.
+#[derive(Clone, Debug, Default)]
+pub struct Voices {
+    pub list: Vec<emberwick_tts::Voice>,
+    /// Name of the voice that speaks a language when none is chosen.
+    pub default_de: Option<String>,
+    pub default_en: Option<String>,
+}
+
+impl Voices {
+    /// Asks Windows; empty if that fails.
+    pub fn installed() -> Voices {
+        use emberwick_tts::onecore;
+        let name = |lang| onecore::default_voice(lang).ok().flatten().map(|v| v.name);
+        Voices {
+            list: onecore::voices().unwrap_or_default(),
+            default_de: name(Lang::De),
+            default_en: name(Lang::En),
+        }
+    }
+
+    /// `(id, label)` of each option of a voice field: the default first (empty id).
+    pub fn options(&self, lang: Lang) -> Vec<(String, String)> {
+        let default = match lang {
+            Lang::De => &self.default_de,
+            Lang::En => &self.default_en,
+        };
+        let first = match default {
+            Some(name) => tr!("Standard ({name})", "Default ({name})", name = name),
+            None => tr!("Keine Stimme installiert", "No voice installed").to_string(),
+        };
+        let mut voices: Vec<&emberwick_tts::Voice> = self
+            .list
+            .iter()
+            .filter(|v| v.lang() == Some(lang))
+            .collect();
+        voices.sort_by(|a, b| (&a.name, &a.language).cmp(&(&b.name, &b.language)));
+        std::iter::once((String::new(), first))
+            .chain(voices.into_iter().map(|v| {
+                let label = if v.language.eq_ignore_ascii_case(lang.locale()) {
+                    v.name.clone()
+                } else {
+                    format!("{} ({})", v.name, v.language)
+                };
+                (v.id.clone(), label)
+            }))
+            .collect()
+    }
+}
+
 pub struct Form {
     pub items: Vec<Item>,
+    pub voices: Voices,
     saved: toml::Table,
     work: toml::Table,
     /// Typed text that is not a valid value: path → text.
@@ -96,6 +147,7 @@ impl Form {
         localize_prompt(&mut table, i18n::lang());
         Form {
             items: schema::items(),
+            voices: Voices::default(),
             saved: table.clone(),
             work: table,
             raw: BTreeMap::new(),
@@ -140,11 +192,18 @@ impl Form {
 
     /// Picks option `index` of a choice field.
     pub fn set_choice(&mut self, path: &str, index: usize) {
-        let Some(Control::Choice(name)) = self.field(path).map(|f| f.control.clone()) else {
-            return;
-        };
-        if let Some(toml) = schema::find_choice(name).and_then(|c| c.values.get(index)) {
-            set(&mut self.work, path, toml::Value::String(toml.to_string()));
+        match self.field(path).map(|f| f.control.clone()) {
+            Some(Control::Choice(name)) => {
+                if let Some(toml) = schema::find_choice(name).and_then(|c| c.values.get(index)) {
+                    set(&mut self.work, path, toml::Value::String(toml.to_string()));
+                }
+            }
+            Some(Control::Voice(lang)) => {
+                if let Some((id, _)) = self.voices.options(lang).into_iter().nth(index) {
+                    set(&mut self.work, path, toml::Value::String(id));
+                }
+            }
+            _ => {}
         }
     }
 
@@ -245,6 +304,33 @@ impl Form {
                     .and_then(|v| v.as_integer())
                     .map(|n| n.to_string())
                     .unwrap_or_default();
+            }
+            Control::Voice(lang) => {
+                let current = value.and_then(|v| v.as_str()).unwrap_or("").trim();
+                let options = self.voices.options(*lang);
+                match options
+                    .iter()
+                    .position(|(id, _)| id.eq_ignore_ascii_case(current))
+                {
+                    Some(i) => row.choice = i as i32,
+                    None => {
+                        row.note = tr!(
+                            "„{id}“ ist nicht installiert; es spricht die Standardstimme.",
+                            "\"{id}\" isn't installed; the default voice speaks.",
+                            id = current
+                        );
+                        row.note_kind = 2;
+                    }
+                }
+                if options.len() == 1 {
+                    row.note = tr!(
+                        "Stimmen kommen mit dem Sprachpaket in den Windows-Einstellungen (Zeit und Sprache › Sprache).",
+                        "Voices come with the language pack in the Windows settings (Time & language › Language)."
+                    )
+                    .to_string();
+                    row.note_kind = 2;
+                }
+                return row;
             }
             Control::Switch => {}
             Control::Hotkey => {
@@ -448,14 +534,15 @@ fn text_error(path: &str, control: &Control, text: &str) -> Option<String> {
                 .to_string()
             })
         }
-        Control::Price => (!t.is_empty() && emberwick_core::config::parse_price(t).is_none())
-            .then(|| {
+        Control::Price => {
+            (!t.is_empty() && emberwick_core::config::parse_price(t).is_none()).then(|| {
                 tr!(
                     "Bitte einen Preis wie „0,25“ eingeben oder leer lassen.",
                     "Please enter a price such as \"0.25\", or leave it empty."
                 )
                 .to_string()
-            }),
+            })
+        }
         Control::Text { .. } if path == "assistant.openai.base_url" => {
             let host = t
                 .strip_prefix("https://")
@@ -531,6 +618,60 @@ pub fn chord_from_key(text: &str, ctrl: bool, alt: bool, shift: bool, meta: bool
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn voice(lang: &str, name: &str) -> emberwick_tts::Voice {
+        emberwick_tts::Voice {
+            id: format!("onecore:{lang}:{name}"),
+            engine: "onecore",
+            language: lang.into(),
+            name: name.into(),
+            gender: emberwick_tts::Gender::Female,
+        }
+    }
+
+    #[test]
+    fn voice_fields_list_the_installed_voices() {
+        let mut form = Form::new(&Config::default());
+        form.voices = Voices {
+            list: vec![
+                voice("de-DE", "Katja"),
+                voice("en-US", "Zira"),
+                voice("de-AT", "Michael"),
+                voice("de-DE", "Hedda"),
+            ],
+            default_de: Some("Katja".into()),
+            default_en: None,
+        };
+        let labels: Vec<String> = form
+            .voices
+            .options(Lang::De)
+            .into_iter()
+            .map(|(_, l)| l)
+            .collect();
+        assert_eq!(
+            labels,
+            ["Standard (Katja)", "Hedda", "Katja", "Michael (de-AT)"]
+        );
+        assert_eq!(form.row("tts.voice_de", &NoCatalog).choice, 0);
+        form.set_choice("tts.voice_de", 1);
+        assert_eq!(form.str_value("tts.voice_de"), "onecore:de-DE:Hedda");
+        assert_eq!(form.row("tts.voice_de", &NoCatalog).choice, 1);
+        form.set_choice("tts.voice_de", 0);
+        assert_eq!(form.str_value("tts.voice_de"), "");
+        assert!(!form.is_dirty());
+
+        form.set_text("tts.voice_de", "onecore:de-DE:Weg");
+        let row = form.row("tts.voice_de", &NoCatalog);
+        assert_eq!((row.choice, row.note_kind), (0, 2), "{row:?}");
+
+        form.voices.list.clear();
+        let row = form.row("tts.voice_en", &NoCatalog);
+        assert_eq!(
+            form.voices.options(Lang::En)[0].1,
+            "Keine Stimme installiert"
+        );
+        assert_eq!(row.note_kind, 2);
+    }
 
     struct Fake;
     impl ModelInfo for Fake {
