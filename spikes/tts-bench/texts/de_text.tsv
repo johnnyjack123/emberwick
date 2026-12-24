@@ -1,0 +1,13 @@
+# id	raw text as an LLM writes it	what a listener should hear (reference for the WER)
+t01	Am 3. Oktober 2026 war es in Berlin 21,5 °C warm.	Am dritten Oktober zweitausendsechsundzwanzig war es in Berlin einundzwanzig Komma fünf Grad Celsius warm.
+t02	Der Wind wehte mit bis zu 30 km/h, die Luftfeuchtigkeit lag bei 65 %.	Der Wind wehte mit bis zu dreißig Kilometer pro Stunde, die Luftfeuchtigkeit lag bei fünfundsechzig Prozent.
+t03	Das Meeting beginnt um 14:30 Uhr und dauert ca. 45 Minuten.	Das Meeting beginnt um vierzehn Uhr dreißig und dauert circa fünfundvierzig Minuten.
+t04	Dr. Müller empfiehlt z. B. Obst, Gemüse, Nüsse usw.	Doktor Müller empfiehlt zum Beispiel Obst, Gemüse, Nüsse und so weiter.
+t05	Die Datei ist 2,4 GB groß, der Download dauert etwa 3 Min.	Die Datei ist zwei Komma vier Gigabyte groß, der Download dauert etwa drei Minuten.
+t06	Mehr Infos findest du unter https://www.example.com/hilfe.	Mehr Infos findest du unter example punkt com.
+t07	Super, das hat geklappt! 🎉 Viel Spaß damit 😊	Super, das hat geklappt! Viel Spaß damit.
+t08	Klick auf „Settings“ und dann auf „Update & Security“.	Klick auf Settings und dann auf Update und Security.
+t09	Der Preis stieg von 2.299 € auf 2.499 €, also um 8,7 %.	Der Preis stieg von zweitausendzweihundertneunundneunzig Euro auf zweitausendvierhundertneunundneunzig Euro, also um acht Komma sieben Prozent.
+t10	Am 24.12.2026 haben die Geschäfte nur bis 14 Uhr geöffnet.	Am vierundzwanzigsten Dezember zweitausendsechsundzwanzig haben die Geschäfte nur bis vierzehn Uhr geöffnet.
+t11	Version 2.0 bringt u. a. eine bessere Akkulaufzeit, d. h. bis zu 20 % mehr.	Version zwei Punkt null bringt unter anderem eine bessere Akkulaufzeit, das heißt bis zu zwanzig Prozent mehr.
+t12	Die Strecke ist 1,5 km lang und hat 120 m Höhenunterschied.	Die Strecke ist eins Komma fünf Kilometer lang und hat einhundertzwanzig Meter Höhenunterschied.

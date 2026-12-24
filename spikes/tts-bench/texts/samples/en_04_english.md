@@ -1,0 +1,1 @@
+Rust is a systems programming language that focuses on safety, speed and concurrency. It achieves memory safety without a garbage collector by checking ownership and borrowing rules at compile time. This makes it a good fit for small, fast tools like this assistant, which has to stay light while it waits in the background.

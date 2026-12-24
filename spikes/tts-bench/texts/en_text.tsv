@@ -1,0 +1,7 @@
+# id	raw text as an LLM writes it	what a listener should hear (reference for the WER)
+e01	It was 21.5 °C in London on Monday.	It was twenty one point five degrees Celsius in London on Monday.
+e02	The wind reached 30 km/h and humidity was at 65 %.	The wind reached thirty kilometers per hour and humidity was at sixty five percent.
+e03	The meeting starts at 2:30 pm and takes approx. 45 minutes.	The meeting starts at two thirty pm and takes approximately forty five minutes.
+e04	Dr. Smith recommends fruit, vegetables, nuts, etc., e.g. for breakfast.	Doctor Smith recommends fruit, vegetables, nuts, et cetera, for example for breakfast.
+e05	More info at https://www.example.com/help.	More info at example dot com.
+e06	Great, that worked! 🎉 Have fun with it 😊	Great, that worked! Have fun with it.

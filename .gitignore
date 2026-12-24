@@ -11,6 +11,8 @@ spikes/**/models/
 # Testdaten und Messergebnisse der Prototypen
 spikes/**/testdata/
 spikes/**/out/
+# Hörproben (WAV) der Prototypen; texts/samples/ mit den Vorlagen bleibt drin.
+spikes/*/samples/
 apps/**/out/
 
 # Snapshots und Messberichte lokaler Läufe
