@@ -53,8 +53,7 @@ pub struct UserOnly(PSECURITY_DESCRIPTOR);
 impl UserOnly {
     pub fn new() -> windows::core::Result<Self> {
         let sid = emberwick_core::user::current_sid()?;
-        // Protected DACL with a single allow entry: nothing is inherited.
-        let sddl = HSTRING::from(format!("D:P(A;;GA;;;{sid})"));
+        let sddl = HSTRING::from(sddl(&sid));
         let mut sd = PSECURITY_DESCRIPTOR::default();
         // SAFETY: valid string; on success `sd` is LocalAlloc'ed and ours.
         unsafe {
@@ -75,6 +74,14 @@ impl UserOnly {
             bInheritHandle: false.into(),
         }
     }
+}
+
+/// Owned by the user, also when the runtime runs elevated (whose objects would
+/// otherwise belong to the Administrators group): clients check the owner, and only
+/// the user, or an administrator, can create an object that names the user as owner.
+/// Protected DACL with a single allow entry: nothing is inherited.
+fn sddl(sid: &str) -> String {
+    format!("O:{sid}D:P(A;;GA;;;{sid})")
 }
 
 impl Drop for UserOnly {
@@ -355,4 +362,29 @@ pub fn write_all(pipe: HANDLE, mut data: &[u8], io: &mut Overlapped) -> io::Resu
 pub fn cancel_io(pipe: HANDLE) {
     // SAFETY: plain call; cancelling nothing is harmless.
     let _ = unsafe { CancelIoEx(pipe, None) };
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    #[test]
+    fn the_descriptor_names_the_user_as_owner_and_only_grants_them() {
+        assert_eq!(
+            sddl("S-1-5-21-1-2-3-1001"),
+            "O:S-1-5-21-1-2-3-1001D:P(A;;GA;;;S-1-5-21-1-2-3-1001)"
+        );
+    }
+
+    #[test]
+    fn clients_accept_the_pipe_and_nobody_takes_over_its_name() {
+        let name = format!(r"\\.\pipe\Emberwick.Test.Owner.{}", std::process::id());
+        let _listener = Listener::new(&name, true).unwrap();
+        assert!(Listener::new(&name, true).is_err());
+        // The client checks that the user owns the pipe.
+        let client = emberwick_runtime_client::Client::connect_to(&name, Duration::from_secs(2));
+        assert!(client.is_ok(), "{:?}", client.err());
+    }
 }

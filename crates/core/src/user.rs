@@ -1,9 +1,12 @@
 //! The signed-in user, as Windows identifies them.
 
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree};
-use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
+use windows::Win32::Security::Authorization::{
+    ConvertSidToStringSidW, GetSecurityInfo, SE_KERNEL_OBJECT,
+};
 use windows::Win32::Security::{
-    GetTokenInformation, LookupAccountSidW, PSID, SID_NAME_USE, TOKEN_QUERY, TOKEN_USER, TokenUser,
+    GetTokenInformation, LookupAccountSidW, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
+    PSID, SID_NAME_USE, TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows::core::{PCWSTR, PWSTR};
@@ -21,6 +24,30 @@ pub fn current_sid() -> windows::core::Result<String> {
 /// `USERNAME`, which every process inherits from its parent.
 pub fn current_account() -> windows::core::Result<String> {
     with_user_sid(account_name)
+}
+
+/// SID of the owner of the kernel object behind `handle`, e.g. the process that
+/// created a named pipe. The handle needs `READ_CONTROL`.
+pub fn owner_sid(handle: HANDLE) -> windows::core::Result<String> {
+    let mut owner = PSID::default();
+    let mut sd = PSECURITY_DESCRIPTOR::default();
+    // SAFETY: valid out pointers; `owner` points into `sd`, freed after it is read.
+    unsafe {
+        GetSecurityInfo(
+            handle,
+            SE_KERNEL_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            Some(&mut owner),
+            None,
+            None,
+            None,
+            Some(&mut sd),
+        )
+        .ok()?;
+        let sid = sid_string(owner);
+        LocalFree(Some(HLOCAL(sd.0)));
+        sid
+    }
 }
 
 /// Calls `f` with the SID of the user this process runs as.

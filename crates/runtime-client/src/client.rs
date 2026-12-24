@@ -52,6 +52,10 @@ pub enum Error {
     Busy {
         pipe: String,
     },
+    /// The pipe does not belong to this user: another program took the name first.
+    Foreign {
+        pipe: String,
+    },
     Io(std::io::Error),
     /// The runtime answered with a JSON-RPC error.
     Rpc {
@@ -87,6 +91,11 @@ impl fmt::Display for Error {
                 "The local AI runtime is busy ({pipe}).",
                 pipe = pipe
             ),
+            Error::Foreign { pipe } => tr!(
+                "Ein fremdes Programm belegt den Namen der lokalen KI-Laufzeit ({pipe}); keine Verbindung.",
+                "Another program holds the name of the local AI runtime ({pipe}); not connecting.",
+                pipe = pipe
+            ),
             Error::Io(e) => tr!(
                 "Verbindung zur lokalen KI-Laufzeit gestört: {e}",
                 "Connection to the local AI runtime failed: {e}",
@@ -116,6 +125,21 @@ impl From<std::io::Error> for Error {
     }
 }
 
+/// Refuses a pipe that this user does not own. The runtime names the user as its
+/// owner (also when it runs elevated), which nobody but the user or an administrator
+/// can do; a program of another user that took the name first would otherwise read
+/// what this client sends. The name protects nothing: anyone can compute it.
+fn check_owner(pipe: &File, name: &str) -> Result<(), Error> {
+    let handle = HANDLE(pipe.as_raw_handle());
+    let owner = emberwick_core::user::owner_sid(handle).map_err(std::io::Error::other)?;
+    let me = emberwick_core::user::current_sid().map_err(std::io::Error::other)?;
+    if owner.eq_ignore_ascii_case(&me) {
+        return Ok(());
+    }
+    emberwick_core::warn!("Pipe {name} gehört {owner}, nicht diesem Benutzer: keine Verbindung");
+    Err(Error::Foreign { pipe: name.into() })
+}
+
 pub struct Client {
     pipe: File,
     lines: LineBuffer,
@@ -127,9 +151,9 @@ pub struct Client {
 }
 
 impl Client {
-    /// Connects to the runtime of this user (`\\.\pipe\Emberwick.Runtime.<SID>`,
-    /// or `EMBERWICK_RUNTIME_PIPE`) and starts it first if it is not running
-    /// ([`crate::start_runtime`]).
+    /// Connects to the runtime of this user (`\\.\pipe\Emberwick.Runtime.<hash>`,
+    /// [`emberwick_core::paths::runtime_pipe`], or `EMBERWICK_RUNTIME_PIPE`) and starts it
+    /// first if it is not running ([`crate::start_runtime`]).
     pub fn connect() -> Result<Client, Error> {
         Self::connect_or_start(
             &emberwick_core::paths::runtime_pipe(),
@@ -147,7 +171,8 @@ impl Client {
     }
 
     /// Connects to `pipe`; while it does not exist, calls `start` (again after a
-    /// few seconds if the pipe still does not show up) until `timeout`.
+    /// few seconds if the pipe still does not show up) until `timeout`. Refuses a
+    /// pipe that this user does not own ([`Error::Foreign`]).
     pub fn connect_or_start(
         pipe: &str,
         timeout: Duration,
@@ -167,6 +192,7 @@ impl Client {
             let left = deadline.saturating_duration_since(Instant::now());
             match opened {
                 Ok(file) => {
+                    check_owner(&file, pipe)?;
                     return Ok(Client {
                         pipe: file,
                         lines: LineBuffer::new(MAX_MESSAGE_BYTES),
