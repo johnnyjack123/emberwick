@@ -7,6 +7,7 @@
 
 mod apikey;
 mod catalog;
+mod daemon;
 mod history;
 mod info;
 mod instance;
@@ -63,6 +64,17 @@ struct Options {
     offscreen: bool,
     /// The Suche page shows synthetic folders and never asks the runtime.
     search_demo: bool,
+}
+
+impl Options {
+    /// Snapshots, benchmarks and timed runs: they leave the background process alone.
+    fn development(&self) -> bool {
+        self.run_for.is_some()
+            || self.offscreen
+            || self.bench.is_some()
+            || !self.script.is_empty()
+            || self.search_demo
+    }
 }
 
 fn parse_options() -> Options {
@@ -140,6 +152,10 @@ fn main() {
         }
         return;
     };
+    // Tests and development runs with their own data folder never start the user's.
+    if !options.development() && !emberwick_core::paths::data_dir_redirected() {
+        daemon::ensure_running();
+    }
 
     let renderer = options
         .renderer
