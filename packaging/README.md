@@ -164,7 +164,8 @@ Alles für den angemeldeten Nutzer und ohne Adminrechte, außer dem Zertifikat (
 
 Ein erneuter Start aktualisiert an Ort und Stelle und fragt nicht noch einmal nach der Copilot-Taste
 (die Wahl steht im Deinstallationseintrag). `uninstall.exe` entfernt Programmordner, Verknüpfung,
-Autostart, Deinstallationseintrag und das Paket (nur, wenn es auf den Programmordner zeigt) und fragt,
+Autostart, Deinstallationseintrag, die geplante Aufgabe für den Suchindex (`\Emberwick\Index Sync <SID>`, legt
+die Laufzeit mit dem ersten freigegebenen Ordner an) und das Paket (nur, wenn es auf den Programmordner zeigt) und fragt,
 ob Verlauf, Einstellungen, Modelle und API-Schlüssel auch weg sollen. Das Zertifikat bleibt
 vertrauenswürdig (Entfernen bräuchte wieder Adminrechte).
 

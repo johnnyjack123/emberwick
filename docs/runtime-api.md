@@ -1,8 +1,9 @@
 # Emberwick Runtime: lokale KI-Laufzeit (Runtime-API)
 
 Andere Programme des Nutzers (eigene Skripte, Apps, später ein Obsidian-Plugin) können lokale Texterkennung
-(PaddleOCR) und Spracherkennung (Parakeet bzw. Whisper) über eine gemeinsame Laufzeit nutzen, statt sie selbst
-einzubauen. Alles läuft auf dem Gerät, nichts geht ins Netz.
+(PaddleOCR), Spracherkennung (Parakeet bzw. Whisper), Einbettungen (EmbeddingGemma 300M bzw. multilingual-e5-small)
+und eine semantische Suche in Notizordnern über eine gemeinsame Laufzeit nutzen, statt sie selbst einzubauen. Alles
+läuft auf dem Gerät, nichts geht ins Netz.
 
 Protokollversion: **1**. Alle Namen unten (Pipe, Registry-Schlüssel, Programme) kommen aus Konstanten in
 `emberwick-core` (`crates/core/src/app.rs`).
@@ -12,7 +13,9 @@ Protokollversion: **1**. Alle Namen unten (Pipe, Registry-Schlüssel, Programme)
 ```
 Client ──(Named Pipe \\.\pipe\Emberwick.Runtime.<SID>, JSON-RPC 2.0, eine Zeile pro Nachricht)──► Laufzeit
    │                                                                                              ├─ Modul ocr
-   └─ startet die Laufzeit, wenn die Pipe fehlt                                                    └─ Modul stt
+   └─ startet die Laufzeit, wenn die Pipe fehlt                                                    ├─ Modul stt
+                                                                                                  ├─ Modul embed
+                                                                                                  └─ Modul index
 ```
 
 - Die Laufzeit ist ein eigenes Produkt und braucht die Apps von Emberwick (Bildschirmsuche, Assistent) nicht. Sie läuft als
@@ -23,9 +26,12 @@ Client ──(Named Pipe \\.\pipe\Emberwick.Runtime.<SID>, JSON-RPC 2.0, eine Ze
   kostet sie also keinen Arbeitsspeicher.
 - **Eine Instanz:** Eine Sperre (Mutex `Local\Emberwick.Runtime.<SID>`) sorgt für genau eine Laufzeit pro Benutzer.
   Starten mehrere Clients gleichzeitig eine, beenden sich alle bis auf die erste.
-- Die Laufzeit besteht aus **Modulen** (heute `ocr` und `stt`, geplant `embed`, `index`, `wakeword`). Jedes lädt sein
+- Die Laufzeit besteht aus **Modulen** (`ocr`, `stt`, `embed`, `index`; geplant `wakeword`). Jedes lädt sein
   Modell beim ersten Aufruf und gibt es nach einer eigenen Leerlaufzeit wieder frei (Standard: OCR 60 s,
-  Spracherkennung 120 s).
+  Spracherkennung 120 s, Einbettungen 180 s, Suchvektoren 300 s).
+- **Hintergrundarbeit:** Solange ein Ordner für die semantische Suche freigegeben ist, startet eine geplante Aufgabe
+  die Laufzeit alle 15 Minuten (nur am Netzteil), damit sie die Indizes abgleicht; danach beendet sie sich wieder
+  ([Semantische Suche](#semantische-suche-index)).
 
 ## Starten
 
@@ -92,7 +98,12 @@ Der Rust-Client sucht außerdem `EMBERWICK_RUNTIME_EXE` (Umgebungsvariable, für
 - **Dateipfade** liest die Laufzeit mit den Rechten des Benutzers, also genau die Dateien, die der Client selbst lesen
   könnte. Pfade müssen absolut sein.
 - **Keine Inhalte im Log.** Das Log (`%LOCALAPPDATA%\Emberwick\logs\runtime.log`) enthält Client-Namen, PIDs,
-  Methoden und Zeiten, aber keine erkannten Texte, Bilder oder Audiodaten.
+  Programmpfade, Methoden, Ordnerpfade und Zeiten, aber keine erkannten Texte, Bilder, Audiodaten, Notizinhalte oder
+  Suchanfragen.
+- **Ordner nur mit Zustimmung.** Die semantische Suche liest nur Ordner, die der Nutzer einem Programm freigegeben hat
+  ([Freigaben und Zustimmung](#freigaben-und-zustimmung)). Auch darin liest sie nie, was der Dateischutz (fsguard)
+  sperrt (`.env`, `.env.*`, `*.key`, `*.pem`, `*.pfx`, `*.p12`, `.git`), keine versteckten Ordner (`.obsidian`,
+  `.trash`, alles mit Punkt am Anfang) und folgt keinen Verknüpfungen oder Junctions. Sie schreibt nie in den Ordner.
 - Grenzen gegen versehentliche Überlast: 64 MiB pro Nachricht, 40 Megapixel pro Bild, 256 MB pro Bilddatei,
   60 Minuten Audio.
 
@@ -117,10 +128,11 @@ Ein Modul ist ein Dienst mit eigenem Lebenszyklus:
   aktuellen Einstellungen gebraucht werden), seine Datenordner (`%LOCALAPPDATA%\Emberwick\modules\<id>`) und die
   Standard-Leerlaufzeit. Kein Paket gehört zwei Modulen.
 - Programme prüfen damit, ob die Module, die sie brauchen, installiert und eingeschaltet sind (ein Diktat-Plugin
-  braucht `stt`, eine semantische Suche später `embed` und `index`, der Assistent optional `wakeword`).
-- Die Einstellungen (`%APPDATA%\Emberwick\config.toml`, Abschnitte `[runtime.ocr]`, `[runtime.stt]` mit
-  `enabled` und `idle_s`) liest die Laufzeit bei jeder Modell-Anfrage und jedem `runtime.status` neu; Änderungen
-  wirken ohne Neustart. Ein abgeschaltetes Modul gibt sein Modell dann sofort frei.
+  braucht `stt`, eine semantische Suche `embed` und `index`, der Assistent optional `wakeword`).
+- Die Einstellungen (`%APPDATA%\Emberwick\config.toml`, Abschnitte `[runtime.ocr]`, `[runtime.stt]`,
+  `[runtime.embed]` (dazu `model = "gemma"` oder `"e5"`) und `[runtime.index]`, jeweils mit `enabled` und `idle_s`)
+  liest die Laufzeit bei jeder Modell-Anfrage und jedem `runtime.status` neu; Änderungen wirken ohne Neustart. Ein
+  abgeschaltetes Modul gibt sein Modell dann sofort frei.
 - Die Schalter gelten für Programme, die die Laufzeit nutzen. Bildschirmsuche und Assistent laden dieselben
   Modelle heute noch selbst.
 
@@ -360,6 +372,239 @@ Ergebnis:
 - Zeiten in Millisekunden ab Beginn der Aufnahme.
 - Eine Aufnahme ohne Sprache ergibt `"text":""` und keine Abschnitte.
 
+### `embed.texts`
+
+Einbettungen (Vektoren) für Texte, z. B. für eine eigene Suche oder zum Vergleichen. Das Modell folgt den
+Einstellungen (`[runtime.embed] model`: `gemma` = EmbeddingGemma 300M, 768 Dimensionen, genauer; `e5` =
+multilingual-e5-small, 384 Dimensionen, schneller). Die Präfixe, die das Modell erwartet, setzt die Laufzeit selbst.
+
+| Feld | Typ | |
+|---|---|---|
+| `texts` | Liste von Texten | 1–256 Texte, je höchstens 16 384 Zeichen (längere werden gekürzt) |
+| `kind` | Text, optional | `document` (Standard) oder `query` (Suchanfrage) |
+| `titles` | Liste von Texten, optional | Titel je Text (nur `document`; gleich viele wie `texts`) |
+| `dims` | Zahl, optional | kürzere Vektoren (Gemma: 768, 512, 256, 128; e5: 384) |
+| `format` | Text, optional | `int8` (Standard) oder `f32` |
+
+```json
+{"jsonrpc":"2.0","id":6,"method":"embed.texts","params":{"texts":["Wie backe ich Brot?"],"kind":"query","format":"f32"}}
+```
+
+```json
+{"jsonrpc":"2.0","id":6,"result":{
+  "model":"EmbeddingGemma 300M","dims":768,"format":"f32",
+  "vectors":[[0.0123,-0.0456, …]],"truncated":[false],
+  "timing_ms":{"queued":0,"load":1450,"embed":38}
+}}
+```
+
+- Die Vektoren haben die Länge 1; das Skalarprodukt ist die Kosinus-Ähnlichkeit.
+- `int8`: je Vektor ganze Zahlen von −127 bis 127 und in `scales` ein Faktor (Wert ≈ Zahl × Faktor).
+- `truncated`: Der Text war länger, als das Modell liest (Gemma 2048, e5 512 Token), und wurde abgeschnitten.
+- Vektoren verschiedener Modelle sind nicht vergleichbar; `model` sagt, welches gerechnet hat.
+
+## Semantische Suche (`index`)
+
+Die Laufzeit hält für Ordner mit Notizen (z. B. einen Obsidian-Tresor) einen Suchindex und findet Notizen nach
+Bedeutung, nicht nur nach Wörtern. Ein Ordner wird einmal indexiert, auch wenn mehrere Programme ihn nutzen; jedes
+Programm sieht nur die Ordner, die ihm freigegeben sind.
+
+- **Was gelesen wird:** `.md`, `.markdown` und `.txt` bis 2 MB, in allen Unterordnern. Nie: versteckte Einträge
+  (Name beginnt mit `.`, also `.obsidian`, `.trash`, `.git`), was der Dateischutz sperrt (`.env`, `*.key`, …),
+  Verknüpfungen und Junctions. Die Laufzeit schreibt nie in den Ordner.
+- **Aufteilung:** Jede Notiz wird in Abschnitte von etwa 256 Token geschnitten, mit ihrem Überschriftenpfad
+  (`Reisen › Norwegen`); Titel aus dem Front Matter (`title:`) oder dem Dateinamen, `tags:` werden mitgespeichert.
+- **Speicher:** eine SQLite-Datenbank je Ordner unter `%LOCALAPPDATA%\Emberwick\index\<index>.db`, die Freigaben in
+  `index\folders.json`. Die Vektoren (int8) liegen während einer Suche im Arbeitsspeicher und werden nach der
+  Leerlaufzeit des Moduls `index` freigegeben.
+- **Abgleich ohne Dateiwächter:** Solange mindestens ein Ordner freigegeben ist, startet eine geplante Aufgabe
+  (Aufgabenplanung, Ordner `\Emberwick`, „Index Sync <SID>“) alle 15 Minuten `<Laufzeit> --index-sync`, nur am
+  Netzteil. Ein Abgleich liest nur die Verzeichniseinträge (Zeit, Größe). Gelöschte und umbenannte Notizen verlassen
+  den Index sofort, auch im Akkubetrieb. Neue und geänderte Notizen werden nur am Netzteil gelesen und eingebettet,
+  mit zwei Threads im Effizienzmodus (EcoQoS); ein unterbrochener Abgleich macht beim nächsten Mal weiter. Danach
+  gibt die Laufzeit das Modell frei und beendet sich. `index.sync` startet einen Abgleich sofort.
+- **Eine Suche gleicht nie vorher ab.** Jedes Ergebnis nennt den Zeitpunkt des letzten vollständigen Abgleichs
+  (`synced_at`). Notizen, die seitdem gelöscht wurden, lässt die Suche weg.
+- Mit dem letzten freigegebenen Ordner verschwindet die geplante Aufgabe; das Deinstallieren entfernt sie ebenfalls.
+
+### `index.add_folder`
+
+Gibt einen Ordner für dieses Programm frei und startet seinen ersten Abgleich. Ist er dem Programm noch nicht
+freigegeben, fragt die Laufzeit den Nutzer ([Freigaben und Zustimmung](#freigaben-und-zustimmung)); die Antwort
+kommt erst, wenn er entschieden hat (höchstens 2 Minuten).
+
+| Feld | Typ | |
+|---|---|---|
+| `path` | Text | absoluter Pfad eines Ordners. Nicht erlaubt: ein ganzes Laufwerk und Ordner, die die Daten der Laufzeit enthalten oder in ihnen liegen |
+
+```json
+{"jsonrpc":"2.0","id":7,"method":"index.add_folder","params":{"path":"C:\\Users\\me\\Documents\\Tresor"}}
+```
+
+```json
+{"jsonrpc":"2.0","id":7,"result":{
+  "index":"78420129c992db41","path":"C:\\Users\\me\\Documents\\Tresor","added_ms":1798072808894,
+  "state":"queued","created":true,"approved":"now"
+}}
+```
+
+- `index`: Kennung des Ordners (aus dem Pfad abgeleitet, bleibt gleich). `created`: Der Ordner war noch für kein
+  Programm indexiert. `approved`: `now` (gerade freigegeben) oder `before` (war es schon; dann ohne Rückfrage).
+- Fehler: `-32010` abgelehnt, `-32011` keine Antwort, `-32012` keine Verwaltung installiert, `-32602` unzulässiger
+  Ordner, `-32003` Ordner fehlt oder ist nicht lesbar.
+
+### `index.remove`
+
+Das Programm gibt einen Ordner ab (`index` oder `folder`). Nutzt ihn kein Programm mehr, löscht die Laufzeit seinen
+Index; ohne Ordner entfällt die geplante Aufgabe.
+
+```json
+{"jsonrpc":"2.0","id":8,"method":"index.remove","params":{"index":"78420129c992db41"}}
+```
+
+```json
+{"jsonrpc":"2.0","id":8,"result":{"index":"78420129c992db41","removed":true,"index_deleted":true}}
+```
+
+### `index.list`
+
+Die Ordner, die diesem Programm freigegeben sind, mit ihrem Zustand:
+
+```json
+{"jsonrpc":"2.0","id":9,"result":{"indexes":[{
+  "index":"78420129c992db41","path":"C:\\Users\\me\\Documents\\Tresor","added_ms":1798072808894,
+  "state":"ready","files":1834,"chunks":2710,"embedded":2710,"pending_files":0,"pending_chunks":0,
+  "model":"embeddinggemma-300m-q4@ad1dfee86e3f","synced_at":1798073100000,"scanned_at":1798073100000,
+  "last_sync":{"finished_at":1798073100100,"report":{"files":1834,"added":0,"changed":1,"removed":0, … ,"complete":true,"ms":61}}
+}]}}
+```
+
+`state`:
+
+| Wert | Bedeutung |
+|---|---|
+| `new` | noch nie abgeglichen |
+| `queued` | Abgleich wartet |
+| `syncing` | Abgleich läuft; `sync` sagt `phase` (`scan`, `read`, `embed`), `done` und `total` |
+| `pending` | Notizen warten auf das Netzteil oder das Modell (`pending_files`, `pending_chunks`) |
+| `ready` | auf dem Stand des letzten Abgleichs |
+
+`synced_at` ist der letzte vollständige Abgleich (Millisekunden seit 1970, UTC), `scanned_at` der letzte überhaupt.
+`last_sync` gibt es nur, wenn diese Laufzeit seit ihrem Start abgeglichen hat; `report.stopped` sagt, warum ein
+Abgleich aufgehört hat (`battery`, `no_model`, `cancelled`).
+
+### `index.status`
+
+Wie ein Eintrag von `index.list` für einen Ordner (`index` oder `folder`), dazu `on_ac_power`, `scheduled` (die
+geplante Aufgabe gibt es), `embed_model` und `model_ready`.
+
+### `index.sync`
+
+Startet den Abgleich sofort und antwortet gleich; den Fortschritt melden `index.progress`-Notifications.
+
+| Feld | Typ | |
+|---|---|---|
+| `index` / `folder` | Text, optional | nur dieser Ordner; ohne beide alle Ordner des Programms |
+| `all` | true/false, optional | alle indexierten Ordner aller Programme (so ruft es die geplante Aufgabe); die Antwort nennt dann nur die Anzahl |
+
+```json
+{"jsonrpc":"2.0","id":10,"result":{"queued":1,"indexes":["78420129c992db41"]}}
+```
+
+Während des Abgleichs bekommt jede Verbindung, deren Programm den Ordner nutzen darf (höchstens alle 0,5 s je Phase):
+
+```json
+{"jsonrpc":"2.0","method":"index.progress","params":{"index":"78420129c992db41","phase":"embed","done":120,"total":310}}
+{"jsonrpc":"2.0","method":"index.progress","params":{"index":"78420129c992db41","phase":"done","report":{ … }}}
+```
+
+### `index.search`
+
+| Feld | Typ | |
+|---|---|---|
+| `query` | Text | die Anfrage, höchstens 2000 Zeichen |
+| `mode` | Text, optional | `semantic` (Standard, nach Bedeutung), `hybrid` (Bedeutung und Wörter), `keyword` (nur Wörter, BM25; braucht kein Modell) |
+| `k` | Zahl, optional | höchstens so viele Ergebnisse, 1–100, Standard 10 |
+| `index` | Text, optional | nur dieser Ordner |
+| `folder` | Text, optional | absoluter Pfad: ein freigegebener Ordner oder ein Unterordner davon (z. B. ein Ordner im Tresor) |
+| `path_prefix` | Text, optional | Unterordner relativ zum Ordner, `/`-getrennt (`Projekte/2026`) |
+| `kind` | Text, optional | nur `note` (später kommen Fotos dazu) |
+| `per_note` | true/false, optional | Standard `true`: je Notiz nur der beste Abschnitt |
+
+Ohne `index` und `folder` durchsucht die Laufzeit alle Ordner des Programms.
+
+```json
+{"jsonrpc":"2.0","id":11,"method":"index.search","params":{"query":"Wie backe ich Brot?","k":5}}
+```
+
+```json
+{"jsonrpc":"2.0","id":11,"result":{
+  "query":"Wie backe ich Brot?","mode":"semantic","model":"EmbeddingGemma 300M",
+  "results":[{
+    "path":"C:\\Users\\me\\Documents\\Tresor\\Rezepte\\Brot.md","relative_path":"Rezepte/Brot.md",
+    "title":"Brot","heading":"Sauerteig","line":5,
+    "snippet":"Sauerteig über Nacht gehen lassen, dann bei 250 Grad backen.",
+    "score":0.61,"index":"78420129c992db41","synced_at":1798073100000
+  }],
+  "indexes":[{"index":"78420129c992db41","path":"C:\\Users\\me\\Documents\\Tresor","synced_at":1798073100000,
+              "scanned_at":1798073100000,"pending_files":0,"pending_chunks":0}],
+  "timing_ms":{"embed":25,"search":3}
+}}
+```
+
+- `score`: `semantic` Kosinus-Ähnlichkeit (−1…1), `hybrid` Reciprocal Rank Fusion, `keyword` BM25; nur innerhalb
+  einer Anfrage vergleichbar.
+- `heading`: Überschriftenpfad des Abschnitts (die H1 fehlt, wenn sie dem Titel gleicht); `line`: Zeile in der Datei,
+  ab 1, Front Matter mitgezählt.
+- `indexes` nennt jeden durchsuchten Ordner mit seinem Stand, auch wenn er nichts gefunden hat.
+- Fehler: `-32009` Ordner nicht freigegeben; `-32001`/`-32008`, wenn `semantic` oder `hybrid` das Modell nicht
+  laden kann (dann geht `keyword`).
+
+## Freigaben und Zustimmung
+
+Ein Programm (das Paar aus **Programmdatei** und dem **Namen** aus `runtime.hello`) bekommt einen Ordner nur, wenn
+der Nutzer zustimmt. Die Laufzeit liest den Pfad der Programmdatei selbst aus der Pipe
+(`GetNamedPipeClientProcessId`, `QueryFullProcessImageNameW`); der Name trennt Skripte, die sich einen Interpreter
+teilen. Ein anderes Programm kann eine Freigabe also nicht mit dem gleichen Namen erben. Das schützt vor Programmen,
+die mehr verlangen, als sie sollen, nicht vor Schadsoftware unter demselben Konto (die könnte die Dateien ohnehin
+lesen).
+
+Die Laufzeit hat keine Oberfläche. Zustimmung holt die **Laufzeit-Verwaltung** (eigene App „Emberwick Runtime“) ein:
+
+1. Ein Programm ruft `index.add_folder` für einen Ordner, der ihm nicht freigegeben ist.
+2. Die Laufzeit legt eine Anfrage an (Kennung: 32 Hex-Zeichen, gültig 2 Minuten) und startet die Verwaltung:
+   `"<Manager>" --consent <id>`. `<Manager>` steht in `HKEY_CURRENT_USER\Software\Emberwick\Runtime`, Wert `Manager`
+   (REG_SZ, vollständiger Pfad, vom Installer eingetragen; für Entwicklung `EMBERWICK_RUNTIME_MANAGER`). Fehlt er
+   oder startet er nicht: sofort `-32012`.
+3. Die Verwaltung verbindet sich und liest die Anfrage mit `runtime.consent.get {"id": …}`:
+   `{"id":"…","kind":"index.folder","app":{"name":"obsidian-semantic-search","exe":"C:\\…\\Obsidian.exe"},
+   "folder":"C:\\Users\\me\\Documents\\Tresor","expires_in_ms":118500,"answered":false}`.
+   Läuft sie schon, findet sie alle offenen Anfragen mit `runtime.consent.list` (`{"requests":[…]}`).
+4. Sie zeigt Programm und Ordner und antwortet mit `runtime.consent.answer {"id": …, "allow": true|false}`.
+5. `index.add_folder` kehrt zurück: freigegeben, `-32010` (abgelehnt) oder nach 2 Minuten `-32011`. Legt das
+   Programm vorher auf, verfällt die Anfrage. Fragt dasselbe Programm zweimal nach demselben Ordner, warten beide auf
+   eine Antwort.
+
+`runtime.consent.*` und `runtime.approvals.*` beantwortet die Laufzeit nur einer Verbindung, deren Programmdatei die
+eingetragene Verwaltung ist; allen anderen mit `-32013`. Eine unbekannte oder abgelaufene Kennung ergibt `-32014`.
+
+### `runtime.approvals.list`
+
+Alle indexierten Ordner (wie `index.list`) mit `apps`: `[{"name":…,"exe":…,"approved_ms":…,"via":"consent"}]`
+(`via` ist `dev-auto-approve`, wenn die Entwickler-Freigabe sie erteilt hat).
+
+### `runtime.approvals.revoke`
+
+| Feld | Typ | |
+|---|---|---|
+| `index` | Text | der Ordner |
+| `app` | Objekt, optional | `{"name":…,"exe":…}` wie in `approvals.list`; ohne: alle Programme |
+
+Antwort `{"index":…,"revoked":1,"index_deleted":true}`. Ohne Programm wird der Index gelöscht.
+
+**Ohne Verwaltung (Entwicklung):** `EMBERWICK_DEV_AUTO_APPROVE=1` in der Umgebung der Laufzeit gibt jeden Ordner ohne
+Rückfrage frei (mit Warnung im Log und `via: "dev-auto-approve"`). Nichts setzt die Variable, auch kein Installer.
+
 ## Fehlercodes
 
 | Code | Name | Bedeutung |
@@ -377,6 +622,12 @@ Ergebnis:
 | -32006 | Processing failed | Erkennung ist fehlgeschlagen |
 | -32007 | Unsupported protocol | `runtime.hello` mit einer anderen Protokollversion. `data`: `{"protocol":1}` |
 | -32008 | Module disabled | Modul ist in den Einstellungen abgeschaltet. `data`: `{"module":"ocr"}` |
+| -32009 | Not approved | Der Ordner ist diesem Programm nicht freigegeben |
+| -32010 | Consent denied | Der Nutzer hat die Freigabe abgelehnt |
+| -32011 | Consent timeout | Keine Antwort innerhalb von 2 Minuten (oder das Programm hat aufgelegt) |
+| -32012 | Consent unavailable | Keine Laufzeit-Verwaltung installiert, die fragen könnte |
+| -32013 | Not manager | Nur die Laufzeit-Verwaltung darf diese Methode aufrufen |
+| -32014 | Not found | Anfrage oder Index unbekannt (oder abgelaufen) |
 
 ## Versionierung
 
@@ -384,8 +635,8 @@ Ergebnis:
   oder Form bestehender Felder ändert oder Methoden wegfallen.
 - Neue Methoden, Module, Notifications und zusätzliche Felder erhöhen die Version nicht. Clients prüfen über
   `modules`, ob etwas da ist, und ignorieren unbekannte Felder.
-- Methoden heißen `<modul>.<verb>`. Geplant sind `embed.texts` (Einbettungen) und `index.*` (Ordner indizieren,
-  `index.search`) für die semantische Suche sowie ein optionales Weckwort-Modul.
+- Methoden heißen `<modul>.<verb>`; Methoden nur für die Laufzeit-Verwaltung `runtime.<bereich>.<verb>`. Geplant
+  sind Fotos in der semantischen Suche (`kind`) und ein optionales Weckwort-Modul.
 
 ## Beispiel: Node.js (z. B. in einem Obsidian-Plugin)
 
@@ -528,7 +779,13 @@ let r = rt.call_with("stt.transcribe", json!({"audio": {"path": r"C:\Users\me\di
 ```
 
 `Client::connect_to(pipe, timeout)` verbindet sich ohne zu starten, `Client::connect_or_start(pipe, timeout, start)`
-mit eigener Startfunktion.
+mit eigener Startfunktion. Für die semantische Suche gibt es Abkürzungen:
+
+```rust
+rt.add_folder(Path::new(r"C:\Users\me\Documents\Tresor"))?; // wartet auf die Zustimmung des Nutzers
+let r = rt.search("Wie backe ich Brot?", json!({"k": 5}))?;
+let vectors: Vec<Vec<f32>> = rt.embed(&["Brot backen"], true)?; // true: als Suchanfrage
+```
 
 ## Befehlszeile
 
@@ -536,6 +793,10 @@ mit eigener Startfunktion.
 emberwick-runtime.exe --rpc runtime.status | Out-String
 emberwick.exe --rpc ocr.recognize '{\"image\":{\"path\":\"C:\\Users\\me\\bild.png\"}}' | Out-String
 emberwick.exe --rpc stt.transcribe '@C:\Users\me\anfrage.json' | Out-String
+emberwick-runtime.exe --rpc index.add_folder '{\"path\":\"C:\\Users\\me\\Documents\\Tresor\"}' | Out-String
+emberwick-runtime.exe --rpc index.search '{\"query\":\"Wie backe ich Brot?\"}' | Out-String
+emberwick-runtime.exe --rpc index.list | Out-String
+emberwick-runtime.exe --index-sync
 ```
 
 - Startet die Laufzeit bei Bedarf und gibt das Ergebnis als JSON aus; Notifications gehen zeilenweise auf stderr.
@@ -543,6 +804,11 @@ emberwick.exe --rpc stt.transcribe '@C:\Users\me\anfrage.json' | Out-String
 - Exit-Code: 0 Ergebnis, 1 JSON-RPC-Fehler (ausgegeben als `{"error":{…}}`), 2 falscher Aufruf, 3 Laufzeit nicht
   erreichbar.
 - Beide Programme sind Fensterprogramme; PowerShell wartet nur mit `| Out-String` (oder einer Umleitung) auf das Ende.
+- `--rpc` stellt sich als `emberwick.exe --rpc` vor; zusammen mit der aufgerufenen Programmdatei ist das das
+  Programm, für das `index.add_folder` einen Ordner freigibt. Freigaben über `emberwick-runtime.exe --rpc` gelten also
+  nur für weitere Aufrufe derselben Datei.
+- `--index-sync` (so ruft die geplante Aufgabe auf) bittet die Laufzeit, alle Ordner abzugleichen, und endet sofort;
+  die Laufzeit gleicht ab und beendet sich danach. Exit-Code 0 angestoßen, 1 Fehler, 3 Laufzeit nicht erreichbar.
 
 ## Für Entwickler
 
@@ -550,4 +816,8 @@ emberwick.exe --rpc stt.transcribe '@C:\Users\me\anfrage.json' | Out-String
   das der Rust-Client startet. Damit laufen Tests neben einer installierten Laufzeit, ohne sie zu berühren; die
   Sperre hängt am Pipe-Namen.
 - `EMBERWICK_RUNTIME_GRACE_MS` verkürzt die Wartezeit, bevor sich eine leere Laufzeit beendet.
+- `EMBERWICK_INDEX_TASK=off`: keine geplante Aufgabe anlegen (Tests, Messungen). `EMBERWICK_POWER=ac|battery`: so tun,
+  als liefe der Rechner am Netzteil bzw. auf Akku. `EMBERWICK_CONSENT_TIMEOUT_MS`: kürzere Frist für Zustimmungen.
+  `EMBERWICK_RUNTIME_MANAGER`: Programmdatei der Verwaltung statt des Registry-Werts. `EMBERWICK_DEV_AUTO_APPROVE=1`:
+  Ordner ohne Rückfrage freigeben (siehe oben).
 - Integrationstests: `crates/runtime/tests/runtime.rs` (starten `emberwick-runtime.exe` auf eigenen Pipes).

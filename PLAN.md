@@ -76,7 +76,7 @@ Der Arbeitsprozess beendet sich nach jeder Nutzung. So gibt Windows garantiert a
 | 4 – Pille | Live-Transkript, Bildschirm-Bestätigung (Text/Bild), Streaming, Rückfragen, Verlauf | ✅ mit Testaudio, Testbild und Test-Server durchgespielt: erstes Bild nach 56–88 ms, Pille 17,5–21 MB privat, Diktat bis ~775 MB, danach 33 MB (ONNX Runtime bleibt bis Prozessende), OCR bis 183 MB; Sprechende → Anfrage ~1,0–1,25 s, Halten loslassen → Anfrage 0,23 s. Schließt beim Klick daneben; eine laufende Antwort holt der Prozess ohne Fenster zu Ende und speichert sie im Verlauf. Eigene Stimme, echter Schlüssel und Fokus nach der Copilot-Taste noch von Hand prüfen |
 | 5 – Client-App | Verlauf, Einstellungen, Modell-Downloads | ✅ Slint mit Software-Renderer: Fenster nach ~30 ms, 14 MB privat. Verlauf mit Suche und Export, alle Einstellungen aus dem Schema erzeugt, API-Key nur im Anmeldeinformationsspeicher, Modell-Downloads mit SHA-256 (nur Silero real getestet). Echter Key, Downloads großer Modelle und Tastenkürzel-Aufnahme noch von Hand prüfen |
 | 6 – Feinschliff | RAM-Ziele messen, mehrere Monitore/DPI, Admin-Fenster; Installer `emberwick-setup.exe` für arm64 und x64 (`packaging/build-setup.ps1`, siehe `packaging/README.md`): installiert pro Nutzer ohne Adminrechte, Autostart, Startmenü, Deinstallation, Modelle zum Auswählen; fragt nach der Copilot-Taste und erkennt sie, indem man sie einmal drückt (Windows bietet keine Abfrage). Nur dann Zertifikat nach UAC-Abfrage in `TrustedPeople` und Paket registrieren, sonst ein freies Tastenkürzel; Halten beim zusätzlichen Tastenkürzel erkennen, damit Push-to-Talk auch ohne Copilot-Taste geht; DLLs der Worker verzögert laden (Hintergrundprozess wieder ~2 MB); `speech.language` und `ocr.engine = windows` sind noch ohne Wirkung | Installer gebaut und im Probelauf (`--dry-run --target`) mit allen Seiten geprüft, Modell-Download und Reparatur echt getestet; die echte Installation macht der Nutzer. Tastenkürzel unterscheidet Tippen und Halten (300 ms; Ablauf per Unit-Test geprüft, an der Tastatur noch von Hand prüfen). Rest offen |
-| 7 – Lokale KI-Laufzeit | siehe „Phase 7: eigene lokale KI-Laufzeit“ | Schritt 1 ✅ (Branch `feat/runtime-core`): Laufzeit-Kern mit Modulen `ocr` und `stt`, Start bei Bedarf, Rust-Client, `--rpc`, API-Doku `docs/runtime-api.md`. Im Leerlauf 0 MB (kein Prozess), gestartet ohne Modelle 1,8 MB privat; Messwerte unten. Schritte 2–5 offen |
+| 7 – Lokale KI-Laufzeit | siehe „Phase 7: eigene lokale KI-Laufzeit“ | Schritt 1 ✅ (Branch `feat/runtime-core`): Laufzeit-Kern mit Modulen `ocr` und `stt`, Start bei Bedarf, Rust-Client, `--rpc`, API-Doku `docs/runtime-api.md`. Im Leerlauf 0 MB (kein Prozess), gestartet ohne Modelle 1,8 MB privat; Messwerte unten. Schritt 2 ✅ (Spike). Schritt 3 ✅ (Branch `feat/semantic-search`): Module `embed` und `index`, Freigaben je Programm mit Zustimmung über die Laufzeit-Verwaltung, Abgleich über die Aufgabenplanung; 2.000 Notizen: Suche warm 25–30 ms (Gemma) bzw. ~11 ms (e5), Abgleich ohne Änderung 0,33 s; Messwerte unter „Semantische Suche“. Verwaltung (eigene App) und Schritte 4–5 offen |
 | später | NPU-Experimente, Windows-OCR als zweite Engine | offen |
 
 ### Phase 7: eigene lokale KI-Laufzeit
@@ -102,7 +102,7 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
   installiert → installiert und eingeschaltet → installiert und abgeschaltet (`[runtime.<id>] enabled`, Modelle
   bleiben). Sauberes Deinstallieren löscht Pakete und Datenordner des Moduls (Daten liegen im Manifest, eine
   Oberfläche fehlt noch). `runtime.modules` liefert die Manifeste, damit Apps ihre Pflicht- und optionalen Module
-  prüfen können. Spätere Module: `embed`, `index`, `wakeword`, `tts`.
+  prüfen können. Dazu `embed` und `index` (semantische Suche); später `wakeword` und `tts`.
 - **Schnittstelle:**
   - JSON-RPC 2.0 als zeilenweises UTF-8-JSON über die Named Pipe `\\.\pipe\Emberwick.Runtime.<SID>`: Pipe-Namen
     sind rechnerweit, mit der SID hat jeder angemeldete Benutzer seine eigene Laufzeit. Der Installer trägt den
@@ -113,7 +113,8 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
   - Node/Electron (Obsidian) erreicht Named Pipes direkt über `net.connect`; eine HTTP-Brücke ist deshalb nicht
     nötig und bleibt höchstens eine spätere Option.
 - **Methoden v1:** `runtime.hello`, `runtime.status` (Module, Modellpakete, Speicher), `runtime.modules`,
-  `ocr.recognize`, `stt.transcribe` (mit `stt.segment`-Notifications). Danach `embed.texts` und `index.*`.
+  `ocr.recognize`, `stt.transcribe` (mit `stt.segment`-Notifications). Seit Schritt 3 `embed.texts`, `index.*`
+  (mit `index.progress`) und für die Verwaltung `runtime.consent.*` und `runtime.approvals.*`.
 - **Messwerte Schritt 1** (Release, Rechner unter Last durch parallele Builds, CPU 85–98 %; Zeiten deshalb eher zu
   hoch):
 
@@ -162,6 +163,47 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
     ausgeschaltetem Rechner fallen beim nächsten Lauf auf. Apps brauchen keinen eigenen Wächter; `index.sync` stößt
     einen Lauf sofort an. Die Suche nimmt den aktuellen Index und nennt dessen Stand. Erstaufbau: 2.000 Notizen
     ≈ 25–35 min mit Gemma, ≈ 5 min mit e5.
+  - **Stand Schritt 3** (Branch `feat/semantic-search`, API in `docs/runtime-api.md`):
+    - Umgesetzt wie oben: `embed.texts` (Präfixe von der Laufzeit, int8 oder f32, Matryoshka bei Gemma), `index.*`
+      mit `semantic`/`hybrid`/`keyword`, Filter `folder` (auch Unterordner eines freigegebenen Ordners),
+      `path_prefix` und `kind` (`note`). Jedes Ergebnis nennt Pfad, Überschriftenpfad, Zeile, Ausschnitt, Score und
+      `synced_at`. Modellwahl `[runtime.embed] model = "gemma" | "e5"`; ein Wechsel bettet beim nächsten Abgleich
+      alles neu ein, ohne die Notizen neu zu lesen.
+    - Freigaben je Programm (Programmdatei aus der Pipe plus Name aus `runtime.hello`) in `index\folders.json`.
+      Neue Ordner nur mit Zustimmung: Die Laufzeit startet die Verwaltung mit `--consent <id>`, nur sie darf
+      antworten (`HKCU\Software\Emberwick\Runtime\Manager`, schreibt künftig der Installer), Frist 2 min. Bis die
+      Verwaltung da ist, gibt `EMBERWICK_DEV_AUTO_APPROVE=1` (nur Entwicklung, nirgends gesetzt) ohne Rückfrage frei.
+    - Aufgabe `\Emberwick\Index Sync <SID>` über die COM-Schnittstelle der Aufgabenplanung: alle 15 min, nur am
+      Netzteil, beim Wechsel auf Akku gestoppt, verpasste Läufe nachgeholt, ohne Adminrechte. Kommt mit dem ersten
+      Ordner, geht mit dem letzten und beim Deinstallieren. Sie startet `--index-sync`, das der Laufzeit den Abgleich
+      übergibt und sofort endet; die Laufzeit gibt danach das Modell frei und beendet sich.
+    - Messwerte (Release, Snapdragon X Elite, am Netzteil, 2.000 synthetische Notizen mit 3.903 Chunks, Datenbank
+      6,3 MB; Abgleich mit 2 Threads in EcoQoS):
+
+      | | Gemma (q4) | e5-small |
+      |---|---|---|
+      | Erstindex 3.903 Chunks | 912 s (4,3 Chunks/s) | 64 s (61 Chunks/s, Neu-Einbetten ohne Lesen) |
+      | Spitze beim Indexieren (Working Set) | 281 MB | 508 MB (davon ~275 MB Tokenizer) |
+      | Suche, erste Anfrage (lädt das Modell) | 1,23 s | 0,58 s |
+      | Suche warm: Anfrage einbetten + suchen | 17–21 ms + 8 ms | 2–3 ms + 8 ms |
+      | `hybrid` / `keyword` warm | 17 + 16 ms / 9 ms | 2 + 9 ms / 9 ms |
+      | Modell und Vektoren geladen (privat / WS) | 118 / 141 MB | 376 / 385 MB |
+      | nach dem Entladen (ONNX Runtime bleibt bis Prozessende) | 16,8 / 25,6 MB | 18,6 / 28,4 MB |
+
+      Abgleich ohne Änderung bei 2.000 Dateien 0,33–0,42 s (in der Laufzeit). Frisch gestartete Laufzeit 1,9 MB
+      privat; ohne Clients beendet sie sich wie bisher, zwischen den Läufen also 0 MB. Hintergrundprozess
+      `emberwick.exe` im Leerlauf weiter 2,9 MB privat. Der Erstindex mit Gemma ist mit 15 min schneller als die
+      Schätzung aus dem Spike (25–35 min), weil die synthetischen Notizen kurz sind.
+    - Abweichungen: Im Akkubetrieb (und ohne Modell) werden neue und geänderte Notizen gar nicht gelesen, nicht nur
+      nicht eingebettet; auch die Stichwortsuche findet sie erst nach dem nächsten Lauf am Netzteil. Umbenannte
+      Notizen behalten ihre Vektoren (der alte Titel steckt noch im eingebetteten Text, bis sie sich ändern).
+      Versteckt heißt: Name beginnt mit einem Punkt (das Windows-Attribut „versteckt“ wird nicht geprüft). Ordner,
+      die die Daten der Laufzeit enthalten (etwa das ganze Benutzerprofil), und ganze Laufwerke lehnt die Laufzeit ab.
+    - Offen: die Verwaltung (Zustimmungsdialog, Freigaben widerrufen, Indexstand) als eigene App; der Installer
+      trägt `Manager` ein; Fotos (`kind`); Explorer-Kontextmenü. Clients starten die Laufzeit mit ihrer eigenen
+      Umgebung: Wer sie selbst startet, kann über die Entwickler-Variablen (`EMBERWICK_DATA_DIR`,
+      `EMBERWICK_DEV_AUTO_APPROVE`, `EMBERWICK_RUNTIME_MANAGER`) die Zustimmung umgehen. Vorschlag: Die installierte
+      Laufzeit ignoriert alle `EMBERWICK_*`-Überschreibungen, sobald die Verwaltung ausgeliefert wird.
   - Explorer: Ins Suchfeld des Explorers kann sich kein Programm einklinken (keine offizielle Schnittstelle).
     Stattdessen ein Kontextmenü-Eintrag an Ordnern („Mit Emberwick durchsuchen“, `IExplorerCommand` über das
     vorhandene Paket), der den Launcher auf diesen Ordner eingegrenzt öffnet.

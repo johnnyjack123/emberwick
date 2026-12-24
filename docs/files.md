@@ -22,8 +22,8 @@ umbenennen und löschen nur zum Rotieren (`*.log` → `*.old.log`).
 | Bildschirmsuche (`--circle`) | Protokolle; Einstellungen L; Modelle L; `onnxruntime.dll` L; Übergabe an den Assistenten `handoff\` A Ä X; Lens-Seiten `%TEMP%\Emberwick\lens` L A X. Kein Verlauf |
 | Assistent (`--assist`) | Protokolle; Einstellungen L; Modelle L; `onnxruntime.dll` L; Verlauf `history\` L A Ä X; Übergabe L X; Cache `cache\` L A Ä |
 | Client-App (`emberwick-app.exe`) | Datenordner L (Info-Seite); Protokolle (auch L); Einstellungen L A Ä; Verlauf L A Ä X; Modelle L A Ä U X; Cache L A Ä |
-| Runtime (`emberwick-runtime.exe`, `--runtime`) | Protokolle; Einstellungen L; Modelle L; `onnxruntime.dll` L; `index\` L A Ä X; `modules\` L A Ä X |
-| `--rpc` | Einstellungen L |
+| Runtime (`emberwick-runtime.exe`, `--runtime`) | Protokolle; Einstellungen L; Modelle L; `onnxruntime.dll` L; `index\` L A Ä X (je Ordner `<index>.db` mit SQLite-Nebendateien, Freigaben in `folders.json`); `modules\` L A Ä X; freigegebene Notizordner nur L, solange ein Abgleich oder eine Suche läuft |
+| `--rpc`, `--index-sync` | Einstellungen L |
 | Setup und Deinstallation | Protokoll; beim Installieren werden fehlende Ordner angelegt, beim Deinstallieren keine; Programmordner L A Ä U X; Einstellungen L A Ä; das eigene Programm L; Arbeitsordner `%TEMP%\Emberwick\setup-<pid>` L A Ä U X (nur fürs Registrieren des Pakets angelegt); Startmenü-Verknüpfung als einzelne Datei L Ä X; Modelle L A Ä U X (im Probelauf ohne `--models-dir` nur L); eine Einstellungsquelle außerhalb L |
 | Zertifikatshelfer (Setup mit Adminrechten) | Protokoll; das eigene Programm L |
 | Werkzeuge (`emberwick-pack`, Beispiele) | keine; jede Datei von der Kommandozeile einzeln freigegeben |
@@ -38,8 +38,14 @@ Für alle Wurzeln gelten die Sperrmuster `.git`, `.env`, `.env.*`, `*.key`, `*.p
 
 Was der Nutzer angibt (`--image`, `--wav`, `--screen-image`, `@datei` bei `--rpc`, Bild- und Tonpfade an die
 Runtime, Exporte, Snapshots, Kommandozeile der Werkzeuge), bekommt eine Freigabe nur für diese eine Datei
-(`files::grant_read`, `write_user_file`, `grant_output_dir`), die nach der Nutzung wieder verfällt. Für spätere
-Indexordner gibt es `files::grant_index_folder` (nur lesen).
+(`files::grant_read`, `write_user_file`, `grant_output_dir`), die nach der Nutzung wieder verfällt.
+
+Ordner für die semantische Suche bekommt die Runtime mit `files::grant_index_folder` (nur lesen), und nur, solange
+ein Abgleich oder eine Suche läuft; welche Ordner das sind, hat der Nutzer je Programm freigegeben
+(`docs/runtime-api.md`, „Freigaben und Zustimmung“). Die Sperrmuster gelten darin wie überall: `.env`, Schlüssel und
+`.git` werden nicht einmal aufgelistet. Versteckte Einträge (Name mit Punkt am Anfang) überspringt der Abgleich
+selbst, Verknüpfungen und Junctions folgt er nicht. Ein Ordner, der die Daten der Runtime enthält oder in ihnen
+liegt, und ein ganzes Laufwerk werden abgelehnt.
 
 ## Indirekte Zugriffe
 
@@ -63,6 +69,9 @@ Standard-App für Anhänge (`ShellExecute`) und die Startmenü-Verknüpfung (`IP
 ## Ausnahmen
 
 - Die Named Pipe der Runtime (`runtime-client`, Test der Runtime): keine Datei.
+- Test der semantischen Suche (`index::sync`): legt `.env`, `*.key`, `*.pem` und eine Junction im Testordner mit
+  `std::fs` an und räumt sie so wieder ab, weil fsguard genau das verweigert, was der Test prüft.
+- Die geplante Aufgabe für den Indexabgleich (Aufgabenplanung über COM, `emberwick_core::sched`) ist keine Datei.
 - Build-Skripte (`build.rs`) und das Icon-Werkzeug `packaging/icon/render`: laufen nur beim Bauen.
 - `paths::temp_dir()` liest `std::env::temp_dir()`, nur um den Pfad zu bilden.
 - `system::delete_after_exit`: Nach dem Beenden löscht `cmd` das Deinstallationsprogramm und die Markierung und
