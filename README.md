@@ -21,15 +21,28 @@ Windows gets all of their memory back.
 - **Assistant.** Hold the key and talk: a small pill at the bottom of the screen transcribes you locally,
   sends the request when you let go and streams the answer as Markdown. It can include the screen as text
   (local OCR) or as an image, and asks you every time before it does.
-- **Client app.** Conversation history with search and export, all settings, and model downloads.
+- **Read aloud.** Answers can be spoken with local voices (Pocket TTS, German and English, sentence by
+  sentence in the right language) or with the Windows voices.
+- **Wake word.** Optional: start the assistant by voice. Wake words belong to you and are shared with other
+  programs only with your consent.
+- **Web research.** Optional and off by default: the assistant searches with your own SearXNG instance, Brave
+  Search or Tavily (Wikipedia when none is set up), reads pages and cites its sources.
+- **Search.** A search window on Alt+Space finds apps, files by name, notes by meaning and photos by what
+  they show, from a local index of the folders you share; "Search with Emberwick" in Explorer's context
+  menu searches one folder.
+- **Client app.** Conversation history with search and export, all settings, AI providers to switch
+  between, and model downloads.
 - **Copilot key.** Emberwick registers as a Copilot key provider through the official Windows extension, so
   tap and hold can be told apart. Without that, a free hotkey does the same.
 - German and English UI, light and dark Fluent look.
 
 **Emberwick Runtime** is a local AI runtime for other programs: scripts, your own apps, editor plugins. It
-serves OCR and speech recognition over a named pipe with JSON-RPC 2.0, starts on demand when a client
+serves OCR, speech recognition, read-aloud voices, wake words and a semantic search index over a named
+pipe with JSON-RPC 2.0, starts on demand when a client
 connects and exits when nobody needs it, so it costs no memory while idle. Every signed-in user gets their
-own instance. The Emberwick setup installs it; it does not need the app. See
+own instance. A program needs your consent before the runtime reads a folder for it or hands it the audio
+after a wake word. The Emberwick setup installs it; it does not need the app. The Obsidian plugin
+[Emberwick Search](https://github.com/johnnyjack123/emberwick-search) uses it for semantic search in a vault. See
 [docs/runtime-api.md](docs/runtime-api.md) (German) for the protocol, a Node.js example and the Rust client
 crate `emberwick-runtime-client`.
 
@@ -38,8 +51,13 @@ crate `emberwick-runtime-client`.
 - Text recognition (PaddleOCR) and speech recognition (Parakeet, Silero VAD) run on your device. Audio and
   screenshots are not uploaded for them.
 - The assistant talks to the LLM provider you configure, with your own API key: OpenRouter, any
-  OpenAI-compatible service (including local ones such as LM Studio or Ollama) or Anthropic. Screen content
-  is only sent after you confirm it for that request.
+  OpenAI-compatible service (including local ones such as LM Studio, Ollama or Microsoft's Foundry Local,
+  which the app can set up for you) or Anthropic. Screen content is only sent after you confirm it for that
+  request.
+- Reading aloud with the local voices, the wake word and the search index run on your device.
+- Web research is off until you turn it on. Web pages are passed to the model as data, never as
+  instructions; addresses that did not come from the search results, your question or the screen need your
+  confirmation, and local network addresses are never fetched.
 - API keys live in the Windows Credential Manager, never in files. History stays in a local SQLite database.
 - Google Lens is only contacted when you choose that action, from your own browser.
 - The runtime pipe accepts only the signed-in user and no remote connections.
@@ -52,11 +70,13 @@ crate `emberwick-runtime-client`.
 
 ## Install
 
-There are no releases yet. Every build on `main` leaves `emberwick-setup-arm64` and `emberwick-setup-x64`
-as artifacts of the GitHub Actions workflow `Build` (kept for 7 days). Builds without the signing secrets are
-unsigned and leave out the Copilot key package; a hotkey takes its place. Run `emberwick-setup.exe` and pick
-the models you want; it installs to `%LOCALAPPDATA%\Programs\Emberwick` and can be removed from
-*Settings › Apps*.
+Download `emberwick-setup-arm64.exe` or `emberwick-setup-x64.exe` from the
+[latest release](https://github.com/johnnyjack123/emberwick/releases) (the first ones are previews) and run
+it. It installs to `%LOCALAPPDATA%\Programs\Emberwick`, downloads the text recognition model with SHA-256
+checks and can be removed from *Settings › Apps*. Speech recognition, the voices and the search models come
+from the app's *Models* page (or `--models`, below). The setup is signed with Emberwick's own certificate, so Windows
+SmartScreen shows an unknown publisher. Every build on `main` also leaves both setups as artifacts of the
+GitHub Actions workflow `Build` (kept for 7 days).
 
 `emberwick-setup.exe --dry-run --target <folder>` walks through the whole setup without changing the
 system, `--silent` installs without questions; see [packaging/README.md](packaging/README.md) (German).
