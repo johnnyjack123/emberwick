@@ -16,7 +16,8 @@ Client ──(Named Pipe \\.\pipe\Emberwick.Runtime.<SID>, JSON-RPC 2.0, eine Ze
    └─ startet die Laufzeit, wenn die Pipe fehlt                                                    ├─ Modul stt
                                                                                                   ├─ Modul embed
                                                                                                   ├─ Modul index
-                                                                                                  └─ Modul tts
+                                                                                                  ├─ Modul tts
+                                                                                                  └─ Modul wakeword
 ```
 
 - Die Laufzeit ist ein eigenes Produkt und braucht die Apps von Emberwick (Bildschirmsuche, Assistent) nicht. Sie läuft als
@@ -27,9 +28,10 @@ Client ──(Named Pipe \\.\pipe\Emberwick.Runtime.<SID>, JSON-RPC 2.0, eine Ze
   kostet sie also keinen Arbeitsspeicher.
 - **Eine Instanz:** Eine Sperre (Mutex `Local\Emberwick.Runtime.<SID>`) sorgt für genau eine Laufzeit pro Benutzer.
   Starten mehrere Clients gleichzeitig eine, beenden sich alle bis auf die erste.
-- Die Laufzeit besteht aus **Modulen** (`ocr`, `stt`, `embed`, `index`, `tts`; geplant `wakeword`). Jedes lädt sein
+- Die Laufzeit besteht aus **Modulen** (`ocr`, `stt`, `embed`, `index`, `tts`, `wakeword`). Jedes lädt sein
   Modell beim ersten Aufruf und gibt es nach einer eigenen Leerlaufzeit wieder frei (Standard: OCR 60 s,
-  Spracherkennung 120 s, Einbettungen 180 s, Suchvektoren 300 s, Sprachausgabe 30 s nach dem Ende des Vorlesens).
+  Spracherkennung 120 s, Einbettungen 180 s, Suchvektoren 300 s, Sprachausgabe 30 s nach dem Ende des Vorlesens,
+  Weckwort 30 s nach dem letzten Abo).
 - **Hintergrundarbeit:** Solange ein Ordner für die semantische Suche freigegeben ist, startet eine geplante Aufgabe
   die Laufzeit alle 15 Minuten (nur am Netzteil), damit sie die Indizes abgleicht; danach beendet sie sich wieder
   ([Semantische Suche](#semantische-suche-index)).
@@ -127,12 +129,13 @@ Ein Modul ist ein Dienst mit eigenem Lebenszyklus:
   SHA-256-Prüfung und wählt das Einbettungsmodell.
 - Das Manifest jedes Moduls (in `emberwick-models`, `crates/models/src/modules.rs`): `id`, Name und Beschreibung auf
   Deutsch und Englisch, Methoden und Notifications, die Modellpakete, die ihm gehören (und welche davon mit den
-  aktuellen Einstellungen gebraucht werden), seine Datenordner (`%LOCALAPPDATA%\Emberwick\modules\<id>`) und die
+  aktuellen Einstellungen gebraucht werden), Pakete anderer Module, die es mitnutzt (`uses`, z. B. `vad` beim
+  Weckwort; Deinstallieren lässt sie liegen), seine Datenordner (`%LOCALAPPDATA%\Emberwick\modules\<id>`) und die
   Standard-Leerlaufzeit. Kein Paket gehört zwei Modulen.
 - Programme prüfen damit, ob die Module, die sie brauchen, installiert und eingeschaltet sind (ein Diktat-Plugin
   braucht `stt`, eine semantische Suche `embed` und `index`, der Assistent optional `wakeword`).
 - Die Einstellungen (`%APPDATA%\Emberwick\config.toml`, Abschnitte `[runtime.ocr]`, `[runtime.stt]`,
-  `[runtime.embed]` (dazu `model = "gemma"` oder `"e5"`), `[runtime.index]` und `[runtime.tts]`, jeweils mit `enabled`
+  `[runtime.embed]` (dazu `model = "gemma"` oder `"e5"`), `[runtime.index]`, `[runtime.tts]` und `[runtime.wakeword]`, jeweils mit `enabled`
   und `idle_s`) liest die Laufzeit bei jeder Modell-Anfrage und jedem `runtime.status` neu; Änderungen wirken ohne
   Neustart. Ein abgeschaltetes Modul gibt sein Modell dann sofort frei.
 - Die Schalter gelten für Programme, die die Laufzeit nutzen. Bildschirmsuche und Assistent laden dieselben
@@ -486,6 +489,148 @@ Abspielen antwortet sofort mit der Id; das Vorlesen läuft danach und meldet sic
 Stoppen und Anhalten blenden in 15 ms aus statt hart abzuschneiden. SSML und gestreamtes Audio zum Client
 (`tts.chunk`) gibt es noch nicht.
 
+## Weckwort (`wakeword`)
+
+Hört auf eine Phrase, die der Nutzer dreimal aufgenommen hat („Hallo Rechner“), und meldet sie den Programmen, die
+sie abonniert haben. Erkannt wird nur auf dem Rechner, ohne vortrainierte Wörter: Die Laufzeit vergleicht die
+Merkmale des Mikrofons mit denen der Aufnahmen (Query by Example mit den Merkmalsmodellen von openWakeWord und
+Dynamic Time Warping), aber erst, wenn Silero VAD Sprache hört. Das Modul braucht das Paket `wakeword`
+(openWakeWord 0.5.1, Apache-2.0, 2,4 MB) und nutzt `vad` aus der Spracherkennung mit; beim Deinstallieren bleibt
+`vad`.
+
+**Ablauf:** Ein Programm nimmt die Phrase dreimal auf (eigene Aufnahme, z. B. 16 kHz mono) und gibt sie
+`wakeword.add_samples`. Die Laufzeit prüft jede Aufnahme, schneidet die Sprache aus und speichert nur deren
+Merkmale (96 Zahlen je 80 ms), keine Tonaufnahme. Danach abonniert das Programm mit `wakeword.subscribe`; solange
+mindestens ein Abo besteht, hört die Laufzeit zu und meldet `wakeword.detected`, etwa 0,1–0,3 s nach dem Wortende.
+
+**Wem was gehört:** Aufnahmen, Abos und Statistik gehören dem **Programmordner** des Clients (der Ordner seiner
+`.exe`). `emberwick.exe` und `emberwick-app.exe` teilen sich deshalb die Aufnahmen; ein anderes Programm sieht sie
+nicht und kann sie nicht nutzen. Phrasen werden verglichen ohne Groß- und Kleinschreibung und überzählige
+Leerzeichen.
+
+**Wann zugehört wird:** nur, solange ein Abo besteht, und nur, wenn
+
+- die Sitzung entsperrt und der Bildschirm an ist,
+- kein anderes Programm das Mikrofon nutzt (laut den Datenschutzeinstellungen von Windows; die Laufzeit pausiert,
+  bis es wieder frei ist),
+- keine Verbindung pausiert hat (`wakeword.pause`, z. B. solange der Assistent offen ist),
+- mit `only_on_ac` der Rechner am Netzteil hängt.
+
+Sonst ist das Mikrofon zu; die Laufzeit prüft die Bedingungen alle 2 s und meldet Wechsel mit `wakeword.state`.
+Solange sie zuhört, zeigt Windows das Mikrofon-Symbol in der Taskleiste, und unter Einstellungen › Datenschutz ›
+Mikrofon steht `emberwick-runtime.exe` als Programm, das gerade zuhört. Programme, die das Weckwort nutzen, sollen
+das dem Nutzer sagen. Das Abo hält die
+Laufzeit am Leben (kein Beenden nach 10 s), die Modelle bleiben geladen.
+
+**Datenschutz:** Audio verlässt die Laufzeit nur über `wakeword.take_audio`, und nur für eine eigene Erkennung,
+einmal, innerhalb von 10 s und höchstens 3 s vor bis 10 s nach dem Wortende. Gespeichert werden die Merkmale der
+Aufnahmen (`modules\wakeword\enrollments.json`) und ein Protokoll der Auslösungen ohne Audio
+(`modules\wakeword\triggers.jsonl`: Zeit, Programmordner, Phrase, Sicherheit; 90 Tage, höchstens 5000 Zeilen).
+Abschalten behält beides; Deinstallieren löscht Modelle, Aufnahmen und Protokoll. Die Phrase sollte nicht zu kurz
+sein: Unter 8 Lauten löst sie öfter versehentlich aus, unter 6 sehr oft (`wakeword.check`).
+
+### `wakeword.check`
+
+| Feld | Typ | |
+|---|---|---|
+| `phrase` | Text, 1–64 Zeichen | |
+
+```json
+{"jsonrpc":"2.0","id":1,"result":{"phrase":"Hey Pille","normalized":"hey pille","phones":6,"length":"short",
+ "warnings":["short"],"message":"Eher kurz: Längere Phrasen lösen seltener versehentlich aus."}}
+```
+
+`length`: `good` (ab 8 Lauten), `short`, `too_short` (unter 6). `warnings` enthält zusätzlich `single_word`.
+Die Laute schätzt eine einfache Regel aus den Buchstaben (Doppellaute wie „ei“, „sch“ zählen einmal).
+
+### `wakeword.add_samples`
+
+| Feld | Typ | |
+|---|---|---|
+| `phrase` | Text | |
+| `samples` | Liste von 1–5 Audio-Objekten | wie `audio` bei `stt.transcribe` (`path`, `wav_base64` oder `pcm16_base64` mit `sample_rate`), je höchstens 10 s |
+| `replace` | true/false, optional | Standard `true`: ersetzt frühere Aufnahmen dieser Phrase; `false` ergänzt (höchstens 5) |
+| `dry_run` | true/false, optional | nur prüfen, nichts speichern (für die Rückmeldung nach jeder Aufnahme) |
+
+```json
+{"jsonrpc":"2.0","id":2,"result":{"phrase":"Hallo Rechner","stored":3,"check":{…},"takes":[
+  {"ok":true,"speech_ms":820,"frames":14,"warnings":[],"messages":[]},
+  {"ok":true,"speech_ms":790,"frames":13,"warnings":["quiet"],"messages":["Sehr leise: näher ans Mikrofon gehen."]},
+  {"ok":true,"speech_ms":860,"frames":14,"warnings":[],"messages":[]}]}}
+```
+
+- Probleme (`ok: false`, `problem`): `no_speech`, `too_short` (unter 0,3 s Sprache), `too_long` (über 3,5 s).
+  Warnungen: `clipped`, `quiet`, `different` (klingt anders als die übrigen; ab drei Aufnahmen).
+- Gespeichert wird nur, wenn alle Aufnahmen brauchbar sind; sonst `-32003` mit dem Bericht in `data`.
+- Laufende Abos dieser Phrase nutzen die neuen Aufnahmen sofort.
+
+### `wakeword.enrollments`, `wakeword.delete`
+
+| Methode | Felder | Ergebnis |
+|---|---|---|
+| `wakeword.enrollments` | – | `{"enrollments":[{"phrase":"Hallo Rechner","normalized":"hallo rechner","takes":3,"created_ms":…,"speech_ms":[820,790,860]}]}` |
+| `wakeword.delete` | `phrase`, optional; ohne: alle dieses Programms | `{"deleted":1}`; Abos der Phrase hören auf |
+
+### `wakeword.subscribe`, `wakeword.unsubscribe`
+
+| Feld | Typ | |
+|---|---|---|
+| `phrase` | Text | braucht Aufnahmen, sonst `-32014` |
+| `sensitivity` | `"sensitive"`/`"normal"`/`"strict"`, optional | Schwelle 0,45 / 0,5 / 0,55; Standard `normal` |
+| `threshold` | Zahl 0,2–0,9, optional | statt `sensitivity` |
+| `only_on_ac` | true/false, optional | nur am Netzteil zuhören |
+| `test` | true/false, optional | Testmodus: `wakeword.score` laufend; solange ein Test läuft, melden andere Abos keine Erkennungen (der Assistent öffnet sich nicht, während der Nutzer übt) |
+
+```json
+{"jsonrpc":"2.0","id":3,"result":{"subscription":1,"phrase":"Hallo Rechner","threshold":0.5,
+ "listening":{"state":"listening","reason":null}}}
+{"jsonrpc":"2.0","method":"wakeword.detected","params":{"subscription":1,"detection":"5f0c…","phrase":"Hallo Rechner",
+ "confidence":0.62,"time_ms":1766580000123,"word_start_ms":1766580000123,"word_end_ms":1766580000123,
+ "latency_ms":140,"test":false}}
+```
+
+- `wakeword.detected`: `confidence` 0–1 (1 − mittlerer Abstand des besten Pfads) im Moment des Auslösens. Die
+  Erkennung meldet sich, sobald die Ähnlichkeit die Schwelle überschreitet, oft noch während der letzten Silbe;
+  `confidence` liegt deshalb meist knapp über der Schwelle. `word_start_ms`/`word_end_ms` sind die Unix-Zeit des
+  erkannten Worts, `latency_ms` die Zeit vom erkannten Wortende bis zur Meldung. Nach einer Erkennung ruht dasselbe
+  Abo 2 s.
+- `wakeword.state`: `{"subscription":1,"state":"listening"|"paused"|"stopped"|"error","reason":…,"message":…}`;
+  `reason` bei `paused`: `paused` (eine Verbindung pausiert), `locked`, `screen_off`, `microphone_busy`, `battery`.
+- `wakeword.score` (nur `test`): `{"subscription":1,"confidence":0.31,"gate":true,"level":0.4}` alle 80 ms, solange
+  Sprache zu hören ist, sonst alle 400 ms; `level` ist der Pegel 0–1.
+- `wakeword.unsubscribe {subscription?}` beendet ein oder alle Abos dieser Verbindung (`{"removed":1}`); eine
+  geschlossene Verbindung beendet ihre Abos von selbst.
+
+### `wakeword.pause`, `wakeword.resume`
+
+Ohne Felder; Ergebnis `{"paused":true}` bzw. `false`. Eine Pause gehört der Verbindung, die sie setzt, und gilt für
+alle Abos aller Programme, bis sie `wakeword.resume` ruft oder die Verbindung schließt. Der Assistent pausiert so,
+solange er offen ist und selbst zuhört.
+
+### `wakeword.take_audio`
+
+| Feld | Typ | |
+|---|---|---|
+| `detection` | Text, optional | Standard: die jüngste Erkennung dieses Programms |
+| `pre_ms` | 0–3000, optional | Standard 1000: so viel vor dem Wortende |
+| `max_ms` | 100–10000, optional | höchstens so viel nach dem Wortende |
+
+```json
+{"jsonrpc":"2.0","id":4,"result":{"detection":"5f0c…","pcm16_base64":"…","sample_rate":16000,"channels":1,
+ "start_ms":…,"end_ms":…,"word_start_ms":…,"word_end_ms":…}}
+```
+
+Liefert, was das Mikrofon seit `pre_ms` vor dem Wortende bis jetzt aufgenommen hat (der Anfang des Satzes nach dem
+Weckwort), einmal je Erkennung und nur in den ersten 10 s; danach `-32014`. Der Assistent holt es, sobald sein
+eigenes Mikrofon läuft, und verwirft den überlappenden Teil anhand von `end_ms`.
+
+### `wakeword.feedback`, `wakeword.stats`
+
+| Methode | Felder | Ergebnis |
+|---|---|---|
+| `wakeword.feedback` | `detection`, `false_trigger` (Standard `true`) | `{"recorded":true}`; für die Statistik, z. B. wenn der Assistent ohne Eingabe geschlossen wurde |
+| `wakeword.stats` | `days` 1–90 (Standard 7) | `{"detections":4,"false_triggers":1,"period_days":7,"days":[{"date":"2026-12-24","detections":4,"false_triggers":1,"mean_confidence":0.58}]}` |
+
 ## Semantische Suche (`index`)
 
 Die Laufzeit hält für Ordner mit Notizen (z. B. einen Obsidian-Tresor) einen Suchindex und findet Notizen nach
@@ -742,7 +887,7 @@ Was das nicht verhindert: Schadsoftware unter demselben Konto kann `folders.json
 | -32011 | Consent timeout | Keine Antwort innerhalb von 2 Minuten (oder das Programm hat aufgelegt) |
 | -32012 | Consent unavailable | Keine Laufzeit-Verwaltung installiert, die fragen könnte |
 | -32013 | Not manager | Nur die Laufzeit-Verwaltung darf diese Methode aufrufen |
-| -32014 | Not found | Anfrage oder Index unbekannt (oder abgelaufen) |
+| -32014 | Not found | Anfrage oder Index unbekannt (oder abgelaufen); Weckwort: keine Aufnahmen der Phrase, keine abholbare Erkennung |
 
 ## Versionierung
 
@@ -751,7 +896,7 @@ Was das nicht verhindert: Schadsoftware unter demselben Konto kann `folders.json
 - Neue Methoden, Module, Notifications und zusätzliche Felder erhöhen die Version nicht. Clients prüfen über
   `modules`, ob etwas da ist, und ignorieren unbekannte Felder.
 - Methoden heißen `<modul>.<verb>`; Methoden nur für die Laufzeit-Verwaltung `runtime.<bereich>.<verb>`. Geplant
-  sind Fotos in der semantischen Suche (`kind`) und ein optionales Weckwort-Modul.
+  sind Fotos in der semantischen Suche (`kind`).
 
 ## Beispiel: Node.js (z. B. in einem Obsidian-Plugin)
 
@@ -938,6 +1083,10 @@ emberwick-runtime.exe --index-sync
   installierte Laufzeit ignoriert alle `EMBERWICK_*` (siehe „Umgebungsvariablen und die installierte Laufzeit“).
 - `EMBERWICK_TTS_SINK=null`: die Sprachausgabe spielt ins Leere (in Echtzeit), nichts ist zu hören. Die
   Integrationstests setzen es immer.
+- `EMBERWICK_WAKEWORD_SOURCE=<wav>|silence`: das Weckwort hört eine WAV-Datei (bzw. leises Rauschen) statt des
+  Mikrofons, ohne Sperr-, Bildschirm- und Mikrofon-Bedingungen; `EMBERWICK_WAKEWORD_SPEED` spielt sie schneller ab
+  (`0`: so schnell wie möglich). Die Integrationstests setzen `silence`, wenn sie keine Datei angeben: Kein Test
+  öffnet das Mikrofon.
 - Die Verwaltung ohne Laufzeit ansehen: `emberwick-runtime-manager.exe --demo [--page 0-3] [--theme light|dark]
   [--lang de|en] [--snapshot <png>]`, den Dialog mit `--consent demo-1 --demo`. Ohne `--demo` nimmt der Dialog keine
   Entwickleroptionen an.

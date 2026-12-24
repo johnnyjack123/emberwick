@@ -103,7 +103,7 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
   installiert → installiert und eingeschaltet → installiert und abgeschaltet (`[runtime.<id>] enabled`, Modelle
   bleiben). Sauberes Deinstallieren löscht Pakete und Datenordner des Moduls (Daten liegen im Manifest, eine
   Oberfläche fehlt noch). `runtime.modules` liefert die Manifeste, damit Apps ihre Pflicht- und optionalen Module
-  prüfen können. Dazu `embed` und `index` (semantische Suche) und `tts` (Sprachausgabe); später `wakeword`.
+  prüfen können. Dazu `embed` und `index` (semantische Suche), `tts` (Sprachausgabe) und `wakeword` (Weckwort).
 - **Schnittstelle:**
   - JSON-RPC 2.0 als zeilenweises UTF-8-JSON über die Named Pipe `\\.\pipe\Emberwick.Runtime.<SID>`: Pipe-Namen
     sind rechnerweit, mit der SID hat jeder angemeldete Benutzer seine eigene Laufzeit. Der Installer trägt den
@@ -281,6 +281,55 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
   - Deaktivieren: Prozess aus, Modelle, Vorlagen und Stimmprofil bleiben. Deinstallieren: Merkmal-Teil, Lautmodell
     mit Kalibrierdaten, Vorlagen, Sprechermodell und Stimmprofil löschen (~3 MB, mit Text-Weg ~80 MB, mit
     Sprecherprüfung +30 MB).
+  - **Stand v1** (Branch `feat/wakeword`, Weg „Aufnahmen“):
+    - Paket `wakeword` (openWakeWord 0.5.1, `melspectrogram.onnx` + `embedding_model.onnx`, 2,4 MB, Apache-2.0,
+      SHA-256 im Katalog) von den GitHub-Releases des Projekts, angeheftet über das Release-Tag `v0.5.1`: Eine
+      Kopie mit Commit-Hash (Hugging Face) gibt es für diese beiden Dateien nicht. Lizenz: Code und diese Modelle
+      Apache-2.0; das Embedding-Modell ist eine Umwandlung von Googles `speech_embedding` (TF-Hub, Apache-2.0).
+      Die vortrainierten Wörter (CC BY-NC-SA) nutzen wir nicht. Silero VAD kommt aus dem Paket `vad` der
+      Spracherkennung (Manifest-Feld `uses`; Deinstallieren lässt es liegen).
+    - Laufzeit-Modul `wakeword` mit `check`, `add_samples` (Pfad oder Base64, `dry_run`), `enrollments`, `delete`,
+      `subscribe` (Empfindlichkeit 0,45/0,5/0,55, `only_on_ac`, Testmodus mit `wakeword.score`), `unsubscribe`,
+      `pause`/`resume`, `take_audio`, `feedback`, `stats`; Notifications `detected`, `score`, `state`. Mikrofon nur
+      mit Abo, nur entsperrt und mit Bildschirm an, Pause bei fremder Mikrofon-Nutzung (Datenschutz-Registry),
+      optional nur am Netzteil. Vorlagen als Merkmale je Programmordner, Auslöseprotokoll ohne Audio
+      (`docs/runtime-api.md`).
+    - Mittelwert der Merkmale (Zentrieren vor dem Vergleich) neu berechnet auf 600 MLS-Dateien (117 155 Vektoren);
+      die Hälfte, die die Fehlauslösungen misst, ist davon getrennt.
+    - Hintergrundprozess abonniert über einen Thread mit einer Pipe-Verbindung; `wakeword.detected` öffnet die
+      Pille (`Via::Wake`). Die Pille holt den Vorlauf, sobald ihr Mikrofon läuft (Überlappung über Zeitstempel
+      verworfen), streicht die Phrase aus dem Text, pausiert das Weckwort, solange sie offen ist, schließt bei
+      „nichts gehört“ von selbst und meldet ein Schließen ohne Eingabe als vermutliche Fehlauslösung.
+    - Client-App: Seite „Weckwort“ (ein/aus, Phrase mit Längenwarnung, 3 Aufnahmen mit Pegel, Prüfung und
+      Anhören, Empfindlichkeit, nur am Netzteil, Test mit Live-Ähnlichkeit, Statistik je Tag, Aufnahmen löschen).
+      Laufzeit-Verwaltung zeigt das Modul mit Schalter, Nutzer (Assistent), Zustand „hört zu“ und Deinstallieren.
+      Offscreen geprüft (de/en); der Test der Seite lief gegen eine Laufzeit mit einer WAV-Datei als Quelle und
+      zeigte die Erkennungen. Aufnehmen, Anhören und der Weg Hintergrundprozess → Pille sind ohne echtes Mikrofon
+      nicht durchgespielt (Regel: kein Mikrofon, kein Ton in Tests).
+    - Längenwarnung: unter 8 Lauten „eher kurz“, unter 6 „sehr kurz“. „Hey Pille“ zählt 6 und bekommt die milde
+      Warnung, nicht die harte: Im Spike erreichte „Hey Pilo“ (6) 96 % bei 0,23 Fehlauslösungen/h.
+    - **Messwerte** (Release ohne LTO, Profil `ci`, Rechner nebenbei mit Builds belastet; Detektor der Laufzeit auf
+      den synthetischen Strömen des Spikes, je Stimme 3 saubere Aufnahmen über `add_samples`-Logik, 9 de/en-Stimmen,
+      Echtzeit-Strom 80 bzw. 58 min):
+
+      | Phrase | Schwelle | eigene Stimme | andere de/en-Stimmen | Fehlauslösungen/h deutsche Sprache (2,5 h MLS) | Rauschen (0,7 h) | Auslösung rel. Clipende p50/p90 |
+      |---|---|---|---|---|---|---|
+      | „Hey Jarvis“ | 0,45 | 99,5 % | 89,5 % | 1,04 | 0,67 | −226/−60 ms |
+      | | **0,5** | **97,6 %** | 81,1 % | **0,05** | 0 | −174/−22 ms |
+      | | 0,55 | 96,3 % | 68,3 % | 0 | 0 | −118/+24 ms |
+      | „Hey Pilo“ | 0,45 | 98,1 % | 44,9 % | 2,26 | 0 | −176/−38 ms |
+      | | **0,5** | **96,8 %** | 35,3 % | **0,23** | 0 | −130/−12 ms |
+      | | 0,55 | 93,9 % | 27,9 % | 0 | 0 | −90/+34 ms |
+
+      Die TTS-Clips enden mit Stille, „vor dem Clipende“ heißt also etwa am Wortende; vom erkannten Wortende bis
+      zur Notification vergehen 4–5 ms (`latency_ms`). Die Integrationstests (Datei statt Mikrofon, Echtzeit):
+      Laufzeit beim Zuhören privat 25,8 MB (Working Set 46,5 MB), CPU 1,4 % eines Kerns ohne Sprache und 4,0 %
+      während eines Stroms mit Sprache; Prüfen und Speichern von 3 Aufnahmen 0,26–0,74 s. Hintergrundprozess mit
+      aktivem Abo **2,99 MB privat** (Working Set 16,4 MB), ohne Weckwort 2,88 MB: das Abo kostet ~0,1 MB.
+    - Offen: der Weg „Nur Text“ und damit „streng“ (die Einstellung „Streng“ ist vorerst nur die höhere Schwelle
+      0,55), die Sprecherprüfung, eine Messung mit echten Stimmen am echten Mikrofon (Nutzer). Wird die Pille vom
+      Weckwort geöffnet, darf Windows ihr den Vordergrund verweigern; Diktat und Antwort laufen trotzdem, nur das
+      Tippen braucht dann einen Klick.
 - **Sprachausgabe** (Ergebnis von `spikes/tts-bench`, Prototyp 9): Modul `tts`, liest Antworten der Pille und
   anderer Apps vor. ✅ Branch `feat/tts`: Crate `emberwick-tts`, Pille, Einstellungen der App und Laufzeit-Modul.
   - Standard ohne Download: Windows-Stimmen (OneCore) über `Windows.Media.SpeechSynthesis`, je Sprache die
