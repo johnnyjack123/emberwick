@@ -175,7 +175,7 @@ vertrauenswürdig (Entfernen bräuchte wieder Adminrechte).
 | Aufruf | Wirkung |
 |---|---|
 | `emberwick-setup.exe` | Installieren oder Aktualisieren mit Dialog |
-| `emberwick-setup.exe --silent [--copilot-key yes\|no] [--models keine\|ocr\|alle\|suche] [--autostart\|--no-autostart]` | ohne Dialog; Exit-Code 0 = gut, 1 = Fehler, 3 = Client-App offen. `alle` lädt Texterkennung, Spracherkennung (Silero VAD, Parakeet) und die Merkmalmodelle des Weckworts (2,4 MB); `suche` lädt zusätzlich EmbeddingGemma für die semantische Suche; wer es wählt, stimmt den Gemma Terms of Use zu (https://ai.google.dev/gemma/terms) |
+| `emberwick-setup.exe --silent [--copilot-key yes\|no] [--models keine\|ocr\|alle\|suche\|fotos] [--autostart\|--no-autostart]` | ohne Dialog; Exit-Code 0 = gut, 1 = Fehler, 3 = Client-App offen. `alle` lädt Texterkennung, Spracherkennung (Silero VAD, Parakeet) und die Merkmalmodelle des Weckworts (2,4 MB); `suche` lädt zusätzlich EmbeddingGemma für die semantische Suche; wer es wählt, stimmt den Gemma Terms of Use zu (https://ai.google.dev/gemma/terms). `fotos` lädt dazu noch das Fotomodell (SigLIP 2 B/16, Apache 2.0, rund 350 MB: Bildturm und Tokenizer von Hugging Face, der selbst quantisierte Textturm als Asset des Releases `models-siglip2-b16-224-v1` dieses Repos) |
 | `emberwick-setup.exe --dry-run --target <Ordner> [--models-dir <Ordner>] …` | Probelauf (auch mit Dialog): entpackt nur nach `<Ordner>` und protokolliert jede Änderung am System in `<Ordner>\setup.log`, statt sie auszuführen. Modelle werden ohne `--models-dir` nur geprüft |
 | `uninstall.exe [--uninstall] [--silent] [--delete-data]` | Entfernen |
 

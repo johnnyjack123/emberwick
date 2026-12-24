@@ -1,6 +1,6 @@
 //! What the search page shows, from the runtime's answers and the local settings,
-//! without any UI: the folders for the notes search with their state, the messages
-//! for every outcome, the embedding model and the launcher hotkey. Tests drive it
+//! without any UI: the folders for the notes and the photo search with their state,
+//! the messages for every outcome, the models and the launcher hotkey. Tests drive it
 //! with a fake runtime.
 
 use std::path::Path;
@@ -49,8 +49,54 @@ impl Runtime for emberwick_runtime_client::Client {
 pub enum Op {
     List,
     Add,
+    AddPhotos,
     Remove,
     Sync,
+}
+
+/// What a program reads in a shared folder; each needs its own consent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Notes,
+    Photos,
+}
+
+impl Kind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::Notes => "notes",
+            Kind::Photos => "photos",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Kind> {
+        match s {
+            "notes" => Some(Kind::Notes),
+            "photos" => Some(Kind::Photos),
+            _ => None,
+        }
+    }
+}
+
+/// The photo part of a folder in `index.list`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PhotoState {
+    pub photos: u64,
+    pub embedded: u64,
+    pub pending: u64,
+    pub heic_codec: u64,
+    pub codec: u64,
+    pub too_small: u64,
+    pub unreadable: u64,
+    pub synced_at: Option<i64>,
+    /// Why the last photo sync stopped early (`battery`, `no_model`, `cancelled`).
+    pub stopped: String,
+}
+
+impl PhotoState {
+    pub fn skipped(&self) -> u64 {
+        self.heic_codec + self.codec + self.too_small + self.unreadable
+    }
 }
 
 /// How a folder is doing; the UI picks icon and colour by it.
@@ -87,6 +133,9 @@ pub struct Folder {
     pub pending_files: u64,
     /// Why the last sync stopped early (`battery`, `no_model`, `cancelled`).
     pub stopped: String,
+    /// What this app may read there.
+    pub content: Vec<Kind>,
+    pub photos: PhotoState,
 }
 
 impl Folder {
@@ -112,7 +161,34 @@ impl Folder {
                 .as_str()
                 .unwrap_or("")
                 .to_string(),
+            // Runtimes from before photos share folders for notes only.
+            content: match v["content"].as_array() {
+                Some(list) => list.iter().filter_map(|c| c.as_str().and_then(Kind::parse)).collect(),
+                None => vec![Kind::Notes],
+            },
+            photos: {
+                let p = &v["photos"];
+                let skipped = &p["skipped"];
+                PhotoState {
+                    photos: n(&p["photos"]),
+                    embedded: n(&p["embedded"]),
+                    pending: n(&p["pending"]),
+                    heic_codec: n(&skipped["heic_codec"]),
+                    codec: n(&skipped["codec"]),
+                    too_small: n(&skipped["too_small"]),
+                    unreadable: n(&skipped["unreadable"]),
+                    synced_at: p["synced_at"].as_i64(),
+                    stopped: v["last_sync"]["report"]["photos"]["stopped"]
+                        .as_str()
+                        .unwrap_or("")
+                        .to_string(),
+                }
+            },
         })
+    }
+
+    pub fn has(&self, kind: Kind) -> bool {
+        self.content.contains(&kind)
     }
 
     /// The folder's own name, e.g. `Tresor` for `C:\Users\me\Tresor`.
@@ -158,6 +234,8 @@ impl Folder {
                         done = self.done,
                         total = self.total
                     ),
+                    // The notes are done; the folder's photos follow.
+                    "photos" | "tags" => tr!("Fotos werden abgeglichen …", "Syncing photos…").into(),
                     _ => tr!("Ordner wird durchgesehen …", "Looking through the folder…").into(),
                 };
                 (text, Tone::Busy)
@@ -204,6 +282,125 @@ impl Folder {
     }
 }
 
+impl Folder {
+    /// 0…1 while photos are read and the runtime knows how many; negative otherwise.
+    pub fn photo_progress(&self) -> f32 {
+        if self.state == "syncing" && self.phase == "photos" && self.total > 0 {
+            (self.done as f32 / self.total as f32).clamp(0.0, 1.0)
+        } else {
+            -1.0
+        }
+    }
+
+    /// The state line of the photo search and its tone.
+    pub fn photo_status(&self) -> (String, Tone) {
+        let p = &self.photos;
+        match self.state.as_str() {
+            "new" | "queued" => (tr!("Abgleich wartet …", "Sync is waiting…").into(), Tone::Busy),
+            "syncing" => {
+                let text = match self.phase.as_str() {
+                    "photos" => tr!(
+                        "Fotos werden eingelesen ({done} von {total})",
+                        "Reading photos ({done} of {total})",
+                        done = self.done,
+                        total = self.total
+                    ),
+                    "tags" => tr!(
+                        "Schlagwörter werden vorbereitet (einmalig, etwa eine Minute) …",
+                        "Preparing tags (once, about a minute)…"
+                    )
+                    .into(),
+                    "read" | "embed" => tr!("Erst die Notizen, dann die Fotos …", "Notes first, then photos…").into(),
+                    _ => tr!("Ordner wird durchgesehen …", "Looking through the folder…").into(),
+                };
+                (text, Tone::Busy)
+            }
+            _ if p.pending > 0 => {
+                let text = match p.stopped.as_str() {
+                    "no_model" => tr!(
+                        "{n} Fotos warten auf das Fotomodell.",
+                        "{n} photos are waiting for the photo model.",
+                        n = emberwick_core::i18n::int(p.pending)
+                    ),
+                    _ => tr!(
+                        "{n} Fotos warten aufs Netzteil; neue Fotos werden nur am Netzteil eingelesen.",
+                        "{n} photos are waiting for power; new photos are only read while plugged in.",
+                        n = emberwick_core::i18n::int(p.pending)
+                    ),
+                };
+                (text, Tone::Waiting)
+            }
+            "ready" | "pending" => (tr!("Auf dem neuesten Stand", "Up to date").into(), Tone::Good),
+            other => (other.to_string(), Tone::Waiting),
+        }
+    }
+
+    /// Photos, skipped ones and the last complete sync.
+    pub fn photo_detail(&self) -> String {
+        let p = &self.photos;
+        let mut text = match p.embedded {
+            1 => tr!("1 Foto", "1 photo").to_string(),
+            n => tr!("{n} Fotos", "{n} photos", n = emberwick_core::i18n::int(n)),
+        };
+        if p.skipped() > 0 {
+            text.push_str(&tr!(
+                " · {n} übersprungen",
+                " · {n} skipped",
+                n = emberwick_core::i18n::int(p.skipped())
+            ));
+        }
+        let when = match p.synced_at {
+            Some(ms) if ms > 0 => tr!(
+                " · zuletzt abgeglichen {when}",
+                " · last synced {when}",
+                when = LocalTime::from_unix_ms(ms).display()
+            ),
+            _ => tr!(" · noch nie ganz abgeglichen", " · never fully synced").into(),
+        };
+        text + &when
+    }
+
+    /// Why photos were skipped, with what helps; empty when none were.
+    pub fn photo_hint(&self) -> String {
+        let p = &self.photos;
+        let mut parts = Vec::new();
+        if p.heic_codec > 0 {
+            parts.push(tr!(
+                "{n} HEIC-Fotos brauchen die „HEVC-Videoerweiterungen“ aus dem Microsoft Store; danach werden sie beim nächsten Abgleich eingelesen.",
+                "{n} HEIC photos need the \"HEVC Video Extensions\" from the Microsoft Store; after that the next sync reads them.",
+                n = emberwick_core::i18n::int(p.heic_codec)
+            ));
+        }
+        if p.codec > 0 {
+            parts.push(tr!(
+                "{n} Fotos in einem Format, für das Windows keinen Decoder hat (etwa RAW oder JPEG XL ohne Erweiterung).",
+                "{n} photos in a format Windows has no decoder for (such as RAW or JPEG XL without an extension).",
+                n = emberwick_core::i18n::int(p.codec)
+            ));
+        }
+        if p.too_small > 0 {
+            parts.push(tr!(
+                "{n} Bilder sind zu klein (Symbole, Vorschaubilder).",
+                "{n} images are too small (icons, thumbnails).",
+                n = emberwick_core::i18n::int(p.too_small)
+            ));
+        }
+        if p.unreadable > 0 {
+            parts.push(tr!(
+                "{n} Dateien sind beschädigt oder keine Bilder.",
+                "{n} files are damaged or not images.",
+                n = emberwick_core::i18n::int(p.unreadable)
+            ));
+        }
+        parts.join(" ")
+    }
+}
+
+/// The folders shared for `kind`.
+pub fn of_kind(folders: &[Folder], kind: Kind) -> Vec<Folder> {
+    folders.iter().filter(|f| f.has(kind)).cloned().collect()
+}
+
 /// The folders of an `index.list` answer, in its order.
 pub fn parse_list(v: &Value) -> Vec<Folder> {
     v["indexes"]
@@ -222,29 +419,41 @@ pub fn list(rt: &mut dyn Runtime) -> Result<Vec<Folder>, Failure> {
 }
 
 /// The outcome of `index.add_folder`, as a sentence for the user.
-pub fn add(rt: &mut dyn Runtime, folder: &Path) -> Result<String, Failure> {
-    let v = rt.call(
-        method::INDEX_ADD_FOLDER,
-        json!({ "path": folder.display().to_string() }),
-    )?;
-    Ok(if v["approved"] == "before" {
-        tr!(
-            "Dieser Ordner war schon freigegeben.",
-            "This folder was already shared."
+pub fn add(rt: &mut dyn Runtime, folder: &Path, kind: Kind) -> Result<String, Failure> {
+    let mut params = json!({ "path": folder.display().to_string() });
+    // Notes are the default, also for runtimes from before photos.
+    if kind == Kind::Photos {
+        params["kind"] = json!(kind.as_str());
+    }
+    let v = rt.call(method::INDEX_ADD_FOLDER, params)?;
+    let before = v["approved"] == "before";
+    Ok(match (kind, before) {
+        (Kind::Notes, true) => tr!("Dieser Ordner war schon freigegeben.", "This folder was already shared.").into(),
+        (Kind::Photos, true) => tr!(
+            "Dieser Ordner war schon für die Fotosuche freigegeben.",
+            "This folder was already shared for the photo search."
         )
-        .into()
-    } else {
-        tr!(
+        .into(),
+        (Kind::Notes, false) => tr!(
             "Ordner hinzugefügt. Der erste Abgleich läuft; neue Notizen werden nur am Netzteil eingebettet.",
             "Folder added. The first sync is running; new notes are only embedded while plugged in."
         )
-        .into()
+        .into(),
+        (Kind::Photos, false) => tr!(
+            "Fotoordner hinzugefügt. Der erste Abgleich läuft; neue Fotos werden nur am Netzteil eingelesen, die neuesten zuerst.",
+            "Photo folder added. The first sync is running; new photos are only read while plugged in, newest first."
+        )
+        .into(),
     })
 }
 
-pub fn remove(rt: &mut dyn Runtime, index: &str) -> Result<(), Failure> {
-    rt.call(method::INDEX_REMOVE, json!({ "index": index }))
-        .map(|_| ())
+/// Stops sharing a folder for `kind`; a folder shared for both kinds keeps the other.
+pub fn remove(rt: &mut dyn Runtime, index: &str, kind: Option<Kind>) -> Result<(), Failure> {
+    let mut params = json!({ "index": index });
+    if let Some(k) = kind {
+        params["kind"] = json!(k.as_str());
+    }
+    rt.call(method::INDEX_REMOVE, params).map(|_| ())
 }
 
 /// Starts a sync of one folder, or of all of them; how many are queued.
@@ -283,12 +492,12 @@ pub fn message(f: &Failure, op: Op) -> String {
             "The request for permission wasn't answered. Please try again."
         )
         .into(),
-        code::INVALID_PARAMS if op == Op::Add => tr!(
+        code::INVALID_PARAMS if matches!(op, Op::Add | Op::AddPhotos) => tr!(
             "Dieser Ordner lässt sich nicht durchsuchen: {message}",
             "This folder can't be searched: {message}",
             message = message
         ),
-        code::INVALID_INPUT if op == Op::Add => tr!(
+        code::INVALID_INPUT if matches!(op, Op::Add | Op::AddPhotos) => tr!(
             "Der Ordner fehlt oder ist nicht lesbar.",
             "The folder is missing or can't be read."
         )
@@ -298,6 +507,11 @@ pub fn message(f: &Failure, op: Op) -> String {
             "This folder isn't shared with {app} any more.",
             app = DISPLAY_NAME
         ),
+        code::MODULE_DISABLED if op == Op::AddPhotos => tr!(
+            "Die Fotosuche ist abgeschaltet (Einstellungen › Lokale KI-Laufzeit).",
+            "Photo search is turned off (Settings › Local AI runtime)."
+        )
+        .into(),
         code::MODULE_DISABLED => tr!(
             "Die semantische Suche ist abgeschaltet (Einstellungen › Lokale KI-Laufzeit).",
             "Semantic search is turned off (Settings › Local AI runtime)."
@@ -386,6 +600,59 @@ pub fn model_state(config: &Config, models_dir: &Path) -> ModelState {
     }
 }
 
+/// The photo model: installed, missing, or the photo search switched off.
+pub fn photo_model_state(config: &Config, models_dir: &Path) -> ModelState {
+    use emberwick_models::{PACKAGES, State};
+    let package = PACKAGES.iter().find(|p| p.id == "photos");
+    let name = package.map(|p| p.name.get().to_string()).unwrap_or_default();
+    if !config.runtime.photos.enabled || !config.runtime.index.enabled {
+        return ModelState {
+            name,
+            text: tr!(
+                "Die Fotosuche ist abgeschaltet (Einstellungen › Lokale KI-Laufzeit). Der Launcher findet dann keine Fotos.",
+                "Photo search is turned off (Settings › Local AI runtime). The launcher won't find photos then."
+            )
+            .into(),
+            state: 2,
+        };
+    }
+    let Some(package) = package else {
+        return ModelState {
+            name,
+            text: String::new(),
+            state: 1,
+        };
+    };
+    let (text, state) = match package.scan(models_dir).state {
+        State::Complete => (
+            tr!(
+                "Installiert. Es läuft auf diesem Gerät; deine Fotos verlassen es nie.",
+                "Installed. It runs on this device; your photos never leave it."
+            ),
+            0,
+        ),
+        State::Missing => (
+            tr!(
+                "Nicht installiert. Bis dahin findet der Launcher keine Fotos.",
+                "Not installed. Until then the launcher finds no photos."
+            ),
+            1,
+        ),
+        State::Incomplete => (
+            tr!(
+                "Unvollständig. Bitte unter „Modelle“ ergänzen.",
+                "Incomplete. Please complete it on the Models page."
+            ),
+            1,
+        ),
+    };
+    ModelState {
+        name,
+        text: text.into(),
+        state,
+    }
+}
+
 /// A warning when the background process could not register the launcher hotkey.
 pub fn hotkey_warning(hotkey: &str, enabled: bool, state: Option<HotkeyState>) -> String {
     if !enabled || hotkey.trim().is_empty() || state != Some(HotkeyState::Taken) {
@@ -417,6 +684,13 @@ pub mod demo {
                    "sync":{"phase":"embed","done":120,"total":310}}),
             json!({"index":"c3","path":r"D:\Archiv\Rezepte","state":"pending","files":95,"pending_files":12,
                    "synced_at": null,"last_sync":{"report":{"stopped":"battery"}}}),
+            json!({"index":"d4","path":r"C:\Users\Demo\Pictures\Kamera","state":"ready","content":["photos"],
+                   "photos":{"photos":4211,"embedded":4180,"pending":0,"synced_at": base - 40 * 60_000,
+                             "skipped":{"heic_codec":27,"codec":0,"too_small":4,"unreadable":0}}}),
+            json!({"index":"e5","path":r"D:\Fotos\Urlaub 2024","state":"syncing","content":["photos"],
+                   "sync":{"phase":"photos","done":312,"total":1140},
+                   "photos":{"photos":1140,"embedded":312,"pending":828,"synced_at": null,
+                             "skipped":{"heic_codec":0,"codec":0,"too_small":0,"unreadable":0}}}),
         ]
     }
 
@@ -570,14 +844,14 @@ mod tests {
             Err(rpc(code::INVALID_INPUT)),
             Err(Failure::Other("Die lokale KI-Laufzeit ist nicht installiert.".into())),
         ]);
-        assert!(add(&mut rt, dir.path()).unwrap().starts_with("Ordner hinzugefügt."));
+        assert!(add(&mut rt, dir.path(), Kind::Notes).unwrap().starts_with("Ordner hinzugefügt."));
         assert_eq!(rt.calls[0].0, "index.add_folder");
         assert_eq!(rt.calls[0].1["path"], dir.path().display().to_string());
-        assert_eq!(add(&mut rt, dir.path()).unwrap(), "Dieser Ordner war schon freigegeben.");
+        assert_eq!(add(&mut rt, dir.path(), Kind::Notes).unwrap(), "Dieser Ordner war schon freigegeben.");
 
         let mut texts = Vec::new();
         for _ in 0..6 {
-            texts.push(message(&add(&mut rt, dir.path()).unwrap_err(), Op::Add));
+            texts.push(message(&add(&mut rt, dir.path(), Kind::Notes).unwrap_err(), Op::Add));
         }
         assert!(texts[0].contains(RUNTIME_DISPLAY_NAME) && texts[0].contains("Laufzeit-Verwaltung"), "{}", texts[0]);
         assert!(texts[1].contains("abgelehnt"));
@@ -612,7 +886,7 @@ mod tests {
             Ok(json!({"queued":3})),
             Err(rpc(code::NOT_APPROVED)),
         ]);
-        remove(&mut rt, "1").unwrap();
+        remove(&mut rt, "1", None).unwrap();
         assert_eq!(sync(&mut rt, Some("1")).unwrap(), 1);
         assert_eq!(sync(&mut rt, None).unwrap(), 3);
         assert!(matches!(sync(&mut rt, Some("9")), Err(Failure::Rpc { code: code::NOT_APPROVED, .. })));
@@ -640,6 +914,91 @@ mod tests {
     }
 
     #[test]
+    fn photo_folders_show_their_photos_and_why_some_were_skipped() {
+        let _l = scoped(Lang::De);
+        let v = json!({"indexes":[
+            {"index":"n","path":"C:\\Notizen","state":"ready","files":3},
+            {"index":"b","path":"C:\\Bilder","state":"ready","content":["notes","photos"],"files":1,
+             "photos":{"photos":40,"embedded":36,"pending":0,"synced_at":1798073100000_i64,
+                       "skipped":{"heic_codec":3,"codec":0,"too_small":1,"unreadable":0}}},
+            {"index":"k","path":"D:\\Kamera","state":"syncing","content":["photos"],
+             "sync":{"phase":"photos","done":5,"total":20},"photos":{"photos":20,"embedded":5,"pending":15}},
+            {"index":"a","path":"E:\\Akku","state":"pending","content":["photos"],
+             "photos":{"photos":9,"embedded":2,"pending":7},
+             "last_sync":{"report":{"photos":{"stopped":"battery"}}}}
+        ]});
+        let all = parse_list(&v);
+        let notes = of_kind(&all, Kind::Notes);
+        let photos = of_kind(&all, Kind::Photos);
+        assert_eq!(notes.iter().map(|f| f.index.as_str()).collect::<Vec<_>>(), ["n", "b"], "no content: notes");
+        assert_eq!(photos.iter().map(|f| f.index.as_str()).collect::<Vec<_>>(), ["b", "k", "a"]);
+
+        let b = &photos[0];
+        assert_eq!(b.photo_status(), ("Auf dem neuesten Stand".to_string(), Tone::Good));
+        assert!(b.photo_detail().starts_with("36 Fotos · 4 übersprungen · zuletzt abgeglichen "), "{}", b.photo_detail());
+        let hint = b.photo_hint();
+        assert!(hint.starts_with("3 HEIC-Fotos brauchen die „HEVC-Videoerweiterungen“"), "{hint}");
+        assert!(hint.contains("1 Bilder sind zu klein"), "{hint}");
+
+        let k = &photos[1];
+        assert_eq!(k.photo_status(), ("Fotos werden eingelesen (5 von 20)".to_string(), Tone::Busy));
+        assert!((k.photo_progress() - 0.25).abs() < 1e-6);
+        assert_eq!(k.photo_detail(), "5 Fotos · noch nie ganz abgeglichen");
+        assert!(k.photo_hint().is_empty());
+
+        let a = &photos[2];
+        assert_eq!(a.photo_status().1, Tone::Waiting);
+        assert!(a.photo_status().0.starts_with("7 Fotos warten aufs Netzteil"));
+
+        for lang in Lang::ALL {
+            let _l = scoped(lang);
+            for phase in ["scan", "read", "embed", "photos", "tags"] {
+                let f = Folder { state: "syncing".into(), phase: phase.into(), ..Folder::default() };
+                assert!(!f.photo_status().0.is_empty() && !f.status().0.is_empty(), "{lang:?} {phase}");
+            }
+        }
+        let _l = scoped(Lang::En);
+        assert!(b.photo_hint().starts_with("3 HEIC photos need the \"HEVC Video Extensions\""));
+    }
+
+    #[test]
+    fn photo_folders_are_added_and_removed_by_kind() {
+        let _l = scoped(Lang::De);
+        let dir = emberwick_core::files::TestDir::new("search-page-photos");
+        let mut rt = Fake::with([
+            Ok(json!({"index":"1","approved":"now","created":true})),
+            Ok(json!({"index":"1","approved":"before","created":false})),
+            Err(rpc(code::MODULE_DISABLED)),
+            Ok(json!({"removed":true})),
+        ]);
+        assert!(add(&mut rt, dir.path(), Kind::Photos).unwrap().starts_with("Fotoordner hinzugefügt."));
+        assert_eq!(rt.calls[0].1["kind"], "photos");
+        assert!(add(&mut rt, dir.path(), Kind::Photos).unwrap().contains("Fotosuche"));
+        let e = add(&mut rt, dir.path(), Kind::Photos).unwrap_err();
+        assert!(message(&e, Op::AddPhotos).starts_with("Die Fotosuche ist abgeschaltet"));
+        assert!(message(&e, Op::Add).starts_with("Die semantische Suche ist abgeschaltet"));
+        remove(&mut rt, "1", Some(Kind::Photos)).unwrap();
+        assert_eq!(rt.calls[3].1, json!({"index":"1","kind":"photos"}));
+        // Notes stay the default: nothing new for an old runtime.
+        let mut rt = Fake::with([Ok(json!({"index":"1","approved":"now"}))]);
+        add(&mut rt, dir.path(), Kind::Notes).unwrap();
+        assert!(rt.calls[0].1.get("kind").is_none());
+    }
+
+    #[test]
+    fn the_photo_model_state_follows_the_settings() {
+        let _l = scoped(Lang::De);
+        let dir = emberwick_core::files::TestDir::new("search-page-photo-model");
+        let mut config = Config::default();
+        let missing = photo_model_state(&config, dir.path());
+        assert_eq!(missing.state, 1);
+        assert!(missing.name.contains("SigLIP"), "{}", missing.name);
+        assert!(missing.text.starts_with("Nicht installiert"));
+        config.runtime.photos.enabled = false;
+        assert_eq!(photo_model_state(&config, dir.path()).state, 2);
+    }
+
+    #[test]
     fn a_taken_hotkey_is_named() {
         let _l = scoped(Lang::De);
         let taken = Some(HotkeyState::Taken);
@@ -657,8 +1016,9 @@ mod tests {
     fn the_demo_runtime_lists_and_forgets() {
         let mut rt = demo::Demo;
         let before = list(&mut rt).unwrap();
-        assert_eq!(before.len(), 3);
+        assert_eq!(of_kind(&before, Kind::Notes).len(), 3);
+        assert_eq!(of_kind(&before, Kind::Photos).len(), 2);
         assert!(before.iter().all(|f| !f.path.is_empty()));
-        assert!(matches!(add(&mut rt, Path::new(r"C:\x")), Err(Failure::Rpc { code: code::CONSENT_UNAVAILABLE, .. })));
+        assert!(matches!(add(&mut rt, Path::new(r"C:\x"), Kind::Photos), Err(Failure::Rpc { code: code::CONSENT_UNAVAILABLE, .. })));
     }
 }

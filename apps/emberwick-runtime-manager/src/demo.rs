@@ -41,6 +41,17 @@ impl Default for Consent {
                     r"D:\Projekte\Notizen",
                     118_000,
                 ),
+                {
+                    let mut photos = request(
+                        "demo-3",
+                        "emberwick-runtime",
+                        r"C:\Users\Anna\AppData\Local\Programs\Emberwick\emberwick.exe",
+                        r"C:\Users\Anna\Pictures",
+                        119_000,
+                    );
+                    photos["content"] = json!("photos");
+                    photos
+                },
             ],
         }
     }
@@ -84,6 +95,12 @@ impl Default for Runtime {
             r"C:\Users\Anna\AppData\Local\Programs\Obsidian\Obsidian.exe",
             12,
         );
+        let mut photo_app = app(
+            "emberwick-runtime",
+            r"C:\Users\Anna\AppData\Local\Programs\Emberwick\emberwick.exe",
+            2,
+        );
+        photo_app["content"] = json!(["photos"]);
         Runtime {
             folders: vec![
                 json!({
@@ -100,6 +117,14 @@ impl Default for Runtime {
                     "db_bytes": 3_900_000,
                     "apps": [app("", r"C:\Users\Anna\Tools\notizen-suche.exe", 1)],
                 }),
+                json!({
+                    "index": "5be0d17a9c3f2e48", "path": r"C:\Users\Anna\Pictures",
+                    "state": "ready", "db_bytes": 13_600_000,
+                    "photos": {"photos": 4211, "embedded": 4180, "pending": 0, "synced_at": now - 40 * 60_000,
+                               "skipped": {"heic_codec": 27, "codec": 0, "too_small": 4, "unreadable": 0}},
+                    "synced_at": now - 40 * 60_000,
+                    "apps": [photo_app],
+                }),
             ],
             syncing: HashMap::new(),
         }
@@ -115,6 +140,7 @@ impl Runtime {
             "embed": module("loaded", true),
             "index": module("idle", false),
             "tts": module("idle", false),
+            "photos": module("idle", false),
         }})
     }
 }

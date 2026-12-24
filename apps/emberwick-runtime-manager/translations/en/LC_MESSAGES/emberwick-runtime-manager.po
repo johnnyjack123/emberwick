@@ -13,11 +13,17 @@ msgstr "Share a folder for search?"
 msgid "„{}“ möchte diesen Ordner durchsuchen:"
 msgstr "\"{}\" wants to search this folder:"
 
+msgid "„{}“ möchte die Fotos in diesem Ordner durchsuchen:"
+msgstr "\"{}\" wants to search the photos in this folder:"
+
 msgid "Programm"
 msgstr "Program"
 
 msgid "Nur lesen: Notizen (.md, .txt) in diesem Ordner und seinen Unterordnern werden für die Suche gelesen, nie verändert."
 msgstr "Read only: notes (.md, .txt) in this folder and its subfolders are read for searching, never changed."
+
+msgid "Nur lesen: Fotos (JPEG, PNG, HEIC, RAW …) in diesem Ordner und seinen Unterordnern werden für die Suche gelesen, nie verändert."
+msgstr "Read only: photos (JPEG, PNG, HEIC, RAW …) in this folder and its subfolders are read for searching, never changed."
 
 msgid "Das Indexieren läuft im Hintergrund und nur am Netzteil."
 msgstr "Indexing runs in the background and only on AC power."
@@ -103,8 +109,8 @@ msgstr "Revoke"
 msgid "Index"
 msgstr "Index"
 
-msgid "Die Ordner der semantischen Suche. Neue und geänderte Notizen werden alle 15 Minuten am Netzteil eingelesen."
-msgstr "The folders of the semantic search. New and changed notes are read every 15 minutes on AC power."
+msgid "Die Ordner der Notiz- und Fotosuche. Neue und geänderte Notizen und Fotos werden alle 15 Minuten am Netzteil eingelesen."
+msgstr "The folders of the note and photo search. New and changed notes and photos are read every 15 minutes on AC power."
 
 msgid "Noch ist kein Ordner indexiert."
 msgstr "No folder is indexed yet."

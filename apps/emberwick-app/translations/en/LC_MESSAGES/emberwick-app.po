@@ -221,8 +221,8 @@ msgstr "Embedding model"
 msgid "Zu den Modellen"
 msgstr "Go to Models"
 
-msgid "Der Launcher findet Apps, Dateien und Notizen von überall: Tastenkürzel drücken, tippen, mit der Eingabetaste öffnen."
-msgstr "The launcher finds apps, files and notes from anywhere: press the shortcut, type, open with Enter."
+msgid "Der Launcher findet Apps, Dateien, Notizen und Fotos von überall: Tastenkürzel drücken, tippen, mit der Eingabetaste öffnen."
+msgstr "The launcher finds apps, files, notes and photos from anywhere: press the shortcut, type, open with Enter."
 
 msgid "Tastenkürzel belegt"
 msgstr "Shortcut taken"
@@ -335,3 +335,24 @@ msgstr "Triggers"
 
 msgid "Aktualisieren"
 msgstr "Refresh"
+
+msgid "Aus der Fotosuche entfernen"
+msgstr "Remove from the photo search"
+
+msgid "Ordner für die Fotosuche"
+msgstr "Folders for the photo search"
+
+msgid "Fotos in diesen Ordnern findet der Launcher nach dem, was sie zeigen („Hund am Strand“), und nach Schlagwörtern. Die Fotos werden nur gelesen, nie verändert; neue werden am Netzteil eingelesen, die neuesten zuerst."
+msgstr "The launcher finds photos in these folders by what they show (\"dog on the beach\") and by tags. The photos are only read, never changed; new ones are read while plugged in, newest first."
+
+msgid "Fotomodell"
+msgstr "Photo model"
+
+msgid "Noch keine Fotoordner. Füge zum Beispiel deinen Bilder-Ordner hinzu."
+msgstr "No photo folders yet. Add your Pictures folder, for example."
+
+msgid "Warte auf deine Zustimmung … Ein Fenster der Laufzeit-Verwaltung fragt, ob die Fotos im Ordner durchsucht werden dürfen."
+msgstr "Waiting for your permission… A window of the runtime manager asks whether the photos in the folder may be searched."
+
+msgid "Fotoordner hinzufügen …"
+msgstr "Add photo folder…"

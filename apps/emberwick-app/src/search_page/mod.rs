@@ -1,5 +1,5 @@
 //! Suche page: the launcher's settings (rows of the settings form, see
-//! `settings::on_search_page`) and the folders its notes search may read.
+//! `settings::on_search_page`) and the folders its notes and photo search may read.
 //!
 //! Every runtime call runs on a thread of its own with a fresh connection: adding a
 //! folder waits up to two minutes for the user's consent, and the list must keep
@@ -20,7 +20,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, Timer, VecModel};
 
 use crate::ui::{self, Severity};
 use crate::{AppWindow, FolderRow, SearchState};
-use logic::{Failure, Folder, Op, Runtime};
+use logic::{Failure, Folder, Kind, Op, Runtime};
 
 /// Page index in `ui/app.slint`.
 pub const PAGE: i32 = 4;
@@ -30,6 +30,7 @@ const POLL: Duration = Duration::from_secs(1);
 struct Ctl {
     folders: Vec<Folder>,
     rows: Rc<VecModel<FolderRow>>,
+    photo_rows: Rc<VecModel<FolderRow>>,
     visible: bool,
     listing: bool,
     poll: Timer,
@@ -47,12 +48,15 @@ fn with<R>(f: impl FnOnce(&mut Ctl) -> R) -> Option<R> {
 
 pub fn init(ui: &AppWindow, demo: bool) {
     let rows = Rc::new(VecModel::<FolderRow>::default());
+    let photo_rows = Rc::new(VecModel::<FolderRow>::default());
     let state = ui.global::<SearchState>();
     state.set_folders(ModelRc::from(rows.clone()));
+    state.set_photo_folders(ModelRc::from(photo_rows.clone()));
     CTL.with(|c| {
         *c.borrow_mut() = Some(Ctl {
             folders: Vec::new(),
             rows,
+            photo_rows,
             visible: false,
             listing: false,
             poll: Timer::default(),
@@ -61,9 +65,13 @@ pub fn init(ui: &AppWindow, demo: bool) {
     });
 
     let w = ui.as_weak();
-    state.on_add_folder(move || add_folder(&w.unwrap()));
+    state.on_add_folder(move || add_folder(&w.unwrap(), Kind::Notes));
     let w = ui.as_weak();
-    state.on_remove_folder(move |index| ask_remove(&w.unwrap(), &index));
+    state.on_add_photo_folder(move || add_folder(&w.unwrap(), Kind::Photos));
+    let w = ui.as_weak();
+    state.on_remove_folder(move |index, kind| {
+        ask_remove(&w.unwrap(), &index, Kind::parse(&kind).unwrap_or(Kind::Notes))
+    });
     let w = ui.as_weak();
     state.on_sync_folder(move |index| sync(&w.unwrap(), Some(index.to_string())));
     let w = ui.as_weak();
@@ -194,24 +202,29 @@ fn load(ui: &AppWindow) {
 
 fn show_rows() {
     with(|c| {
-        let rows: Vec<FolderRow> = c
-            .folders
-            .iter()
-            .map(|f| {
-                let (status, tone) = f.status();
-                FolderRow {
-                    index: f.index.as_str().into(),
-                    name: f.name().into(),
-                    path: f.path.as_str().into(),
-                    status: status.into(),
-                    detail: f.detail().into(),
-                    tone: tone.as_int(),
-                    busy: f.busy(),
-                    progress: f.progress(),
-                }
-            })
-            .collect();
-        c.rows.set_vec(rows);
+        let row = |f: &Folder, kind: Kind| {
+            let ((status, tone), detail, progress, hint) = match kind {
+                Kind::Notes => (f.status(), f.detail(), f.progress(), String::new()),
+                Kind::Photos => (f.photo_status(), f.photo_detail(), f.photo_progress(), f.photo_hint()),
+            };
+            FolderRow {
+                index: f.index.as_str().into(),
+                kind: kind.as_str().into(),
+                name: f.name().into(),
+                path: f.path.as_str().into(),
+                status: status.into(),
+                detail: detail.into(),
+                tone: tone.as_int(),
+                busy: f.busy(),
+                progress,
+                hint: hint.into(),
+            }
+        };
+        let notes = logic::of_kind(&c.folders, Kind::Notes);
+        let photos = logic::of_kind(&c.folders, Kind::Photos);
+        c.rows.set_vec(notes.iter().map(|f| row(f, Kind::Notes)).collect::<Vec<_>>());
+        c.photo_rows
+            .set_vec(photos.iter().map(|f| row(f, Kind::Photos)).collect::<Vec<_>>());
     });
 }
 
@@ -222,6 +235,10 @@ fn show_model(ui: &AppWindow) {
     state.set_model_name(m.name.into());
     state.set_model_status(m.text.into());
     state.set_model_state(m.state);
+    let p = logic::photo_model_state(&config, &emberwick_core::paths::models_dir());
+    state.set_photo_model_name(p.name.into());
+    state.set_photo_model_status(p.text.into());
+    state.set_photo_model_state(p.state);
 }
 
 /// Asks the background process how it registered the launcher hotkey.
@@ -246,30 +263,54 @@ fn refresh_hotkey(ui: &AppWindow, after: Duration) {
     });
 }
 
-fn add_folder(ui: &AppWindow) {
-    if ui.global::<SearchState>().get_adding() {
+fn add_folder(ui: &AppWindow, kind: Kind) {
+    let state = ui.global::<SearchState>();
+    let busy = match kind {
+        Kind::Notes => state.get_adding(),
+        Kind::Photos => state.get_adding_photos(),
+    };
+    if busy {
         return;
     }
     let owner = crate::win::hwnd(ui.window());
     let Some(folder) = crate::win::pick_folder_dialog(owner) else {
         return;
     };
-    let state = ui.global::<SearchState>();
-    state.set_adding(true);
-    state.set_status(SharedString::new());
-    emberwick_core::info!("Ordner für die Notizsuche angefragt: {}", folder.display());
+    match kind {
+        Kind::Notes => {
+            state.set_adding(true);
+            state.set_status(SharedString::new());
+            emberwick_core::info!("Ordner für die Notizsuche angefragt: {}", folder.display());
+        }
+        Kind::Photos => {
+            state.set_adding_photos(true);
+            state.set_photo_status(SharedString::new());
+            emberwick_core::info!("Ordner für die Fotosuche angefragt: {}", folder.display());
+        }
+    }
     run(
         ui,
-        move |rt| logic::add(rt, &folder),
-        |ui, result| {
+        move |rt| logic::add(rt, &folder, kind),
+        move |ui, result| {
             let state = ui.global::<SearchState>();
-            state.set_adding(false);
+            match kind {
+                Kind::Notes => state.set_adding(false),
+                Kind::Photos => state.set_adding_photos(false),
+            }
             match result {
                 Ok(text) => ui::toast(ui, &text, Severity::Success),
                 Err(e) => {
                     emberwick_core::warn!("Ordner nicht hinzugefügt: {e:?}");
-                    state.set_status(logic::message(&e, Op::Add).into());
-                    state.set_status_kind(2);
+                    match kind {
+                        Kind::Notes => {
+                            state.set_status(logic::message(&e, Op::Add).into());
+                            state.set_status_kind(2);
+                        }
+                        Kind::Photos => {
+                            state.set_photo_status(logic::message(&e, Op::AddPhotos).into());
+                            state.set_photo_status_kind(2);
+                        }
+                    }
                 }
             }
             load(ui);
@@ -277,7 +318,7 @@ fn add_folder(ui: &AppWindow) {
     );
 }
 
-fn ask_remove(ui: &AppWindow, index: &str) {
+fn ask_remove(ui: &AppWindow, index: &str, kind: Kind) {
     let name = with(|c| {
         c.folders
             .iter()
@@ -286,30 +327,60 @@ fn ask_remove(ui: &AppWindow, index: &str) {
     })
     .flatten()
     .unwrap_or_default();
+    let (title, text) = match kind {
+        Kind::Notes => (
+            tr!(
+                "„{name}“ aus der Notizsuche entfernen?",
+                "Remove \"{name}\" from the notes search?",
+                name = name
+            ),
+            tr!(
+                "Der Launcher findet die Notizen darin dann nicht mehr. Die Notizen selbst bleiben unverändert; nutzt kein anderes Programm den Ordner, wird nur sein Suchindex gelöscht.",
+                "The launcher won't find its notes any more. The notes themselves stay as they are; if no other program uses the folder, only its search index is deleted."
+            ),
+        ),
+        Kind::Photos => (
+            tr!(
+                "„{name}“ aus der Fotosuche entfernen?",
+                "Remove \"{name}\" from the photo search?",
+                name = name
+            ),
+            tr!(
+                "Der Launcher findet die Fotos darin dann nicht mehr. Die Fotos selbst bleiben unverändert; nutzt kein anderes Programm sie, werden nur ihre Vektoren und Schlagwörter gelöscht.",
+                "The launcher won't find its photos any more. The photos themselves stay as they are; if no other program uses them, only their vectors and tags are deleted."
+            ),
+        ),
+    };
     ui::confirm(
         ui,
-        &tr!(
-            "„{name}“ aus der Notizsuche entfernen?",
-            "Remove \"{name}\" from the notes search?",
-            name = name
-        ),
-        tr!(
-            "Der Launcher findet die Notizen darin dann nicht mehr. Die Notizen selbst bleiben unverändert; nutzt kein anderes Programm den Ordner, wird nur sein Suchindex gelöscht.",
-            "The launcher won't find its notes any more. The notes themselves stay as they are; if no other program uses the folder, only its search index is deleted."
-        ),
+        &title,
+        text,
         tr!("Entfernen", "Remove"),
-        &format!("{REMOVE_ACTION}{index}"),
+        &format!("{REMOVE_ACTION}{}:{index}", kind.as_str()),
     );
 }
 
 /// Dialog action prefix of [`ask_remove`], handled by [`remove_confirmed`].
 pub const REMOVE_ACTION: &str = "remove-folder:";
 
-pub fn remove_confirmed(ui: &AppWindow, index: &str) {
-    let index = index.to_string();
+/// `what` is `<kind>:<index>`.
+pub fn remove_confirmed(ui: &AppWindow, what: &str) {
+    let (kind, index) = match what.split_once(':') {
+        Some((k, i)) => (Kind::parse(k).unwrap_or(Kind::Notes), i.to_string()),
+        None => (Kind::Notes, what.to_string()),
+    };
+    // Name the kind only where it matters: a folder shared for both keeps the other.
+    let both = with(|c| {
+        c.folders
+            .iter()
+            .find(|f| f.index == index)
+            .is_some_and(|f| f.content.len() > 1)
+    })
+    .unwrap_or(false);
+    let kind = both.then_some(kind);
     run(
         ui,
-        move |rt| logic::remove(rt, &index),
+        move |rt| logic::remove(rt, &index, kind),
         |ui, result| {
             match result {
                 Ok(()) => ui::toast(

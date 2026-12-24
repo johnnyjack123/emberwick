@@ -311,6 +311,7 @@ fn show(ui: &ConsentWindow, view: &View) {
     state.set_app_name(format::app_name(&r.app_name).into());
     state.set_app_exe(r.app_exe.clone().into());
     state.set_folder(r.folder.clone().into());
+    state.set_photos(r.content == emberwick_runtime_client::consent::CONTENT_PHOTOS);
     state.set_position(if view.total > 1 {
         tr!(
             "Anfrage {n} von {total}",

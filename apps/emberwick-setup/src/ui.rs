@@ -26,6 +26,7 @@ const R_OCR: i32 = 101;
 const R_ALL: i32 = 102;
 const R_NONE: i32 = 103;
 const R_SEARCH: i32 = 104;
+const R_PHOTOS: i32 = 105;
 const B_NO_KEY: i32 = 110;
 const B_USE_KEY: i32 = 120;
 const B_HOTKEY: i32 = 121;
@@ -283,6 +284,14 @@ impl Wizard {
                     ),
                 ),
                 (
+                    R_PHOTOS,
+                    tr!(
+                        "Dazu die Fotosuche nach Bildinhalt ({size})",
+                        "Plus photo search by what photos show ({size})",
+                        size = size(Models::Photos.packages())
+                    ),
+                ),
+                (
                     R_NONE,
                     tr!(
                         "Jetzt keine Modelle laden (geht später in der App)",
@@ -295,6 +304,7 @@ impl Wizard {
                 Models::Ocr => R_OCR,
                 Models::All => R_ALL,
                 Models::Search => R_SEARCH,
+                Models::Photos => R_PHOTOS,
                 Models::None => R_NONE,
             },
             verification: Some((
@@ -706,6 +716,7 @@ impl Flow for Wizard {
                 self.models = match id {
                     R_ALL => Models::All,
                     R_SEARCH => Models::Search,
+                    R_PHOTOS => Models::Photos,
                     R_NONE => Models::None,
                     _ => Models::Ocr,
                 };
@@ -790,7 +801,9 @@ fn default_models(env: &Env) -> Models {
     let complete = |id| {
         Package::by_id(id).is_some_and(|p| p.scan(&env.layout.models_dir).state == State::Complete)
     };
-    if complete("embed-gemma") && complete("parakeet") {
+    if complete("photos") && complete("embed-gemma") && complete("parakeet") {
+        Models::Photos
+    } else if complete("embed-gemma") && complete("parakeet") {
         Models::Search
     } else if complete("parakeet") {
         Models::All

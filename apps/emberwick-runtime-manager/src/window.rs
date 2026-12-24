@@ -620,26 +620,40 @@ fn glyph(id: &str) -> &'static str {
         "embed" => "\u{E8F1}",
         "tts" => "\u{E767}",
         "wakeword" => "\u{E8D6}",
+        "photos" => "\u{E91B}",
         _ => "\u{E721}",
     }
 }
 
+/// What an approval lets a program read; approvals from before photos are for notes.
+fn approval_content(a: &Value) -> Vec<String> {
+    match a["content"].as_array() {
+        Some(list) => list.iter().filter_map(|c| c.as_str().map(str::to_string)).collect(),
+        None => vec!["notes".into()],
+    }
+}
+
 /// Who uses a module. Screen search and the assistant load the text and speech models
-/// themselves; the semantic search is used by the programs with approved folders.
+/// themselves; the semantic search is used by the programs with approved folders, the
+/// embedding model by those reading notes, the photo model by those reading photos.
 fn users(m: &Module, folders: &[Value]) -> Vec<String> {
+    let reading = |content: Option<&str>| {
+        let mut names: Vec<String> = folders
+            .iter()
+            .flat_map(|f| f["apps"].as_array().cloned().unwrap_or_default())
+            .filter(|a| content.is_none_or(|c| approval_content(a).iter().any(|x| x == c)))
+            .map(|a| format::app_name(a["name"].as_str().unwrap_or_default()))
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    };
     match m.id {
         "ocr" => vec![app::SCREEN_SEARCH.get().into(), app::ASSISTANT.get().into()],
         "stt" | "wakeword" => vec![app::ASSISTANT.get().into()],
-        "embed" | "index" => {
-            let mut names: Vec<String> = folders
-                .iter()
-                .flat_map(|f| f["apps"].as_array().cloned().unwrap_or_default())
-                .map(|a| format::app_name(a["name"].as_str().unwrap_or_default()))
-                .collect();
-            names.sort();
-            names.dedup();
-            names
-        }
+        "embed" => reading(Some("notes")),
+        "photos" => reading(Some("photos")),
+        "index" => reading(None),
         _ => Vec::new(),
     }
 }
@@ -801,19 +815,25 @@ fn app_rows(folders: &[Value]) -> Vec<AppRow> {
                 .as_i64()
                 .map(format::when)
                 .unwrap_or_default();
+            let content = approval_content(a);
+            let what = match (content.iter().any(|c| c == "notes"), content.iter().any(|c| c == "photos")) {
+                (true, true) => tr!("Notizen und Fotos", "Notes and photos"),
+                (false, true) => tr!("Fotos", "Photos"),
+                _ => tr!("Notizen", "Notes"),
+            };
+            let since = if a["via"] == "dev-auto-approve" {
+                tr!(
+                    "Ohne Rückfrage freigegeben (Entwicklung) am {when}",
+                    "Approved without asking (development) on {when}",
+                    when = since
+                )
+            } else {
+                tr!("Freigegeben am {when}", "Approved on {when}", when = since)
+            };
             group.folders.push(FolderRow {
                 index: f["index"].as_str().unwrap_or_default().into(),
                 path: f["path"].as_str().unwrap_or_default().into(),
-                since: if a["via"] == "dev-auto-approve" {
-                    tr!(
-                        "Ohne Rückfrage freigegeben (Entwicklung) am {when}",
-                        "Approved without asking (development) on {when}",
-                        when = since
-                    )
-                } else {
-                    tr!("Freigegeben am {when}", "Approved on {when}", when = since)
-                }
-                .into(),
+                since: format!("{what} · {since}").into(),
                 app: app_identity(a).to_string().into(),
             });
         }
@@ -845,14 +865,38 @@ fn index_row(f: &Value) -> IndexRow {
         ),
         _ => (tr!("Noch nicht abgeglichen", "Not synced yet"), NEUTRAL),
     };
-    let mut details = vec![
-        tr!("{n} Notizen", "{n} notes", n = format::count(n("files"))),
-        tr!(
+    let mut details = Vec::new();
+    // A folder shared only for photos has no notes to count, and the other way round.
+    if f.get("files").is_some() {
+        details.push(tr!("{n} Notizen", "{n} notes", n = format::count(n("files"))));
+        details.push(tr!(
             "{n} Abschnitte",
             "{n} sections",
             n = format::count(n("chunks"))
-        ),
-    ];
+        ));
+    }
+    let photos = &f["photos"];
+    if photos.is_object() {
+        let p = |k: &str| photos[k].as_u64().unwrap_or(0);
+        details.push(tr!("{n} Fotos", "{n} photos", n = format::count(p("embedded"))));
+        let skipped: u64 = photos["skipped"]
+            .as_object()
+            .map_or(0, |o| o.values().filter_map(Value::as_u64).sum());
+        if skipped > 0 {
+            details.push(tr!(
+                "{n} übersprungen",
+                "{n} skipped",
+                n = format::count(skipped)
+            ));
+        }
+        if p("pending") > 0 {
+            details.push(tr!(
+                "{n} Fotos warten",
+                "{n} photos waiting",
+                n = format::count(p("pending"))
+            ));
+        }
+    }
     if let Some(bytes) = f["db_bytes"].as_u64() {
         details.push(human_size(bytes));
     }

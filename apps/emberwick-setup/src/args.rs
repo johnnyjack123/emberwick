@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! emberwick-setup.exe                                   interactive install or update
-//! emberwick-setup.exe --silent [--copilot-key yes|no] [--models keine|ocr|alle|suche] [--[no-]autostart]
+//! emberwick-setup.exe --silent [--copilot-key yes|no] [--models keine|ocr|alle|suche|fotos] [--[no-]autostart]
 //! emberwick-setup.exe --dry-run --target <dir> [...]    unpacks into <dir>, only logs system changes
 //! uninstall.exe --uninstall [--silent] [--delete-data]
 //! emberwick-setup.exe --trust-certificate               elevated helper, started by the setup itself
@@ -34,6 +34,8 @@ pub enum Models {
     /// Plus the embedding model of the semantic search (EmbeddingGemma, under the
     /// Gemma Terms of Use).
     Search,
+    /// Plus the photo model of the photo search (SigLIP 2, Apache 2.0).
+    Photos,
 }
 
 impl Models {
@@ -44,6 +46,7 @@ impl Models {
             Models::Ocr => &["ocr"],
             Models::All => &["ocr", "vad", "parakeet", "wakeword"],
             Models::Search => &["ocr", "vad", "parakeet", "wakeword", "embed-gemma"],
+            Models::Photos => &["ocr", "vad", "parakeet", "wakeword", "embed-gemma", "photos"],
         }
     }
 }
@@ -126,10 +129,11 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                     "ocr" | "text" => Models::Ocr,
                     "all" | "alle" => Models::All,
                     "search" | "suche" => Models::Search,
+                    "photos" | "fotos" => Models::Photos,
                     other => {
                         return Err(tr!(
-                            "--models: „{other}“ (keine, ocr, alle oder suche)",
-                            "--models: \"{other}\" (none, ocr, all or search)",
+                            "--models: „{other}“ (keine, ocr, alle, suche oder fotos)",
+                            "--models: \"{other}\" (none, ocr, all, search or photos)",
                             other = other
                         ));
                     }
@@ -227,6 +231,8 @@ mod tests {
         assert!(p(&["--copilot-key", "vielleicht"]).is_err());
         assert!(p(&["--models"]).is_err());
         assert_eq!(p(&["--models", "Suche"]).unwrap().models, Some(Models::Search));
+        assert_eq!(p(&["--models", "fotos"]).unwrap().models, Some(Models::Photos));
+        assert_eq!(p(&["--models", "photos"]).unwrap().models, Some(Models::Photos));
     }
 
     #[test]
@@ -262,7 +268,7 @@ mod tests {
 
     #[test]
     fn model_choices_name_catalog_packages() {
-        for m in [Models::None, Models::Ocr, Models::All, Models::Search] {
+        for m in [Models::None, Models::Ocr, Models::All, Models::Search, Models::Photos] {
             for id in m.packages() {
                 assert!(emberwick_models::Package::by_id(id).is_some(), "{id}");
             }
@@ -273,7 +279,7 @@ mod tests {
                 .iter()
                 .any(|id| emberwick_models::Package::by_id(id).is_some_and(|p| p.terms.is_some()))
         };
-        assert!(with_terms(Models::Search));
+        assert!(with_terms(Models::Search) && with_terms(Models::Photos));
         assert!(!with_terms(Models::All) && !with_terms(Models::Ocr));
         // The wake word needs the voice activity detection it comes with.
         for m in [Models::All, Models::Search] {

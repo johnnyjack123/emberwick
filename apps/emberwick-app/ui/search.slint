@@ -1,4 +1,4 @@
-// Suche: the launcher's settings and the folders its notes search may read.
+// Suche: the launcher's settings and the folders its notes and photo search may read.
 
 import { ScrollView, Button, Spinner, ProgressIndicator } from "std-widgets.slint";
 import { Theme, Glyph } from "@fluent/theme.slint";
@@ -8,6 +8,8 @@ import { SettingCard, SaveBar, SettingsState, SettingRow } from "settings.slint"
 // tone: 0 up to date, 1 sync queued or running, 2 waiting (power, model).
 export struct FolderRow {
     index: string,
+    // "notes" or "photos": the list the row is in.
+    kind: string,
     name: string,
     path: string,
     status: string,
@@ -16,15 +18,19 @@ export struct FolderRow {
     busy: bool,
     // 0…1, or negative while the runtime does not know how far it is.
     progress: float,
+    // Why photos were skipped and what helps; empty for none.
+    hint: string,
 }
 
 export global SearchState {
     // The launcher's rows of the settings form.
     in property <[SettingRow]> rows;
     in property <[FolderRow]> folders;
+    in property <[FolderRow]> photo-folders;
     in property <bool> loading;
     // A folder is being added: the runtime waits for the user's consent.
     in property <bool> adding;
+    in property <bool> adding-photos;
     // Result of the last action or why the list is missing; 2 warning, 3 error.
     in property <string> status;
     in property <int> status-kind;
@@ -33,9 +39,17 @@ export global SearchState {
     in property <string> model-status;
     // 0 ready, 1 missing or incomplete, 2 switched off.
     in property <int> model-state;
+    in property <string> photo-model-name;
+    in property <string> photo-model-status;
+    in property <int> photo-model-state;
+    // Result of the last photo folder action; 2 warning, 3 error.
+    in property <string> photo-status;
+    in property <int> photo-status-kind;
 
     callback add-folder();
-    callback remove-folder(string);
+    callback add-photo-folder();
+    // index, kind
+    callback remove-folder(string, string);
     callback sync-folder(string);
     callback sync-all();
     callback open-folder(string);
@@ -55,7 +69,7 @@ component FolderCard inherits Card {
             spacing: 16px;
             Icon {
                 min-height: 40px;
-                glyph: Glyph.folder;
+                glyph: folder.kind == "photos" ? Glyph.image : Glyph.folder;
                 width: 20px;
             }
             VerticalLayout {
@@ -97,6 +111,25 @@ component FolderCard inherits Card {
                     color: Theme.text-tertiary;
                     wrap: word-wrap;
                 }
+                if folder.hint != "": HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    Icon {
+                        glyph: Glyph.info;
+                        font-size: 12px;
+                        width: 14px;
+                        color: Theme.caution;
+                        vertical-alignment: top;
+                    }
+                    Text {
+                        text: folder.hint;
+                        font-size: 12px;
+                        color: Theme.text-secondary;
+                        wrap: word-wrap;
+                        horizontal-stretch: 1;
+                        accessible-role: text;
+                    }
+                }
             }
             HorizontalLayout {
                 horizontal-stretch: 0;
@@ -117,9 +150,9 @@ component FolderCard inherits Card {
                 }
                 IconButton {
                     glyph: Glyph.delete;
-                    tooltip: @tr("Aus der Notizsuche entfernen");
+                    tooltip: folder.kind == "photos" ? @tr("Aus der Fotosuche entfernen") : @tr("Aus der Notizsuche entfernen");
                     width: 32px;
-                    clicked => { SearchState.remove-folder(folder.index); }
+                    clicked => { SearchState.remove-folder(folder.index, folder.kind); }
                 }
             }
         }
@@ -135,6 +168,11 @@ component FolderCard inherits Card {
 }
 
 component ModelCard inherits Card {
+    in property <string> name;
+    in property <string> fallback;
+    in property <string> status;
+    // 0 ready, 1 missing or incomplete, 2 switched off.
+    in property <int> state;
     VerticalLayout {
         padding: 16px;
         padding-top: 12px;
@@ -151,7 +189,7 @@ component ModelCard inherits Card {
                 spacing: 2px;
                 alignment: center;
                 Text {
-                    text: SearchState.model-name != "" ? SearchState.model-name : @tr("Einbettungsmodell");
+                    text: root.name != "" ? root.name : root.fallback;
                     color: Theme.text;
                     wrap: word-wrap;
                 }
@@ -159,13 +197,13 @@ component ModelCard inherits Card {
                     spacing: 6px;
                     alignment: start;
                     Icon {
-                        glyph: SearchState.model-state == 0 ? Glyph.check : Glyph.warning;
+                        glyph: root.state == 0 ? Glyph.check : Glyph.warning;
                         font-size: 12px;
                         width: 14px;
-                        color: SearchState.model-state == 0 ? Theme.success : Theme.caution;
+                        color: root.state == 0 ? Theme.success : Theme.caution;
                     }
                     Text {
-                        text: SearchState.model-status;
+                        text: root.status;
                         font-size: 12px;
                         color: Theme.text-secondary;
                         wrap: word-wrap;
@@ -173,7 +211,7 @@ component ModelCard inherits Card {
                     }
                 }
             }
-            if SearchState.model-state == 1: VerticalLayout {
+            if root.state == 1: VerticalLayout {
                 horizontal-stretch: 0;
                 alignment: center;
                 Button {
@@ -222,7 +260,7 @@ export component SearchPage inherits VerticalLayout {
                 text: @tr("Suche");
             }
             Text {
-                text: @tr("Der Launcher findet Apps, Dateien und Notizen von überall: Tastenkürzel drücken, tippen, mit der Eingabetaste öffnen.");
+                text: @tr("Der Launcher findet Apps, Dateien, Notizen und Fotos von überall: Tastenkürzel drücken, tippen, mit der Eingabetaste öffnen.");
                 color: Theme.text-secondary;
                 wrap: word-wrap;
             }
@@ -238,7 +276,12 @@ export component SearchPage inherits VerticalLayout {
                 title: @tr("Ordner für die Notizsuche");
                 help: @tr("Notizen in diesen Ordnern findet der Launcher nach ihrer Bedeutung, nicht nur nach Wörtern. Sie werden auf diesem Gerät indexiert und alle 15 Minuten abgeglichen; neue Notizen nur am Netzteil.");
             }
-            ModelCard { }
+            ModelCard {
+                name: SearchState.model-name;
+                fallback: @tr("Einbettungsmodell");
+                status: SearchState.model-status;
+                state: SearchState.model-state;
+            }
             if SearchState.status != "": VerticalLayout {
                 padding-top: 4px;
                 padding-bottom: 4px;
@@ -314,6 +357,69 @@ export component SearchPage inherits VerticalLayout {
                     text: @tr("Neu laden");
                     height: 32px;
                     clicked => { SearchState.reload(); }
+                }
+            }
+
+            Heading {
+                title: @tr("Ordner für die Fotosuche");
+                help: @tr("Fotos in diesen Ordnern findet der Launcher nach dem, was sie zeigen („Hund am Strand“), und nach Schlagwörtern. Die Fotos werden nur gelesen, nie verändert; neue werden am Netzteil eingelesen, die neuesten zuerst.");
+            }
+            ModelCard {
+                name: SearchState.photo-model-name;
+                fallback: @tr("Fotomodell");
+                status: SearchState.photo-model-status;
+                state: SearchState.photo-model-state;
+            }
+            if SearchState.photo-status != "": VerticalLayout {
+                padding-top: 4px;
+                padding-bottom: 4px;
+                InfoBar {
+                    severity: SearchState.photo-status-kind;
+                    message: SearchState.photo-status;
+                }
+            }
+            if !SearchState.loading && SearchState.photo-folders.length == 0 && SearchState.status == "": Card {
+                VerticalLayout {
+                    padding: 16px;
+                    Text {
+                        text: @tr("Noch keine Fotoordner. Füge zum Beispiel deinen Bilder-Ordner hinzu.");
+                        color: Theme.text-secondary;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+            for f in SearchState.photo-folders: VerticalLayout {
+                padding-bottom: 4px;
+                FolderCard {
+                    folder: f;
+                }
+            }
+            if SearchState.adding-photos: Card {
+                HorizontalLayout {
+                    padding: 16px;
+                    spacing: 12px;
+                    Spinner {
+                        width: 20px;
+                        height: 20px;
+                        indeterminate: true;
+                    }
+                    Text {
+                        text: @tr("Warte auf deine Zustimmung … Ein Fenster der Laufzeit-Verwaltung fragt, ob die Fotos im Ordner durchsucht werden dürfen.");
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+            HorizontalLayout {
+                padding-top: 12px;
+                spacing: 8px;
+                alignment: start;
+                Button {
+                    text: @tr("Fotoordner hinzufügen …");
+                    primary: true;
+                    enabled: !SearchState.adding-photos;
+                    clicked => { SearchState.add-photo-folder(); }
                 }
             }
 

@@ -568,7 +568,7 @@ component IndexPage inherits ScrollView {
         alignment: start;
         PageIntro {
             title: @tr("Index");
-            text: @tr("Die Ordner der semantischen Suche. Neue und geänderte Notizen werden alle 15 Minuten am Netzteil eingelesen.");
+            text: @tr("Die Ordner der Notiz- und Fotosuche. Neue und geänderte Notizen und Fotos werden alle 15 Minuten am Netzteil eingelesen.");
         }
         if IndexState.loaded && IndexState.indexes.length == 0: Text {
             text: @tr("Noch ist kein Ordner indexiert.");
