@@ -28,6 +28,8 @@ pub const EMBED_E5: &str = "e5";
 pub const TEST_AUDIO: &str = "testaudio";
 /// The spike's screenshots and crops (`spikes/ocr-paddle/testdata`).
 pub const TEST_IMAGES: &str = "testimages";
+/// A German Windows voice (OneCore), for read-aloud; not on the CI runners.
+pub const ONECORE_DE: &str = "onecore-de";
 
 /// Whether every `(group, path)` of `needs` exists. If not, the calling test
 /// should return early; the skip is reported, or the test panics if a missing
@@ -49,9 +51,30 @@ pub fn available(needs: &[(&str, &Path)]) -> bool {
         .map(|(g, p)| format!("{g}: {}", p.display()))
         .collect::<Vec<_>>()
         .join(", ");
-    let test = test_name(std::panic::Location::caller().file());
+    let groups: Vec<&str> = missing.iter().map(|(g, _)| *g).collect();
+    skip(&groups, &list, std::panic::Location::caller());
+    false
+}
+
+/// Like [`available`] for something that is not a file, such as an installed
+/// voice: `present` says whether it is there, `what` names it in the report.
+#[track_caller]
+pub fn present(group: &str, what: &str, present: bool) -> bool {
+    if !present {
+        files::init_for_tests();
+        skip(
+            &[group],
+            &format!("{group}: {what}"),
+            std::panic::Location::caller(),
+        );
+    }
+    present
+}
+
+fn skip(groups: &[&str], list: &str, caller: &std::panic::Location<'_>) {
+    let test = test_name(caller.file());
     let require = std::env::var(ENV_REQUIRE).unwrap_or_default();
-    if let Some((group, _)) = missing.iter().find(|(g, _)| is_required(&require, g)) {
+    if let Some(group) = groups.iter().find(|g| is_required(&require, g)) {
         panic!("{test}: fehlt, obwohl {ENV_REQUIRE} „{group}“ verlangt: {list}");
     }
     eprintln!("übersprungen: {test}, fehlt {list}");
@@ -59,7 +82,6 @@ pub fn available(needs: &[(&str, &Path)]) -> bool {
         let line = format!("{test}\t{list}\n");
         let _ = files::append_user_file(log, line);
     }
-    false
 }
 
 fn is_required(require: &str, group: &str) -> bool {

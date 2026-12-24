@@ -1,0 +1,31 @@
+﻿[package]
+name = "emberwick-tts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Read-aloud: Markdown answers to sentences, words a voice can read, and audio"
+
+[dependencies]
+emberwick-core = { path = "../core" }
+hound = "3.5"
+pulldown-cmark = { version = "0.13", default-features = false }
+
+[dependencies.windows]
+version = "0.101"
+features = [
+    "Foundation",
+    "Foundation_Collections",
+    "Media_Core",
+    "Media_SpeechSynthesis",
+    "Storage_Streams",
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_Media_KernelStreaming",
+    "Win32_Media_Multimedia",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+]
