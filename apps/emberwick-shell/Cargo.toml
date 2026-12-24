@@ -1,0 +1,38 @@
+[package]
+name = "emberwick-shell"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Explorer context menu entry on folders: an in-process COM server for explorer.exe"
+
+# `emberwick_shell.dll` for Explorer; the rlib lets the unit and integration tests
+# drive the same code.
+[lib]
+name = "emberwick_shell"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+emberwick-core = { path = "../../crates/core" }
+# The COM `#[implement]` macro expands to `windows_core::` paths.
+windows-core = "0.101"
+
+[dependencies.windows]
+version = "0.101"
+features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Ole",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+]
+
+[dev-dependencies.windows]
+version = "0.101"
+# The fakes in the tests implement Explorer's side: an item array and a folder view.
+features = ["Win32_UI_Shell_Common", "Win32_UI_Shell_PropertiesSystem"]

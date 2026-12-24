@@ -21,6 +21,13 @@ codegen-units = 1
 panic = "abort"
 strip = "symbols"
 
+# The Explorer entry (`emberwick_shell.dll`) runs inside explorer.exe. There a panic
+# must turn into an error at the COM boundary, not abort Explorer, so it unwinds;
+# `cargo build --profile shell -p emberwick-shell` (packaging\build-setup.ps1).
+[profile.shell]
+inherits = "release"
+panic = "unwind"
+
 # Optimized like release (OCR and speech tests time themselves), but without
 # the whole-program optimization that only pays off in the shipped binaries'
 # size: linking every test binary with fat LTO took most of a CI run.
