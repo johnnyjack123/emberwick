@@ -8,7 +8,7 @@ use std::time::Instant;
 use emberwick_core::tr;
 use serde_json::{Map, Value, json};
 
-use emberwick_core::{app, info, warn};
+use emberwick_core::{app, debug, info, warn};
 use emberwick_runtime_client::protocol::{
     Frame, LineBuffer, MAX_MESSAGE_BYTES, PROTOCOL_VERSION, code, method,
 };
@@ -20,6 +20,9 @@ use crate::index::registry::App;
 
 /// Model requests of one connection that may run or wait at the same time.
 const MAX_IN_FLIGHT: usize = 8;
+
+/// A request that took longer is logged as INFO, others only at debug level.
+const SLOW_MS: u128 = 1000;
 
 pub struct Conn {
     pipe: OwnedHandle,
@@ -121,7 +124,7 @@ impl Conn {
 
 /// Reads requests until the client hangs up. Runs on the connection's thread.
 pub fn serve(conn: Arc<Conn>, state: Arc<State>) {
-    info!("Client {} verbunden", conn.label());
+    debug!("Client {} verbunden", conn.label());
     let mut io = match pipe::Overlapped::new() {
         Ok(io) => io,
         Err(e) => {
@@ -163,7 +166,7 @@ pub fn serve(conn: Arc<Conn>, state: Arc<State>) {
     conn.closed.store(true, Ordering::Relaxed);
     state.tts.disconnected(conn.id);
     state.wakeword.disconnected(conn.id);
-    info!("Client {} getrennt", conn.label());
+    debug!("Client {} getrennt", conn.label());
 }
 
 fn handle_line(conn: &Arc<Conn>, state: &Arc<State>, line: &[u8]) {
@@ -238,8 +241,21 @@ fn handle_line(conn: &Arc<Conn>, state: &Arc<State>, line: &[u8]) {
     }
 }
 
+/// Whether a program with this name and file introduces itself for the first time
+/// since the runtime started.
+fn first_introduction(key: &str) -> bool {
+    static SEEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
+    if seen.iter().any(|k| k == key) {
+        return false;
+    }
+    seen.push(key.to_string());
+    true
+}
+
 /// Methods the runtime manager asks every second or few while it is open; their
-/// answers would bury everything else in the log. Refusals are still logged.
+/// answers would bury everything else in the log, even at debug level. Refusals are
+/// still logged.
 fn polled(method: &str) -> bool {
     matches!(method, method::CONSENT_LIST | method::APPROVALS_LIST)
 }
@@ -289,14 +305,11 @@ fn spawn_model_request(conn: &Arc<Conn>, state: &Arc<State>, req: Request) {
                 method::WAKEWORD_ADD_SAMPLES => wakeword::add_samples(&conn, &state, p),
                 _ => stt_transcribe(&conn, &state, &req),
             };
+            let ms = started.elapsed().as_millis();
             match &outcome {
                 Ok(_) if polled(&req.method) => {}
-                Ok(_) => info!(
-                    "{} für Client {} fertig nach {} ms",
-                    req.method,
-                    conn.label(),
-                    started.elapsed().as_millis()
-                ),
+                Ok(_) if ms >= SLOW_MS => info!("{} für Client {} fertig nach {ms} ms", req.method, conn.label()),
+                Ok(_) => debug!("{} für Client {} fertig nach {ms} ms", req.method, conn.label()),
                 Err(e) => info!(
                     "{} für Client {} abgelehnt ({}): {}",
                     req.method,
@@ -347,12 +360,15 @@ fn hello(conn: &Conn, state: &State, params: &Map<String, Value>) -> Result<Valu
     } else {
         format!("{name} {version}")
     };
-    info!(
-        "Client #{} stellt sich vor: {} ({})",
-        conn.id,
-        conn.label(),
-        if conn.exe.is_empty() { "Programm unbekannt" } else { &conn.exe }
-    );
+    let exe = if conn.exe.is_empty() { "Programm unbekannt" } else { &conn.exe };
+    // Which programs use the runtime stays in the log; a client that connects anew for
+    // every call (a page that polls) does not fill it.
+    let app_name = conn.app_name.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    if first_introduction(&format!("{app_name} {exe}")) {
+        info!("Client #{} stellt sich vor: {} ({exe})", conn.id, conn.label());
+    } else {
+        debug!("Client #{} stellt sich vor: {} ({exe})", conn.id, conn.label());
+    }
     let cfg = state.config();
     Ok(json!({
         "runtime": app::RUNTIME_DISPLAY_NAME,

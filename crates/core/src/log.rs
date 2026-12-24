@@ -24,6 +24,8 @@ pub const MAX_BYTES: u64 = 512 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Level {
+    /// Routine events (every connection, every call); only with [`ENV_DEBUG`].
+    Debug,
     Info,
     Warn,
     Error,
@@ -32,6 +34,7 @@ pub enum Level {
 impl Level {
     fn tag(self) -> &'static str {
         match self {
+            Level::Debug => "DEBUG",
             Level::Info => "INFO ",
             Level::Warn => "WARN ",
             Level::Error => "ERROR",
@@ -47,6 +50,16 @@ struct Sink {
 }
 
 static SINK: Mutex<Option<Sink>> = Mutex::new(None);
+
+/// `1` writes [`crate::debug!`] lines too. Off by default: a client that polls would
+/// otherwise fill the file within hours.
+pub const ENV_DEBUG: &str = "EMBERWICK_LOG_DEBUG";
+
+/// Whether [`crate::debug!`] lines are written; read once per process.
+pub fn debug_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os(ENV_DEBUG).is_some_and(|v| v == "1"))
+}
 
 /// Starts logging to `<logs dir>\<name>.log`. Failing to open the file disables
 /// logging rather than the app.
@@ -169,6 +182,17 @@ fn rotate(sink: &mut Sink) {
     }
 }
 
+/// A routine line, written only when [`log::debug_enabled`](crate::log::debug_enabled);
+/// its arguments are not evaluated otherwise.
+#[macro_export]
+macro_rules! debug {
+    ($($arg:tt)*) => {
+        if $crate::log::debug_enabled() {
+            $crate::log::write($crate::log::Level::Debug, format_args!($($arg)*))
+        }
+    };
+}
+
 #[macro_export]
 macro_rules! info {
     ($($arg:tt)*) => { $crate::log::write($crate::log::Level::Info, format_args!($($arg)*)) };
@@ -201,6 +225,11 @@ mod tests {
         let text = files::read_to_string(&path).unwrap();
         assert!(text.contains("INFO  hallo 1"), "{text}");
         assert!(text.contains("WARN  zweite Zeile"));
+        if !debug_enabled() {
+            crate::debug!("Routine {}", 3);
+            let text = files::read_to_string(&path).unwrap();
+            assert!(!text.contains("Routine"), "{text}");
+        }
 
         // A panic reaches the log before it unwinds (or, in release builds, aborts).
         let panicked = std::thread::Builder::new()

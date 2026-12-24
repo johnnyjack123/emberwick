@@ -1153,6 +1153,10 @@ emberwick-runtime.exe --index-sync
   installierte Laufzeit ignoriert alle `EMBERWICK_*` (siehe „Umgebungsvariablen und die installierte Laufzeit“).
 - `EMBERWICK_TTS_SINK=null`: die Sprachausgabe spielt ins Leere (in Echtzeit), nichts ist zu hören. Die
   Integrationstests setzen es immer.
+- `EMBERWICK_LOG_DEBUG=1`: das Log enthält auch die Routinezeilen (`DEBUG`): jede Verbindung, jedes Vorstellen
+  nach dem ersten eines Programms und jeden Aufruf, der schneller als eine Sekunde fertig war. Ohne die Variable
+  stehen dort nur Zustimmungen, Ordner, Abgleiche, langsame Aufrufe und Fehler; eine Seite, die jede Sekunde fragt,
+  füllte das Log sonst mit rund 300 KB pro Stunde.
 - `EMBERWICK_WAKEWORD_SOURCE=<wav>|silence`: das Weckwort hört eine WAV-Datei (bzw. leises Rauschen) statt des
   Mikrofons, ohne Sperr-, Bildschirm- und Mikrofon-Bedingungen; `EMBERWICK_WAKEWORD_SPEED` spielt sie schneller ab
   (`0`: so schnell wie möglich). Die Integrationstests setzen `silence`, wenn sie keine Datei angeben: Kein Test
