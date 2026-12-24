@@ -136,8 +136,8 @@ pub static PACKAGES: &[Package] = &[
         id: "vad",
         name: Text::new("Spracherkennung: Silero VAD", "Speech recognition: Silero VAD"),
         purpose: Text::new(
-            "Erkennt, wann gesprochen wird. Wird von beiden Erkennungsmodellen gebraucht.",
-            "Detects when someone is speaking. Both recognition models need it.",
+            "Erkennt, wann gesprochen wird. Spracherkennung und Weckwort brauchen es.",
+            "Detects when someone is speaking. Speech recognition and the wake word need it.",
         ),
         glyph: "\u{E720}",
         folder: "stt/silero-vad",
@@ -234,7 +234,7 @@ pub static PACKAGES: &[Package] = &[
     // `spikes/wakeword/RESULTS.md` and `docs/runtime-api.md`.
     Package {
         id: "wakeword",
-        name: Text::new("Weckwort: Merkmale (openWakeWord)", "Wake word: features (openWakeWord)"),
+        name: Text::new("Weckwort: Merkmale (openWakeWord)", "Wake word: openWakeWord features"),
         purpose: Text::new(
             "Vergleicht das Mikrofon mit deinen Aufnahmen des Weckworts. Klein, läuft nur, solange ein Programm zuhört.",
             "Compares the microphone with your recordings of the wake word. Small, runs only while a program listens.",
