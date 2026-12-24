@@ -1525,6 +1525,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "emberwick-runtime-manager"
+version = "0.1.0"
+dependencies = [
+ "embed-resource",
+ "emberwick-core",
+ "emberwick-fluent",
+ "emberwick-models",
+ "emberwick-runtime-client",
+ "emberwick-ui",
+ "serde_json",
+ "slint",
+ "slint-build",
+ "windows 0.101.0",
+]
+
+[[package]]
 name = "emberwick-setup"
 version = "0.1.0"
 dependencies = [

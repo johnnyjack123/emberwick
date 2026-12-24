@@ -1,0 +1,116 @@
+# English texts of the runtime manager. The msgids are the German source texts in ui/*.slint
+# and in the shared widgets (crates/fluent/ui); a test in src/main.rs checks that every
+# @tr() text has a translation here.
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: en\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "Ordner für die Suche freigeben?"
+msgstr "Share a folder for search?"
+
+msgid "„{}“ möchte diesen Ordner durchsuchen:"
+msgstr "\"{}\" wants to search this folder:"
+
+msgid "Programm"
+msgstr "Program"
+
+msgid "Nur lesen: Notizen (.md, .txt) in diesem Ordner und seinen Unterordnern werden für die Suche gelesen, nie verändert."
+msgstr "Read only: notes (.md, .txt) in this folder and its subfolders are read for searching, never changed."
+
+msgid "Das Indexieren läuft im Hintergrund und nur am Netzteil."
+msgstr "Indexing runs in the background and only on AC power."
+
+msgid "Widerrufen lässt sich das jederzeit unter „Freigaben“."
+msgstr "You can revoke this at any time under \"Access\"."
+
+msgid "Erlauben"
+msgstr "Allow"
+
+msgid "Ablehnen"
+msgstr "Deny"
+
+msgid "Ein"
+msgstr "On"
+
+msgid "Aus"
+msgstr "Off"
+
+msgid "Abbrechen"
+msgstr "Cancel"
+
+msgid "Deinstallieren"
+msgstr "Uninstall"
+
+msgid "Module"
+msgstr "Modules"
+
+msgid "Was die Laufzeit anderen Programmen anbietet. Ausgeschaltete Module behalten ihre Modelle; beim Deinstallieren werden Modelle und Daten gelöscht."
+msgstr "What the runtime offers other programs. Modules that are off keep their models; uninstalling deletes models and data."
+
+msgid "verwendet"
+msgstr "in use"
+
+msgid "Herunterladen ({})"
+msgstr "Download ({})"
+
+msgid "Ergänzen"
+msgstr "Repair"
+
+msgid "Prüfen"
+msgstr "Check"
+
+msgid "Bedingungen lesen"
+msgstr "Read the terms"
+
+msgid "Modelle"
+msgstr "Models"
+
+msgid "Die Modelle laufen auf diesem Gerät. Downloads werden vor der Verwendung mit SHA-256 geprüft."
+msgstr "The models run on this device. Downloads are checked with SHA-256 before they are used."
+
+msgid "Modell der semantischen Suche"
+msgstr "Semantic search model"
+
+msgid "Findet mehr, auch über Sprachgrenzen hinweg. Etwa 15 Minuten für 2.000 Notizen."
+msgstr "Finds more, also across languages. About 15 minutes for 2,000 notes."
+
+msgid "Fünf- bis siebenmal schneller beim Indexieren, findet etwas weniger. Etwa 1 Minute für 2.000 Notizen."
+msgstr "Indexes five to seven times faster, finds a little less. About 1 minute for 2,000 notes."
+
+msgid "Modellpakete"
+msgstr "Model packages"
+
+msgid "Öffnen"
+msgstr "Open"
+
+msgid "Freigaben"
+msgstr "Access"
+
+msgid "Welche Programme welche Ordner durchsuchen dürfen."
+msgstr "Which programs may search which folders."
+
+msgid "Programmordner: {}"
+msgstr "Program folder: {}"
+
+msgid "Noch hat kein Programm einen Ordner bekommen."
+msgstr "No program has been given a folder yet."
+
+msgid "Widerrufen"
+msgstr "Revoke"
+
+msgid "Index"
+msgstr "Index"
+
+msgid "Die Ordner der semantischen Suche. Neue und geänderte Notizen werden alle 15 Minuten am Netzteil eingelesen."
+msgstr "The folders of the semantic search. New and changed notes are read every 15 minutes on AC power."
+
+msgid "Noch ist kein Ordner indexiert."
+msgstr "No folder is indexed yet."
+
+msgid "Jetzt abgleichen"
+msgstr "Sync now"
+
+msgid "Schließen"
+msgstr "Close"
