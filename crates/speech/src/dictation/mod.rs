@@ -42,7 +42,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use windows::Win32::System::Threading::{
     ABOVE_NORMAL_PRIORITY_CLASS, BELOW_NORMAL_PRIORITY_CLASS, GetCurrentProcess, GetPriorityClass,
@@ -152,7 +152,31 @@ pub struct DictationConfig {
     pub raise_priority: bool,
     pub notify: Option<Notify>,
     pub audio_tap: Option<AudioTap>,
+    /// Audio recorded before the microphone opened (the runtime's wake word buffer
+    /// with the start of the sentence). The session holds the microphone's audio
+    /// until it arrives (at most [`PREFIX_WAIT`]), decodes it first and drops the
+    /// microphone audio it overlaps with.
+    pub prefix: Option<PrefixLink>,
 }
+
+/// See [`DictationConfig::prefix`].
+pub struct PrefixLink {
+    /// Told when the microphone's first audio arrives: a prefix taken after that
+    /// overlaps it, so no word falls into a gap between the two.
+    pub mic_ready: Sender<()>,
+    pub prefix: Receiver<Prefix>,
+}
+
+/// See [`DictationConfig::prefix`].
+pub struct Prefix {
+    /// 16 kHz mono.
+    pub pcm: Vec<f32>,
+    /// When its last sample was captured.
+    pub end: SystemTime,
+}
+
+/// How long the microphone's audio waits for a [`Prefix`].
+pub const PREFIX_WAIT: Duration = Duration::from_secs(3);
 
 impl DictationConfig {
     /// Microphone, continuous mode, default timings.
@@ -166,6 +190,7 @@ impl DictationConfig {
             raise_priority: true,
             notify: None,
             audio_tap: None,
+            prefix: None,
         }
     }
 }
@@ -540,6 +565,21 @@ enum Exit {
     Failed(SpeechError),
 }
 
+enum PrefixOutcome {
+    Go,
+    SourceEnded,
+    Exit(Exit),
+}
+
+/// Samples at the start of a chunk of `len` samples whose last one was captured at
+/// `chunk_end` that the prefix ending at `prefix_end` already contains.
+fn overlap(len: usize, chunk_end: SystemTime, prefix_end: SystemTime) -> usize {
+    let Ok(ahead) = prefix_end.duration_since(chunk_end - Duration::from_secs_f64(len as f64 / SAMPLE_RATE as f64)) else {
+        return 0;
+    };
+    ((ahead.as_secs_f64() * SAMPLE_RATE as f64).round() as usize).min(len)
+}
+
 fn run(cfg: DictationConfig, control: &Control, level: LevelMeter, events: &EventTx) {
     let DictationConfig {
         engine,
@@ -550,6 +590,7 @@ fn run(cfg: DictationConfig, control: &Control, level: LevelMeter, events: &Even
         raise_priority,
         notify: _,
         mut audio_tap,
+        prefix,
     } = cfg;
     let _priority = PriorityGuard::raise(raise_priority);
 
@@ -583,7 +624,7 @@ fn run(cfg: DictationConfig, control: &Control, level: LevelMeter, events: &Even
             outs: Vec::new(),
             events,
         };
-        session.run(control, &audio_rx, vad.as_mut(), &mut audio_tap)
+        session.run(control, &audio_rx, vad.as_mut(), &mut audio_tap, prefix)
     })();
 
     // Release the microphone and the models before announcing the result,
@@ -616,7 +657,16 @@ impl Session<'_> {
         audio: &Receiver<SourceMsg>,
         vad: &mut dyn VoiceDetector,
         tap: &mut Option<AudioTap>,
+        prefix: Option<PrefixLink>,
     ) -> Result<Exit, SpeechError> {
+        let mut ended_early = false;
+        if let Some(link) = prefix {
+            match self.take_prefix(control, audio, vad, tap, &link)? {
+                PrefixOutcome::Go => {}
+                PrefixOutcome::SourceEnded => ended_early = true,
+                PrefixOutcome::Exit(exit) => return Ok(exit),
+            }
+        }
         loop {
             if control.cancel.load(Ordering::Acquire) {
                 return Ok(Exit::Cancelled);
@@ -627,7 +677,7 @@ impl Session<'_> {
 
             // Drain everything that arrived, so a slow decode never makes the
             // next partial run on stale audio.
-            let mut ended = false;
+            let mut ended = std::mem::take(&mut ended_early);
             let first = match audio.recv_timeout(Duration::from_millis(20)) {
                 Ok(m) => Some(m),
                 Err(RecvTimeoutError::Timeout) => None,
@@ -685,6 +735,75 @@ impl Session<'_> {
                 return Ok(Exit::Done(end));
             }
         }
+    }
+
+    /// Waits for the prefix while holding the microphone's audio, then feeds the
+    /// prefix and what of the held audio comes after it.
+    fn take_prefix(
+        &mut self,
+        control: &Control,
+        audio: &Receiver<SourceMsg>,
+        vad: &mut dyn VoiceDetector,
+        tap: &mut Option<AudioTap>,
+        link: &PrefixLink,
+    ) -> Result<PrefixOutcome, SpeechError> {
+        let rx = &link.prefix;
+        let deadline = Instant::now() + PREFIX_WAIT;
+        let mut held: Vec<(Vec<f32>, Instant, SystemTime)> = Vec::new();
+        let mut source_ended = false;
+        let prefix = loop {
+            match rx.try_recv() {
+                Ok(p) => break Some(p),
+                Err(mpsc::TryRecvError::Disconnected) => break None,
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+            if control.cancel.load(Ordering::Acquire) {
+                return Ok(PrefixOutcome::Exit(Exit::Cancelled));
+            }
+            if Instant::now() >= deadline || source_ended {
+                break None;
+            }
+            match audio.recv_timeout(Duration::from_millis(10)) {
+                Ok(SourceMsg::Audio(chunk, at)) => {
+                    if held.is_empty() {
+                        let _ = link.mic_ready.send(());
+                    }
+                    let wall = SystemTime::now()
+                        .checked_sub(at.elapsed())
+                        .unwrap_or_else(SystemTime::now);
+                    held.push((chunk, at, wall));
+                }
+                Ok(SourceMsg::Ended) | Err(RecvTimeoutError::Disconnected) => source_ended = true,
+                Ok(SourceMsg::Error(e)) => return Ok(PrefixOutcome::Exit(Exit::Failed(e))),
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+        };
+        let mut feed = |s: &mut Self, chunk: &[f32], at: Instant| -> Result<(), SpeechError> {
+            if let Some(tap) = tap.as_mut() {
+                tap(chunk);
+            }
+            s.core.push_audio(chunk, vad, &mut s.outs)?;
+            s.clock.record(s.core.position(), at);
+            Ok(())
+        };
+        let cut = match prefix {
+            Some(p) => {
+                feed(self, &p.pcm, Instant::now())?;
+                Some(p.end)
+            }
+            None => None,
+        };
+        for (chunk, at, wall) in held {
+            let skip = cut.map_or(0, |end| overlap(chunk.len(), wall, end));
+            if skip < chunk.len() {
+                feed(self, &chunk[skip..], at)?;
+            }
+        }
+        Ok(if source_ended {
+            PrefixOutcome::SourceEnded
+        } else {
+            PrefixOutcome::Go
+        })
     }
 
     fn decode_finals(&mut self) -> Result<(), SpeechError> {
@@ -763,5 +882,22 @@ impl Session<'_> {
             };
             self.events.send(ev);
         }
+    }
+}
+
+#[cfg(test)]
+mod prefix_tests {
+    use super::*;
+
+    #[test]
+    fn microphone_audio_the_prefix_already_has_is_dropped() {
+        let t = SystemTime::UNIX_EPOCH + Duration::from_secs(1000);
+        let ms = |n: u64| Duration::from_millis(n);
+        // A 10 ms chunk ending 5 ms before the prefix ends: all of it is old.
+        assert_eq!(overlap(160, t - ms(5), t), 160);
+        // Ending 5 ms after: the first 5 ms go.
+        assert_eq!(overlap(160, t + ms(5), t), 80);
+        // Entirely after the prefix: everything stays.
+        assert_eq!(overlap(160, t + ms(20), t), 0);
     }
 }
