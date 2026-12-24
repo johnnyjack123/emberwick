@@ -91,6 +91,6 @@ Plan, Entscheidungen und Messergebnisse stehen in `PLAN.md`; die Prototypen und 
   Setup ohne Systemänderungen testen: `emberwick-setup.exe --dry-run --target <Ordner>` (Protokoll in `<Ordner>\setup.log`).
 - Neue Version auf diesem Rechner installieren: `packaging\build-setup.ps1`, dann
   `out\setup\emberwick-setup.exe --silent --copilot-key yes --models ocr` (Parakeet liegt schon unter
-  `%LOCALAPPDATA%\Emberwick\models\stt\`, sonst `--models alle`).
+  `%LOCALAPPDATA%\Emberwick\models\stt\`, sonst `--models assistent`).
 - Programme ohne Manifest, deren Name „setup“ enthält, startet Windows mit Adminrechten (Installer-Erkennung);
   deshalb bekommen alle gelinkten Ziele von `emberwick-setup` das `asInvoker`-Manifest, auch die Test-Programme.

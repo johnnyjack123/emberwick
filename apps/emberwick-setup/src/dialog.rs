@@ -17,7 +17,7 @@ use windows::Win32::UI::Controls::{
     TDF_VERIFICATION_FLAG_CHECKED, TDM_CLICK_BUTTON, TDM_ENABLE_BUTTON, TDM_NAVIGATE_PAGE,
     TDM_SET_BUTTON_ELEVATION_REQUIRED_STATE, TDM_SET_ELEMENT_TEXT, TDM_SET_MARQUEE_PROGRESS_BAR,
     TDM_SET_PROGRESS_BAR_MARQUEE, TDM_SET_PROGRESS_BAR_POS, TDM_SET_PROGRESS_BAR_RANGE,
-    TDN_BUTTON_CLICKED, TDN_CREATED, TDN_HYPERLINK_CLICKED, TDN_NAVIGATED, TDN_RADIO_BUTTON_CLICKED, TDN_TIMER,
+    TDN_BUTTON_CLICKED, TDN_CREATED, TDN_HYPERLINK_CLICKED, TDN_NAVIGATED, TDN_TIMER,
     TDN_VERIFICATION_CLICKED, TaskDialogIndirect,
 };
 use windows::Win32::UI::WindowsAndMessaging::{HICON, IDCANCEL, LoadIconW, SendMessageW};
@@ -55,8 +55,6 @@ pub struct Page {
     pub buttons: Vec<(i32, String)>,
     pub command_links: bool,
     pub default_button: i32,
-    pub radios: Vec<(i32, String)>,
-    pub default_radio: i32,
     pub verification: Option<(String, bool)>,
     pub cancel: bool,
     pub close: bool,
@@ -74,7 +72,6 @@ pub enum Event {
     /// The page is on screen (first page or after navigating).
     Shown,
     Button(i32),
-    Radio(i32),
     Verification(bool),
     /// A link of a page with `links` was clicked; its href.
     Link(String),
@@ -166,7 +163,6 @@ impl Dialog {
 struct Built {
     _strings: Vec<Vec<u16>>,
     _buttons: Vec<TASKDIALOG_BUTTON>,
-    _radios: Vec<TASKDIALOG_BUTTON>,
     config: TASKDIALOGCONFIG,
     shield: Vec<i32>,
     bar: Bar,
@@ -210,14 +206,6 @@ impl Host<'_> {
             .map_or(PCWSTR::null(), |(t, _)| keep(t));
         let buttons: Vec<TASKDIALOG_BUTTON> = page
             .buttons
-            .iter()
-            .map(|(id, text)| TASKDIALOG_BUTTON {
-                nButtonID: *id,
-                pszButtonText: keep(text),
-            })
-            .collect();
-        let radios: Vec<TASKDIALOG_BUTTON> = page
-            .radios
             .iter()
             .map(|(id, text)| TASKDIALOG_BUTTON {
                 nButtonID: *id,
@@ -282,13 +270,6 @@ impl Host<'_> {
                 buttons.as_ptr()
             },
             nDefaultButton: page.default_button,
-            cRadioButtons: radios.len() as u32,
-            pRadioButtons: if radios.is_empty() {
-                std::ptr::null()
-            } else {
-                radios.as_ptr()
-            },
-            nDefaultRadioButton: page.default_radio,
             pszVerificationText: verification,
             pszExpandedInformation: expanded,
             Anonymous2: TASKDIALOGCONFIG_1::default(),
@@ -300,7 +281,6 @@ impl Host<'_> {
         Box::new(Built {
             _strings: strings,
             _buttons: buttons,
-            _radios: radios,
             config,
             shield: page.shield,
             bar: page.bar,
@@ -352,7 +332,6 @@ unsafe extern "system" fn callback(
             }
             Event::Button(wparam.0 as i32)
         }
-        m if m == TDN_RADIO_BUTTON_CLICKED.0 => Event::Radio(wparam.0 as i32),
         m if m == TDN_VERIFICATION_CLICKED.0 => Event::Verification(wparam.0 != 0),
         m if m == TDN_HYPERLINK_CLICKED.0 => {
             // SAFETY: for this notification lparam is the href, a NUL-terminated string

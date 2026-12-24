@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! emberwick-setup.exe                                   interactive install or update
-//! emberwick-setup.exe --silent [--copilot-key yes|no] [--models keine|ocr|alle|suche|fotos] [--[no-]autostart]
+//! emberwick-setup.exe --silent [--copilot-key yes|no] [--models keine|ocr|assistent|suche|fotos] [--[no-]autostart]
 //! emberwick-setup.exe --dry-run --target <dir> [...]    unpacks into <dir>, only logs system changes
 //! uninstall.exe --uninstall [--silent] [--delete-data]
 //! emberwick-setup.exe --trust-certificate               elevated helper, started by the setup itself
@@ -10,6 +10,8 @@
 //!
 //! `--models-dir <dir>` (dry run only) downloads models there instead of only
 //! checking the real folder; `--for <s>` closes the dialog after s seconds.
+//! The dialog downloads no models unless `--models` names some: the app offers them
+//! next to the feature that needs them.
 
 use std::path::PathBuf;
 
@@ -29,8 +31,9 @@ pub enum Models {
     /// Text recognition, needed to select text in the screen search.
     Ocr,
     /// Plus speech recognition (voice activity detection and Parakeet) and the
-    /// wake word's feature models, which use the same voice activity detection.
-    All,
+    /// wake word's feature models, which use the same voice activity detection:
+    /// what the assistant needs. Once called `alle`, which it never was.
+    Assistant,
     /// Plus the embedding model of the semantic search (EmbeddingGemma, under the
     /// Gemma Terms of Use).
     Search,
@@ -44,7 +47,7 @@ impl Models {
         match self {
             Models::None => &[],
             Models::Ocr => &["ocr"],
-            Models::All => &["ocr", "vad", "parakeet", "wakeword"],
+            Models::Assistant => &["ocr", "vad", "parakeet", "wakeword"],
             Models::Search => &["ocr", "vad", "parakeet", "wakeword", "embed-gemma"],
             Models::Photos => &["ocr", "vad", "parakeet", "wakeword", "embed-gemma", "photos"],
         }
@@ -127,13 +130,14 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                 a.models = Some(match value(&mut it, "--models")?.to_lowercase().as_str() {
                     "none" | "keine" => Models::None,
                     "ocr" | "text" => Models::Ocr,
-                    "all" | "alle" => Models::All,
+                    // `all`/`alle` were the old names of this choice.
+                    "assistant" | "assistent" | "all" | "alle" => Models::Assistant,
                     "search" | "suche" => Models::Search,
                     "photos" | "fotos" => Models::Photos,
                     other => {
                         return Err(tr!(
-                            "--models: „{other}“ (keine, ocr, alle, suche oder fotos)",
-                            "--models: \"{other}\" (none, ocr, all, search or photos)",
+                            "--models: „{other}“ (keine, ocr, assistent, suche oder fotos)",
+                            "--models: \"{other}\" (none, ocr, assistant, search or photos)",
                             other = other
                         ));
                     }
@@ -215,14 +219,19 @@ mod tests {
             "--copilot-key",
             "yes",
             "--models",
-            "alle",
+            "assistent",
             "--no-autostart",
         ])
         .unwrap();
         assert!(a.silent);
         assert_eq!(a.autostart, Some(false));
         assert_eq!(a.copilot_key, Some(true));
-        assert_eq!(a.models, Some(Models::All));
+        assert_eq!(a.models, Some(Models::Assistant));
+        // The old spelling still works in scripts.
+        for old in ["alle", "all", "Assistant"] {
+            let models = p(&["--models", old]).unwrap().models;
+            assert_eq!(models, Some(Models::Assistant), "{old}");
+        }
         assert_eq!(
             p(&["--copilot-key", "Nein"]).unwrap().copilot_key,
             Some(false)
@@ -268,7 +277,7 @@ mod tests {
 
     #[test]
     fn model_choices_name_catalog_packages() {
-        for m in [Models::None, Models::Ocr, Models::All, Models::Search, Models::Photos] {
+        for m in [Models::None, Models::Ocr, Models::Assistant, Models::Search, Models::Photos] {
             for id in m.packages() {
                 assert!(emberwick_models::Package::by_id(id).is_some(), "{id}");
             }
@@ -280,9 +289,9 @@ mod tests {
                 .any(|id| emberwick_models::Package::by_id(id).is_some_and(|p| p.terms.is_some()))
         };
         assert!(with_terms(Models::Search) && with_terms(Models::Photos));
-        assert!(!with_terms(Models::All) && !with_terms(Models::Ocr));
+        assert!(!with_terms(Models::Assistant) && !with_terms(Models::Ocr));
         // The wake word needs the voice activity detection it comes with.
-        for m in [Models::All, Models::Search] {
+        for m in [Models::Assistant, Models::Search] {
             assert!(m.packages().contains(&"wakeword") && m.packages().contains(&"vad"));
         }
     }

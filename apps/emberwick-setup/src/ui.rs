@@ -8,7 +8,7 @@ use windows::Win32::Foundation::HWND;
 use emberwick_core::app::DISPLAY_NAME;
 use emberwick_core::config::{Config, HotkeyAction, KeyAction};
 use emberwick_core::{info, tr, warn};
-use emberwick_models::{Package, State};
+use emberwick_models::Package;
 use emberwick_setup::names;
 use emberwick_setup::payload::Payload;
 
@@ -23,11 +23,6 @@ use crate::system;
 use crate::uninstall;
 
 const B_INSTALL: i32 = 100;
-const R_OCR: i32 = 101;
-const R_ALL: i32 = 102;
-const R_NONE: i32 = 103;
-const R_SEARCH: i32 = 104;
-const R_PHOTOS: i32 = 105;
 const B_NO_KEY: i32 = 110;
 const B_USE_KEY: i32 = 120;
 const B_HOTKEY: i32 = 121;
@@ -63,6 +58,7 @@ pub struct Wizard {
     stage: Stage,
     /// Earlier install's version, if this is an update.
     previous: Option<String>,
+    /// Only from `--models`: the dialog asks nothing about models.
     models: Models,
     autostart: bool,
     copilot: Option<bool>,
@@ -85,7 +81,7 @@ impl Wizard {
     ) -> Wizard {
         let previous = install::previous();
         let config = Config::load_from(&env.config_source).config;
-        let models = models.unwrap_or_else(|| default_models(&env));
+        let models = models.unwrap_or(Models::None);
         let autostart = autostart.unwrap_or(if emberwick_core::files::is_file(&env.config_source) {
             config.general.autostart
         } else {
@@ -193,34 +189,26 @@ impl Wizard {
             None => (
                 tr!("{name} installieren", "Install {name}", name = DISPLAY_NAME),
                 tr!(
-                    "{name} {new} wird nur für dich installiert, ohne Administratorrechte.\n\nText- und Spracherkennung laufen auf deinem Gerät. Die Modelle dafür werden einmalig geladen:",
-                    "{name} {new} is installed just for you, without administrator rights.\n\nText and speech recognition run on your device. Their models are downloaded once:",
+                    "{name} {new} wird nur für dich installiert, ohne Administratorrechte, zusammen mit der {runtime}, der lokalen KI-Laufzeit.",
+                    "{name} {new} is installed just for you, without administrator rights, together with {runtime}, the local AI runtime.",
                     new = new_version,
-                    name = DISPLAY_NAME
+                    name = DISPLAY_NAME,
+                    runtime = emberwick_core::app::RUNTIME_DISPLAY_NAME
                 ),
                 tr!("Installieren", "Install"),
             ),
         };
-        let dir = &self.env.layout.models_dir;
-        let size = |ids: &[&str]| {
-            let (total, missing) =
-                ids.iter()
-                    .filter_map(|id| Package::by_id(id))
-                    .fold((0, 0), |(t, m), p| {
-                        let missing: u64 = p.incomplete_files(dir).iter().map(|f| f.size).sum();
-                        (t + p.total_size(), m + missing)
-                    });
-            if missing == 0 {
-                tr!("bereits vorhanden", "already there").to_string()
-            } else if missing < total {
+        // Models come later, in the app, next to the feature that needs them.
+        let intro = if self.models == Models::None && self.previous.is_none() {
+            format!(
+                "{intro}\n\n{}",
                 tr!(
-                    "noch {size} zu laden",
-                    "{size} left to download",
-                    size = emberwick_models::human_size(missing)
+                    "Modelle für Texterkennung, Spracheingabe und Suche lädst du danach in der App, bei der Funktion, die sie braucht.",
+                    "You download the models for text recognition, voice input and search later in the app, next to the feature that needs them."
                 )
-            } else {
-                emberwick_models::human_size(total)
-            }
+            )
+        } else {
+            intro
         };
         let mut footer = tr!(
             "Programmordner: {dir}",
@@ -251,63 +239,15 @@ impl Wizard {
         if let Some(note) = self.dry_run_note() {
             footer = format!("{note}\n{footer}");
         }
-        // The search choice downloads EmbeddingGemma: its terms stand next to the choice.
-        if let Some(t) = terms(Models::Search) {
+        // Models named with `--models` that come with extra terms (EmbeddingGemma):
+        // the terms stand next to the button that downloads them.
+        if let Some(t) = terms(self.models) {
             footer = format!("{}\n{footer}", terms_link(t));
         }
         Page {
             main,
             content: intro,
             links: true,
-            radios: vec![
-                (
-                    R_OCR,
-                    tr!(
-                        "Texterkennung für die Bildschirmsuche ({size})",
-                        "Text recognition for screen search ({size})",
-                        size = size(Models::Ocr.packages())
-                    ),
-                ),
-                (
-                    R_ALL,
-                    tr!(
-                        "Texterkennung, Spracheingabe und Weckwort für den Assistenten ({size})",
-                        "Text recognition, voice input and wake word for the assistant ({size})",
-                        size = size(Models::All.packages())
-                    ),
-                ),
-                (
-                    R_SEARCH,
-                    tr!(
-                        "Dazu die semantische Suche in Notizen ({size})",
-                        "Plus semantic search in notes ({size})",
-                        size = size(Models::Search.packages())
-                    ),
-                ),
-                (
-                    R_PHOTOS,
-                    tr!(
-                        "Dazu die Fotosuche nach Bildinhalt ({size})",
-                        "Plus photo search by what photos show ({size})",
-                        size = size(Models::Photos.packages())
-                    ),
-                ),
-                (
-                    R_NONE,
-                    tr!(
-                        "Jetzt keine Modelle laden (geht später in der App)",
-                        "Don't download models now (you can do it later in the app)"
-                    )
-                    .into(),
-                ),
-            ],
-            default_radio: match self.models {
-                Models::Ocr => R_OCR,
-                Models::All => R_ALL,
-                Models::Search => R_SEARCH,
-                Models::Photos => R_PHOTOS,
-                Models::None => R_NONE,
-            },
             verification: Some((
                 tr!(
                     "Beim Anmelden automatisch starten",
@@ -544,8 +484,8 @@ impl Wizard {
                 if self.models == Models::None {
                     lines.push(
                         tr!(
-                            "Die Modelle kannst du später in der App laden (Seite „Modelle“).",
-                            "You can download the models later in the app (\"Models\" page)."
+                            "Die Modelle lädst du in der App: bei jeder Funktion oder alle zusammen auf der Seite „Modelle“.",
+                            "You download the models in the app: next to each feature, or all together on the \"Models\" page."
                         )
                         .into(),
                     );
@@ -730,16 +670,6 @@ impl Flow for Wizard {
                 }
                 Reply::Stay
             }
-            (Stage::Start, Event::Radio(id)) => {
-                self.models = match id {
-                    R_ALL => Models::All,
-                    R_SEARCH => Models::Search,
-                    R_PHOTOS => Models::Photos,
-                    R_NONE => Models::None,
-                    _ => Models::Ocr,
-                };
-                Reply::Default
-            }
             (_, Event::Link(href)) => {
                 // Only the pages' own web links; nothing else is ever turned into one.
                 if href.starts_with("https://") && !system::open(&href) {
@@ -811,22 +741,6 @@ impl Flow for Wizard {
             }
             _ => Reply::Default,
         }
-    }
-}
-
-/// OCR by default; on an update whatever is already there.
-fn default_models(env: &Env) -> Models {
-    let complete = |id| {
-        Package::by_id(id).is_some_and(|p| p.scan(&env.layout.models_dir).state == State::Complete)
-    };
-    if complete("photos") && complete("embed-gemma") && complete("parakeet") {
-        Models::Photos
-    } else if complete("embed-gemma") && complete("parakeet") {
-        Models::Search
-    } else if complete("parakeet") {
-        Models::All
-    } else {
-        Models::Ocr
     }
 }
 
