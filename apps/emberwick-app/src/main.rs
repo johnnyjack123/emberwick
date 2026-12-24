@@ -16,6 +16,7 @@ mod script;
 mod search_page;
 mod settings;
 mod ui;
+mod wakeword_page;
 mod win;
 
 slint::include_modules!();
@@ -77,6 +78,7 @@ fn parse_options() -> Options {
                     "modelle" | "2" => Some(2),
                     "info" | "3" => Some(3),
                     "suche" | "search" | "4" => Some(search_page::PAGE),
+                    "weckwort" | "wakeword" | "5" => Some(wakeword_page::PAGE),
                     _ => None,
                 })
             }
@@ -183,6 +185,7 @@ fn main() {
     models_page::init(&ui, &config);
     search_page::init(&ui, options.search_demo);
     info::init(&ui, &renderer);
+    wakeword_page::init(&ui, &config);
     wire_app_state(&ui);
 
     if let Some(page) = options.page {
@@ -256,6 +259,7 @@ fn wire_app_state(ui: &AppWindow) {
             "delete-conversation" => history::delete_confirmed(&ui),
             "clear-history" => history::clear_confirmed(&ui),
             "reset-settings" => settings::reset_to_defaults(&ui),
+            "delete-wakeword" => wakeword_page::delete_confirmed(&ui),
             a if a.starts_with("remove-key:") => {
                 apikey::remove_confirmed(&ui, &a["remove-key:".len()..])
             }
@@ -301,11 +305,15 @@ pub(crate) fn page_changed(ui: &AppWindow, page: i32) {
     if page != search_page::PAGE {
         search_page::page_hidden();
     }
+    if page != wakeword_page::PAGE {
+        wakeword_page::page_hidden(ui);
+    }
     match page {
         1 => settings::page_shown(ui),
         2 => models_page::rescan(ui),
         3 => info::refresh(ui),
         search_page::PAGE => search_page::page_shown(ui),
+        wakeword_page::PAGE => wakeword_page::page_shown(ui),
         _ => {}
     }
 }

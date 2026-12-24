@@ -200,6 +200,18 @@ pub fn relabel(ui: &AppWindow) {
 }
 
 /// Unsaved changes, to warn before closing.
+/// Settings another page saved: `paths` of `config` replace the form's values.
+pub fn adopt(ui: &AppWindow, config: &Config, paths: &[&str]) {
+    let done = with(|c| {
+        for p in paths {
+            c.form.adopt(config, p);
+        }
+    });
+    if done.is_some() {
+        refresh(ui);
+    }
+}
+
 pub fn is_dirty() -> bool {
     with(|c| c.form.is_dirty()).unwrap_or(false)
 }

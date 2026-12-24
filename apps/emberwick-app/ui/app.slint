@@ -8,13 +8,14 @@ import { SettingsPage, SettingsState, SettingRow, ModelRow } from "settings.slin
 import { ModelsPage, ModelsState, ModelPackage } from "models.slint";
 import { InfoPage, InfoState, InfoPath } from "info.slint";
 import { SearchPage, SearchState, FolderRow } from "search.slint";
+import { WakePage, WakeState, WakeTake, WakeDay } from "wakeword.slint";
 import { MdBlock, MdRow } from "markdown.slint";
 
-export { HistoryState, SettingsState, ModelsState, InfoState, SearchState }
-export { ConvRow, ChatMsg, AttachmentRow, SettingRow, ModelRow, ModelPackage, InfoPath, MdBlock, MdRow, FolderRow }
+export { HistoryState, SettingsState, ModelsState, InfoState, SearchState, WakeState }
+export { ConvRow, ChatMsg, AttachmentRow, SettingRow, ModelRow, ModelPackage, InfoPath, MdBlock, MdRow, FolderRow, WakeTake, WakeDay }
 
 export global AppState {
-    // 0 Verlauf, 1 Einstellungen, 2 Modelle, 3 Info, 4 Suche.
+    // 0 Verlauf, 1 Einstellungen, 2 Modelle, 3 Info, 4 Suche, 5 Weckwort.
     in-out property <int> page;
     // Product name, from emberwick-core; the same in every language.
     in property <string> app-name;
@@ -89,6 +90,12 @@ export component AppWindow inherits Window {
                 clicked => { go(4); }
             }
             NavItem {
+                glyph: Glyph.mic;
+                text: @tr("Weckwort");
+                selected: AppState.page == 5;
+                clicked => { go(5); }
+            }
+            NavItem {
                 glyph: Glyph.package;
                 text: @tr("Modelle");
                 selected: AppState.page == 2;
@@ -119,6 +126,7 @@ export component AppWindow inherits Window {
             if AppState.page == 2: ModelsPage { }
             if AppState.page == 3: InfoPage { }
             if AppState.page == 4: SearchPage { }
+            if AppState.page == 5: WakePage { }
 
             if AppState.toast != "": Toast {
                 x: 24px;

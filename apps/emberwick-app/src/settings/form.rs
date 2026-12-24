@@ -174,6 +174,15 @@ impl Form {
         self.fields().find(|f| f.path == path)
     }
 
+    /// Takes a value another page saved (the wake word page) into both the saved
+    /// and the edited state, so the next save keeps it and it shows as no change.
+    pub fn adopt(&mut self, config: &Config, path: &str) {
+        if let Some(v) = get(&to_table(config), path).cloned() {
+            set(&mut self.saved, path, v.clone());
+            set(&mut self.work, path, v);
+        }
+    }
+
     pub fn is_dirty(&self) -> bool {
         self.work != self.saved || !self.raw.is_empty()
     }

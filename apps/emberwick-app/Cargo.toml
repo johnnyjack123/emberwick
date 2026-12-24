@@ -28,6 +28,8 @@ emberwick-models = { path = "../../crates/models" }
 emberwick-runtime-client = { path = "../../crates/runtime-client" }
 emberwick-net = { path = "../../crates/net", features = ["gzip"] }
 emberwick-ui = { path = "../../crates/ui" }
+# Weckwort page: records the phrase; the runtime (client above) listens.
+emberwick-speech = { path = "../../crates/speech" }
 slint = { version = "1.19.1", default-features = false, features = [
     "std",
     "backend-winit",
@@ -49,6 +51,7 @@ features = [
     "Win32_Graphics_Dwm",
     "Win32_Security",
     "Win32_System_Com",
+    "Win32_System_IO",
     "Win32_System_LibraryLoader",
     "Win32_System_ProcessStatus",
     "Win32_System_Threading",
