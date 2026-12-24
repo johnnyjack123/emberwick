@@ -23,8 +23,10 @@ umbenennen und löschen nur zum Rotieren (`*.log` → `*.old.log`).
 | Assistent (`--assist`) | Protokolle; Einstellungen L; Modelle L; `onnxruntime.dll` L; Verlauf `history\` L A Ä X; Übergabe L X; Cache `cache\` L A Ä |
 | Client-App (`emberwick-app.exe`) | Datenordner L (Info-Seite); Protokolle (auch L); Einstellungen L A Ä; Verlauf L A Ä X; Modelle L A Ä U X; Cache L A Ä |
 | Runtime (`emberwick-runtime.exe`, `--runtime`) | Protokolle; Einstellungen L; Modelle L; `onnxruntime.dll` L; `index\` L A Ä X (je Ordner `<index>.db` mit SQLite-Nebendateien, Freigaben in `folders.json`); `modules\` L A Ä X; freigegebene Notizordner nur L, solange ein Abgleich oder eine Suche läuft |
+| Laufzeit-Verwaltung (`emberwick-runtime-manager.exe`) | Protokolle; Einstellungen L Ä (Schalter der Module und Einbettungsmodell; die Datei legt das Setup an, die Verwaltung legt nichts daneben an); Modelle L A Ä U X (Downloads wie in der App, Deinstallieren eines Moduls löscht seine Modelldateien); `index\` und `modules\` nur X (Deinstallieren löscht die Datenordner eines Moduls, nachdem die Runtime die Freigaben widerrufen hat; gelesen oder geschrieben wird darin nichts) |
+| Zustimmungsdialog (`--consent <id>`) | Protokolle; Einstellungen L (Sprache, Farbschema); die Antwort geht über die Pipe |
 | `--rpc`, `--index-sync` | Einstellungen L |
-| Setup und Deinstallation | Protokoll; beim Installieren werden fehlende Ordner angelegt, beim Deinstallieren keine; Programmordner L A Ä U X; Einstellungen L A Ä; das eigene Programm L; Arbeitsordner `%TEMP%\Emberwick\setup-<pid>` L A Ä U X (nur fürs Registrieren des Pakets angelegt); Startmenü-Verknüpfung als einzelne Datei L Ä X; Modelle L A Ä U X (im Probelauf ohne `--models-dir` nur L); eine Einstellungsquelle außerhalb L |
+| Setup und Deinstallation | Protokoll; beim Installieren werden fehlende Ordner angelegt, beim Deinstallieren keine; Programmordner L A Ä U X; Einstellungen L A Ä; das eigene Programm L; Arbeitsordner `%TEMP%\Emberwick\setup-<pid>` L A Ä U X (nur fürs Registrieren des Pakets angelegt); die beiden Startmenü-Verknüpfungen („Emberwick“, „Emberwick Runtime“) als einzelne Dateien L Ä X; Modelle L A Ä U X (im Probelauf ohne `--models-dir` nur L); eine Einstellungsquelle außerhalb L |
 | Zertifikatshelfer (Setup mit Adminrechten) | Protokoll; das eigene Programm L |
 | Werkzeuge (`emberwick-pack`, Beispiele) | keine; jede Datei von der Kommandozeile einzeln freigegeben |
 
@@ -52,7 +54,8 @@ liegt, und ein ganzes Laufwerk werden abgelehnt.
 Was eine Bibliothek oder Windows selbst öffnet, prüft vorher `files::check` (bzw. `check_sqlite`, `check_new_file`):
 ONNX Runtime (DLL und Modelle), SQLite (Datenbank mit `-wal`, `-shm`, `-journal`), WIC (Bilder dekodieren; PNGs
 werden im Speicher kodiert und über `files::write` geschrieben), der Standardbrowser (Lens-Seite), die
-Standard-App für Anhänge (`ShellExecute`) und die Startmenü-Verknüpfung (`IPersistFile::Save`).
+Standard-App für Anhänge (`ShellExecute`), der Modellordner im Explorer (Verwaltung) und die Startmenü-Verknüpfungen
+(`IPersistFile::Save`).
 
 ## Sicherheitsnetze
 
@@ -62,6 +65,9 @@ Standard-App für Anhänge (`ShellExecute`) und die Startmenü-Verknüpfung (`IP
   Einstellungsordner nur über `files::remove_owned_dir` (läuft `uninstall.exe` aus dem Programmordner, mit
   denselben Prüfungen und dem Rest nach dem Beenden, siehe Ausnahmen); fehlt die Markierung (Installation von vor fsguard) oder
   ist der Ordner eine Junction, bleibt alles stehen und das Protokoll nennt den Grund.
+- Die Datenordner der Module (`modules\<id>`, Inhalt von `index\`) legt die Runtime ohne Markierung an; die
+  Verwaltung löscht sie beim Deinstallieren eines Moduls ausdrücklich ohne Markierungspflicht. Ihre Rolle darf in
+  diesen Wurzeln nur löschen, und nur die Ordner aus dem Manifest des Moduls werden angefasst.
 - Rekursives Löschen bricht bei fsguards Standardgrenzen ab; nur der Datenordner bei der Deinstallation hat
   wegen der Modelle höhere Grenzen (200 000 Dateien, 64 GiB).
 - Namen von außen (Anhänge, Modellkatalog, Einträge im Setup-Paket) werden mit `files::safe_join` angehängt.

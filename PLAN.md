@@ -76,7 +76,7 @@ Der Arbeitsprozess beendet sich nach jeder Nutzung. So gibt Windows garantiert a
 | 4 – Pille | Live-Transkript, Bildschirm-Bestätigung (Text/Bild), Streaming, Rückfragen, Verlauf | ✅ mit Testaudio, Testbild und Test-Server durchgespielt: erstes Bild nach 56–88 ms, Pille 17,5–21 MB privat, Diktat bis ~775 MB, danach 33 MB (ONNX Runtime bleibt bis Prozessende), OCR bis 183 MB; Sprechende → Anfrage ~1,0–1,25 s, Halten loslassen → Anfrage 0,23 s. Schließt beim Klick daneben; eine laufende Antwort holt der Prozess ohne Fenster zu Ende und speichert sie im Verlauf. Eigene Stimme, echter Schlüssel und Fokus nach der Copilot-Taste noch von Hand prüfen |
 | 5 – Client-App | Verlauf, Einstellungen, Modell-Downloads | ✅ Slint mit Software-Renderer: Fenster nach ~30 ms, 14 MB privat. Verlauf mit Suche und Export, alle Einstellungen aus dem Schema erzeugt, API-Key nur im Anmeldeinformationsspeicher, Modell-Downloads mit SHA-256 (nur Silero real getestet). Echter Key, Downloads großer Modelle und Tastenkürzel-Aufnahme noch von Hand prüfen |
 | 6 – Feinschliff | RAM-Ziele messen, mehrere Monitore/DPI, Admin-Fenster; Installer `emberwick-setup.exe` für arm64 und x64 (`packaging/build-setup.ps1`, siehe `packaging/README.md`): installiert pro Nutzer ohne Adminrechte, Autostart, Startmenü, Deinstallation, Modelle zum Auswählen; fragt nach der Copilot-Taste und erkennt sie, indem man sie einmal drückt (Windows bietet keine Abfrage). Nur dann Zertifikat nach UAC-Abfrage in `TrustedPeople` und Paket registrieren, sonst ein freies Tastenkürzel; Halten beim zusätzlichen Tastenkürzel erkennen, damit Push-to-Talk auch ohne Copilot-Taste geht; DLLs der Worker verzögert laden (Hintergrundprozess wieder ~2 MB); `speech.language` und `ocr.engine = windows` sind noch ohne Wirkung | Installer gebaut und im Probelauf (`--dry-run --target`) mit allen Seiten geprüft, Modell-Download und Reparatur echt getestet; die echte Installation macht der Nutzer. Tastenkürzel unterscheidet Tippen und Halten (300 ms; Ablauf per Unit-Test geprüft, an der Tastatur noch von Hand prüfen). Rest offen |
-| 7 – Lokale KI-Laufzeit | siehe „Phase 7: eigene lokale KI-Laufzeit“ | Schritt 1 ✅ (Branch `feat/runtime-core`): Laufzeit-Kern mit Modulen `ocr` und `stt`, Start bei Bedarf, Rust-Client, `--rpc`, API-Doku `docs/runtime-api.md`. Im Leerlauf 0 MB (kein Prozess), gestartet ohne Modelle 1,8 MB privat; Messwerte unten. Schritt 2 ✅ (Spike). Schritt 3 ✅ (Branch `feat/semantic-search`): Module `embed` und `index`, Freigaben je Programm mit Zustimmung über die Laufzeit-Verwaltung, Abgleich über die Aufgabenplanung; 2.000 Notizen: Suche warm 25–30 ms (Gemma) bzw. ~11 ms (e5), Abgleich ohne Änderung 0,33 s; Messwerte unter „Semantische Suche“. Verwaltung (eigene App) und Schritte 4–5 offen |
+| 7 – Lokale KI-Laufzeit | siehe „Phase 7: eigene lokale KI-Laufzeit“ | Schritt 1 ✅ (Branch `feat/runtime-core`): Laufzeit-Kern mit Modulen `ocr` und `stt`, Start bei Bedarf, Rust-Client, `--rpc`, API-Doku `docs/runtime-api.md`. Im Leerlauf 0 MB (kein Prozess), gestartet ohne Modelle 1,8 MB privat; Messwerte unten. Schritt 2 ✅ (Spike). Schritt 3 ✅ (Branch `feat/semantic-search`): Module `embed` und `index`, Freigaben je Programm mit Zustimmung über die Laufzeit-Verwaltung, Abgleich über die Aufgabenplanung; 2.000 Notizen: Suche warm 25–30 ms (Gemma) bzw. ~11 ms (e5), Abgleich ohne Änderung 0,33 s; Messwerte unter „Semantische Suche“. Verwaltung ✅ (Branch `feat/runtime-manager`): eigene App „Emberwick Runtime“ mit Zustimmungsdialog, Modulen, Modellen, Freigaben und Index; Dialog erstes Bild nach 41–63 ms, 6,2 MB privat; Hauptfenster nach 23–32 ms, 12 MB privat; Messwerte unter „Verwaltung“. Schritte 4–5 offen |
 | später | NPU-Experimente, Windows-OCR als zweite Engine | offen |
 
 ### Phase 7: eigene lokale KI-Laufzeit
@@ -134,10 +134,36 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
   spricht dasselbe JSON-RPC): Module mit Größe, Zustand und den Apps, die sie nutzen; installieren, abschalten,
   sauber deinstallieren; Modellwahl (Gemma oder e5); freigegebene Ordner je App mit Widerruf; Indexstand; Weckwort.
   Die Freigabe-Abfrage für Ordner kommt ebenfalls von diesem Programm.
+  - **Stand** (Branch `feat/runtime-manager`): `apps/emberwick-runtime-manager` (`emberwick-runtime-manager.exe`,
+    Slint mit Software-Renderer, Fluent-Bausteine aus dem neuen Crate `emberwick-fluent`, den auch die Client-App
+    nutzt). Seiten Module (Zustand, Größe, nutzende Apps; installieren, ein/aus, deinstallieren mit Rückfrage),
+    Modelle (Gemma oder e5 nach `[runtime.embed] model`, Downloads mit SHA-256 und Gemma-Hinweis), Freigaben (je
+    Programm mit Widerruf) und Index (Zustand, Notizen, letzter Abgleich, Größe, „Jetzt abgleichen“ über
+    `index.sync` mit `any_app`). `--consent <id>` ist der Zustimmungsdialog: immer oben, blinkt in der Taskleiste,
+    „Ablehnen“ im Fokus, „Erlauben“ erst nach 1 s, Restzeit, mehrere Anfragen nacheinander in einem Fenster;
+    Schließen und Esc lehnen ab. Das Setup liefert die Verwaltung für arm64 und x64 mit, legt „Emberwick Runtime“
+    im Startmenü an und trägt `Manager` ein. Eigene fsguard-Rollen `Manager` und `ManagerConsent`
+    (`docs/files.md`). Die installierte Laufzeit und Verwaltung ignorieren alle `EMBERWICK_*`-Variablen; jede andere
+    Kopie nimmt die Zustimmungs-Variablen nur mit eigenem Datenordner an (`docs/runtime-api.md`).
+  - **Messwerte** (Profil `ci`, Software-Renderer, Fenster außerhalb des Bildschirms; erstes Bild ab Prozessstart):
+    | | erstes Bild | privat | Working Set |
+    |---|---|---|---|
+    | Zustimmungsdialog mit echter Laufzeit | 41 / 63 / 47 ms (Anfrage geladen nach 13–32 ms) | 6,2 MB | 26,6 MB |
+    | Zustimmungsdialog (`--demo`) | kalt 169 ms, warm 22 ms | 6,2 MB | 26,6 MB |
+    | Hauptfenster mit echter Laufzeit | 23–32 ms (zwei Ausreißer unter Last: 157 und 359 ms) | 11,8–12,3 MB | 32 MB |
+
+    Die Verwaltung läuft nur, solange sie offen ist; der Hintergrundprozess linkt sie nicht und ist unverändert
+    (nicht neu gemessen: ein zweiter Hintergrundprozess aus dem Worktree hätte Autostart und Tray des Nutzers
+    berührt). Die Pipe-Anfragen laufen auf einem eigenen Thread, das erste Bild wartet nie auf die Laufzeit.
+  - **Abweichungen:** „Jetzt abgleichen“ braucht `any_app: true` und die Verwaltung, weil sonst jeder Test-Client als
+    Verwaltung gälte. Fehlt `config.toml`, legt die Verwaltung sie nicht an (ihre Rolle darf nur ändern; das Setup
+    legt sie an). Der Zustimmungsdialog hat keine Skriptschritte (`--do`), getestet ist er über `ConsentQueue`
+    gegen eine Attrappe und gegen die echte Laufzeit.
 - **Offen:** Installer liefert noch kein eigenes `emberwick-runtime.exe` und trägt `emberwick.exe` ein; Updates warten, solange
   eine Laufzeit läuft (der Installer wartet 5 s auf Prozesse im Installationsordner); ~~bei mehreren angemeldeten
   Benutzern gehört die Pipe dem ersten~~ (erledigt: Pipe je Benutzer); Whisper ist in `emberwick` nicht einkompiliert (Laufzeit
-  nimmt dann Parakeet); Bilddekodierung (WIC) doppelt sich mit der App; Oberfläche zum Deinstallieren von Modulen.
+  nimmt dann Parakeet); Bilddekodierung (WIC) doppelt sich mit der App; ~~Oberfläche zum Deinstallieren von
+  Modulen~~ (erledigt: Verwaltung).
 - **Reihenfolge:**
   1. Laufzeit-Kern mit OCR und Spracherkennung (Datei), Rust-Client, Befehlszeile zum Testen, API-Doku.
   2. Spike Einbettungsmodelle (Deutsch, Größe, RAM, Tempo, Tokenizer in Rust) und Index (SQLite) – ✅
@@ -199,11 +225,9 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
       Notizen behalten ihre Vektoren (der alte Titel steckt noch im eingebetteten Text, bis sie sich ändern).
       Versteckt heißt: Name beginnt mit einem Punkt (das Windows-Attribut „versteckt“ wird nicht geprüft). Ordner,
       die die Daten der Laufzeit enthalten (etwa das ganze Benutzerprofil), und ganze Laufwerke lehnt die Laufzeit ab.
-    - Offen: die Verwaltung (Zustimmungsdialog, Freigaben widerrufen, Indexstand) als eigene App; der Installer
-      trägt `Manager` ein; Fotos (`kind`); Explorer-Kontextmenü. Clients starten die Laufzeit mit ihrer eigenen
-      Umgebung: Wer sie selbst startet, kann über die Entwickler-Variablen (`EMBERWICK_DATA_DIR`,
-      `EMBERWICK_DEV_AUTO_APPROVE`, `EMBERWICK_RUNTIME_MANAGER`) die Zustimmung umgehen. Vorschlag: Die installierte
-      Laufzeit ignoriert alle `EMBERWICK_*`-Überschreibungen, sobald die Verwaltung ausgeliefert wird.
+    - Offen: Fotos (`kind`); Explorer-Kontextmenü. Erledigt (Verwaltung): Zustimmungsdialog, Widerruf und
+      Indexstand als eigene App, der Installer trägt `Manager` ein, und die installierte Laufzeit ignoriert alle
+      `EMBERWICK_*`-Überschreibungen, sodass kein Client über seine Umgebung die Zustimmung umgeht.
   - Explorer: Ins Suchfeld des Explorers kann sich kein Programm einklinken (keine offizielle Schnittstelle).
     Stattdessen ein Kontextmenü-Eintrag an Ordnern („Mit Emberwick durchsuchen“, `IExplorerCommand` über das
     vorhandene Paket), der den Launcher auf diesen Ordner eingegrenzt öffnet.

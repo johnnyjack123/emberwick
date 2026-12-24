@@ -122,8 +122,9 @@ Ein Modul ist ein Dienst mit eigenem Lebenszyklus:
 | installiert, abgeschaltet | `[runtime.<id>] enabled = false` in den Einstellungen. Modelle und Daten bleiben, Aufrufe enden mit `-32008` |
 
 - **Abschalten** behält Modelle und Daten. **Sauber deinstallieren** löscht alles, was zum Modul gehört: seine
-  Modellpakete und seine Datenordner. Was das ist, steht im Manifest (`runtime.modules`). Eine Oberfläche dafür gibt
-  es noch nicht.
+  Modellpakete und seine Datenordner. Was das ist, steht im Manifest (`runtime.modules`). Beides macht die
+  Laufzeit-Verwaltung („Emberwick Runtime“ im Startmenü, Seite „Module“); ihre Seite „Modelle“ lädt Pakete mit
+  SHA-256-Prüfung und wählt das Einbettungsmodell.
 - Das Manifest jedes Moduls (in `emberwick-models`, `crates/models/src/modules.rs`): `id`, Name und Beschreibung auf
   Deutsch und Englisch, Methoden und Notifications, die Modellpakete, die ihm gehören (und welche davon mit den
   aktuellen Einstellungen gebraucht werden), seine Datenordner (`%LOCALAPPDATA%\Emberwick\modules\<id>`) und die
@@ -534,6 +535,11 @@ kommt erst, wenn er entschieden hat (höchstens 2 Minuten).
   Programm indexiert. `approved`: `now` (gerade freigegeben) oder `before` (war es schon; dann ohne Rückfrage).
 - Fehler: `-32010` abgelehnt, `-32011` keine Antwort, `-32012` keine Verwaltung installiert, `-32602` unzulässiger
   Ordner, `-32003` Ordner fehlt oder ist nicht lesbar.
+- Damit der Dialog vorn erscheint und nicht nur in der Taskleiste blinkt, erlaubt das fragende Programm der Laufzeit
+  vorher, das Vordergrundfenster zu wechseln: `AllowSetForegroundWindow(<PID der Laufzeit>)`, die PID liefert
+  `GetNamedPipeServerProcessId` auf dem Pipe-Handle (oder `pid` aus `runtime.status`). Der Rust-Client
+  (`Client::add_folder`) tut das selbst; die Laufzeit reicht das Recht an die Verwaltung weiter. Windows lässt das nur
+  zu, wenn das Programm gerade selbst vorn ist.
 
 ### `index.remove`
 
@@ -572,6 +578,7 @@ Die Ordner, die diesem Programm freigegeben sind, mit ihrem Zustand:
 | `ready` | auf dem Stand des letzten Abgleichs |
 
 `synced_at` ist der letzte vollständige Abgleich (Millisekunden seit 1970, UTC), `scanned_at` der letzte überhaupt.
+`db_bytes` ist die Größe der Datenbank des Ordners (mit dem Write-Ahead-Log), sobald es sie gibt.
 `last_sync` gibt es nur, wenn diese Laufzeit seit ihrem Start abgeglichen hat; `report.stopped` sagt, warum ein
 Abgleich aufgehört hat (`battery`, `no_model`, `cancelled`).
 
@@ -588,6 +595,7 @@ Startet den Abgleich sofort und antwortet gleich; den Fortschritt melden `index.
 |---|---|---|
 | `index` / `folder` | Text, optional | nur dieser Ordner; ohne beide alle Ordner des Programms |
 | `all` | true/false, optional | alle indexierten Ordner aller Programme (so ruft es die geplante Aufgabe); die Antwort nennt dann nur die Anzahl |
+| `any_app` | true/false, optional | nur für die Verwaltung („Jetzt abgleichen“): `index` darf ein Ordner eines beliebigen Programms sein; allen anderen antwortet die Laufzeit mit `-32013` |
 
 ```json
 {"jsonrpc":"2.0","id":10,"result":{"queued":1,"indexes":["78420129c992db41"]}}
@@ -662,7 +670,11 @@ Die Laufzeit hat keine Oberfläche. Zustimmung holt die **Laufzeit-Verwaltung** 
    `{"id":"…","kind":"index.folder","app":{"name":"obsidian-semantic-search","exe":"C:\\…\\Obsidian.exe"},
    "folder":"C:\\Users\\me\\Documents\\Tresor","expires_in_ms":118500,"answered":false}`.
    Läuft sie schon, findet sie alle offenen Anfragen mit `runtime.consent.list` (`{"requests":[…]}`).
-4. Sie zeigt Programm und Ordner und antwortet mit `runtime.consent.answer {"id": …, "allow": true|false}`.
+4. Sie zeigt Programm (Name und vollständiger Pfad der Programmdatei) und Ordner und antwortet mit
+   `runtime.consent.answer {"id": …, "allow": true|false}`. Der Dialog steht über allen Fenstern, blinkt in der
+   Taskleiste, hat „Ablehnen“ im Fokus und nimmt „Erlauben“ erst nach einer Sekunde an; Esc und Schließen lehnen ab.
+   Startet die Laufzeit für eine weitere Anfrage eine zweite Verwaltung, übergibt diese an den offenen Dialog, der die
+   Anfragen nacheinander zeigt („Anfrage 2 von 3“) und dafür jede Sekunde `runtime.consent.list` fragt.
 5. `index.add_folder` kehrt zurück: freigegeben, `-32010` (abgelehnt) oder nach 2 Minuten `-32011`. Legt das
    Programm vorher auf, verfällt die Anfrage. Fragt dasselbe Programm zweimal nach demselben Ordner, warten beide auf
    eine Antwort.
@@ -672,8 +684,9 @@ eingetragene Verwaltung ist; allen anderen mit `-32013`. Eine unbekannte oder ab
 
 ### `runtime.approvals.list`
 
-Alle indexierten Ordner (wie `index.list`) mit `apps`: `[{"name":…,"exe":…,"approved_ms":…,"via":"consent"}]`
-(`via` ist `dev-auto-approve`, wenn die Entwickler-Freigabe sie erteilt hat).
+Alle indexierten Ordner (wie `index.list`, also auch mit `db_bytes`) mit `apps`:
+`[{"name":…,"exe":…,"approved_ms":…,"via":"consent"}]` (`via` ist `dev-auto-approve`, wenn die Entwickler-Freigabe
+sie erteilt hat).
 
 ### `runtime.approvals.revoke`
 
@@ -686,6 +699,23 @@ Antwort `{"index":…,"revoked":1,"index_deleted":true}`. Ohne Programm wird der
 
 **Ohne Verwaltung (Entwicklung):** `EMBERWICK_DEV_AUTO_APPROVE=1` in der Umgebung der Laufzeit gibt jeden Ordner ohne
 Rückfrage frei (mit Warnung im Log und `via: "dev-auto-approve"`). Nichts setzt die Variable, auch kein Installer.
+
+**Umgebungsvariablen und die installierte Laufzeit.** Die Laufzeit erbt die Umgebung des Programms, das sie startet.
+Damit kein Programm darüber Zustimmungen umgeht, gilt:
+
+1. Die **installierte** Laufzeit (ihre Programmdatei ist die unter `Path` eingetragene) entfernt beim Start jede
+   Variable, die mit `EMBERWICK_` beginnt (auch in anderer Schreibweise), aus ihrer Umgebung und nennt sie im Log:
+   `EMBERWICK_DATA_DIR`, `EMBERWICK_CONFIG_DIR`, `EMBERWICK_MODELS_DIR`, `EMBERWICK_ORT_DLL`,
+   `EMBERWICK_RUNTIME_PIPE`, `EMBERWICK_RUNTIME_EXE`, `EMBERWICK_RUNTIME_MANAGER`, `EMBERWICK_DEV_AUTO_APPROVE`,
+   `EMBERWICK_CONSENT_TIMEOUT_MS`, `EMBERWICK_RUNTIME_GRACE_MS`, `EMBERWICK_INDEX_TASK`, `EMBERWICK_POWER`,
+   `EMBERWICK_TTS_SINK` und jede künftige. Die Verwaltung, die sie startet, erbt sie damit auch nicht; die
+   installierte Verwaltung (`Manager`) entfernt sie zusätzlich selbst.
+2. Jede andere Kopie der Laufzeit (Entwicklung, Tests, ein Programm, das eine eigene mitbringt) nimmt
+   `EMBERWICK_DEV_AUTO_APPROVE`, `EMBERWICK_RUNTIME_MANAGER` und `EMBERWICK_CONSENT_TIMEOUT_MS` nur an, wenn
+   `EMBERWICK_DATA_DIR` auf einen anderen Ordner als `%LOCALAPPDATA%\Emberwick` zeigt. Solche Freigaben landen dann in
+   jenem Ordner, nie in den Freigaben des Nutzers.
+
+Was das nicht verhindert: Schadsoftware unter demselben Konto kann `folders.json` oder die Registry selbst ändern.
 
 ## Fehlercodes
 
@@ -901,7 +931,11 @@ emberwick-runtime.exe --index-sync
 - `EMBERWICK_INDEX_TASK=off`: keine geplante Aufgabe anlegen (Tests, Messungen). `EMBERWICK_POWER=ac|battery`: so tun,
   als liefe der Rechner am Netzteil bzw. auf Akku. `EMBERWICK_CONSENT_TIMEOUT_MS`: kürzere Frist für Zustimmungen.
   `EMBERWICK_RUNTIME_MANAGER`: Programmdatei der Verwaltung statt des Registry-Werts. `EMBERWICK_DEV_AUTO_APPROVE=1`:
-  Ordner ohne Rückfrage freigeben (siehe oben).
+  Ordner ohne Rückfrage freigeben (siehe oben). Diese drei gelten nur mit eigenem `EMBERWICK_DATA_DIR`, und die
+  installierte Laufzeit ignoriert alle `EMBERWICK_*` (siehe „Umgebungsvariablen und die installierte Laufzeit“).
 - `EMBERWICK_TTS_SINK=null`: die Sprachausgabe spielt ins Leere (in Echtzeit), nichts ist zu hören. Die
   Integrationstests setzen es immer.
+- Die Verwaltung ohne Laufzeit ansehen: `emberwick-runtime-manager.exe --demo [--page 0-3] [--theme light|dark]
+  [--lang de|en] [--snapshot <png>]`, den Dialog mit `--consent demo-1 --demo`. Ohne `--demo` nimmt der Dialog keine
+  Entwickleroptionen an.
 - Integrationstests: `crates/runtime/tests/runtime.rs` (starten `emberwick-runtime.exe` auf eigenen Pipes).

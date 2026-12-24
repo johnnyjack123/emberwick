@@ -21,6 +21,10 @@ Plan, Entscheidungen und Messergebnisse stehen in `PLAN.md`; die Prototypen und 
 - `apps/emberwick`: ein Programm für Hintergrundprozess, `--circle` und `--assist`; `--runtime` und `--rpc` reichen an
   `emberwick-runtime` weiter.
 - `apps/emberwick-app`: Client-App (Slint).
+- `apps/emberwick-runtime-manager`: Laufzeit-Verwaltung „Emberwick Runtime“ (Slint): Module, Modelle, Freigaben,
+  Index; mit `--consent <id>` der Zustimmungsdialog, den die Laufzeit startet. Ohne Laufzeit ansehen: `--demo`.
+- `crates/fluent` (`emberwick-fluent`): was beide Slint-Apps teilen: `ui/theme.slint` und `ui/widgets.slint` (Import
+  als `@fluent/…`), Fensterhelfer, Einzelinstanz, Schnappschüsse, Messung des ersten Bildes, Übersetzungstest.
 - `apps/emberwick-setup`: Installer für Nutzer (`emberwick-setup.exe`) und sein Packwerkzeug `emberwick-pack`; gebaut mit
   `packaging\build-setup.ps1`, beschrieben in `packaging/README.md`.
 - `.github/workflows/build.yml`: CI, nativ auf x64 (`windows-latest`) und ARM64 (`windows-11-arm`): Clippy (mit den
