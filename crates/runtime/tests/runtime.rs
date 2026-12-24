@@ -759,13 +759,17 @@ fn folders_need_consent_and_stay_with_their_program() {
         let s = wait_ready(&mut a, &id);
         assert_eq!(s["files"], 4);
         assert!(s["synced_at"].as_i64().unwrap() > 0);
-        let r = a.call("index.search", json!({ "query": "Wie backe ich Brot?" })).unwrap();
+        let r = a.search("Wie backe ich Brot?", json!({})).unwrap();
         assert_eq!(result_paths(&r)[0], "Rezepte/Brot.md", "{r}");
         let top = &r["results"][0];
         assert!(top["synced_at"].as_i64().unwrap() > 0);
         assert!(top["path"].as_str().unwrap().ends_with(r"Rezepte\Brot.md"));
         assert!(top["snippet"].as_str().unwrap().contains("Sauerteig"));
         println!("Suche (e5): {} ms", r["timing_ms"]);
+        let v = a.embed(&["Brot backen", "Sauerteig"], true).unwrap();
+        assert_eq!((v.len(), v[0].len()), (2, 384));
+        let norm: f32 = v[0].iter().map(|x| x * x).sum();
+        assert!((norm - 1.0).abs() < 1e-3);
 
         let r = a.call("index.search", json!({ "query": "Fjorde", "mode": "keyword" })).unwrap();
         assert_eq!(result_paths(&r)[0], "Reisen.md");
@@ -873,7 +877,7 @@ fn consent_times_out_and_folders_are_checked() {
         .env("EMBERWICK_RUNTIME_MANAGER", r"C:\gibt\es\nicht\manager.exe")
         .env("EMBERWICK_DEV_AUTO_APPROVE", "1");
     let mut a = app(&setup, "app-a");
-    let added = a.call("index.add_folder", json!({ "path": vault.path() })).unwrap();
+    let added = a.add_folder(vault.path()).unwrap();
     assert_eq!(added["approved"], "now");
     let id = added["index"].as_str().unwrap();
     let removed = a.call("index.remove", json!({ "index": id })).unwrap();

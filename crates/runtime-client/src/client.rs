@@ -285,6 +285,50 @@ impl Client {
         self.notifications.drain(..).collect()
     }
 
+    /// `embed.texts` as `f32` vectors of unit length. `query` selects the query
+    /// prefix of the model instead of the document one.
+    pub fn embed(&mut self, texts: &[&str], query: bool) -> Result<Vec<Vec<f32>>, Error> {
+        let r = self.call(
+            method::EMBED_TEXTS,
+            json!({
+                "texts": texts,
+                "kind": if query { "query" } else { "document" },
+                "format": "f32",
+            }),
+        )?;
+        let vectors = r["vectors"].as_array().ok_or_else(|| {
+            Error::Protocol(format!("embed.texts ohne Vektoren: {r}"))
+        })?;
+        Ok(vectors
+            .iter()
+            .map(|v| {
+                v.as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|x| x.as_f64().map(|x| x as f32))
+                    .collect()
+            })
+            .collect())
+    }
+
+    /// `index.add_folder`: shares a folder with this program for the semantic search.
+    /// The first time, the user is asked; the call waits for the answer (up to two
+    /// minutes).
+    pub fn add_folder(&mut self, folder: &std::path::Path) -> Result<Value, Error> {
+        self.call(method::INDEX_ADD_FOLDER, json!({ "path": folder }))
+    }
+
+    /// `index.search` over this program's folders; `options` adds `mode`, `k`,
+    /// `folder`, `path_prefix` and the other parameters of the method.
+    pub fn search(&mut self, query: &str, options: Value) -> Result<Value, Error> {
+        let mut params = match options {
+            Value::Object(map) => map,
+            _ => serde_json::Map::new(),
+        };
+        params.insert("query".into(), json!(query));
+        self.call(method::INDEX_SEARCH, Value::Object(params))
+    }
+
     fn next_message(&mut self) -> Result<Value, Error> {
         loop {
             if let Some(line) = self.inbox.pop_front() {

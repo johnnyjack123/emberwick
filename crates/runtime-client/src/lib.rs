@@ -1,5 +1,5 @@
-//! Client of the local AI runtime: OCR and speech recognition for other
-//! programs, over a named pipe that only the current user can open.
+//! Client of the local AI runtime: OCR, speech recognition, embeddings and semantic
+//! search for other programs, over a named pipe that only the current user can open.
 //!
 //! [`Client::connect`] starts the runtime if it is not running (it exits again
 //! when idle), so callers need nothing else installed or running beforehand.
