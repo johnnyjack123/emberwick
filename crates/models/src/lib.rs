@@ -86,6 +86,9 @@ const HF_E5_ONNX: &str = "https://huggingface.co/Xenova/multilingual-e5-small/re
 // The original tokenizer, against which the spike checked the token ids (Xenova's copy is a
 // different file).
 const HF_E5: &str = "https://huggingface.co/intfloat/multilingual-e5-small/resolve/614241f622f53c4eeff9890bdc4f31cfecc418b3";
+// No commit-pinned copy exists on Hugging Face; the release tag plus the SHA-256 below pin
+// the files (release assets of v0.5.1, uploaded 2023-10-09).
+const GH_OWW: &str = "https://github.com/dscripka/openWakeWord/releases/download/v0.5.1";
 
 macro_rules! file {
     ($rel:literal, $size:literal, $sha:literal, $base:expr, $remote:literal) => {
@@ -218,6 +221,32 @@ pub static PACKAGES: &[Package] = &[
             file!("embed/multilingual-e5-small/tokenizer.json", 17_082_730, "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39", HF_E5, "tokenizer.json"),
         ],
         in_use: |c| c.runtime.embed.model == EmbedModelKind::E5,
+    },
+    // Only the shared feature front end of openWakeWord: an ONNX mel spectrogram with
+    // fixed parameters and Google's speech_embedding (Apache 2.0 on TF Hub). Its
+    // pretrained wake words are CC BY-NC-SA and are never used. Licence notes in
+    // `spikes/wakeword/RESULTS.md` and `docs/runtime-api.md`.
+    Package {
+        id: "wakeword",
+        name: Text::new("Weckwort: Merkmale (openWakeWord)", "Wake word: features (openWakeWord)"),
+        purpose: Text::new(
+            "Vergleicht das Mikrofon mit deinen Aufnahmen des Weckworts. Klein, läuft nur, solange ein Programm zuhört.",
+            "Compares the microphone with your recordings of the wake word. Small, runs only while a program listens.",
+        ),
+        glyph: "\u{E8D6}",
+        folder: "wakeword/openwakeword-0.5.1",
+        source: Text::new(
+            "dscripka/openWakeWord bei GitHub (v0.5.1, nur der Merkmalteil)",
+            "dscripka/openWakeWord on GitHub (v0.5.1, feature models only)",
+        ),
+        source_url: "https://github.com/dscripka/openWakeWord",
+        license: "Apache-2.0",
+        terms: None,
+        files: &[
+            file!("wakeword/openwakeword-0.5.1/melspectrogram.onnx", 1_087_958, "ba2b0e0f8b7b875369a2c89cb13360ff53bac436f2895cced9f479fa65eb176f", GH_OWW, "melspectrogram.onnx"),
+            file!("wakeword/openwakeword-0.5.1/embedding_model.onnx", 1_326_578, "70d164290c1d095d1d4ee149bc5e00543250a7316b59f31d056cff7bd3075c1f", GH_OWW, "embedding_model.onnx"),
+        ],
+        in_use: |c| c.wakeword.enabled,
     },
 ];
 
@@ -506,6 +535,8 @@ mod tests {
             "stt/whisper/ggml-small-q8_0.bin",
             "embed/embeddinggemma-300m/model_q4.onnx_data",
             "embed/multilingual-e5-small/model_quantized.onnx",
+            "wakeword/openwakeword-0.5.1/melspectrogram.onnx",
+            "wakeword/openwakeword-0.5.1/embedding_model.onnx",
         ] {
             assert!(rels.contains(&needed), "{needed}");
         }

@@ -14,7 +14,7 @@ use emberwick_runtime_client::protocol::{
 };
 
 use super::rpc::{self, Params, Request, RpcError};
-use super::{State, embed, index, modules, ocr, pipe, stt, tts};
+use super::{State, embed, index, modules, ocr, pipe, stt, tts, wakeword};
 use crate::handle::OwnedHandle;
 use crate::index::registry::App;
 
@@ -162,6 +162,7 @@ pub fn serve(conn: Arc<Conn>, state: Arc<State>) {
     });
     conn.closed.store(true, Ordering::Relaxed);
     state.tts.disconnected(conn.id);
+    state.wakeword.disconnected(conn.id);
     info!("Client {} getrennt", conn.label());
 }
 
@@ -190,7 +191,28 @@ fn handle_line(conn: &Arc<Conn>, state: &Arc<State>, line: &[u8]) {
         | method::CONSENT_GET
         | method::CONSENT_ANSWER
         | method::APPROVALS_LIST
-        | method::APPROVALS_REVOKE => spawn_model_request(conn, state, req),
+        | method::APPROVALS_REVOKE
+        | method::WAKEWORD_ADD_SAMPLES => spawn_model_request(conn, state, req),
+        method::WAKEWORD_CHECK => conn.reply(&req.id, wakeword::check(&req.params)),
+        method::WAKEWORD_ENROLLMENTS => conn.reply(&req.id, wakeword::enrollments(conn, state)),
+        method::WAKEWORD_DELETE => conn.reply(&req.id, wakeword::delete(conn, state, &req.params)),
+        method::WAKEWORD_SUBSCRIBE => {
+            conn.reply(&req.id, wakeword::subscribe(conn, state, &req.params))
+        }
+        method::WAKEWORD_UNSUBSCRIBE => {
+            conn.reply(&req.id, wakeword::unsubscribe(conn, state, &req.params))
+        }
+        method::WAKEWORD_PAUSE => conn.reply(&req.id, wakeword::pause(conn, state, &req.params, true)),
+        method::WAKEWORD_RESUME => {
+            conn.reply(&req.id, wakeword::pause(conn, state, &req.params, false))
+        }
+        method::WAKEWORD_TAKE_AUDIO => {
+            conn.reply(&req.id, wakeword::take_audio(conn, state, &req.params))
+        }
+        method::WAKEWORD_FEEDBACK => {
+            conn.reply(&req.id, wakeword::feedback(conn, state, &req.params))
+        }
+        method::WAKEWORD_STATS => conn.reply(&req.id, wakeword::stats(conn, state, &req.params)),
         // Writing a file takes as long as the synthesis; playing returns at once
         // and must keep its order with tts.stop and tts.append.
         method::TTS_SPEAK if tts::wants_file(&req.params) => spawn_model_request(conn, state, req),
@@ -260,6 +282,7 @@ fn spawn_model_request(conn: &Arc<Conn>, state: &Arc<State>, req: Request) {
                 method::APPROVALS_LIST => index::approvals_list(&state, &conn),
                 method::APPROVALS_REVOKE => index::approvals_revoke(&state, &conn, p),
                 method::TTS_SPEAK => tts::speak(&conn, &state, p),
+                method::WAKEWORD_ADD_SAMPLES => wakeword::add_samples(&conn, &state, p),
                 _ => stt_transcribe(&conn, &state, &req),
             };
             match &outcome {
@@ -337,6 +360,7 @@ fn hello(conn: &Conn, state: &State, params: &Map<String, Value>) -> Result<Valu
             "embed": modules::summary(&state.embed, &cfg),
             "index": modules::summary(&state.index.vectors, &cfg),
             "tts": modules::summary(&state.tts.service, &cfg),
+            "wakeword": modules::summary(&state.wakeword.service, &cfg),
         },
         "limits": {
             "max_message_bytes": MAX_MESSAGE_BYTES,
@@ -366,8 +390,15 @@ pub fn status(state: &State) -> Value {
             "embed": modules::status(&state.embed, &cfg, embed::spec(cfg.runtime.embed.model).name),
             "index": modules::status(&state.index.vectors, &cfg, "sqlite"),
             "tts": modules::status(&state.tts.service, &cfg, "onecore"),
+            "wakeword": wakeword_status(state, &cfg),
         },
     })
+}
+
+fn wakeword_status(state: &State, cfg: &emberwick_core::config::Config) -> Value {
+    let mut v = modules::status(&state.wakeword.service, cfg, "openwakeword-qbe");
+    v["listening"] = state.wakeword.status_json();
+    v
 }
 
 fn list_modules(state: &State) -> Value {

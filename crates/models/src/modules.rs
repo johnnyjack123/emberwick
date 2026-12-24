@@ -4,7 +4,7 @@
 //! settings are complete, *enabled* by its switch in `[runtime.<id>]`, and
 //! *loaded* while the runtime holds its model in memory. Disabling keeps models
 //! and data; uninstalling removes everything a module owns: its [`Module::packages`]
-//! and its [`Module::data`] folders. Apps (screen search, the assistant,
+//! and its [`Module::data`] folders, never the packages it only [`Module::uses`]. Apps (screen search, the assistant,
 //! third-party tools) can name the modules they need by [`Module::id`].
 
 use std::path::{Path, PathBuf};
@@ -27,7 +27,11 @@ pub struct Module {
     /// Every model package that belongs to it (all are removed on uninstall,
     /// including alternatives not in use).
     pub packages: &'static [&'static str],
-    /// The packages it needs with these settings.
+    /// Packages of other modules it needs as well (the wake word uses the voice activity
+    /// detector of speech recognition). Installing downloads them; uninstalling leaves
+    /// them to their owner.
+    pub uses: &'static [&'static str],
+    /// The packages it needs with these settings, from `packages` and `uses`.
     pub required: fn(&Config) -> Vec<&'static str>,
     /// Folders below the app data folder that belong to it (removed on uninstall).
     pub data: &'static [&'static str],
@@ -46,6 +50,7 @@ pub static MODULES: &[Module] = &[
         methods: &["ocr.recognize"],
         notifications: &[],
         packages: &["ocr"],
+        uses: &[],
         required: |_| vec!["ocr"],
         data: &["modules/ocr"],
         enabled: |c| c.runtime.ocr.enabled,
@@ -61,6 +66,7 @@ pub static MODULES: &[Module] = &[
         methods: &["stt.transcribe"],
         notifications: &["stt.segment"],
         packages: &["vad", "parakeet", "whisper"],
+        uses: &[],
         required: |c| match c.speech.engine {
             SpeechEngineKind::Parakeet => vec!["vad", "parakeet"],
             SpeechEngineKind::Whisper => vec!["vad", "whisper"],
@@ -79,6 +85,7 @@ pub static MODULES: &[Module] = &[
         methods: &["embed.texts"],
         notifications: &[],
         packages: &["embed-gemma", "embed-e5"],
+        uses: &[],
         required: |c| match c.runtime.embed.model {
             EmbedModelKind::Gemma => vec!["embed-gemma"],
             EmbedModelKind::E5 => vec!["embed-e5"],
@@ -106,6 +113,7 @@ pub static MODULES: &[Module] = &[
         ],
         notifications: &["index.progress"],
         packages: &[],
+        uses: &[],
         required: |_| Vec::new(),
         data: &["index"],
         enabled: |c| c.runtime.index.enabled,
@@ -129,10 +137,41 @@ pub static MODULES: &[Module] = &[
         notifications: &["tts.segment", "tts.done"],
         // Windows brings the voices; nothing to download.
         packages: &[],
+        uses: &[],
         required: |_| Vec::new(),
         data: &[],
         enabled: |c| c.runtime.tts.enabled,
         idle_s: |c| c.runtime.tts.idle_s,
+        default_idle_s: 30,
+    },
+    // Listens only while a program is subscribed; the models stay loaded for that time
+    // and go after the idle period once the last subscription ends.
+    Module {
+        id: "wakeword",
+        name_de: "Weckwort",
+        name_en: "Wake word",
+        description_de: "Hört auf ein Weckwort, das du dreimal aufnimmst, und meldet es dem Programm, das zuhört. Speichert keine Aufnahmen.",
+        description_en: "Listens for a wake word you record three times and tells the program that is listening. Stores no recordings.",
+        methods: &[
+            "wakeword.check",
+            "wakeword.add_samples",
+            "wakeword.enrollments",
+            "wakeword.delete",
+            "wakeword.subscribe",
+            "wakeword.unsubscribe",
+            "wakeword.pause",
+            "wakeword.resume",
+            "wakeword.take_audio",
+            "wakeword.feedback",
+            "wakeword.stats",
+        ],
+        notifications: &["wakeword.detected", "wakeword.score", "wakeword.state"],
+        packages: &["wakeword"],
+        uses: &["vad"],
+        required: |_| vec!["wakeword", "vad"],
+        data: &["modules/wakeword"],
+        enabled: |c| c.runtime.wakeword.enabled,
+        idle_s: |c| c.runtime.wakeword.idle_s,
         default_idle_s: 30,
     },
 ];
@@ -209,8 +248,18 @@ mod tests {
             }
             for id in (m.required)(&cfg) {
                 assert!(
-                    m.packages.contains(&id),
-                    "{}: requires {id} it does not own",
+                    m.packages.contains(&id) || m.uses.contains(&id),
+                    "{}: requires {id} it neither owns nor uses",
+                    m.id
+                );
+            }
+            // A package it uses belongs to another module, which removes it.
+            for id in m.uses {
+                assert!(
+                    MODULES
+                        .iter()
+                        .any(|o| o.id != m.id && o.packages.contains(id)),
+                    "{}: uses {id} nobody owns",
                     m.id
                 );
             }

@@ -111,7 +111,10 @@ impl Setup {
             .env("EMBERWICK_MODELS_DIR", models_dir())
             .env("EMBERWICK_RUNTIME_GRACE_MS", self.grace_ms.to_string())
             // Speech output plays into nothing: tests never make a sound.
-            .env("EMBERWICK_TTS_SINK", "null");
+            .env("EMBERWICK_TTS_SINK", "null")
+            // The wake word listens to room noise unless a test gives it a file:
+            // tests never open the microphone.
+            .env("EMBERWICK_WAKEWORD_SOURCE", "silence");
         if let Some(dll) = ort_dll() {
             cmd.env("EMBERWICK_ORT_DLL", dll);
         }
@@ -520,7 +523,7 @@ fn modules_follow_their_switches() {
         .iter()
         .map(|m| m["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, ["ocr", "stt", "embed", "index", "tts"]);
+    assert_eq!(ids, ["ocr", "stt", "embed", "index", "tts", "wakeword"]);
     let stt = &list["modules"][1];
     assert_eq!(stt["name"]["de"], "Spracherkennung");
     assert!(
@@ -1098,4 +1101,243 @@ fn speech_output_streams_queues_stops_and_writes_files() {
     assert_eq!(r["segments"][0]["text"], "Das steht in der Datei.");
     let bytes = files::read(&wav).unwrap();
     assert_eq!(&bytes[..4], b"RIFF");
+}
+
+/// User plus kernel time the process has used so far.
+fn cpu_time(pid: u32) -> Duration {
+    use windows::Win32::Foundation::{CloseHandle, FILETIME};
+    use windows::Win32::System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    let ticks = |f: &FILETIME| (u64::from(f.dwHighDateTime) << 32) | u64::from(f.dwLowDateTime);
+    // SAFETY: plain queries on a handle that is closed right after.
+    unsafe {
+        let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return Duration::ZERO;
+        };
+        let (mut c, mut e, mut k, mut u) = Default::default();
+        let ok = GetProcessTimes(h, &mut c, &mut e, &mut k, &mut u).is_ok();
+        let _ = CloseHandle(h);
+        if !ok {
+            return Duration::ZERO;
+        }
+        Duration::from_nanos((ticks(&k) + ticks(&u)) * 100)
+    }
+}
+
+/// Waits on a subscriber connection (on a thread, so a missing notification fails
+/// the test instead of hanging it) until `pick` accepts one.
+fn notification_where(
+    client: Client,
+    timeout: Duration,
+    pick: impl Fn(&emberwick_runtime_client::Notification) -> bool + Send + 'static,
+) -> (Client, Option<emberwick_runtime_client::Notification>) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut client = client;
+        loop {
+            match client.wait_notification() {
+                Ok(n) if pick(&n) => {
+                    let _ = tx.send((client, Some(n)));
+                    return;
+                }
+                Ok(_) => {}
+                Err(_) => {
+                    let _ = tx.send((client, None));
+                    return;
+                }
+            }
+        }
+    });
+    rx.recv_timeout(timeout).expect("keine Benachrichtigung in der Zeit")
+}
+
+#[test]
+fn wakeword_enrolls_detects_and_hands_over_the_audio() {
+    let models = models_dir();
+    let ort = ort_dll().unwrap_or_else(|| PathBuf::from("onnxruntime.dll"));
+    let vad = models.join(r"stt\silero-vad\silero_vad.onnx");
+    let oww = models.join(r"wakeword\openwakeword-0.5.1\embedding_model.onnx");
+    let clips = testdata(r"spikes\wakeword\testdata\tts\win\pilo")
+        .unwrap_or_else(|| PathBuf::from(r"spikes\wakeword\testdata\tts\win\pilo"));
+    let clip = |name: &str| clips.join(format!("Hedda_{name}.wav"));
+    if !test_assets::available(&[
+        (test_assets::ORT, &ort),
+        (test_assets::VAD_MODEL, &vad),
+        (test_assets::WAKEWORD_MODELS, &oww),
+        (test_assets::WAKEWORD_AUDIO, &clip("1.0_+10%")),
+    ]) {
+        return;
+    }
+    // The stream the runtime "hears" in real time: room noise, a take of the phrase
+    // it was not enrolled with, more noise.
+    let tmp = TestDir::new("wakeword-stream");
+    let stream = tmp.path().join("stream.wav");
+    let mut seed = 7;
+    let mut pcm = emberwick_speech::wav::comfort_noise(16_000 * 2, &mut seed);
+    let word_at = pcm.len() as f64 / 16.0;
+    let take = {
+        let path = clip("1.0_+10%");
+        let _grant = files::grant_read(&path).unwrap();
+        emberwick_speech::wav::load_16k_mono(&path).unwrap()
+    };
+    let word_ms = take.len() as f64 / 16.0;
+    pcm.extend(take.iter().map(|s| s * 0.9));
+    pcm.extend(emberwick_speech::wav::comfort_noise(16_000 * 5, &mut seed));
+    emberwick_speech::wav::save_16k_mono(&stream, &pcm).unwrap();
+
+    let setup = Setup::new("[runtime.wakeword]\nidle_s = 5\n")
+        .env("EMBERWICK_WAKEWORD_SOURCE", stream.to_string_lossy())
+        .env("EMBERWICK_WAKEWORD_SPEED", "1");
+    let mut c = setup.connect();
+
+    let check = c.call("wakeword.check", json!({ "phrase": "Hey Pilo" })).unwrap();
+    assert_eq!(check["length"], "short", "{check}");
+    assert_eq!(
+        rpc_code(c.call("wakeword.subscribe", json!({ "phrase": "Hey Pilo" }))),
+        code::NOT_FOUND,
+        "no recordings yet"
+    );
+
+    // Enrollment: three takes from files, of which nothing but features is kept.
+    let samples: Vec<Value> = ["1.0_+0%", "0.85_+0%", "1.2_+0%"]
+        .iter()
+        .map(|n| json!({ "path": clip(n) }))
+        .collect();
+    let t = Instant::now();
+    let r = c
+        .call("wakeword.add_samples", json!({ "phrase": "Hey  Pilo", "samples": samples }))
+        .unwrap();
+    println!("Aufnahmen geprüft und gespeichert in {:?}", t.elapsed());
+    assert_eq!(r["stored"], 3, "{r}");
+    assert!(r["takes"].as_array().unwrap().iter().all(|t| t["ok"] == true), "{r}");
+    let list = c.call("wakeword.enrollments", json!({})).unwrap();
+    assert_eq!(list["enrollments"][0]["phrase"], "Hey Pilo", "{list}");
+    assert_eq!(list["enrollments"][0]["takes"], 3);
+
+    // A second connection subscribes, as the background process does.
+    let mut sub = setup.connect();
+    let pid = sub.call("runtime.status", json!({})).unwrap()["pid"].as_u64().unwrap() as u32;
+    let cpu0 = (cpu_time(pid), Instant::now());
+    let r = sub
+        .call("wakeword.subscribe", json!({ "phrase": "hey pilo", "sensitivity": "normal" }))
+        .unwrap();
+    let threshold = r["threshold"].as_f64().unwrap();
+    let (mut sub, detected) =
+        notification_where(sub, Duration::from_secs(20), |n| n.method == "wakeword.detected");
+    let d = detected.expect("Weckwort nicht erkannt").params;
+    let cpu1 = (cpu_time(pid), Instant::now());
+    let (private, ws) = status_memory(&mut c);
+    println!(
+        "Erkannt: Sicherheit {} (Schwelle {threshold}), Wortlänge {} ms, Latenz {} ms; \
+         Laufzeit beim Zuhören: privat {}, Working Set {}, CPU {:.1} % eines Kerns",
+        d["confidence"],
+        d["word_end_ms"].as_u64().unwrap_or(0).saturating_sub(d["word_start_ms"].as_u64().unwrap_or(0)),
+        d["latency_ms"],
+        mb(&private),
+        mb(&ws),
+        100.0 * (cpu1.0 - cpu0.0).as_secs_f64() / (cpu1.1 - cpu0.1).as_secs_f64()
+    );
+    assert!(d["confidence"].as_f64().unwrap() >= threshold, "{d}");
+    assert_eq!(d["phrase"], "Hey Pilo");
+    assert!(d["latency_ms"].as_u64().unwrap() < 1500, "{d}");
+
+    // The pill takes the audio around the wake word, once.
+    let audio = c
+        .call("wakeword.take_audio", json!({ "pre_ms": 1000 }))
+        .unwrap();
+    assert_eq!(audio["detection"], d["detection"]);
+    let bytes = base64::decode(audio["pcm16_base64"].as_str().unwrap()).unwrap();
+    let ms = bytes.len() as f64 / 32.0;
+    assert!(ms >= 1000.0, "{ms} ms");
+    let span = audio["end_ms"].as_u64().unwrap() - audio["start_ms"].as_u64().unwrap();
+    assert!((span as f64 - ms).abs() < 50.0, "{span} vs {ms}");
+    println!(
+        "Vorlauf: {ms:.0} ms (Wort {word_ms:.0} ms, im Stream ab {word_at:.0} ms)"
+    );
+    assert_eq!(
+        rpc_code(c.call("wakeword.take_audio", json!({}))),
+        code::NOT_FOUND,
+        "only once"
+    );
+
+    // A pause by another connection reaches the subscriber; closing it resumes.
+    c.call("wakeword.pause", json!({})).unwrap();
+    let (s, paused) = notification_where(sub, Duration::from_secs(5), |n| {
+        n.method == "wakeword.state" && n.params["state"] == "paused"
+    });
+    sub = s;
+    assert_eq!(paused.unwrap().params["reason"], "paused");
+
+    // The pill closed without a question: a probable false trigger.
+    c.call(
+        "wakeword.feedback",
+        json!({ "detection": d["detection"], "false_trigger": true }),
+    )
+    .unwrap();
+    let stats = c.call("wakeword.stats", json!({ "days": 7 })).unwrap();
+    assert_eq!(stats["detections"], 1, "{stats}");
+    assert_eq!(stats["false_triggers"], 1, "{stats}");
+    let log = files::read_to_string(
+        setup.dir.join(r"data\modules\wakeword\triggers.jsonl"),
+    )
+    .unwrap();
+    assert!(log.contains("\"confidence\"") && !log.contains("pcm"), "{log}");
+
+    // Deleting the recordings ends what listened for them.
+    let r = c.call("wakeword.delete", json!({})).unwrap();
+    assert_eq!(r["deleted"], 1);
+    assert_eq!(
+        rpc_code(sub.call("wakeword.subscribe", json!({ "phrase": "Hey Pilo" }))),
+        code::NOT_FOUND
+    );
+}
+
+/// What listening costs when nobody speaks: room noise in real time.
+#[test]
+fn wakeword_listening_costs_little() {
+    let models = models_dir();
+    let ort = ort_dll().unwrap_or_else(|| PathBuf::from("onnxruntime.dll"));
+    let vad = models.join(r"stt\silero-vad\silero_vad.onnx");
+    let oww = models.join(r"wakeword\openwakeword-0.5.1\embedding_model.onnx");
+    let clips = testdata(r"spikes\wakeword\testdata\tts\win\pilo")
+        .unwrap_or_else(|| PathBuf::from(r"spikes\wakeword\testdata\tts\win\pilo"));
+    let clip = |name: &str| clips.join(format!("Katja_{name}.wav"));
+    if !test_assets::available(&[
+        (test_assets::ORT, &ort),
+        (test_assets::VAD_MODEL, &vad),
+        (test_assets::WAKEWORD_MODELS, &oww),
+        (test_assets::WAKEWORD_AUDIO, &clip("1.0_+0%")),
+    ]) {
+        return;
+    }
+    let setup = Setup::new("[runtime.wakeword]\nidle_s = 5\n");
+    let mut c = setup.connect();
+    let samples: Vec<Value> = ["1.0_+0%", "0.85_+0%", "1.2_+0%"]
+        .iter()
+        .map(|n| json!({ "path": clip(n) }))
+        .collect();
+    c.call("wakeword.add_samples", json!({ "phrase": "Hey Pilo", "samples": samples }))
+        .unwrap();
+    let pid = c.call("runtime.status", json!({})).unwrap()["pid"].as_u64().unwrap() as u32;
+    c.call("wakeword.subscribe", json!({ "phrase": "Hey Pilo" })).unwrap();
+    // Past the start, then a stretch of plain listening.
+    std::thread::sleep(Duration::from_secs(2));
+    let cpu0 = (cpu_time(pid), Instant::now());
+    std::thread::sleep(Duration::from_secs(10));
+    let cpu1 = (cpu_time(pid), Instant::now());
+    let status = c.call("runtime.status", json!({})).unwrap();
+    assert_eq!(status["modules"]["wakeword"]["listening"]["state"], "listening", "{status}");
+    let cpu = 100.0 * (cpu1.0 - cpu0.0).as_secs_f64() / (cpu1.1 - cpu0.1).as_secs_f64();
+    println!(
+        "Zuhören ohne Sprache: privat {}, Working Set {}, CPU {cpu:.1} % eines Kerns",
+        mb(&status["memory"]["private_bytes"]),
+        mb(&status["memory"]["working_set"])
+    );
+    assert!(
+        status["memory"]["private_bytes"].as_f64().unwrap() < 120.0 * 1_048_576.0,
+        "{status}"
+    );
+    assert!(cpu < 25.0, "{cpu}");
+    // Unsubscribing lets the runtime go idle; models unload after idle_s.
+    let r = c.call("wakeword.unsubscribe", json!({})).unwrap();
+    assert_eq!(r["removed"], 1);
 }

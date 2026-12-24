@@ -125,6 +125,7 @@ fn packages(m: &Module, cfg: &Config) -> Vec<Value> {
     let required = (m.required)(cfg);
     m.packages
         .iter()
+        .chain(m.uses)
         .filter_map(|id| emberwick_models::Package::by_id(id))
         .map(|p| {
             let scan = p.scan(&models_dir);
@@ -132,6 +133,8 @@ fn packages(m: &Module, cfg: &Config) -> Vec<Value> {
                 "id": p.id,
                 "name": p.name.get(),
                 "required": required.contains(&p.id),
+                // Another module's package: uninstalling this one leaves it.
+                "shared": m.uses.contains(&p.id),
                 "state": match scan.state {
                     PackageState::Complete => "complete",
                     PackageState::Missing => "missing",

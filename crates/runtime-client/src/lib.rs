@@ -24,6 +24,7 @@ mod client;
 pub mod consent;
 pub mod overrides;
 pub mod protocol;
+pub mod wakeword;
 mod start;
 
 pub use client::{Client, Error, Notification};

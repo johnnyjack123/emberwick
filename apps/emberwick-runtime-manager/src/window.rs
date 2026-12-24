@@ -619,6 +619,7 @@ fn glyph(id: &str) -> &'static str {
         "stt" => "\u{E720}",
         "embed" => "\u{E8F1}",
         "tts" => "\u{E767}",
+        "wakeword" => "\u{E8D6}",
         _ => "\u{E721}",
     }
 }
@@ -628,7 +629,7 @@ fn glyph(id: &str) -> &'static str {
 fn users(m: &Module, folders: &[Value]) -> Vec<String> {
     match m.id {
         "ocr" => vec![app::SCREEN_SEARCH.get().into(), app::ASSISTANT.get().into()],
-        "stt" => vec![app::ASSISTANT.get().into()],
+        "stt" | "wakeword" => vec![app::ASSISTANT.get().into()],
         "embed" | "index" => {
             let mut names: Vec<String> = folders
                 .iter()
@@ -704,6 +705,16 @@ fn module_row(
     // Nothing to download or delete: say why there is no size and no install button.
     if m.id == "tts" {
         details.push(tr!("Nutzt die Stimmen von Windows", "Uses the Windows voices").to_string());
+    }
+    if m.id == "wakeword" {
+        details.push(tr!("Nutzt Silero VAD aus der Spracherkennung", "Uses Silero VAD from speech recognition").to_string());
+        if let Some(l) = status.map(|s| &s["listening"]) {
+            match (l["state"].as_str(), l["reason"].as_str()) {
+                (Some("listening"), _) => details.push(tr!("Hört gerade zu", "Listening right now").to_string()),
+                (Some("paused"), _) => details.push(tr!("Zuhören pausiert", "Listening paused").to_string()),
+                _ => {}
+            }
+        }
     }
     let users = users(m, folders);
     if !users.is_empty() {
@@ -917,6 +928,7 @@ fn module_switch<'a>(config: &'a mut Config, id: &str) -> Option<&'a mut bool> {
         "embed" => &mut r.embed.enabled,
         "index" => &mut r.index.enabled,
         "tts" => &mut r.tts.enabled,
+        "wakeword" => &mut r.wakeword.enabled,
         _ => return None,
     })
 }
@@ -1380,6 +1392,11 @@ fn ask_uninstall(ui: &ManagerWindow, id: &str) {
         "index" => tr!(
             "Alle Freigaben und Suchindizes werden gelöscht. Programme müssen danach wieder um Erlaubnis fragen; deine Notizen bleiben, wie sie sind.",
             "All approvals and search indexes are deleted. Programs have to ask again afterwards; your notes stay as they are."
+        )
+        .to_string(),
+        "wakeword" => tr!(
+            "Die Weckwort-Modelle, alle gespeicherten Aufnahmen-Merkmale und das Protokoll der Auslösungen werden gelöscht. Silero VAD bleibt erhalten, es gehört zur Spracherkennung.",
+            "The wake word models, all stored recording features and the trigger log are deleted. Silero VAD stays; it belongs to speech recognition."
         )
         .to_string(),
         // Modules without models or data of their own (speech output) have nothing to remove.

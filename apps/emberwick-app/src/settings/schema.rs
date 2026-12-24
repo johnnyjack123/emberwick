@@ -86,6 +86,9 @@ pub fn find_choice(name: &str) -> Option<&'static ChoiceDef> {
     CHOICES.iter().find(|c| c.name == name)
 }
 
+/// Sections with a page of their own: the wake word (recordings, test, statistics).
+const OWN_PAGE: &[&str] = &["wakeword"];
+
 /// All items of the settings page, following the order of the config structs.
 pub fn items() -> Vec<Item> {
     let mut out = Vec::new();
@@ -97,6 +100,9 @@ pub fn items() -> Vec<Item> {
         let Some(def) = find_struct(section.ty) else {
             continue;
         };
+        if OWN_PAGE.contains(&section.name) {
+            continue;
+        }
         let (title, help) = overrides::section(section.name)
             .map(|(t, h)| (t.get().to_string(), h.get().to_string()))
             .unwrap_or_else(|| split_doc(doc(def.doc)));
@@ -329,7 +335,8 @@ mod tests {
         let mut all = Vec::new();
         walk("", &table, &mut all);
         for path in all.iter().filter(|p| p.contains('.')) {
-            let hidden = overrides::field(path).hidden;
+            let hidden = overrides::field(path).hidden
+                || OWN_PAGE.iter().any(|s| path.starts_with(&format!("{s}.")));
             assert!(
                 hidden || paths.contains(path),
                 "{path} has no settings field"
@@ -411,7 +418,12 @@ mod tests {
             config::ReadAloud::ALL,
             config::ReadAloud::as_str,
         );
-        assert_eq!(CHOICES.len(), 14, "a new choice needs a check here");
+        check(
+            "WakeSensitivity",
+            config::WakeSensitivity::ALL,
+            config::WakeSensitivity::as_str,
+        );
+        assert_eq!(CHOICES.len(), 15, "a new choice needs a check here");
     }
 
     #[test]

@@ -36,6 +36,7 @@ mod service;
 mod stt;
 mod tts;
 mod vector;
+mod wakeword;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
@@ -78,6 +79,7 @@ pub struct State {
     pub embed: Service<embed::Embedder>,
     pub index: index::Index,
     pub tts: tts::Tts,
+    pub wakeword: wakeword::WakeWord,
     clients: AtomicUsize,
     /// Open connections, for notifications that are not replies (`index.progress`).
     connections: Mutex<Vec<Weak<server::Conn>>>,
@@ -104,7 +106,7 @@ impl State {
         // SAFETY: anonymous auto-reset event.
         let changed = OwnedHandle(unsafe { CreateEventW(None, false, false, None)? });
         let (ocr, stt, embed) = (module("ocr"), module("stt"), module("embed"));
-        let (index, speech_out) = (module("index"), module("tts"));
+        let (index, speech_out, wake) = (module("index"), module("tts"), module("wakeword"));
         Ok(Self {
             started: Instant::now(),
             ocr: Service::new(ocr, idle_unload(ocr, &config)),
@@ -117,6 +119,12 @@ impl State {
                 index::task_from_env(),
             ),
             tts: tts::Tts::new(Service::new(speech_out, idle_unload(speech_out, &config))),
+            wakeword: wakeword::WakeWord::new(
+                Service::new(wake, idle_unload(wake, &config)),
+                &emberwick_core::paths::data_dir().join(emberwick_core::paths::MODULES),
+                wakeword::source::from_env(),
+                wakeword::source::is_microphone(),
+            ),
             config: Mutex::new(config),
             clients: AtomicUsize::new(0),
             connections: Mutex::new(Vec::new()),
@@ -151,6 +159,9 @@ impl State {
         self.tts
             .service
             .set_idle_unload(idle_unload(self.tts.service.module, &config));
+        self.wakeword
+            .service
+            .set_idle_unload(idle_unload(self.wakeword.service.module, &config));
         *self.config.lock().unwrap_or_else(PoisonError::into_inner) = config.clone();
         // Idle deadlines may have moved (a module switched off unloads now).
         self.changed();
@@ -182,6 +193,8 @@ impl State {
             || self.index.vectors.active()
             || self.index.busy()
             || self.tts.service.active()
+            || self.wakeword.service.active()
+            || self.wakeword.listening()
     }
 }
 
@@ -346,6 +359,7 @@ fn serve(pipe: &str, state: &Arc<State>) -> i32 {
             state.embed.deadline(),
             state.index.vectors.deadline(),
             state.tts.service.deadline(),
+            state.wakeword.service.deadline(),
         ]
         .into_iter()
             .flatten()
@@ -403,6 +417,7 @@ fn serve(pipe: &str, state: &Arc<State>) -> i32 {
             &state.embed,
             &state.index.vectors,
             &state.tts.service,
+            &state.wakeword.service,
         ] {
             if service.unload_if_idle(now) {
                 info!(

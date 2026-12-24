@@ -32,6 +32,7 @@ pub struct Config {
     pub launcher: Launcher,
     pub assistant: Assistant,
     pub speech: Speech,
+    pub wakeword: WakeWord,
     pub tts: Tts,
     pub ocr: Ocr,
     pub circle: Circle,
@@ -49,6 +50,7 @@ impl Default for Config {
             launcher: Launcher::default(),
             assistant: Assistant::default(),
             speech: Speech::default(),
+            wakeword: WakeWord::default(),
             tts: Tts::default(),
             ocr: Ocr::default(),
             circle: Circle::default(),
@@ -445,6 +447,36 @@ impl Default for Speech {
     }
 }
 
+/// Weckwort: der Assistent öffnet sich, wenn du ein Wort sagst, das du vorher dreimal aufgenommen hast.
+/// en: Wake word: the assistant opens when you say a word you recorded three times before.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WakeWord {
+    /// Auf das Weckwort hören. Das Mikrofon ist dann dauerhaft offen (die Aufnahme bleibt auf dem Rechner und wird nicht gespeichert).
+    /// en: Listen for the wake word. The microphone then stays open (the audio stays on this PC and is not stored).
+    pub enabled: bool,
+    /// Das Weckwort, wie du es aufgenommen hast, z. B. „Hey Pille“.
+    /// en: The wake word as you recorded it, such as "Hey Pille".
+    pub phrase: String,
+    /// Wie leicht das Weckwort auslöst. Empfindlich überhört es seltener, löst aber öfter versehentlich aus.
+    /// en: How easily the wake word triggers. Sensitive misses it less often but triggers by mistake more often.
+    pub sensitivity: WakeSensitivity,
+    /// Nur zuhören, solange der Rechner am Netzteil hängt.
+    /// en: Only listen while the PC is plugged in.
+    pub only_on_ac: bool,
+}
+
+impl Default for WakeWord {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            phrase: String::new(),
+            sensitivity: WakeSensitivity::Normal,
+            only_on_ac: false,
+        }
+    }
+}
+
 /// Sprachausgabe (läuft lokal mit den Stimmen von Windows).
 /// en: Speech output (runs locally with the Windows voices).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -576,6 +608,9 @@ pub struct Runtime {
     /// Modul Sprachausgabe.
     /// en: Speech output module.
     pub tts: RuntimeTts,
+    /// Modul Weckwort.
+    /// en: Wake word module.
+    pub wakeword: RuntimeWakeword,
 }
 
 // One table per module (`[runtime.ocr]`, `[runtime.stt]`), so modules switch
@@ -618,6 +653,29 @@ pub struct RuntimeTts {
     /// Die Sprachausgabe wird nach so vielen Sekunden ohne Anfrage aus dem Arbeitsspeicher entfernt.
     /// en: Speech output is removed from memory after this many seconds without a request.
     pub idle_s: u32,
+}
+
+/// Modul Weckwort.
+/// en: Wake word module.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RuntimeWakeword {
+    /// Programme dürfen auf ein Weckwort hören lassen, das du für sie aufgenommen hast.
+    /// en: Programs may listen for a wake word you recorded for them.
+    pub enabled: bool,
+    /// Die Modelle werden so viele Sekunden, nachdem das letzte Programm aufgehört hat zuzuhören, aus dem Arbeitsspeicher entfernt.
+    /// en: The models are removed from memory this many seconds after the last program stopped listening.
+    pub idle_s: u32,
+}
+
+impl Default for RuntimeWakeword {
+    fn default() -> Self {
+        // ~5 MB of models that load in ~0.2 s; while a program listens they stay anyway.
+        Self {
+            enabled: true,
+            idle_s: 30,
+        }
+    }
 }
 
 impl Default for RuntimeTts {
@@ -805,6 +863,7 @@ pub fn choice_options(name: &str) -> Option<&'static [(&'static str, Text)]> {
         "Theme" => Theme::OPTIONS,
         "UiLanguage" => UiLanguage::OPTIONS,
         "ReadAloud" => ReadAloud::OPTIONS,
+        "WakeSensitivity" => WakeSensitivity::OPTIONS,
         _ => return None,
     })
 }
@@ -909,6 +968,15 @@ choice!(
     LensHandoff {
         File = "file" / Text::new("Lokale Datei im Browser", "Local file in the browser"),
         Server = "server" / Text::new("Lokaler Server", "Local server"),
+    }
+);
+
+choice!(
+    /// How easily the wake word triggers.
+    WakeSensitivity {
+        Sensitive = "sensitive" / Text::new("Empfindlich", "Sensitive"),
+        Normal = "normal" / Text::new("Normal", "Normal"),
+        Strict = "strict" / Text::new("Streng", "Strict"),
     }
 );
 
@@ -1050,6 +1118,7 @@ impl Config {
             launcher: section(&table, "launcher", &mut problems),
             assistant: section(&table, "assistant", &mut problems),
             speech: section(&table, "speech", &mut problems),
+            wakeword: section(&table, "wakeword", &mut problems),
             tts: section(&table, "tts", &mut problems),
             ocr: section(&table, "ocr", &mut problems),
             circle: section(&table, "circle", &mut problems),
@@ -1443,6 +1512,7 @@ mod tests {
             "UiLanguage",
             "EmbedModelKind",
             "ReadAloud",
+            "WakeSensitivity",
         ];
         let src = include_str!("config.rs");
         assert_eq!(

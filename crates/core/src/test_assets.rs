@@ -28,6 +28,10 @@ pub const EMBED_E5: &str = "e5";
 pub const TEST_AUDIO: &str = "testaudio";
 /// The spike's screenshots and crops (`spikes/ocr-paddle/testdata`).
 pub const TEST_IMAGES: &str = "testimages";
+/// The openWakeWord feature models (package `wakeword`).
+pub const WAKEWORD_MODELS: &str = "wakeword";
+/// The spike's synthesized wake word clips (`spikes/wakeword/testdata/tts`).
+pub const WAKEWORD_AUDIO: &str = "wakeword-audio";
 /// A German Windows voice (OneCore), for read-aloud; not on the CI runners.
 pub const ONECORE_DE: &str = "onecore-de";
 

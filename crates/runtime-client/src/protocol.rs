@@ -44,7 +44,7 @@ pub mod code {
     pub const CONSENT_UNAVAILABLE: i64 = -32012;
     /// Only the runtime manager may call this method.
     pub const NOT_MANAGER: i64 = -32013;
-    /// No such index or consent request.
+    /// No such index, consent request, wake word recording or detection.
     pub const NOT_FOUND: i64 = -32014;
 }
 
@@ -83,6 +83,23 @@ pub mod method {
     pub const TTS_SEGMENT: &str = "tts.segment";
     /// Notification: an utterance ended (`reason`: end, stopped, replaced, error).
     pub const TTS_DONE: &str = "tts.done";
+    pub const WAKEWORD_CHECK: &str = "wakeword.check";
+    pub const WAKEWORD_ADD_SAMPLES: &str = "wakeword.add_samples";
+    pub const WAKEWORD_ENROLLMENTS: &str = "wakeword.enrollments";
+    pub const WAKEWORD_DELETE: &str = "wakeword.delete";
+    pub const WAKEWORD_SUBSCRIBE: &str = "wakeword.subscribe";
+    pub const WAKEWORD_UNSUBSCRIBE: &str = "wakeword.unsubscribe";
+    pub const WAKEWORD_PAUSE: &str = "wakeword.pause";
+    pub const WAKEWORD_RESUME: &str = "wakeword.resume";
+    pub const WAKEWORD_TAKE_AUDIO: &str = "wakeword.take_audio";
+    pub const WAKEWORD_FEEDBACK: &str = "wakeword.feedback";
+    pub const WAKEWORD_STATS: &str = "wakeword.stats";
+    /// Notification: the wake word of a subscription was heard.
+    pub const WAKEWORD_DETECTED: &str = "wakeword.detected";
+    /// Notification for a subscription with `test`: the live score every 80 ms of speech.
+    pub const WAKEWORD_SCORE: &str = "wakeword.score";
+    /// Notification: listening started, paused or stopped, and why.
+    pub const WAKEWORD_STATE: &str = "wakeword.state";
 }
 
 /// What [`LineBuffer::push`] found.

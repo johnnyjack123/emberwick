@@ -281,6 +281,27 @@ impl Client {
     }
 
     /// Notifications received during earlier calls, oldest first.
+    /// Blocks until the runtime sends a notification (a subscription's `wakeword.detected`)
+    /// and returns it; those that arrived during earlier calls come first. Replies are
+    /// skipped: call it only while no call of this client is waiting.
+    pub fn wait_notification(&mut self) -> Result<Notification, Error> {
+        if let Some(n) = self.notifications.pop_front() {
+            return Ok(n);
+        }
+        loop {
+            let message = self.next_message()?;
+            if message.get("id").is_some() {
+                continue;
+            }
+            if let Some(name) = message.get("method").and_then(Value::as_str) {
+                return Ok(Notification {
+                    method: name.to_string(),
+                    params: message.get("params").cloned().unwrap_or(Value::Null),
+                });
+            }
+        }
+    }
+
     pub fn take_notifications(&mut self) -> Vec<Notification> {
         self.notifications.drain(..).collect()
     }
