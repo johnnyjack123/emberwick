@@ -445,6 +445,25 @@ fn preview_voice(ui: &AppWindow, key: &str) {
         rate: rate.clamp(Tts::MIN_RATE as i64, Tts::MAX_RATE as i64) as u32,
         ..Tts::default()
     };
+    // The local voices run only in the runtime; the default voice is one of them once
+    // they are installed.
+    let local = if voice.is_empty() {
+        emberwick_tts::default_voice(lang)
+            .ok()
+            .flatten()
+            .is_some_and(|v| v.engine == emberwick_tts::pocket::ENGINE)
+    } else {
+        emberwick_tts::pocket::parse_voice_id(&voice).is_some()
+    };
+    if local {
+        PREVIEW.with(|p| {
+            if let Some(s) = p.borrow().as_ref() {
+                s.stop_all(emberwick_tts::Reason::Replaced);
+            }
+        });
+        preview_in_runtime(ui, SAMPLE.of(lang), &voice, lang, tts.rate_factor());
+        return;
+    }
     let req = emberwick_tts::Request {
         lang: Some(lang),
         voice_de: Some(voice.clone()),
@@ -483,6 +502,71 @@ fn preview_voice(ui: &AppWindow, key: &str) {
             speaker.speak(SAMPLE.of(lang), true, req);
         }
     });
+}
+
+/// The preview reading in the runtime; set to stop it when another one starts.
+static RUNTIME_PREVIEW: std::sync::Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>> =
+    std::sync::Mutex::new(None);
+
+/// Reads `text` with a local voice through the runtime (started if needed). The
+/// connection ends with the reading, which stops it if it is still going.
+fn preview_in_runtime(ui: &AppWindow, text: &str, voice: &str, lang: Lang, rate: f32) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, PoisonError};
+    use emberwick_runtime_client::Client;
+    use emberwick_runtime_client::protocol::method;
+
+    let stop = Arc::new(AtomicBool::new(false));
+    if let Some(old) = RUNTIME_PREVIEW
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .replace(stop.clone())
+    {
+        old.store(true, Ordering::Relaxed);
+    }
+    let mut params = serde_json::json!({
+        "text": text,
+        "format": "text",
+        "lang": lang.code(),
+        "rate": rate,
+    });
+    if !voice.is_empty() {
+        params["voice"] = voice.into();
+    }
+    let weak = ui.as_weak();
+    let spawned = std::thread::Builder::new()
+        .name("voice-preview".into())
+        .spawn(move || {
+            let fail = |e: String| {
+                let _ = weak.upgrade_in_event_loop(move |ui| ui::toast(&ui, &e, Severity::Warning));
+            };
+            let mut client = match Client::connect() {
+                Ok(c) => c,
+                Err(e) => return fail(e.to_string()),
+            };
+            let _ = client.hello(emberwick_core::app::RUNTIME_CLIENT_NAME);
+            if let Err(e) = client.call(method::TTS_SPEAK, params) {
+                return fail(e.to_string());
+            }
+            // Polled, so a newer preview can end this one by closing the connection.
+            while !stop.load(Ordering::Relaxed) {
+                match client.poll_notifications() {
+                    Ok(notes) => {
+                        if let Some(n) = notes.iter().find(|n| n.method == method::TTS_DONE) {
+                            if let Some(e) = n.params["error"].as_str() {
+                                fail(e.to_string());
+                            }
+                            return;
+                        }
+                    }
+                    Err(e) => return fail(e.to_string()),
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        });
+    if let Err(e) = spawned {
+        ui::toast(ui, &e.to_string(), Severity::Warning);
+    }
 }
 
 fn release_preview() {

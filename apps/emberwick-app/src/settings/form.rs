@@ -46,12 +46,12 @@ pub struct Voices {
 }
 
 impl Voices {
-    /// Asks Windows; empty if that fails.
+    /// The local voices (Pocket TTS, listed from their packages) and Windows' voices;
+    /// empty if Windows fails.
     pub fn installed() -> Voices {
-        use emberwick_tts::onecore;
-        let name = |lang| onecore::default_voice(lang).ok().flatten().map(|v| v.name);
+        let name = |lang| emberwick_tts::default_voice(lang).ok().flatten().map(|v| v.name);
         Voices {
-            list: onecore::voices().unwrap_or_default(),
+            list: emberwick_tts::voices().unwrap_or_default(),
             default_de: name(Lang::De),
             default_en: name(Lang::En),
         }
@@ -72,14 +72,26 @@ impl Voices {
             .iter()
             .filter(|v| v.lang() == Some(lang))
             .collect();
-        voices.sort_by(|a, b| (&a.name, &a.language).cmp(&(&b.name, &b.language)));
+        // The local voices first, then Windows' own, each by name.
+        voices.sort_by(|a, b| {
+            (a.engine != emberwick_tts::pocket::ENGINE, &a.name, &a.language).cmp(&(
+                b.engine != emberwick_tts::pocket::ENGINE,
+                &b.name,
+                &b.language,
+            ))
+        });
+        // Next to the local voices, Windows' own say where they come from.
+        let mixed = voices.iter().any(|v| v.engine == emberwick_tts::pocket::ENGINE);
         std::iter::once((String::new(), first))
             .chain(voices.into_iter().map(|v| {
-                let label = if v.language.eq_ignore_ascii_case(lang.locale()) {
+                let mut label = if v.language.eq_ignore_ascii_case(lang.locale()) {
                     v.name.clone()
                 } else {
                     format!("{} ({})", v.name, v.language)
                 };
+                if mixed && v.engine == emberwick_tts::onecore::ENGINE {
+                    label = tr!("{name} · Windows", "{name} · Windows", name = label);
+                }
                 (v.id.clone(), label)
             }))
             .collect()
@@ -701,6 +713,14 @@ mod tests {
             "Keine Stimme installiert"
         );
         assert_eq!(row.note_kind, 2);
+
+        // Local voices come first; Windows' own then say where they are from.
+        let mut george = voice("de-DE", "George");
+        george.engine = emberwick_tts::pocket::ENGINE;
+        george.id = "pocket:de-DE:george".into();
+        form.voices.list = vec![voice("de-DE", "Hedda"), george];
+        let labels: Vec<String> = form.voices.options(Lang::De).into_iter().map(|(_, l)| l).collect();
+        assert_eq!(labels[1..], ["George", "Hedda · Windows"]);
     }
 
     struct Fake;
