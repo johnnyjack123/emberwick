@@ -786,6 +786,13 @@ fn folders_need_consent_and_stay_with_their_program() {
             .call("index.search", json!({ "query": "Urlaub im Norden", "folder": vault.join("Rezepte") }))
             .unwrap();
         assert!(result_paths(&r).iter().all(|p| p.starts_with("Rezepte/")), "{r}");
+        // A folder that holds an approved one searches that one.
+        let around = vault.path().parent().unwrap();
+        let r = a
+            .call("index.search", json!({ "query": "Fjorde", "mode": "keyword", "folder": around }))
+            .unwrap();
+        assert_eq!(result_paths(&r)[0], "Reisen.md", "{r}");
+        assert_eq!(r["indexes"][0]["index"], id.as_str());
 
         // A deleted note is not offered, even before the next sync.
         files::delete_file(vault.join(r"Rezepte\Brot.md")).unwrap();

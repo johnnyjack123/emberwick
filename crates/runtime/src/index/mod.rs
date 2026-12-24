@@ -240,6 +240,25 @@ fn resolve(reg: &Registry, app: &App, p: &Params) -> Result<Vec<(Folder, Option<
     Ok(reg.for_app(app).into_iter().map(|f| (f.clone(), None)).collect())
 }
 
+/// As [`resolve`], and for a search also a `folder` that holds approved folders: it
+/// searches those (Explorer's "Search with …" on a parent folder of a vault). Only for
+/// searching; `index.remove` must never pick one of several.
+fn resolve_search(reg: &Registry, app: &App, p: &Params) -> Result<Vec<(Folder, Option<String>)>, RpcError> {
+    match resolve(reg, app, p) {
+        Err(e) if e.code == code::NOT_APPROVED && p.has("folder") && !p.has("index") => {
+            let path = crate::absolute_path(p.str("folder")?.unwrap_or_default(), "folder")?;
+            let inner: Vec<_> = reg
+                .for_app(app)
+                .into_iter()
+                .filter(|f| registry::is_within(&f.path, &path))
+                .map(|f| (f.clone(), None))
+                .collect();
+            if inner.is_empty() { Err(e) } else { Ok(inner) }
+        }
+        other => other,
+    }
+}
+
 /// `inner` relative to `outer`, `/`-separated; `None` if they are the same folder.
 pub(crate) fn relative(inner: &Path, outer: &Path) -> Option<String> {
     let (i, o) = (registry::normalize(inner), registry::normalize(outer));
@@ -1039,7 +1058,7 @@ pub fn search_request(state: &State, conn: &Conn, params: &Map<String, Value>) -
     let app = conn.app();
     let targets = {
         let reg = lock(&state.index.registry);
-        resolve(&reg, &app, &p)?
+        resolve_search(&reg, &app, &p)?
     };
     let _interactive = state.index.eco.interactive();
     let may = |f: &Folder, c: Content| kinds.contains(&c) && f.allows(&app, c);
