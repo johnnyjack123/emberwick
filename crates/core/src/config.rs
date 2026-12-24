@@ -451,34 +451,25 @@ impl Default for Speech {
     }
 }
 
-/// Weckwort: der Assistent öffnet sich, wenn du ein Wort sagst, das du vorher dreimal aufgenommen hast.
-/// en: Wake word: the assistant opens when you say a word you recorded three times before.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// Weckwort: der Assistent öffnet sich, wenn du eines deiner Weckwörter sagst. Er hört
+/// darauf wie jedes andere Programm, mit deiner Zustimmung in der Laufzeit-Verwaltung.
+/// en: Wake word: the assistant opens when you say one of your wake words. It listens for
+/// it like any other program, with your consent in the runtime manager.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WakeWord {
     /// Auf das Weckwort hören. Das Mikrofon ist dann dauerhaft offen (die Aufnahme bleibt auf dem Rechner und wird nicht gespeichert).
     /// en: Listen for the wake word. The microphone then stays open (the audio stays on this PC and is not stored).
     pub enabled: bool,
+    /// Kennung des Weckworts in der Laufzeit, auf das der Assistent hört.
+    /// en: Id of the wake word in the runtime that the assistant listens for.
+    pub phrase_id: String,
     /// Das Weckwort, wie du es aufgenommen hast, z. B. „Hey Pille“.
     /// en: The wake word as you recorded it, such as "Hey Pille".
     pub phrase: String,
-    /// Wie leicht das Weckwort auslöst. Empfindlich überhört es seltener, löst aber öfter versehentlich aus.
-    /// en: How easily the wake word triggers. Sensitive misses it less often but triggers by mistake more often.
-    pub sensitivity: WakeSensitivity,
     /// Nur zuhören, solange der Rechner am Netzteil hängt.
     /// en: Only listen while the PC is plugged in.
     pub only_on_ac: bool,
-}
-
-impl Default for WakeWord {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            phrase: String::new(),
-            sensitivity: WakeSensitivity::Normal,
-            only_on_ac: false,
-        }
-    }
 }
 
 /// Sprachausgabe (läuft lokal mit den Stimmen von Windows).
@@ -1017,7 +1008,7 @@ choice!(
 );
 
 choice!(
-    /// How easily the wake word triggers.
+    /// How easily a wake word triggers; each phrase has its own (kept by the runtime).
     WakeSensitivity {
         Sensitive = "sensitive" / Text::new("Empfindlich", "Sensitive"),
         Normal = "normal" / Text::new("Normal", "Normal"),

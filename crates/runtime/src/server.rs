@@ -197,13 +197,16 @@ fn handle_line(conn: &Arc<Conn>, state: &Arc<State>, line: &[u8]) {
         | method::CONSENT_ANSWER
         | method::APPROVALS_LIST
         | method::APPROVALS_REVOKE
-        | method::WAKEWORD_ADD_SAMPLES => spawn_model_request(conn, state, req),
+        | method::WAKEWORD_APPROVALS
+        | method::WAKEWORD_REVOKE
+        | method::WAKEWORD_ADD_SAMPLES
+        // Both may wait for the user's answer.
+        | method::WAKEWORD_REQUEST
+        | method::WAKEWORD_SUBSCRIBE => spawn_model_request(conn, state, req),
         method::WAKEWORD_CHECK => conn.reply(&req.id, wakeword::check(&req.params)),
-        method::WAKEWORD_ENROLLMENTS => conn.reply(&req.id, wakeword::enrollments(conn, state)),
+        method::WAKEWORD_PHRASES => conn.reply(&req.id, wakeword::phrases(conn, state)),
+        method::WAKEWORD_UPDATE => conn.reply(&req.id, wakeword::update(conn, state, &req.params)),
         method::WAKEWORD_DELETE => conn.reply(&req.id, wakeword::delete(conn, state, &req.params)),
-        method::WAKEWORD_SUBSCRIBE => {
-            conn.reply(&req.id, wakeword::subscribe(conn, state, &req.params))
-        }
         method::WAKEWORD_UNSUBSCRIBE => {
             conn.reply(&req.id, wakeword::unsubscribe(conn, state, &req.params))
         }
@@ -257,7 +260,10 @@ fn first_introduction(key: &str) -> bool {
 /// answers would bury everything else in the log, even at debug level. Refusals are
 /// still logged.
 fn polled(method: &str) -> bool {
-    matches!(method, method::CONSENT_LIST | method::APPROVALS_LIST)
+    matches!(
+        method,
+        method::CONSENT_LIST | method::APPROVALS_LIST | method::WAKEWORD_APPROVALS
+    )
 }
 
 /// Model work runs on its own thread, so this connection keeps answering
@@ -303,6 +309,10 @@ fn spawn_model_request(conn: &Arc<Conn>, state: &Arc<State>, req: Request) {
                 method::APPROVALS_REVOKE => index::approvals_revoke(&state, &conn, p),
                 method::TTS_SPEAK => tts::speak(&conn, &state, p),
                 method::WAKEWORD_ADD_SAMPLES => wakeword::add_samples(&conn, &state, p),
+                method::WAKEWORD_REQUEST => wakeword::request(&conn, &state, p),
+                method::WAKEWORD_SUBSCRIBE => wakeword::subscribe(&conn, &state, p),
+                method::WAKEWORD_APPROVALS => wakeword::manager_list(&conn, &state),
+                method::WAKEWORD_REVOKE => wakeword::manager_revoke(&conn, &state, p),
                 _ => stt_transcribe(&conn, &state, &req),
             };
             let ms = started.elapsed().as_millis();

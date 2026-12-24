@@ -28,7 +28,7 @@ use emberwick_core::{files, info, tr, warn};
 use emberwick_models::modules::Module;
 use emberwick_runtime_client::protocol::code;
 
-use crate::consent::{self, Outcome};
+use crate::consent::{self, require_manager};
 use crate::embed;
 use crate::power::{Eco, Power};
 use crate::rpc::{Params, RpcError};
@@ -139,7 +139,6 @@ struct Running {
 pub struct Index {
     dir: PathBuf,
     pub registry: Mutex<Registry>,
-    pub consents: consent::Consents,
     pub vectors: Service<Cache>,
     generations: Mutex<HashMap<String, u64>>,
     jobs: Mutex<Jobs>,
@@ -158,7 +157,6 @@ impl Index {
         Self {
             registry: Mutex::new(Registry::load(&dir)),
             dir,
-            consents: consent::Consents::default(),
             vectors: Service::new(module, idle),
             generations: Mutex::new(HashMap::new()),
             jobs: Mutex::new(Jobs::default()),
@@ -168,10 +166,10 @@ impl Index {
         }
     }
 
-    /// A sync is running or waiting, or a consent request is open: do not exit.
+    /// A sync is running or waiting: do not exit.
     pub fn busy(&self) -> bool {
         let jobs = lock(&self.jobs);
-        jobs.worker || !jobs.queue.is_empty() || self.consents.open() > 0
+        jobs.worker || !jobs.queue.is_empty()
     }
 
     pub(crate) fn generation(&self, id: &str) -> u64 {
@@ -396,21 +394,6 @@ fn refuse_folder(path: &Path) -> Result<(), RpcError> {
     Ok(())
 }
 
-fn launch_manager(id: &str) -> Result<(), String> {
-    let exe = consent::manager_exe().ok_or("keine Laufzeit-Verwaltung installiert")?;
-    if files::probe(&exe) != Some(files::Kind::File) {
-        return Err(format!("{} fehlt", exe.display()));
-    }
-    let args = format!("{} {id}", emberwick_core::app::ARG_CONSENT);
-    let pid = emberwick_runtime_client::spawn_program(&exe, &args, Default::default())
-        .map_err(|e| format!("{}: {e}", exe.display()))?;
-    // The asking client may have handed the foreground to the runtime (the Rust client
-    // does); pass it on, so the dialog opens in front instead of only flashing.
-    // SAFETY: plain call with a process id; fails harmlessly without the right.
-    let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(pid) };
-    Ok(())
-}
-
 /// `kind` of `index.add_folder` and `index.remove`: `notes` (the default) or `photos`.
 fn content_param(p: &Params) -> Result<Option<Content>, RpcError> {
     match p.str("kind")? {
@@ -454,67 +437,12 @@ pub fn add_folder(state: &Arc<State>, conn: &Arc<Conn>, params: &Map<String, Val
         .is_some_and(|f| f.allows(&app, content));
     let via = if already {
         None
-    } else if consent::dev_auto_approve() {
-        warn!(
-            "{} ist gesetzt: {} ({}) für „{}“ ({}) ohne Rückfrage freigegeben",
-            consent::ENV_DEV_AUTO_APPROVE,
-            path.display(),
-            content.as_str(),
-            app.name,
-            app.exe
-        );
-        Some(registry::VIA_DEV)
     } else {
-        let outcome = state.index.consents.ask(
-            &app,
-            &path,
+        let subject = consent::Subject::Folder {
+            path: path.clone(),
             content,
-            consent::timeout(),
-            launch_manager,
-            || conn.is_open(),
-        );
-        match outcome {
-            Outcome::Allowed => Some(registry::VIA_CONSENT),
-            Outcome::Denied => {
-                return Err(RpcError::new(
-                    code::CONSENT_DENIED,
-                    tr!(
-                        "Der Zugriff auf {path} wurde nicht erlaubt.",
-                        "Access to {path} was not allowed.",
-                        path = path.display()
-                    ),
-                ));
-            }
-            Outcome::Timeout | Outcome::Cancelled => {
-                return Err(RpcError::new(
-                    code::CONSENT_TIMEOUT,
-                    tr!(
-                        "Keine Antwort auf die Freigabe von {path}.",
-                        "No answer to the request for {path}.",
-                        path = path.display()
-                    ),
-                ));
-            }
-            Outcome::Unavailable => {
-                return Err(RpcError::new(
-                    code::CONSENT_UNAVAILABLE,
-                    tr!(
-                        "Freigaben brauchen die {name}-Verwaltung; sie ist nicht installiert.",
-                        "Sharing folders needs the {name} manager, which isn't installed.",
-                        name = emberwick_core::app::RUNTIME_DISPLAY_NAME
-                    ),
-                ));
-            }
-            Outcome::Busy => {
-                return Err(RpcError::new(
-                    code::BUSY,
-                    tr!(
-                        "Zu viele offene Freigabe-Anfragen.",
-                        "Too many open sharing requests."
-                    ),
-                ));
-            }
-        }
+        };
+        Some(consent::ask_user(&state.consents, conn, &subject)?)
     };
     let (folder, created) = {
         let mut reg = lock(&state.index.registry);
@@ -1258,21 +1186,6 @@ fn vectors_for(state: &State, id: &str, db: &db::Db, model: &str, dim: usize) ->
 // For the runtime manager
 // ---------------------------------------------------------------------------
 
-fn require_manager(conn: &Conn) -> Result<(), RpcError> {
-    if consent::is_manager(&conn.exe) {
-        return Ok(());
-    }
-    warn!("{} ist nicht die Laufzeit-Verwaltung: Anfrage abgelehnt", conn.exe);
-    Err(RpcError::new(
-        code::NOT_MANAGER,
-        tr!(
-            "Nur die {name}-Verwaltung darf das.",
-            "Only the {name} manager may do this.",
-            name = emberwick_core::app::RUNTIME_DISPLAY_NAME
-        ),
-    ))
-}
-
 fn consent_not_found() -> RpcError {
     RpcError::new(
         code::NOT_FOUND,
@@ -1286,7 +1199,7 @@ fn consent_not_found() -> RpcError {
 /// `runtime.consent.list`.
 pub fn consent_list(state: &State, conn: &Conn) -> Result<Value, RpcError> {
     require_manager(conn)?;
-    Ok(json!({ "requests": state.index.consents.list() }))
+    Ok(json!({ "requests": state.consents.list() }))
 }
 
 /// `runtime.consent.get`.
@@ -1294,7 +1207,7 @@ pub fn consent_get(state: &State, conn: &Conn, params: &Map<String, Value>) -> R
     require_manager(conn)?;
     let p = Params::new(params);
     let id = p.str("id")?.unwrap_or_default();
-    state.index.consents.get(id).ok_or_else(consent_not_found)
+    state.consents.get(id).ok_or_else(consent_not_found)
 }
 
 /// `runtime.consent.answer`.
@@ -1305,7 +1218,7 @@ pub fn consent_answer(state: &State, conn: &Conn, params: &Map<String, Value>) -
     let allow = p.bool("allow")?.ok_or_else(|| {
         RpcError::invalid_params(tr!("„allow“ fehlt.", "\"allow\" is missing."))
     })?;
-    if !state.index.consents.answer(id, allow) {
+    if !state.consents.answer(id, allow) {
         return Err(consent_not_found());
     }
     Ok(json!({ "id": id, "allow": allow }))

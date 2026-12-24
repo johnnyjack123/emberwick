@@ -1,9 +1,11 @@
 //! The wake word from the assistant's side. A pill opened by the wake word fetches
-//! the audio around it from the runtime (`wakeword.take_audio`), so the start of the
-//! sentence spoken right after the phrase is not lost, and removes the phrase from
-//! the transcript. Every pill pauses the wake word while it is open (the connection
-//! holds the pause; closing it resumes listening), and a wake pill that closes
-//! without any input reports a probable false trigger for the statistics.
+//! what was said after the phrase from the runtime (`wakeword.take_audio`, which needs
+//! the user's consent to the audio), so the start of the sentence spoken right after it
+//! is not lost. The runtime hands out the audio from where the phrase ended; should a
+//! bit of the phrase still reach the transcript, it is stripped there. Every pill pauses
+//! the wake word while it is open (the connection holds the pause; closing it resumes
+//! listening), and a wake pill that closes without any input reports a probable false
+//! trigger for the statistics.
 
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -17,13 +19,10 @@ use emberwick_runtime_client::protocol::{base64, method};
 use emberwick_runtime_client::{Client, wakeword as phrase};
 use emberwick_speech::{Prefix, PrefixLink};
 
-/// Audio before the end of the wake word: the phrase itself, which the transcript
-/// then drops (cutting at its estimated end would leave half a word).
-const PRE_MS: u32 = 1_500;
-
 struct Link {
     client: Option<Client>,
     detection: Option<String>,
+    /// The phrase that was said (from the runtime), else the one in the settings.
     phrase: String,
     via_wake: bool,
     /// The first transcript still starts with the phrase.
@@ -82,7 +81,7 @@ pub fn start(config: &Config, via: &str) {
             if let Some((tx, mic_ready)) = link {
                 // Taken once the microphone runs, so the two overlap.
                 let _ = mic_ready.recv_timeout(MIC_WAIT);
-                match client.call(method::WAKEWORD_TAKE_AUDIO, json!({ "pre_ms": PRE_MS })) {
+                match client.call(method::WAKEWORD_TAKE_AUDIO, json!({})) {
                     Ok(r) => {
                         let pcm: Vec<f32> =
                             base64::decode(r["pcm16_base64"].as_str().unwrap_or_default())
@@ -95,7 +94,7 @@ pub fn start(config: &Config, via: &str) {
                         let end =
                             UNIX_EPOCH + Duration::from_millis(r["end_ms"].as_u64().unwrap_or(0));
                         info!(
-                            "Weckwort: {} ms Vorlauf übernommen ({} ms alt)",
+                            "Weckwort: {} ms nach der Phrase übernommen ({} ms alt)",
                             pcm.len() / 16,
                             SystemTime::now()
                                 .duration_since(end)
@@ -103,6 +102,13 @@ pub fn start(config: &Config, via: &str) {
                                 .as_millis()
                         );
                         detection = r["detection"].as_str().map(str::to_string);
+                        // Before the audio goes to the dictation: its transcript is
+                        // checked against the phrase that was actually said.
+                        if let Some(said) = r["phrase"].as_str().filter(|p| !p.is_empty())
+                            && let Some(l) = lock(&LINK).as_mut()
+                        {
+                            l.phrase = said.to_string();
+                        }
                         let _ = tx.send(Prefix { pcm, end });
                     }
                     Err(e) => warn!("Weckwort: Vorlauf nicht verfügbar: {e}"),

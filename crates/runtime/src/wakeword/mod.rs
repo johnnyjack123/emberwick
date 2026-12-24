@@ -1,17 +1,25 @@
-//! `wakeword.*`: listening for a phrase the user recorded, for programs that
-//! subscribe to it (the assistant's background process, other apps).
+//! `wakeword.*`: listening for the user's wake words, for the programs the user lets
+//! hear them (the assistant's background process, other apps).
 //!
-//! - **Enrollment**: `wakeword.add_samples` turns 3 recordings into templates
-//!   (embeddings of openWakeWord's feature front end, no audio) stored per program
-//!   (name and folder) and phrase ([`store`]).
+//! - **Phrases belong to the user.** `wakeword.add_samples` turns 3 recordings into
+//!   templates (embeddings of openWakeWord's feature front end, no audio) of one phrase
+//!   ([`store`]). Any program may record a new phrase; only the program it was
+//!   recorded with and the runtime manager may record it again, change or delete it.
+//!   Every phrase has its own sensitivity and statistics, and each is listened for on
+//!   its own, so false triggers add up roughly per phrase.
+//! - **Programs ask.** `wakeword.phrases` lists names and ids. To be told when a phrase
+//!   is said (`wakeword.subscribe`) a program needs the user's consent, and a second
+//!   one to get what is said after it (`wakeword.take_audio`). Both are asked through
+//!   the runtime manager's dialog, kept per program (name and folder) and phrase, and
+//!   taken back in the manager. The manager itself needs none.
 //! - **Listening**: while at least one connection is subscribed, a thread records from
 //!   the default microphone (only in the unlocked session with the screen on, while no
 //!   other program records, and if asked only on mains power; [`sensors`]). Silero VAD
 //!   gates the front end, and subsequence DTW compares it with the templates
 //!   ([`detector`], [`matcher`]). A detection goes to the subscriber as
-//!   `wakeword.detected`; `wakeword.take_audio` hands out the audio around it once.
-//! - Nothing is stored but the templates and a log of detections (time, confidence).
-//!   The audio lives in a 14 s ring in memory while listening.
+//!   `wakeword.detected`; `wakeword.take_audio` hands out the audio after the phrase once.
+//! - Nothing is stored but the templates, the consents and a log of detections (time,
+//!   confidence). The audio lives in a 14 s ring in memory while listening.
 //!
 //! Measurements and the choice of the method: `spikes/wakeword/RESULTS.md` and
 //! `PLAN.md` (Weckwort).
@@ -42,6 +50,8 @@ use emberwick_core::{info, tr, warn};
 use emberwick_runtime_client::protocol::{base64, code, method};
 use emberwick_runtime_client::wakeword as phrase;
 
+use super::consent::{self, Subject, require_manager};
+use super::index::registry::App;
 use super::rpc::{self, Params, RpcError};
 use super::server::Conn;
 use super::service::Service;
@@ -49,14 +59,16 @@ use super::{State, modules, power};
 use detector::{Detector, Event, Models, RATE, Ring, SubSpec};
 use matcher::Template;
 use sensors::{Block, Conditions};
-use store::{Enrollment, Store, StoredTake};
+use store::{Phrase, Recorder, Store, StoredTake};
+pub use store::Grant;
 
 /// The models' settings key in the [`Service`] (they have no variants).
 const KEY: &str = "oww";
 /// How long after a detection its audio can be taken.
 const TAKE_WINDOW: Duration = Duration::from_secs(10);
-const MAX_PRE_MS: u32 = 3_000;
 const MAX_TAKE_MS: u32 = 10_000;
+/// How long `take_audio` waits for the detector to settle where the phrase ended.
+const REFINE_WAIT: Duration = Duration::from_millis(800);
 /// Detections that can still get feedback (the assistant reports a false trigger
 /// when it closes, which can be minutes later).
 const RECENT: usize = 50;
@@ -64,6 +76,12 @@ const RECENT: usize = 50;
 const POLL: Duration = Duration::from_secs(2);
 /// Test subscriptions get a score this often while nobody speaks.
 const IDLE_SCORE: Duration = Duration::from_millis(400);
+/// From this [`matcher::similarity`] on, recording a phrase warns that it sounds like
+/// another one: the lowest detection threshold, from where saying one phrase may fire
+/// the other. On six of the spike's voices (`eval::similarity_between_phrases`) "Hey
+/// Jarvis" and "Hey Pilo" stay at 0.34–0.44, while words that differ from them in one
+/// sound ("Hey Travis", "Hey Kilo", "Pillow") reach 0.5–0.8.
+pub const SIMILAR: f32 = 0.45;
 
 pub fn threshold(s: WakeSensitivity) -> f32 {
     // Spike: thresholds at ≤ 0.2 false triggers per hour of speech lay at 0.475–0.525
@@ -78,10 +96,8 @@ pub fn threshold(s: WakeSensitivity) -> f32 {
 struct Sub {
     id: u32,
     conn: Arc<Conn>,
-    program: String,
-    app: String,
-    /// Normalized, for matching recordings.
-    phrase: String,
+    app: App,
+    phrase_id: String,
     /// As recorded, for notifications.
     display: String,
     templates: Vec<Template>,
@@ -97,16 +113,24 @@ struct Pause {
 
 struct Detection {
     token: String,
-    program: String,
+    /// The subscription the detector ran the phrase's matcher under ([`leaders`]).
+    group: u32,
+    app: App,
+    phrase_id: String,
+    display: String,
     at: Instant,
     word_start: u64,
-    word_end: u64,
+    /// Where the phrase is over: the detector's first estimate, then the settled one.
+    phrase_end: u64,
+    /// The detector still follows the match to settle `phrase_end`.
+    refining: bool,
     taken: bool,
 }
 
 struct Recent {
     token: String,
-    program: String,
+    /// The programs told about it.
+    apps: Vec<App>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -154,8 +178,8 @@ pub struct WakeWord {
     changed: Condvar,
     ring: Mutex<Ring>,
     store: Store,
-    /// Serialises changes to the enrollments file.
-    enrollments: Mutex<()>,
+    /// Serialises changes to the phrases file.
+    phrases: Mutex<()>,
     source: source::Factory,
     microphone: bool,
     power: Box<dyn power::Power>,
@@ -172,13 +196,9 @@ fn unix_ms(t: SystemTime) -> u64 {
         .unwrap_or(0)
 }
 
-/// The program a client is, as for folder approvals: its name from `runtime.hello`
-/// plus the folder of its executable, as `name|folder` in lower case (a folder holds
-/// no `|`). Enrollments, detections and statistics belong to it, so Emberwick's app and
-/// background process share a phrase, and two scripts behind one interpreter do not.
-fn program_of(conn: &Conn) -> String {
-    let app = conn.app();
-    format!("{}|{}", app.name, app.dir()).to_lowercase()
+/// For the log: the program as approvals know it.
+fn program_label(app: &App) -> String {
+    format!("„{}“ ({})", app.name, app.dir())
 }
 
 impl WakeWord {
@@ -203,7 +223,7 @@ impl WakeWord {
             changed: Condvar::new(),
             ring: Mutex::new(Ring::default()),
             store: Store::new(data_dir.join("wakeword")),
-            enrollments: Mutex::new(()),
+            phrases: Mutex::new(()),
             source,
             microphone,
             power: power::from_env(),
@@ -254,6 +274,50 @@ impl WakeWord {
             .map(|b| format!("{b:02x}"))
             .collect()
     }
+
+    /// Ends the subscriptions of `phrase_id` (of `only` those programs, or all) and
+    /// tells their clients why.
+    fn end_subscriptions(&self, phrase_id: &str, only: Option<&[App]>, reason: &str) {
+        let mut ended = Vec::new();
+        {
+            let mut inner = lock(&self.inner);
+            inner.subs.retain(|s| {
+                let hit = s.phrase_id == phrase_id
+                    && only.is_none_or(|apps| apps.iter().any(|a| a.same(&s.app)));
+                if hit {
+                    ended.push((s.conn.clone(), s.id));
+                }
+                !hit
+            });
+            if !ended.is_empty() {
+                inner.generation += 1;
+            }
+        }
+        if ended.is_empty() {
+            return;
+        }
+        self.changed.notify_all();
+        info!("Weckwort: {} Abonnement(s) beendet ({reason})", ended.len());
+        for (conn, id) in ended {
+            conn.send(&rpc::notification(
+                method::WAKEWORD_STATE,
+                json!({ "subscription": id, "state": "stopped", "reason": reason }),
+            ));
+        }
+    }
+
+    /// Running subscriptions of `p` follow its recordings and sensitivity.
+    fn refresh_subscriptions(&self, p: &Phrase) {
+        let templates = p.templates();
+        let mut inner = lock(&self.inner);
+        for s in inner.subs.iter_mut().filter(|s| s.phrase_id == p.id) {
+            s.templates = templates.clone();
+            s.threshold = threshold(p.sensitivity);
+            s.display = p.display.clone();
+        }
+        inner.generation += 1;
+        self.changed.notify_all();
+    }
 }
 
 fn load_models(cfg: &Config) -> Result<Models, RpcError> {
@@ -272,24 +336,6 @@ fn load_models(cfg: &Config) -> Result<Models, RpcError> {
     let vad = emberwick_speech::vad::SileroVad::load(&env, &vad)
         .map_err(|e| RpcError::unavailable(e.to_string()))?;
     Ok(Models { features, vad })
-}
-
-fn sensitivity(p: &Params) -> Result<f32, RpcError> {
-    if let Some(t) = p.f32("threshold", 0.2..=0.9)? {
-        return Ok(t);
-    }
-    Ok(match p.str("sensitivity")?.unwrap_or("normal") {
-        "sensitive" => threshold(WakeSensitivity::Sensitive),
-        "normal" => threshold(WakeSensitivity::Normal),
-        "strict" => threshold(WakeSensitivity::Strict),
-        other => {
-            return Err(RpcError::invalid_params(tr!(
-                "Unbekannte Empfindlichkeit „{other}“ (sensitive, normal, strict).",
-                "Unknown sensitivity \"{other}\" (sensitive, normal, strict).",
-                other = other
-            )));
-        }
-    })
 }
 
 fn phrase_param(p: &Params) -> Result<(String, String), RpcError> {
@@ -371,14 +417,160 @@ fn warning_text(w: enroll::Warning) -> String {
     }
 }
 
-/// `wakeword.add_samples {phrase, samples: [audio…], replace?, dry_run?}`.
+fn not_found() -> RpcError {
+    RpcError::new(
+        code::NOT_FOUND,
+        tr!(
+            "Dieses Weckwort gibt es nicht (mehr).",
+            "This wake word doesn't exist (any more)."
+        ),
+    )
+}
+
+/// The program may change the phrase: it recorded it, or it is the runtime manager.
+fn may_edit(conn: &Conn, p: &Phrase) -> bool {
+    consent::is_manager_app(conn) || p.recorded_by.as_ref().is_some_and(|r| r.is(&conn.app()))
+}
+
+fn not_editable(p: &Phrase) -> RpcError {
+    RpcError::new(
+        code::NOT_APPROVED,
+        tr!(
+            "„{phrase}“ wurde mit einem anderen Programm aufgenommen. Ändern lässt es sich dort oder in der {name}-Verwaltung.",
+            "\"{phrase}\" was recorded with another program. It can be changed there or in the {name} manager.",
+            phrase = p.display,
+            name = emberwick_core::app::RUNTIME_DISPLAY_NAME
+        ),
+    )
+}
+
+/// The phrase a request means: `id`, or else the text of `phrase`.
+fn position(all: &[Phrase], p: &Params) -> Result<usize, RpcError> {
+    if let Some(id) = p.str("id")? {
+        return all.iter().position(|x| x.id == id).ok_or_else(not_found);
+    }
+    if p.str("phrase")?.is_none() {
+        return Err(RpcError::invalid_params(tr!(
+            "„id“ fehlt.",
+            "\"id\" is missing."
+        )));
+    }
+    let (_, norm) = phrase_param(p)?;
+    all.iter().position(|x| x.phrase == norm).ok_or_else(not_found)
+}
+
+fn sensitivity_param(p: &Params) -> Result<Option<WakeSensitivity>, RpcError> {
+    match p.str("sensitivity")? {
+        None => Ok(None),
+        Some(s) => store::sensitivity_of(s).map(Some).ok_or_else(|| {
+            RpcError::invalid_params(tr!(
+                "Unbekannte Empfindlichkeit „{s}“ (sensitive, normal, strict).",
+                "Unknown sensitivity \"{s}\" (sensitive, normal, strict).",
+                s = s
+            ))
+        }),
+    }
+}
+
+fn consents_json(conn: &Conn, p: &Phrase) -> Value {
+    let manager = consent::is_manager_app(conn);
+    let app = conn.app();
+    json!({
+        "notify": manager || p.allows(&app, Grant::Notify),
+        "audio": manager || p.allows(&app, Grant::Audio),
+    })
+}
+
+/// What a program that may change the phrase sees beyond name and id.
+fn details(p: &Phrase) -> Value {
+    json!({
+        "sensitivity": p.sensitivity.as_str(),
+        "threshold": round3(threshold(p.sensitivity)),
+        "takes": p.takes.len(),
+        "speech_ms": p.takes.iter().map(|t| t.speech_ms).collect::<Vec<_>>(),
+        "created_ms": p.created_ms,
+    })
+}
+
+/// `wakeword.phrases`: the user's wake words, names and ids; with details for those the
+/// program may change, and what it may do with each.
+pub fn phrases(conn: &Conn, state: &State) -> Result<Value, RpcError> {
+    let list: Vec<Value> = state
+        .wakeword
+        .store
+        .load()
+        .iter()
+        .map(|p| {
+            let editable = may_edit(conn, p);
+            let mut v = json!({
+                "id": p.id,
+                "phrase": p.display,
+                "editable": editable,
+                "consents": consents_json(conn, p),
+            });
+            if editable {
+                v["details"] = details(p);
+            }
+            v
+        })
+        .collect();
+    Ok(json!({ "phrases": list }))
+}
+
+/// Other phrases the new recordings sound like, most alike first.
+fn similar_to(templates: &[Template], others: &[Phrase], skip: Option<&str>) -> Vec<(String, String, f32)> {
+    let mut out: Vec<(String, String, f32)> = others
+        .iter()
+        .filter(|p| skip != Some(p.id.as_str()))
+        .filter_map(|p| {
+            let s = matcher::similarity(templates, &p.templates());
+            (s >= SIMILAR).then(|| (p.id.clone(), p.display.clone(), s))
+        })
+        .collect();
+    out.sort_by(|a, b| b.2.total_cmp(&a.2));
+    out
+}
+
+fn similar_message(similar: &[(String, String, f32)]) -> Option<String> {
+    let names: Vec<String> = similar
+        .iter()
+        .map(|(_, n, _)| tr!("„{n}“", "\"{n}\"", n = n))
+        .collect();
+    (!names.is_empty()).then(|| {
+        tr!(
+            "Klingt ähnlich wie {names}. Beide werden getrennt erkannt: Sagst du das eine, kann das andere mit auslösen. Eine deutlicher andere Phrase ist sicherer.",
+            "Sounds similar to {names}. Each is listened for on its own: saying one may also trigger the other. A clearly different phrase is safer.",
+            names = names.join(", ")
+        )
+    })
+}
+
+/// `wakeword.add_samples {phrase | id, samples: [audio…], replace?, dry_run?,
+/// sensitivity?}`: records a new phrase of the user, or again one the program may change.
 pub fn add_samples(
     conn: &Conn,
     state: &State,
     params: &Map<String, Value>,
 ) -> Result<Value, RpcError> {
     let p = Params::new(params);
-    let (text, norm) = phrase_param(&p)?;
+    let existing = state.wakeword.store.load();
+    let target = if p.str("id")?.is_some() {
+        Some(position(&existing, &p)?)
+    } else {
+        let (_, norm) = phrase_param(&p)?;
+        existing.iter().position(|x| x.phrase == norm)
+    };
+    if let Some(i) = target
+        && !may_edit(conn, &existing[i])
+    {
+        return Err(not_editable(&existing[i]));
+    }
+    // Recording again by id keeps the phrase: another text would be another phrase.
+    let (text, norm) = match target {
+        Some(i) if p.str("id")?.is_some() => (existing[i].display.clone(), existing[i].phrase.clone()),
+        _ => phrase_param(&p)?,
+    };
+    let sensitivity = sensitivity_param(&p)?;
     let replace = p.bool("replace")?.unwrap_or(true);
     let dry_run = p.bool("dry_run")?.unwrap_or(false);
     let samples = params
@@ -429,25 +621,21 @@ pub fn add_samples(
     )?;
     state.changed();
     let mut takes = run.value;
-    // Takes that sound unlike the others, once there are at least three.
+    let template = |t: &enroll::Take| {
+        Template::new(t.raw.iter().map(matcher::normalize).collect(), Some(t.end_frame))
+    };
     let good: Vec<usize> = takes
         .iter()
         .enumerate()
         .filter(|(_, t)| t.is_ok())
         .map(|(i, _)| i)
         .collect();
+    let templates: Vec<Template> = good
+        .iter()
+        .filter_map(|&i| takes[i].as_ref().ok().map(template))
+        .collect();
+    // Takes that sound unlike the others, once there are at least three.
     if good.len() >= 3 {
-        let templates: Vec<Template> = good
-            .iter()
-            .map(|&i| {
-                Template(
-                    takes[i]
-                        .as_ref()
-                        .map(|t| t.raw.iter().map(matcher::normalize).collect())
-                        .unwrap_or_default(),
-                )
-            })
-            .collect();
         for (k, a) in matcher::agreement(&templates).into_iter().enumerate() {
             if a < 0.45
                 && let Ok(t) = takes[good[k]].as_mut()
@@ -456,6 +644,7 @@ pub fn add_samples(
             }
         }
     }
+    let similar = similar_to(&templates, &existing, target.map(|i| existing[i].id.as_str()));
     let report: Vec<Value> = takes
         .iter()
         .map(|t| match t {
@@ -473,14 +662,20 @@ pub fn add_samples(
         .into_iter()
         .filter_map(Result::ok)
         .map(|t| StoredTake {
+            end_frame: Some(t.end_frame),
             raw: t.raw,
             speech_ms: t.speech_ms,
         })
         .collect();
     let mut result = json!({
+        "id": target.map(|i| existing[i].id.clone()),
         "phrase": text,
         "takes": report,
         "check": length_json(&text),
+        "similar": similar.iter().map(|(id, name, s)| json!({
+            "id": id, "phrase": name, "similarity": round3(*s),
+        })).collect::<Vec<_>>(),
+        "similar_message": similar_message(&similar),
         "stored": 0,
     });
     if dry_run {
@@ -493,178 +688,264 @@ pub fn add_samples(
         ))
         .with_data(result));
     }
-    let program = program_of(conn);
-    let _guard = lock(&state.wakeword.enrollments);
-    let mut all = state.wakeword.store.load();
-    let existing = all
-        .iter()
-        .position(|e| e.program == program && e.phrase == norm);
-    let total = match existing {
-        Some(i) if !replace => {
+    let ww = &state.wakeword;
+    let _guard = lock(&ww.phrases);
+    // Read again: another program may have changed the phrases meanwhile.
+    let mut all = ww.store.load();
+    let app = conn.app();
+    let i = match all.iter().position(|x| x.phrase == norm) {
+        Some(i) if !may_edit(conn, &all[i]) => return Err(not_editable(&all[i])),
+        Some(i) => {
             let e = &mut all[i];
-            e.takes.extend(ok);
-            let n = e.takes.len();
-            if n > store::MAX_TAKES {
-                e.takes.drain(..n - store::MAX_TAKES);
+            if replace {
+                e.takes = ok;
+            } else {
+                e.takes.extend(ok);
+                let n = e.takes.len();
+                if n > store::MAX_TAKES {
+                    e.takes.drain(..n - store::MAX_TAKES);
+                }
             }
             e.display = text.clone();
-            e.takes.len()
+            i
         }
-        _ => {
-            if let Some(i) = existing {
-                all.remove(i);
-            }
-            let n = ok.len();
-            all.push(Enrollment {
-                program: program.clone(),
+        None => {
+            all.push(Phrase {
+                id: store::new_id(&norm),
                 phrase: norm.clone(),
                 display: text.clone(),
+                sensitivity: WakeSensitivity::Normal,
                 created_ms: store::now_ms(),
+                recorded_by: Some(Recorder::of(&app)),
                 takes: ok,
+                apps: Vec::new(),
             });
-            n
+            all.len() - 1
         }
     };
-    state.wakeword.store.save(&all).map_err(|e| {
+    if let Some(s) = sensitivity {
+        all[i].sensitivity = s;
+    }
+    ww.store.save(&all).map_err(|e| {
         RpcError::failed(tr!(
             "Die Aufnahmen ließen sich nicht speichern: {e}",
             "The recordings couldn't be saved: {e}",
             e = e
         ))
     })?;
-    info!("Weckwort „{text}“ für {program} angelernt ({total} Aufnahmen)");
-    result["stored"] = json!(total);
-    // Subscriptions of this phrase pick up the new templates.
-    state.wakeword.reload_templates(&program, &norm);
+    let saved = &all[i];
+    info!(
+        "Weckwort „{text}“ ({}) mit {} aufgenommen ({} Aufnahmen)",
+        saved.id,
+        program_label(&app),
+        saved.takes.len()
+    );
+    result["id"] = json!(saved.id);
+    result["stored"] = json!(saved.takes.len());
+    result["details"] = details(saved);
+    ww.refresh_subscriptions(saved);
     Ok(result)
 }
 
-impl WakeWord {
-    fn templates(&self, program: &str, norm: &str) -> Option<(String, Vec<Template>)> {
-        self.store
-            .load()
-            .into_iter()
-            .find(|e| e.program == program && e.phrase == norm)
-            .map(|e| {
-                (
-                    e.display,
-                    e.takes
-                        .iter()
-                        .map(|t| Template(t.raw.iter().map(matcher::normalize).collect()))
-                        .collect(),
-                )
-            })
+/// `wakeword.update {id, sensitivity}`: changes a phrase the program may change.
+pub fn update(conn: &Conn, state: &State, params: &Map<String, Value>) -> Result<Value, RpcError> {
+    let p = Params::new(params);
+    let sensitivity = sensitivity_param(&p)?;
+    let ww = &state.wakeword;
+    let _guard = lock(&ww.phrases);
+    let mut all = ww.store.load();
+    let i = position(&all, &p)?;
+    if !may_edit(conn, &all[i]) {
+        return Err(not_editable(&all[i]));
     }
-
-    fn reload_templates(&self, program: &str, norm: &str) {
-        let templates = self.templates(program, norm).map(|(_, t)| t);
-        let mut inner = lock(&self.inner);
-        for s in inner
-            .subs
-            .iter_mut()
-            .filter(|s| s.program == program && s.phrase == norm)
-        {
-            match &templates {
-                Some(t) => s.templates = t.clone(),
-                None => s.templates.clear(),
-            }
-        }
-        inner.generation += 1;
-        self.changed.notify_all();
+    if let Some(s) = sensitivity {
+        all[i].sensitivity = s;
     }
+    ww.store.save(&all).map_err(RpcError::failed)?;
+    info!(
+        "Weckwort „{}“: Empfindlichkeit {}",
+        all[i].display,
+        all[i].sensitivity.as_str()
+    );
+    ww.refresh_subscriptions(&all[i]);
+    Ok(json!({ "id": all[i].id, "details": details(&all[i]) }))
 }
 
-/// `wakeword.enrollments`: the phrases this program has recorded.
-pub fn enrollments(conn: &Conn, state: &State) -> Result<Value, RpcError> {
-    let program = program_of(conn);
-    let list: Vec<Value> = state
-        .wakeword
-        .store
-        .load()
-        .into_iter()
-        .filter(|e| e.program == program)
-        .map(|e| {
-            json!({
-                "phrase": e.display,
-                "normalized": e.phrase,
-                "takes": e.takes.len(),
-                "created_ms": e.created_ms,
-                "speech_ms": e.takes.iter().map(|t| t.speech_ms).collect::<Vec<_>>(),
-            })
-        })
-        .collect();
-    Ok(json!({ "enrollments": list }))
-}
-
-/// `wakeword.delete {phrase?}`: removes the templates of one phrase or all of this program.
+/// `wakeword.delete {id}`: removes a phrase the program may change, with its consents.
+/// Its subscriptions end.
 pub fn delete(conn: &Conn, state: &State, params: &Map<String, Value>) -> Result<Value, RpcError> {
     let p = Params::new(params);
-    let only = match p.str("phrase")? {
-        Some(_) => Some(phrase_param(&p)?.1),
-        None => None,
-    };
-    let program = program_of(conn);
-    let _guard = lock(&state.wakeword.enrollments);
-    let mut all = state.wakeword.store.load();
-    let before = all.len();
-    let mut removed = Vec::new();
-    all.retain(|e| {
-        let gone = e.program == program && only.as_ref().is_none_or(|o| *o == e.phrase);
-        if gone {
-            removed.push(e.phrase.clone());
+    let ww = &state.wakeword;
+    let gone = {
+        let _guard = lock(&ww.phrases);
+        let mut all = ww.store.load();
+        let i = position(&all, &p)?;
+        if !may_edit(conn, &all[i]) {
+            return Err(not_editable(&all[i]));
         }
-        !gone
-    });
-    if all.len() != before {
-        state.wakeword.store.save(&all).map_err(RpcError::failed)?;
-    }
-    for norm in &removed {
-        state.wakeword.reload_templates(&program, norm);
-    }
+        let gone = all.remove(i);
+        ww.store.save(&all).map_err(RpcError::failed)?;
+        gone
+    };
     info!(
-        "Weckwort: {} Aufnahmen-Sätze von {program} gelöscht",
-        removed.len()
+        "Weckwort „{}“ ({}) gelöscht von {}",
+        gone.display,
+        gone.id,
+        program_label(&conn.app())
     );
-    Ok(json!({ "deleted": removed.len() }))
+    ww.end_subscriptions(&gone.id, None, "deleted");
+    Ok(json!({ "deleted": 1, "id": gone.id }))
 }
 
-/// `wakeword.subscribe {phrase, sensitivity?|threshold?, only_on_ac?, test?}`.
+/// What a program may do with a phrase after asking.
+struct Allowed {
+    phrase: Phrase,
+    notify: bool,
+    audio: bool,
+}
+
+/// Makes sure the program behind `conn` may be told about the phrase, and if `audio`
+/// also hear what follows it: asks the user for what it lacks unless `ask` is false.
+/// Without being told the request fails; a refused audio consent only shows in
+/// [`Allowed::audio`].
+fn ensure_consents(
+    conn: &Conn,
+    state: &State,
+    p: &Params,
+    audio: bool,
+    ask: bool,
+) -> Result<Allowed, RpcError> {
+    let ww = &state.wakeword;
+    let current = |id: Option<&str>| -> Result<Phrase, RpcError> {
+        let all = ww.store.load();
+        let i = match id {
+            Some(id) => all.iter().position(|x| x.id == id).ok_or_else(not_found)?,
+            None => position(&all, p)?,
+        };
+        Ok(all[i].clone())
+    };
+    let mut phrase = current(None)?;
+    if consent::is_manager_app(conn) {
+        return Ok(Allowed {
+            phrase,
+            notify: true,
+            audio: true,
+        });
+    }
+    let app = conn.app();
+    let wanted: &[Grant] = if audio { &Grant::ALL } else { &[Grant::Notify] };
+    let mut audio_ok = phrase.allows(&app, Grant::Audio);
+    for &g in wanted {
+        if phrase.allows(&app, g) {
+            continue;
+        }
+        if !ask {
+            if g == Grant::Notify {
+                return Err(RpcError::new(
+                    code::NOT_APPROVED,
+                    tr!(
+                        "„{phrase}“ ist für dieses Programm nicht freigegeben.",
+                        "\"{phrase}\" isn't shared with this program.",
+                        phrase = phrase.display
+                    ),
+                ));
+            }
+            continue;
+        }
+        let subject = Subject::WakeWord {
+            id: phrase.id.clone(),
+            phrase: phrase.display.clone(),
+            grant: g,
+        };
+        match consent::ask_user(&state.consents, conn, &subject) {
+            Ok(via) => {
+                let guard = lock(&ww.phrases);
+                let mut all = ww.store.load();
+                let Some(x) = all.iter_mut().find(|x| x.id == phrase.id) else {
+                    return Err(not_found());
+                };
+                if x.grant(&app, g, via, emberwick_core::time::now_ms() as i64) {
+                    ww.store.save(&all).map_err(RpcError::failed)?;
+                    info!(
+                        "Weckwort „{}“ für {} freigegeben ({})",
+                        phrase.display,
+                        program_label(&app),
+                        g.as_str()
+                    );
+                }
+                drop(guard);
+                phrase = current(Some(&phrase.id))?;
+                if g == Grant::Audio {
+                    audio_ok = true;
+                }
+            }
+            Err(e) if g == Grant::Notify => return Err(e),
+            Err(e) => info!("Weckwort „{}“: Ton nicht freigegeben ({})", phrase.display, e.message),
+        }
+    }
+    Ok(Allowed {
+        notify: phrase.allows(&app, Grant::Notify),
+        audio: audio_ok && phrase.allows(&app, Grant::Audio),
+        phrase,
+    })
+}
+
+/// `wakeword.request {id, audio?}`: asks the user for what the program lacks, without
+/// listening yet (a settings page, when the user turns the wake word on). Waits while
+/// the user decides.
+pub fn request(conn: &Conn, state: &State, params: &Map<String, Value>) -> Result<Value, RpcError> {
+    let p = Params::new(params);
+    let audio = p.bool("audio")?.unwrap_or(false);
+    let a = ensure_consents(conn, state, &p, audio, true)?;
+    Ok(json!({
+        "id": a.phrase.id,
+        "phrase": a.phrase.display,
+        "consents": { "notify": a.notify, "audio": a.audio },
+    }))
+}
+
+/// `wakeword.subscribe {id, audio?, ask?, only_on_ac?, test?}`: listens for one of the
+/// user's phrases for this connection. Asks for consent first unless `ask` is false.
 pub fn subscribe(
     conn: &Arc<Conn>,
     state: &Arc<State>,
     params: &Map<String, Value>,
 ) -> Result<Value, RpcError> {
     let p = Params::new(params);
-    let (text, norm) = phrase_param(&p)?;
-    let threshold = sensitivity(&p)?;
     let only_on_ac = p.bool("only_on_ac")?.unwrap_or(false);
     let test = p.bool("test")?.unwrap_or(false);
+    let audio = p.bool("audio")?.unwrap_or(false);
+    let ask = p.bool("ask")?.unwrap_or(true);
     let cfg = state.reload_config();
     modules::check(state.wakeword.service.module, &cfg)?;
-    let program = program_of(conn);
-    let Some((display, templates)) = state.wakeword.templates(&program, &norm) else {
-        return Err(RpcError::new(
-            code::NOT_FOUND,
-            tr!(
-                "Für „{phrase}“ gibt es noch keine Aufnahmen. Bitte das Weckwort zuerst aufnehmen.",
-                "There are no recordings for \"{phrase}\" yet. Please record the wake word first.",
-                phrase = text
-            ),
-        )
-        .with_data(json!({ "phrase": text })));
-    };
+    {
+        // The live test silences every other subscription: only for whoever may
+        // change the phrase.
+        let all = state.wakeword.store.load();
+        let i = position(&all, &p)?;
+        if test && !may_edit(conn, &all[i]) {
+            return Err(not_editable(&all[i]));
+        }
+    }
+    let a = ensure_consents(conn, state, &p, audio, ask)?;
+    let phrase = a.phrase;
+    let templates = phrase.templates();
+    let threshold = threshold(phrase.sensitivity);
     let ww = &state.wakeword;
     let mut inner = lock(&ww.inner);
+    // Asking can take minutes; a client that left meanwhile gets nothing.
+    if !conn.is_open() {
+        return Err(RpcError::failed("Verbindung geschlossen"));
+    }
     let id = inner.next_sub;
     inner.next_sub += 1;
-    let app = conn.app().name;
+    let app = conn.app();
     inner.subs.push(Sub {
         id,
         conn: conn.clone(),
-        program: program.clone(),
-        app,
-        phrase: norm,
-        display: display.clone(),
+        app: app.clone(),
+        phrase_id: phrase.id.clone(),
+        display: phrase.display.clone(),
         templates,
         threshold,
         only_on_ac,
@@ -687,15 +968,20 @@ pub fn subscribe(
         }
     }
     info!(
-        "Weckwort „{display}“ abonniert von {} (Schwelle {threshold}{}{})",
-        program,
+        "Weckwort „{}“ abonniert von {} (Schwelle {threshold}{}{}{})",
+        phrase.display,
+        program_label(&app),
+        if a.audio { ", mit Ton" } else { "" },
         if only_on_ac { ", nur am Netzteil" } else { "" },
         if test { ", Test" } else { "" }
     );
     let mut v = json!({
         "subscription": id,
-        "phrase": display,
-        "threshold": threshold,
+        "id": phrase.id,
+        "phrase": phrase.display,
+        "threshold": round3(threshold),
+        "sensitivity": phrase.sensitivity.as_str(),
+        "consents": { "notify": a.notify, "audio": a.audio },
     });
     v["listening"] = listen.json(None);
     Ok(v)
@@ -750,8 +1036,9 @@ pub fn pause(
     Ok(json!({ "paused": paused }))
 }
 
-/// `wakeword.take_audio {detection?, pre_ms?, max_ms?}`: the audio from `pre_ms` before
-/// the end of the wake word up to now, once per detection and only within 10 s.
+/// `wakeword.take_audio {detection?, max_ms?}`: what was said after the phrase, from
+/// where it ended up to now, once per detection and only within 10 s. Needs the
+/// user's consent to the audio, which is never asked for here.
 pub fn take_audio(
     conn: &Conn,
     state: &State,
@@ -759,17 +1046,16 @@ pub fn take_audio(
 ) -> Result<Value, RpcError> {
     let p = Params::new(params);
     let token = p.str("detection")?.map(str::to_string);
-    let pre_ms = p.u32("pre_ms", 0..=MAX_PRE_MS)?.unwrap_or(1_000);
     let max_ms = p.u32("max_ms", 100..=MAX_TAKE_MS)?.unwrap_or(MAX_TAKE_MS);
-    let program = program_of(conn);
+    let app = conn.app();
     let ww = &state.wakeword;
-    let (token, word_start, word_end) = {
+    let pick = |d: &Detection| {
+        d.app.same(&app) && !d.taken && token.as_ref().is_none_or(|t| *t == d.token)
+    };
+    let (token, phrase_id, display) = {
         let mut inner = lock(&ww.inner);
         inner.detections.retain(|d| d.at.elapsed() < TAKE_WINDOW);
-        let found = inner.detections.iter_mut().rev().find(|d| {
-            d.program == program && !d.taken && token.as_ref().is_none_or(|t| *t == d.token)
-        });
-        let Some(d) = found else {
+        let Some(d) = inner.detections.iter().rev().find(|d| pick(d)) else {
             return Err(RpcError::new(
                 code::NOT_FOUND,
                 tr!(
@@ -778,13 +1064,47 @@ pub fn take_audio(
                 ),
             ));
         };
+        (d.token.clone(), d.phrase_id.clone(), d.display.clone())
+    };
+    let allowed = consent::is_manager_app(conn)
+        || ww
+            .store
+            .load()
+            .iter()
+            .find(|x| x.id == phrase_id)
+            .is_some_and(|x| x.allows(&app, Grant::Audio));
+    if !allowed {
+        return Err(RpcError::new(
+            code::NOT_APPROVED,
+            tr!(
+                "Was nach „{phrase}“ gesagt wird, ist für dieses Programm nicht freigegeben.",
+                "What is said after \"{phrase}\" isn't shared with this program.",
+                phrase = display
+            ),
+        ));
+    }
+    // The detector follows the match a little longer to settle where the phrase ended.
+    let (word_start, phrase_end) = {
+        let inner = lock(&ww.inner);
+        let (mut inner, _) = ww
+            .changed
+            .wait_timeout_while(inner, REFINE_WAIT, |i| {
+                i.detections.iter().any(|d| d.token == token && d.refining)
+            })
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(d) = inner
+            .detections
+            .iter_mut()
+            .find(|d| d.token == token && d.app.same(&app) && !d.taken)
+        else {
+            return Err(RpcError::new(code::NOT_FOUND, tr!("Schon abgeholt.", "Already taken.")));
+        };
         d.taken = true;
-        (d.token.clone(), d.word_start, d.word_end)
+        (d.word_start, d.phrase_end)
     };
     let ring = lock(&ww.ring);
-    let from = word_end.saturating_sub(pre_ms as u64 * RATE / 1000);
-    let to = ring.end_pos().min(word_end + max_ms as u64 * RATE / 1000);
-    let (from, pcm) = ring.range_i16(from, to);
+    let to = ring.end_pos().min(phrase_end + max_ms as u64 * RATE / 1000);
+    let (from, pcm) = ring.range_i16(phrase_end, to);
     let mut bytes = Vec::with_capacity(pcm.len() * 2);
     for s in &pcm {
         bytes.extend_from_slice(&s.to_le_bytes());
@@ -793,11 +1113,13 @@ pub fn take_audio(
     let end_ms = unix_ms(ring.time_of(from + pcm.len() as u64));
     let word = (
         unix_ms(ring.time_of(word_start)),
-        unix_ms(ring.time_of(word_end)),
+        unix_ms(ring.time_of(phrase_end)),
     );
     drop(ring);
     Ok(json!({
         "detection": token,
+        "id": phrase_id,
+        "phrase": display,
         "pcm16_base64": base64::encode(&bytes),
         "sample_rate": RATE,
         "channels": 1,
@@ -818,11 +1140,11 @@ pub fn feedback(
     let p = Params::new(params);
     let token = p.str("detection")?.unwrap_or("").to_string();
     let false_trigger = p.bool("false_trigger")?.unwrap_or(true);
-    let program = program_of(conn);
+    let app = conn.app();
     let known = lock(&state.wakeword.inner)
         .recent
         .iter()
-        .any(|r| r.token == token && r.program == program);
+        .any(|r| r.token == token && r.apps.iter().any(|a| a.same(&app)));
     if !known {
         return Err(RpcError::new(
             code::NOT_FOUND,
@@ -839,16 +1161,115 @@ pub fn feedback(
         .log(json!({ "time_ms": store::now_ms(), "detection": token, "false_trigger": false_trigger }))
         .map_err(RpcError::failed)?;
     if false_trigger {
-        info!("Weckwort: Erkennung {token} war laut {program} wohl eine Fehlauslösung");
+        info!(
+            "Weckwort: Erkennung {token} war laut {} wohl eine Fehlauslösung",
+            program_label(&app)
+        );
     }
     Ok(json!({ "recorded": true }))
 }
 
-/// `wakeword.stats {days?}`: detections per day of this program and how many it
-/// reported as false triggers.
+/// `wakeword.stats {id, days?}`: detections of a phrase per day and how many its
+/// programs reported as false triggers. For the program that may change it and those
+/// told about it.
 pub fn stats(conn: &Conn, state: &State, params: &Map<String, Value>) -> Result<Value, RpcError> {
-    let days = Params::new(params).u32("days", 1..=90)?.unwrap_or(7);
-    Ok(state.wakeword.store.stats(&program_of(conn), days))
+    let p = Params::new(params);
+    let days = p.u32("days", 1..=90)?.unwrap_or(7);
+    let all = state.wakeword.store.load();
+    let phrase = &all[position(&all, &p)?];
+    if !may_edit(conn, phrase) && !phrase.allows(&conn.app(), Grant::Notify) {
+        return Err(not_editable(phrase));
+    }
+    Ok(state.wakeword.store.stats(phrase, days))
+}
+
+// ---------------------------------------------------------------------------
+// For the runtime manager
+// ---------------------------------------------------------------------------
+
+/// `runtime.wakeword.list`: every phrase with who recorded it, the programs it is
+/// shared with (and whether they listen now) and the last week's detections.
+pub fn manager_list(conn: &Conn, state: &State) -> Result<Value, RpcError> {
+    require_manager(conn)?;
+    let ww = &state.wakeword;
+    let all = ww.store.load();
+    let listening: Vec<(String, App)> = lock(&ww.inner)
+        .subs
+        .iter()
+        .map(|s| (s.phrase_id.clone(), s.app.clone()))
+        .collect();
+    let list: Vec<Value> = all
+        .iter()
+        .map(|p| {
+            let stats = ww.store.stats(p, 7);
+            let mut v = json!({
+                "id": p.id,
+                "phrase": p.display,
+                "recorded_by": p.recorded_by.as_ref().map(Recorder::to_json),
+                "details": details(p),
+                "detections_7d": stats["detections"],
+                "false_triggers_7d": stats["false_triggers"],
+            });
+            v["apps"] = json!(p.apps.iter().map(|a| json!({
+                "name": a.app.name,
+                "exe": a.app.exe,
+                "dir": a.app.dir(),
+                "approved_ms": a.approved_ms,
+                "via": a.via,
+                "consents": a.grants.iter().map(|g| g.as_str()).collect::<Vec<_>>(),
+                "listening": listening.iter().any(|(id, x)| *id == p.id && x.same(&a.app)),
+            })).collect::<Vec<_>>());
+            v
+        })
+        .collect();
+    Ok(json!({ "phrases": list }))
+}
+
+/// `runtime.wakeword.revoke {id, app?, consent?}`: takes back what one program (or
+/// every one) may do with a phrase; only the audio with `consent: "audio"`. Programs
+/// that may no longer be told stop listening.
+pub fn manager_revoke(conn: &Conn, state: &State, params: &Map<String, Value>) -> Result<Value, RpcError> {
+    require_manager(conn)?;
+    let p = Params::new(params);
+    let grant = match p.str("consent")? {
+        None => None,
+        Some(g) => Some(Grant::parse(g).ok_or_else(|| {
+            RpcError::invalid_params(tr!(
+                "„consent“ ist „notify“ oder „audio“, nicht „{g}“.",
+                "\"consent\" is \"notify\" or \"audio\", not \"{g}\".",
+                g = g
+            ))
+        })?),
+    };
+    let app = match params.get("app") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(App::from_json(v).ok_or_else(|| {
+            RpcError::invalid_params(tr!(
+                "„app“ braucht „name“ und „exe“.",
+                "\"app\" needs \"name\" and \"exe\"."
+            ))
+        })?),
+    };
+    let ww = &state.wakeword;
+    let (id, display, lost) = {
+        let _guard = lock(&ww.phrases);
+        let mut all = ww.store.load();
+        let i = position(&all, &p)?;
+        let lost = all[i].revoke(app.as_ref(), grant);
+        if !lost.is_empty() {
+            ww.store.save(&all).map_err(RpcError::failed)?;
+        }
+        (all[i].id.clone(), all[i].display.clone(), lost)
+    };
+    info!(
+        "Verwaltung: Weckwort „{display}“ für {} Programm(e) entzogen ({})",
+        lost.len(),
+        grant.map_or("alles", Grant::as_str)
+    );
+    if grant != Some(Grant::Audio) {
+        ww.end_subscriptions(&id, Some(&lost), "revoked");
+    }
+    Ok(json!({ "id": id, "revoked": lost.len() }))
 }
 
 /// Tells every subscriber how listening goes.
@@ -991,18 +1412,7 @@ fn listen_loop(state: &Arc<State>) {
             && generation != seen_generation
         {
             seen_generation = generation;
-            let inner = lock(&ww.inner);
-            let specs = inner
-                .subs
-                .iter()
-                .filter(|s| active.contains(&s.id) && !s.templates.is_empty())
-                .map(|s| SubSpec {
-                    id: s.id,
-                    templates: s.templates.clone(),
-                    threshold: s.threshold,
-                    test: s.test,
-                })
-                .collect();
+            let specs = leaders(&lock(&ww.inner).subs, &active);
             d.set_subs(specs);
         }
 
@@ -1054,7 +1464,7 @@ fn listen_loop(state: &Arc<State>) {
                         }
                     }
                 }
-                handle_events(state, &events, &chunk, gate);
+                handle_events(state, &events, &chunk, gate, &active);
             }
             Ok(source::Msg::Error(e)) => {
                 warn!("Weckwort: Mikrofon: {e}");
@@ -1107,7 +1517,42 @@ fn set_listen(ww: &WakeWord, l: Listen, notify: &[(Arc<Conn>, u32)], message: Op
     }
 }
 
-fn handle_events(state: &Arc<State>, events: &[Event], chunk: &[f32], gate: bool) {
+/// One matcher per phrase (and test mode), however many programs listen for it: the
+/// detector runs it under the id of the first subscription ([`leaders`]), and a
+/// detection goes to every subscription of that phrase. So a phrase costs the same and
+/// triggers falsely the same for one program as for several.
+fn leaders(subs: &[Sub], active: &[u32]) -> Vec<SubSpec> {
+    let mut specs: Vec<SubSpec> = Vec::new();
+    let mut seen: Vec<(&str, bool)> = Vec::new();
+    for s in subs
+        .iter()
+        .filter(|s| active.contains(&s.id) && !s.templates.is_empty())
+    {
+        if seen.contains(&(s.phrase_id.as_str(), s.test)) {
+            continue;
+        }
+        seen.push((s.phrase_id.as_str(), s.test));
+        specs.push(SubSpec {
+            id: s.id,
+            templates: s.templates.clone(),
+            threshold: s.threshold,
+            test: s.test,
+        });
+    }
+    specs
+}
+
+/// The subscriptions a detector event of `leader` is for.
+fn followers<'a>(subs: &'a [Sub], leader: u32, active: &[u32]) -> Vec<&'a Sub> {
+    let Some(lead) = subs.iter().find(|s| s.id == leader) else {
+        return Vec::new();
+    };
+    subs.iter()
+        .filter(|s| s.phrase_id == lead.phrase_id && s.test == lead.test && active.contains(&s.id))
+        .collect()
+}
+
+fn handle_events(state: &Arc<State>, events: &[Event], chunk: &[f32], gate: bool, active: &[u32]) {
     if events.is_empty() {
         return;
     }
@@ -1120,84 +1565,108 @@ fn handle_events(state: &Arc<State>, events: &[Event], chunk: &[f32], gate: bool
             Event::Score {
                 sub, confidence, ..
             } => {
-                if let Some(s) = inner.subs.iter().find(|s| s.id == sub) {
+                for s in followers(&inner.subs, sub, active) {
                     s.conn.send(&rpc::notification(
                         method::WAKEWORD_SCORE,
-                        json!({ "subscription": sub, "confidence": round3(confidence), "gate": gate, "level": level }),
+                        json!({ "subscription": s.id, "confidence": round3(confidence), "gate": gate, "level": level }),
                     ));
                 }
+            }
+            Event::PhraseEnd { sub, phrase_end } => {
+                for d in inner
+                    .detections
+                    .iter_mut()
+                    .filter(|d| d.group == sub && d.refining)
+                {
+                    d.refining = false;
+                    if !d.taken {
+                        d.phrase_end = phrase_end;
+                    }
+                }
+                ww.changed.notify_all();
             }
             Event::Detected {
                 sub,
                 confidence,
                 word_start,
                 word_end,
+                phrase_end,
             } => {
-                let Some(s) = inner.subs.iter().find(|s| s.id == sub) else {
+                let targets: Vec<(Arc<Conn>, u32, App, String, String, bool)> =
+                    followers(&inner.subs, sub, active)
+                        .into_iter()
+                        .map(|s| {
+                            (s.conn.clone(), s.id, s.app.clone(), s.phrase_id.clone(), s.display.clone(), s.test)
+                        })
+                        .collect();
+                let Some((_, _, _, phrase_id, display, test)) = targets.first().cloned() else {
                     continue;
                 };
                 // The settings page is testing: nothing else reacts meanwhile.
-                if testing && !s.test {
+                if testing && !test {
                     continue;
                 }
-                let (conn, program, app, phrase, test) = (
-                    s.conn.clone(),
-                    s.program.clone(),
-                    s.app.clone(),
-                    s.display.clone(),
-                    s.test,
-                );
                 let token = ww.token();
-                let (word_end_ms, word_start_ms) = {
+                let (time_ms, word_start_ms, phrase_end_ms) = {
                     let ring = lock(&ww.ring);
                     (
                         unix_ms(ring.time_of(word_end)),
                         unix_ms(ring.time_of(word_start)),
+                        unix_ms(ring.time_of(phrase_end)),
                     )
                 };
-                let latency = store::now_ms().saturating_sub(word_end_ms);
-                inner.detections.push_back(Detection {
-                    token: token.clone(),
-                    program: program.clone(),
-                    at: Instant::now(),
-                    word_start,
-                    word_end,
-                    taken: false,
-                });
+                let latency = store::now_ms().saturating_sub(phrase_end_ms);
+                for (conn, id, app, ..) in &targets {
+                    inner.detections.push_back(Detection {
+                        token: token.clone(),
+                        group: sub,
+                        app: app.clone(),
+                        phrase_id: phrase_id.clone(),
+                        display: display.clone(),
+                        at: Instant::now(),
+                        word_start,
+                        phrase_end,
+                        refining: true,
+                        taken: false,
+                    });
+                    conn.send(&rpc::notification(
+                        method::WAKEWORD_DETECTED,
+                        json!({
+                            "subscription": id,
+                            "detection": token,
+                            "id": phrase_id,
+                            "phrase": display,
+                            "confidence": round3(confidence),
+                            "time_ms": time_ms,
+                            "word_start_ms": word_start_ms,
+                            "word_end_ms": phrase_end_ms,
+                            "latency_ms": latency,
+                            "test": test,
+                        }),
+                    ));
+                }
                 if !test {
                     inner.recent.push_back(Recent {
                         token: token.clone(),
-                        program: program.clone(),
+                        apps: targets.iter().map(|t| t.2.clone()).collect(),
                     });
                     while inner.recent.len() > RECENT {
                         inner.recent.pop_front();
                     }
                 }
-                conn.send(&rpc::notification(
-                    method::WAKEWORD_DETECTED,
-                    json!({
-                        "subscription": sub,
-                        "detection": token,
-                        "phrase": phrase,
-                        "confidence": round3(confidence),
-                        "time_ms": word_end_ms,
-                        "word_start_ms": word_start_ms,
-                        "word_end_ms": word_end_ms,
-                        "latency_ms": latency,
-                        "test": test,
-                    }),
-                ));
+                let names: Vec<String> = targets.iter().map(|t| program_label(&t.2)).collect();
                 info!(
-                    "Weckwort „{phrase}“ erkannt (Sicherheit {:.3}, {latency} ms nach dem Wortende){}",
+                    "Weckwort „{display}“ erkannt für {} (Sicherheit {:.3}, {latency} ms nach dem Ende der Phrase){}",
+                    names.join(", "),
                     confidence,
                     if test { ", Test" } else { "" }
                 );
                 if !test
                     && let Err(err) = ww.store.log(json!({
-                        "time_ms": word_end_ms,
-                        "program": program,
-                        "app": app,
-                        "phrase": phrase,
+                        "time_ms": time_ms,
+                        "phrase_id": phrase_id,
+                        "phrase": display,
+                        "apps": targets.iter().map(|t| t.2.name.clone()).collect::<Vec<_>>(),
                         "confidence": round3(confidence),
                         "detection": token,
                     }))
@@ -1211,4 +1680,73 @@ fn handle_events(state: &Arc<State>, events: &[Event], chunk: &[f32], gate: bool
 
 fn round3(x: f32) -> f64 {
     (x as f64 * 1000.0).round() / 1000.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Far from the corpus mean that normalising takes off, so it stays this direction.
+    fn unit(i: usize) -> [f32; features::DIM] {
+        let mut v = [0f32; features::DIM];
+        v[i % features::DIM] = 1000.0;
+        v
+    }
+
+    /// A phrase of three identical takes over the frames `frames`.
+    fn phrase(id: &str, name: &str, frames: &[usize]) -> Phrase {
+        Phrase {
+            id: id.into(),
+            phrase: phrase::normalize(name),
+            display: name.into(),
+            sensitivity: WakeSensitivity::Normal,
+            created_ms: 0,
+            recorded_by: None,
+            takes: (0..3)
+                .map(|_| StoredTake {
+                    raw: frames.iter().map(|&i| unit(i)).collect(),
+                    end_frame: None,
+                    speech_ms: 600,
+                })
+                .collect(),
+            apps: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_new_phrase_is_compared_with_every_other_one() {
+        let jarvis = phrase("j", "Hey Jarvis", &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        let travis = phrase("t", "Hey Travis", &[0, 1, 2, 3, 4, 5, 6, 7, 30, 31]);
+        let other = phrase("o", "Hallo Rechner", &[40, 41, 42, 43, 44, 45, 46, 47, 48, 49]);
+        let all = vec![jarvis.clone(), travis.clone(), other.clone()];
+        // Recording "Hey Jarvis" anew: like itself, but that one is skipped.
+        let new = jarvis.templates();
+        let hits = similar_to(&new, &all, Some("j"));
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert_eq!(hits[0].0, "t");
+        assert!(hits[0].2 >= SIMILAR);
+        // A new phrase that sounds like both: the closer one first.
+        let hits = similar_to(&new, &all, None);
+        assert_eq!(
+            hits.iter().map(|h| h.0.as_str()).collect::<Vec<_>>(),
+            ["j", "t"]
+        );
+        // Something else entirely warns about nothing.
+        assert!(similar_to(&other.templates(), &[jarvis, travis], None).is_empty());
+        assert!(similar_message(&[]).is_none());
+    }
+
+    #[test]
+    fn the_warning_names_the_similar_phrases_in_both_languages() {
+        let hits = vec![("t".to_string(), "Hey Travis".to_string(), 0.7)];
+        use emberwick_core::i18n::{Lang, scoped};
+        let de = {
+            let _de = scoped(Lang::De);
+            similar_message(&hits).unwrap()
+        };
+        assert!(de.contains("„Hey Travis“"), "{de}");
+        let _en = scoped(Lang::En);
+        let en = similar_message(&hits).unwrap();
+        assert!(en.contains("\"Hey Travis\"") && en.contains("trigger"), "{en}");
+    }
 }

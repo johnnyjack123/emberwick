@@ -223,12 +223,12 @@ pub fn section(path: &str) -> Option<(Text, Text)> {
         "runtime.wakeword" => (
             t("Modul Weckwort", "Wake word module"),
             t(
-                "Hört auf ein Weckwort, das du für ein Programm aufgenommen hast, lokal auf diesem \
-                 Gerät; das Mikrofon ist nur offen, solange ein Programm zuhört. Die Aufnahmen \
-                 stehen auf der Seite „Weckwort“.",
-                "Listens for a wake word you recorded for a program, locally on this device; the \
-                 microphone is only open while a program listens. The recordings are on the Wake \
-                 word page.",
+                "Hört auf deine Weckwörter, lokal auf diesem Gerät, für die Programme, denen du sie \
+                 freigegeben hast; das Mikrofon ist nur offen, solange eines zuhört. Aufgenommen \
+                 werden sie auf der Seite „Weckwort“.",
+                "Listens for your wake words, locally on this device, for the programs you shared \
+                 them with; the microphone is only open while one listens. You record them on the \
+                 Wake word page.",
             ),
         ),
         "tts" => (

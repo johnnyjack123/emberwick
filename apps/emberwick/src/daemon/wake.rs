@@ -2,6 +2,11 @@
 //! pipe connection to the runtime, blocked in a read until `wakeword.detected`
 //! arrives, which it posts to the daemon's window. The listening itself (microphone,
 //! models) happens in the runtime, which runs exactly as long as this subscription.
+//!
+//! The assistant subscribes to the user's phrase like any other program: by its id,
+//! with the consents the app's settings page asked for (`wakeword.request`, both being
+//! told and the audio after it). The daemon never asks itself (`ask: false`): a dialog
+//! nobody started would pop up at login. Without consent it waits for the next change.
 
 use std::os::windows::io::AsRawHandle;
 use std::sync::Arc;
@@ -22,9 +27,19 @@ use emberwick_runtime_client::protocol::{code, method};
 /// What the subscription is for; a change restarts it.
 #[derive(Clone, PartialEq)]
 struct Key {
+    id: String,
     phrase: String,
-    sensitivity: &'static str,
     only_on_ac: bool,
+}
+
+impl Key {
+    fn of(cfg: &WakeWord) -> Key {
+        Key {
+            id: cfg.phrase_id.trim().to_string(),
+            phrase: cfg.phrase.trim().to_string(),
+            only_on_ac: cfg.only_on_ac,
+        }
+    }
 }
 
 pub struct Listener {
@@ -37,16 +52,12 @@ pub struct Listener {
 const STACK: usize = 128 * 1024;
 
 impl Listener {
-    /// `None` if the wake word is off or has no phrase.
+    /// `None` if the wake word is off or no phrase is picked.
     pub fn start(cfg: &WakeWord, hwnd: HWND, message: u32) -> Option<Listener> {
-        if !cfg.enabled || cfg.phrase.trim().is_empty() {
+        if !cfg.enabled || cfg.phrase_id.trim().is_empty() {
             return None;
         }
-        let key = Key {
-            phrase: cfg.phrase.trim().to_string(),
-            sensitivity: cfg.sensitivity.as_str(),
-            only_on_ac: cfg.only_on_ac,
-        };
+        let key = Key::of(cfg);
         let stop = Arc::new(AtomicBool::new(false));
         let (k, s, target) = (key.clone(), stop.clone(), hwnd.0 as isize);
         let thread = std::thread::Builder::new()
@@ -64,15 +75,11 @@ impl Listener {
 
     /// Whether `cfg` asks for the same subscription.
     pub fn matches(&self, cfg: &WakeWord) -> bool {
-        // A thread that gave up (no recordings yet) starts again with the next change.
+        // A thread that gave up (no consent, phrase deleted) starts again with the next
+        // change.
         self.thread.as_ref().is_some_and(|t| !t.is_finished())
             && cfg.enabled
-            && self.key
-                == Key {
-                    phrase: cfg.phrase.trim().to_string(),
-                    sensitivity: cfg.sensitivity.as_str(),
-                    only_on_ac: cfg.only_on_ac,
-                }
+            && self.key == Key::of(cfg)
     }
 }
 
@@ -115,8 +122,8 @@ fn run(key: &Key, stop: &AtomicBool, hwnd: isize, message: u32) {
             return;
         }
         match subscribe(key, stop, hwnd, message) {
-            // Stopped, or a problem only the user can fix (no recordings, module off,
-            // models missing): wait for the next settings change.
+            // Stopped, or a problem only the user can fix (no consent, phrase deleted,
+            // module off, models missing): wait for the next settings change.
             Ok(()) => return,
             Err((e, retry)) if !retry => {
                 warn!("Weckwort: {e}");
@@ -155,15 +162,21 @@ fn subscribe(
     let r = client.call(
         method::WAKEWORD_SUBSCRIBE,
         json!({
-            "phrase": key.phrase,
-            "sensitivity": key.sensitivity,
+            "id": key.id,
+            "audio": true,
+            "ask": false,
             "only_on_ac": key.only_on_ac,
         }),
     );
     match r {
-        Ok(_) => info!("Weckwort „{}“ abonniert", key.phrase),
+        Ok(r) => info!(
+            "Weckwort „{}“ abonniert (Ton nach dem Weckwort: {})",
+            r["phrase"].as_str().unwrap_or(&key.phrase),
+            if r["consents"]["audio"] == true { "freigegeben" } else { "nicht freigegeben" }
+        ),
         Err(emberwick_runtime_client::Error::Rpc {
-            code: code::NOT_FOUND | code::MODULE_DISABLED | code::MODEL_MISSING,
+            code:
+                code::NOT_FOUND | code::NOT_APPROVED | code::MODULE_DISABLED | code::MODEL_MISSING,
             message,
             ..
         }) => return Err((message, false)),
@@ -181,18 +194,25 @@ fn subscribe(
         match n.method.as_str() {
             method::WAKEWORD_DETECTED => {
                 info!(
-                    "Weckwort erkannt (Sicherheit {}, {} ms nach dem Wortende)",
+                    "Weckwort erkannt (Sicherheit {}, {} ms nach dem Ende der Phrase)",
                     n.params["confidence"], n.params["latency_ms"]
                 );
                 // SAFETY: posting to the daemon's own window.
                 let _ =
                     unsafe { PostMessageW(Some(HWND(hwnd as _)), message, WPARAM(0), LPARAM(0)) };
             }
-            method::WAKEWORD_STATE => info!(
-                "Weckwort: {} {}",
-                n.params["state"].as_str().unwrap_or(""),
-                n.params["reason"].as_str().unwrap_or("")
-            ),
+            method::WAKEWORD_STATE => {
+                let reason = n.params["reason"].as_str().unwrap_or("");
+                info!(
+                    "Weckwort: {} {reason}",
+                    n.params["state"].as_str().unwrap_or("")
+                );
+                // The user took the consent back or deleted the phrase: that holds until
+                // the settings change.
+                if n.params["state"] == "stopped" && matches!(reason, "revoked" | "deleted") {
+                    return Ok(());
+                }
+            }
             _ => {}
         }
     }

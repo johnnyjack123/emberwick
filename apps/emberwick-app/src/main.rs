@@ -97,6 +97,8 @@ struct Options {
     offscreen: bool,
     /// The Suche page shows synthetic folders and never asks the runtime.
     search_demo: bool,
+    /// The wake word cards show synthetic phrases, never ask the runtime and save nothing.
+    wake_demo: bool,
 }
 
 impl Options {
@@ -107,6 +109,7 @@ impl Options {
             || self.bench.is_some()
             || !self.script.is_empty()
             || self.search_demo
+            || self.wake_demo
     }
 }
 
@@ -140,6 +143,7 @@ fn parse_options() -> Options {
             "--renderer" => o.renderer = args.next(),
             "--offscreen" => o.offscreen = true,
             "--search-demo" => o.search_demo = true,
+            "--wake-demo" => o.wake_demo = true,
             // Read by `emberwick_core::i18n::init`.
             emberwick_core::i18n::ARG_LANG => {
                 args.next();
@@ -224,7 +228,7 @@ fn main() {
     models_page::init(&ui);
     search_page::init(&ui, options.search_demo);
     info::init(&ui, &renderer);
-    wakeword_page::init(&ui, &config);
+    wakeword_page::init(&ui, &config, options.wake_demo);
     wire_app_state(&ui);
 
     if let Some(page) = options.page {
@@ -355,7 +359,10 @@ pub(crate) fn page_changed(ui: &AppWindow, shown: i32) {
         models_page::rescan(ui);
     }
     match shown {
-        page::ASSISTANT => settings::page_shown(ui),
+        page::ASSISTANT => {
+            settings::page_shown(ui);
+            wakeword_page::assistant_shown(ui);
+        }
         page::GENERAL => info::refresh(ui),
         page::SEARCH | page::PHOTOS => search_page::page_shown(ui),
         page::WAKEWORD => wakeword_page::page_shown(ui),

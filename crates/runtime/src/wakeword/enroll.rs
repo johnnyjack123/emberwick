@@ -63,6 +63,9 @@ impl Warning {
 pub struct Take {
     /// Raw embeddings (not yet normalised), stored as they are.
     pub raw: Vec<[f32; DIM]>,
+    /// The first embedding whose chunk ends at or after the end of speech: where the
+    /// phrase is over (the detector hands out audio from there on).
+    pub end_frame: usize,
     pub speech_ms: u64,
     pub warnings: Vec<Warning>,
 }
@@ -143,11 +146,15 @@ pub fn take(
 
     let mut stream = Stream::new();
     let mut raw = Vec::new();
+    let mut end_frame = None;
     let mut k = 0usize;
     stream.push(features, &audio, |e| {
         k += 1;
         let chunk_end = k * CHUNK;
         if chunk_end >= start + FROM && chunk_end <= end + TO {
+            if chunk_end >= end && end_frame.is_none() {
+                end_frame = Some(raw.len());
+            }
             raw.push(*e);
         }
     })?;
@@ -155,6 +162,7 @@ pub fn take(
         return Ok(Err(Problem::TooShort));
     }
     Ok(Ok(Take {
+        end_frame: end_frame.unwrap_or(raw.len() - 1),
         raw,
         speech_ms,
         warnings,

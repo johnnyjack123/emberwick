@@ -34,7 +34,8 @@ pub mod code {
     pub const UNSUPPORTED_PROTOCOL: i64 = -32007;
     /// The module is installed but switched off in the settings.
     pub const MODULE_DISABLED: i64 = -32008;
-    /// The folder or index is not approved for this program.
+    /// The folder, index or wake word is not approved for this program, or the wake
+    /// word was recorded with another program and only that one may change it.
     pub const NOT_APPROVED: i64 = -32009;
     /// The user declined the program's request.
     pub const CONSENT_DENIED: i64 = -32010;
@@ -75,6 +76,10 @@ pub mod method {
     /// For the runtime manager only: folders and the programs they are approved for.
     pub const APPROVALS_LIST: &str = "runtime.approvals.list";
     pub const APPROVALS_REVOKE: &str = "runtime.approvals.revoke";
+    /// For the runtime manager only: the user's wake words and the programs they are
+    /// shared with.
+    pub const WAKEWORD_APPROVALS: &str = "runtime.wakeword.list";
+    pub const WAKEWORD_REVOKE: &str = "runtime.wakeword.revoke";
     pub const TTS_VOICES: &str = "tts.voices";
     pub const TTS_SPEAK: &str = "tts.speak";
     pub const TTS_APPEND: &str = "tts.append";
@@ -87,8 +92,11 @@ pub mod method {
     pub const TTS_DONE: &str = "tts.done";
     pub const WAKEWORD_CHECK: &str = "wakeword.check";
     pub const WAKEWORD_ADD_SAMPLES: &str = "wakeword.add_samples";
-    pub const WAKEWORD_ENROLLMENTS: &str = "wakeword.enrollments";
+    pub const WAKEWORD_PHRASES: &str = "wakeword.phrases";
+    pub const WAKEWORD_UPDATE: &str = "wakeword.update";
     pub const WAKEWORD_DELETE: &str = "wakeword.delete";
+    /// Asks the user's consent to a phrase without listening yet.
+    pub const WAKEWORD_REQUEST: &str = "wakeword.request";
     pub const WAKEWORD_SUBSCRIBE: &str = "wakeword.subscribe";
     pub const WAKEWORD_UNSUBSCRIBE: &str = "wakeword.unsubscribe";
     pub const WAKEWORD_PAUSE: &str = "wakeword.pause";

@@ -1,12 +1,13 @@
 // The feature tabs: each shows the feature's settings, its models and, at the end, the
 // runtime module other programs can use. Allgemein holds what belongs to no feature.
 
-import { ScrollView, Button } from "std-widgets.slint";
+import { ScrollView, Button, Switch, ComboBox } from "std-widgets.slint";
 import { Theme, Glyph } from "@fluent/theme.slint";
 import { Icon, IconButton, InfoBar, PageTitle, Card } from "@fluent/widgets.slint";
 import { SettingsState, SettingsList, SaveBar } from "settings.slint";
 import { ModelsState, ModelGroupView } from "models.slint";
 import { InfoState } from "info.slint";
+import { WakeState } from "wake_state.slint";
 
 // Names from emberwick-core, the same in every language where they are names.
 export global Names {
@@ -51,15 +52,141 @@ export component FeaturePage inherits VerticalLayout {
     if SettingsState.dirty || SettingsState.save-error != "": SaveBar { }
 }
 
+component WakeRow inherits HorizontalLayout {
+    in property <string> glyph;
+    in property <string> label;
+    in property <string> help;
+    padding: 16px;
+    spacing: 16px;
+    Icon {
+        glyph: root.glyph;
+        width: 20px;
+    }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        spacing: 2px;
+        Text {
+            text: root.label;
+            color: Theme.text;
+        }
+        if root.help != "": Text {
+            text: root.help;
+            font-size: 12px;
+            color: Theme.text-secondary;
+            wrap: word-wrap;
+        }
+    }
+    @children
+}
+
+// The assistant listens for one of the user's wake words like any other program: with
+// the user's consent, asked when it is switched on.
+component AssistantWakeCard inherits VerticalLayout {
+    spacing: 4px;
+    VerticalLayout {
+        padding-top: 24px;
+        padding-bottom: 6px;
+        Text {
+            text: @tr("Weckwort");
+            font-size: 14px;
+            font-weight: 600;
+            color: Theme.text;
+            accessible-role: text;
+        }
+    }
+    Card {
+        VerticalLayout {
+            WakeRow {
+                glyph: Glyph.ringer;
+                label: @tr("Weckwort verwenden");
+                help: @tr("Der Assistent öffnet sich, wenn du das Weckwort sagst. Beim Einschalten fragt die Laufzeit-Verwaltung zweimal: ob er davon erfahren darf und ob er hören darf, was du danach sagst.");
+                VerticalLayout {
+                    alignment: center;
+                    Switch {
+                        text: WakeState.enabled ? @tr("Ein") : @tr("Aus");
+                        checked <=> WakeState.enabled;
+                        enabled: !WakeState.asking && WakeState.phrases.length > 0;
+                        toggled => { WakeState.toggled(self.checked); }
+                        accessible-label: @tr("Weckwort verwenden");
+                    }
+                }
+            }
+            Rectangle {
+                height: 1px;
+                background: Theme.divider;
+            }
+            WakeRow {
+                glyph: Glyph.mic;
+                label: @tr("Weckwort");
+                help: WakeState.phrases.length == 0
+                    ? @tr("Du hast noch kein Weckwort aufgenommen.")
+                    : @tr("Eines deiner Weckwörter; neue nimmst du auf der Seite „Weckwort“ auf.");
+                VerticalLayout {
+                    alignment: center;
+                    if WakeState.phrases.length > 0: ComboBox {
+                        min-width: 200px;
+                        enabled: !WakeState.asking;
+                        model: WakeState.phrase-names;
+                        current-index <=> WakeState.assistant-phrase;
+                        selected(value) => { WakeState.assistant-phrase-chosen(self.current-index); }
+                        accessible-label: @tr("Weckwort");
+                    }
+                    if WakeState.phrases.length == 0: Button {
+                        text: @tr("Weckwort aufnehmen");
+                        clicked => { WakeState.open-wake-page(); }
+                    }
+                }
+            }
+            Rectangle {
+                height: 1px;
+                background: Theme.divider;
+            }
+            WakeRow {
+                glyph: Glyph.power;
+                label: @tr("Nur am Netzteil");
+                help: @tr("Im Akkubetrieb hört der Assistent nicht auf das Weckwort.");
+                VerticalLayout {
+                    alignment: center;
+                    Switch {
+                        text: WakeState.only-on-ac ? @tr("Ein") : @tr("Aus");
+                        checked <=> WakeState.only-on-ac;
+                        toggled => { WakeState.ac-toggled(self.checked); }
+                        accessible-label: @tr("Nur am Netzteil");
+                    }
+                }
+            }
+            if WakeState.assistant-note != "": VerticalLayout {
+                padding-left: 52px;
+                padding-right: 16px;
+                padding-bottom: 14px;
+                spacing: 8px;
+                InfoBar {
+                    severity: WakeState.assistant-note-kind;
+                    message: WakeState.assistant-note;
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    Button {
+                        text: @tr("Freigaben in der Verwaltung");
+                        clicked => { WakeState.open-manager(); }
+                    }
+                }
+            }
+        }
+    }
+}
+
 export component AssistantPage inherits VerticalLayout {
     FeaturePage {
         title: Names.assistant;
-        intro: @tr("Antworten kommen von einem Sprachmodell, über OpenRouter, einen Dienst mit OpenAI-kompatibler Schnittstelle oder direkt bei Anthropic. Spracheingabe, Vorlesen und Weckwort haben eigene Seiten.");
+        intro: @tr("Antworten kommen von einem Sprachmodell, über OpenRouter, einen Dienst mit OpenAI-kompatibler Schnittstelle oder direkt bei Anthropic. Spracheingabe und Vorlesen haben eigene Seiten, die Weckwörter selbst auch.");
         SettingsList {
             // The first row is a setting, not a heading that would bring its own space.
             padding-top: 16px;
             rows: SettingsState.assistant-rows;
         }
+        AssistantWakeCard { }
     }
 }
 

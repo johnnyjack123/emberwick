@@ -1157,45 +1157,114 @@ fn notification_where(
     rx.recv_timeout(timeout).expect("keine Benachrichtigung in der Zeit")
 }
 
+/// The consent requests the manager's dialog sees next, answered in order: one per
+/// entry of `answers` (the kind it must be, allow or deny). Returns them as shown.
+fn answer_requests(setup: &Setup, answers: &[(&str, bool)]) -> Vec<Value> {
+    let mut dialog = app(setup, "dialog");
+    let mut seen: Vec<Value> = Vec::new();
+    for (kind, allow) in answers {
+        let until = Instant::now() + Duration::from_secs(20);
+        let req = loop {
+            let list = dialog.call("runtime.consent.list", json!({})).unwrap();
+            let open = list["requests"].as_array().and_then(|r| {
+                r.iter()
+                    .find(|q| q["answered"] == false && !seen.iter().any(|s| s["id"] == q["id"]))
+                    .cloned()
+            });
+            if let Some(r) = open {
+                break r;
+            }
+            assert!(Instant::now() < until, "keine Anfrage {kind}");
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        assert_eq!(req["kind"], *kind, "{req}");
+        dialog
+            .call("runtime.consent.answer", json!({ "id": req["id"], "allow": allow }))
+            .unwrap();
+        seen.push(req);
+    }
+    seen
+}
+
+/// A wake word runtime: wake word audio from `source`, the test program as the manager.
+fn wake_setup(source: &str) -> Setup {
+    Setup::new("[runtime.wakeword]\nidle_s = 5\n")
+        .env("EMBERWICK_WAKEWORD_SOURCE", source)
+        .env("EMBERWICK_WAKEWORD_SPEED", "1")
+        .env("EMBERWICK_CONSENT_TIMEOUT_MS", "20000")
+        .env(
+            "EMBERWICK_RUNTIME_MANAGER",
+            std::env::current_exe().unwrap().display().to_string(),
+        )
+}
+
+/// First and last sample of a clip above a quiet level (10 ms windows), as a VAD would
+/// see a clean recording.
+fn speech_bounds(pcm: &[f32]) -> (usize, usize) {
+    let loud: Vec<usize> = pcm
+        .chunks(160)
+        .enumerate()
+        .filter(|(_, w)| (w.iter().map(|x| x * x).sum::<f32>() / w.len() as f32).sqrt() > 0.01)
+        .map(|(i, _)| i * 160)
+        .collect();
+    (loud[0], loud[loud.len() - 1] + 160)
+}
+
 #[test]
-fn wakeword_enrolls_detects_and_hands_over_the_audio() {
+fn wakeword_enrolls_detects_and_hands_over_what_follows() {
     let models = models_dir();
     let ort = ort_dll().unwrap_or_else(|| PathBuf::from("onnxruntime.dll"));
     let vad = models.join(r"stt\silero-vad\silero_vad.onnx");
     let oww = models.join(r"wakeword\openwakeword-0.5.1\embedding_model.onnx");
-    let clips = testdata(r"spikes\wakeword\testdata\tts\win\pilo")
-        .unwrap_or_else(|| PathBuf::from(r"spikes\wakeword\testdata\tts\win\pilo"));
-    let clip = |name: &str| clips.join(format!("Hedda_{name}.wav"));
+    let tts = testdata(r"spikes\wakeword\testdata\tts\win")
+        .unwrap_or_else(|| PathBuf::from(r"spikes\wakeword\testdata\tts\win"));
+    let clip = |name: &str| tts.join("pilo").join(format!("Hedda_{name}.wav"));
+    let command = tts.join(r"cmd\Hedda_1.0.wav");
+    let pillow = |rate: &str| tts.join("conf_pilo").join(format!("06_Hedda_{rate}.wav"));
     if !test_assets::available(&[
         (test_assets::ORT, &ort),
         (test_assets::VAD_MODEL, &vad),
         (test_assets::WAKEWORD_MODELS, &oww),
         (test_assets::WAKEWORD_AUDIO, &clip("1.0_+10%")),
+        (test_assets::WAKEWORD_AUDIO, &command),
+        (test_assets::WAKEWORD_AUDIO, &pillow("0.9")),
     ]) {
         return;
     }
-    // The stream the runtime "hears" in real time: room noise, a take of the phrase
-    // it was not enrolled with, more noise.
+    let load = |path: &Path| {
+        let _grant = files::grant_read(path).unwrap();
+        emberwick_speech::wav::load_16k_mono(path).unwrap()
+    };
+    // The stream the runtime "hears" in real time: room noise, a take of the phrase it
+    // was not enrolled with, right after it a question, more noise.
     let tmp = TestDir::new("wakeword-stream");
     let stream = tmp.path().join("stream.wav");
     let mut seed = 7;
     let mut pcm = emberwick_speech::wav::comfort_noise(16_000 * 2, &mut seed);
-    let word_at = pcm.len() as f64 / 16.0;
-    let take = {
-        let path = clip("1.0_+10%");
-        let _grant = files::grant_read(&path).unwrap();
-        emberwick_speech::wav::load_16k_mono(&path).unwrap()
-    };
-    let word_ms = take.len() as f64 / 16.0;
-    pcm.extend(take.iter().map(|s| s * 0.9));
-    pcm.extend(emberwick_speech::wav::comfort_noise(16_000 * 5, &mut seed));
+    let take: Vec<f32> = load(&clip("1.0_+10%")).iter().map(|s| s * 0.9).collect();
+    let (a, b) = speech_bounds(&take);
+    let (phrase_start, phrase_end) = (pcm.len() + a, pcm.len() + b);
+    pcm.extend(&take[..b]);
+    pcm.extend(emberwick_speech::wav::comfort_noise(16_000 * 3 / 10, &mut seed));
+    let question = load(&command);
+    let (qa, qb) = speech_bounds(&question);
+    let (question_start, question_end) = (pcm.len(), pcm.len() + qb - qa);
+    pcm.extend(&question[qa..qb]);
+    pcm.extend(emberwick_speech::wav::comfort_noise(16_000 * 6, &mut seed));
     emberwick_speech::wav::save_16k_mono(&stream, &pcm).unwrap();
+    // What the runtime's ring holds: the file as read back, in 16 bit.
+    let heard: Vec<i16> = {
+        let _grant = files::grant_read(&stream).unwrap();
+        emberwick_speech::wav::load_16k_mono(&stream)
+            .unwrap()
+            .iter()
+            .map(|s| (s.clamp(-1.0, 1.0) * 32_767.0) as i16)
+            .collect()
+    };
 
-    let setup = Setup::new("[runtime.wakeword]\nidle_s = 5\n")
-        .env("EMBERWICK_WAKEWORD_SOURCE", stream.to_string_lossy())
-        .env("EMBERWICK_WAKEWORD_SPEED", "1");
-    let mut c = setup.connect();
-
+    let setup = wake_setup(&stream.to_string_lossy());
+    // The app records, as its wake word page does.
+    let mut c = app(&setup, "Emberwick");
     let check = c.call("wakeword.check", json!({ "phrase": "Hey Pilo" })).unwrap();
     assert_eq!(check["length"], "short", "{check}");
     assert_eq!(
@@ -1216,37 +1285,53 @@ fn wakeword_enrolls_detects_and_hands_over_the_audio() {
     println!("Aufnahmen geprüft und gespeichert in {:?}", t.elapsed());
     assert_eq!(r["stored"], 3, "{r}");
     assert!(r["takes"].as_array().unwrap().iter().all(|t| t["ok"] == true), "{r}");
-    let list = c.call("wakeword.enrollments", json!({})).unwrap();
-    assert_eq!(list["enrollments"][0]["phrase"], "Hey Pilo", "{list}");
-    assert_eq!(list["enrollments"][0]["takes"], 3);
-    // Another name from the same folder is another program: it sees nothing.
-    let mut other = app(&setup, "anderes-programm");
-    let list = other.call("wakeword.enrollments", json!({})).unwrap();
-    assert_eq!(list["enrollments"], json!([]), "{list}");
-    assert_eq!(
-        rpc_code(other.call("wakeword.subscribe", json!({ "phrase": "Hey Pilo" }))),
-        code::NOT_FOUND
-    );
-    drop(other);
+    assert_eq!(r["similar"], json!([]), "the only phrase: {r}");
+    let id = r["id"].as_str().unwrap().to_string();
+    assert_eq!(id.len(), 16);
+    let list = c.call("wakeword.phrases", json!({})).unwrap();
+    let mine = &list["phrases"][0];
+    assert_eq!(mine["phrase"], "Hey Pilo", "{list}");
+    assert_eq!(mine["editable"], true);
+    assert_eq!(mine["details"]["takes"], 3);
+    assert_eq!(mine["details"]["sensitivity"], "normal");
+    // Recording it does not mean listening to it: that needs the user's consent too.
+    assert_eq!(mine["consents"], json!({ "notify": false, "audio": false }));
 
-    // A second connection subscribes, as the background process does.
-    let mut sub = setup.connect();
+    // A phrase that sounds like it is pointed out while recording.
+    let pillows: Vec<Value> = ["0.9", "1.1"].iter().map(|r| json!({ "path": pillow(r) })).collect();
+    let r = c
+        .call("wakeword.add_samples", json!({ "phrase": "Pillow", "samples": pillows, "dry_run": true }))
+        .unwrap();
+    assert_eq!(r["stored"], 0);
+    assert_eq!(r["similar"][0]["id"], id.as_str(), "{r}");
+    assert!(r["similar"][0]["similarity"].as_f64().unwrap() >= 0.45, "{r}");
+    assert!(r["similar_message"].as_str().unwrap().contains("„Hey Pilo“"), "{r}");
+    println!("„Pillow“ klingt wie „Hey Pilo“: {}", r["similar"][0]["similarity"]);
+
+    // The background process subscribes for the assistant: being told, and the
+    // audio after the phrase, each asked on its own.
+    let mut sub = app(&setup, "Emberwick");
+    let (r, asked) = std::thread::scope(|s| {
+        let subscribing =
+            s.spawn(|| sub.call("wakeword.subscribe", json!({ "id": id, "audio": true })));
+        let asked = answer_requests(&setup, &[("wakeword.notify", true), ("wakeword.audio", true)]);
+        (subscribing.join().unwrap().unwrap(), asked)
+    });
+    assert_eq!(asked[0]["phrase"], json!({ "id": id, "name": "Hey Pilo" }));
+    assert_eq!(asked[0]["app"]["name"], "Emberwick");
+    assert_eq!(r["consents"], json!({ "notify": true, "audio": true }), "{r}");
+    let threshold = r["threshold"].as_f64().unwrap();
     let pid = sub.call("runtime.status", json!({})).unwrap()["pid"].as_u64().unwrap() as u32;
     let cpu0 = (cpu_time(pid), Instant::now());
-    let r = sub
-        .call("wakeword.subscribe", json!({ "phrase": "hey pilo", "sensitivity": "normal" }))
-        .unwrap();
-    let threshold = r["threshold"].as_f64().unwrap();
-    let (mut sub, detected) =
+    let (sub, detected) =
         notification_where(sub, Duration::from_secs(20), |n| n.method == "wakeword.detected");
     let d = detected.expect("Weckwort nicht erkannt").params;
     let cpu1 = (cpu_time(pid), Instant::now());
     let (private, ws) = status_memory(&mut c);
     println!(
-        "Erkannt: Sicherheit {} (Schwelle {threshold}), Wortlänge {} ms, Latenz {} ms; \
+        "Erkannt: Sicherheit {} (Schwelle {threshold}), Latenz {} ms; \
          Laufzeit beim Zuhören: privat {}, Working Set {}, CPU {:.1} % eines Kerns",
         d["confidence"],
-        d["word_end_ms"].as_u64().unwrap_or(0).saturating_sub(d["word_start_ms"].as_u64().unwrap_or(0)),
         d["latency_ms"],
         mb(&private),
         mb(&ws),
@@ -1254,21 +1339,46 @@ fn wakeword_enrolls_detects_and_hands_over_the_audio() {
     );
     assert!(d["confidence"].as_f64().unwrap() >= threshold, "{d}");
     assert_eq!(d["phrase"], "Hey Pilo");
+    assert_eq!(d["id"], id.as_str());
     assert!(d["latency_ms"].as_u64().unwrap() < 1500, "{d}");
 
-    // The pill takes the audio around the wake word, once.
-    let audio = c
-        .call("wakeword.take_audio", json!({ "pre_ms": 1000 }))
-        .unwrap();
+    // Another program may not take it: the detection is the subscriber's program's.
+    let mut other = app(&setup, "anderes-programm");
+    assert_eq!(rpc_code(other.call("wakeword.take_audio", json!({}))), code::NOT_FOUND);
+
+    // The pill takes what was said after the phrase, once: from where the phrase ended,
+    // with the whole question.
+    std::thread::sleep(Duration::from_millis(2500));
+    let audio = c.call("wakeword.take_audio", json!({})).unwrap();
     assert_eq!(audio["detection"], d["detection"]);
+    assert_eq!(audio["phrase"], "Hey Pilo");
     let bytes = base64::decode(audio["pcm16_base64"].as_str().unwrap()).unwrap();
-    let ms = bytes.len() as f64 / 32.0;
-    assert!(ms >= 1000.0, "{ms} ms");
-    let span = audio["end_ms"].as_u64().unwrap() - audio["start_ms"].as_u64().unwrap();
-    assert!((span as f64 - ms).abs() < 50.0, "{span} vs {ms}");
+    let got: Vec<i16> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|b| i16::from_le_bytes(*b))
+        .collect();
+    let at = heard
+        .windows(64)
+        .position(|w| w == &got[..64])
+        .expect("Ton nicht im Strom gefunden");
+    let ms = |n: usize| n as f64 / 16.0;
     println!(
-        "Vorlauf: {ms:.0} ms (Wort {word_ms:.0} ms, im Stream ab {word_at:.0} ms)"
+        "Übergabe ab {:.0} ms im Strom: Phrase {:.0}–{:.0} ms, Frage ab {:.0} ms ({:+.0} ms zum Ende der Phrase)",
+        ms(at),
+        ms(phrase_start),
+        ms(phrase_end),
+        ms(question_start),
+        ms(at) - ms(phrase_end)
     );
+    // Never the phrase (at most a sliver of its last sound), never a cut question.
+    assert!(at + 16 * 160 >= phrase_end, "{} ms zu früh", ms(phrase_end - at));
+    assert!(at <= question_start, "{} ms der Frage fehlen", ms(at - question_start));
+    assert!(at + got.len() >= question_end, "Frage nicht ganz dabei");
+    let span = audio["end_ms"].as_u64().unwrap() - audio["start_ms"].as_u64().unwrap();
+    assert!((span as f64 - ms(got.len())).abs() < 50.0, "{span} vs {}", ms(got.len()));
+    assert_eq!(audio["start_ms"], audio["word_end_ms"]);
     assert_eq!(
         rpc_code(c.call("wakeword.take_audio", json!({}))),
         code::NOT_FOUND,
@@ -1277,11 +1387,11 @@ fn wakeword_enrolls_detects_and_hands_over_the_audio() {
 
     // A pause by another connection reaches the subscriber; closing it resumes.
     c.call("wakeword.pause", json!({})).unwrap();
-    let (s, paused) = notification_where(sub, Duration::from_secs(5), |n| {
+    let (sub, paused) = notification_where(sub, Duration::from_secs(5), |n| {
         n.method == "wakeword.state" && n.params["state"] == "paused"
     });
-    sub = s;
     assert_eq!(paused.unwrap().params["reason"], "paused");
+    c.call("wakeword.resume", json!({})).unwrap();
 
     // The pill closed without a question: a probable false trigger.
     c.call(
@@ -1289,22 +1399,195 @@ fn wakeword_enrolls_detects_and_hands_over_the_audio() {
         json!({ "detection": d["detection"], "false_trigger": true }),
     )
     .unwrap();
-    let stats = c.call("wakeword.stats", json!({ "days": 7 })).unwrap();
+    let stats = c.call("wakeword.stats", json!({ "id": id, "days": 7 })).unwrap();
     assert_eq!(stats["detections"], 1, "{stats}");
     assert_eq!(stats["false_triggers"], 1, "{stats}");
+    assert_eq!(rpc_code(other.call("wakeword.stats", json!({ "id": id }))), code::NOT_APPROVED);
     let log = files::read_to_string(
         setup.dir.join(r"data\modules\wakeword\triggers.jsonl"),
     )
     .unwrap();
     assert!(log.contains("\"confidence\"") && !log.contains("pcm"), "{log}");
 
-    // Deleting the recordings ends what listened for them.
-    let r = c.call("wakeword.delete", json!({})).unwrap();
+    // In the manager: who listens with which consents. Taking back the audio leaves the
+    // subscription; taking back being told ends it.
+    let mut manager = app(&setup, emberwick_core::app::RUNTIME_MANAGER_CLIENT_NAME);
+    let all = manager.call("runtime.wakeword.list", json!({})).unwrap();
+    let p = &all["phrases"][0];
+    assert_eq!(p["phrase"], "Hey Pilo", "{all}");
+    assert_eq!(p["recorded_by"]["name"], "Emberwick");
+    assert_eq!(p["detections_7d"], 1);
+    assert_eq!(p["apps"][0]["name"], "Emberwick");
+    assert_eq!(p["apps"][0]["consents"], json!(["notify", "audio"]));
+    assert_eq!(p["apps"][0]["listening"], true);
+    let app_json = p["apps"][0].clone();
+    let r = manager
+        .call(
+            "runtime.wakeword.revoke",
+            json!({ "id": id, "app": app_json, "consent": "audio" }),
+        )
+        .unwrap();
+    assert_eq!(r["revoked"], 1);
+    let mine = &c.call("wakeword.phrases", json!({})).unwrap()["phrases"][0];
+    assert_eq!(mine["consents"], json!({ "notify": true, "audio": false }), "{mine}");
+    manager
+        .call("runtime.wakeword.revoke", json!({ "id": id, "app": app_json }))
+        .unwrap();
+    let (_sub, stopped) = notification_where(sub, Duration::from_secs(5), |n| {
+        n.method == "wakeword.state" && n.params["state"] == "stopped"
+    });
+    assert_eq!(stopped.unwrap().params["reason"], "revoked");
+    let p = &manager.call("runtime.wakeword.list", json!({})).unwrap()["phrases"][0];
+    assert_eq!(p["apps"], json!([]), "{p}");
+
+    // Only the program it was recorded with deletes it.
+    assert_eq!(rpc_code(other.call("wakeword.delete", json!({ "id": id }))), code::NOT_APPROVED);
+    let r = c.call("wakeword.delete", json!({ "id": id })).unwrap();
     assert_eq!(r["deleted"], 1);
     assert_eq!(
-        rpc_code(sub.call("wakeword.subscribe", json!({ "phrase": "Hey Pilo" }))),
+        rpc_code(c.call("wakeword.subscribe", json!({ "id": id }))),
         code::NOT_FOUND
     );
+}
+
+/// Several phrases, each with its own consents, and phrases from before they belonged
+/// to the user. Needs no speech: the recordings are written as a version 1 file.
+#[test]
+fn wakeword_phrases_belong_to_the_user_and_each_program_asks() {
+    let models = models_dir();
+    let ort = ort_dll().unwrap_or_else(|| PathBuf::from("onnxruntime.dll"));
+    let vad = models.join(r"stt\silero-vad\silero_vad.onnx");
+    let oww = models.join(r"wakeword\openwakeword-0.5.1\embedding_model.onnx");
+    if !test_assets::available(&[
+        (test_assets::ORT, &ort),
+        (test_assets::VAD_MODEL, &vad),
+        (test_assets::WAKEWORD_MODELS, &oww),
+    ]) {
+        return;
+    }
+    let setup = wake_setup("silence");
+    // Two recordings of the old kind: one by the app (this test program's folder),
+    // one by a tool somewhere else.
+    let take = |seed: u32| {
+        let mut x = seed;
+        let mut bytes = Vec::new();
+        for _ in 0..12 * 96 {
+            x = x.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            bytes.extend_from_slice(&((x >> 16) as f32 / 65_536.0 - 0.5).to_le_bytes());
+        }
+        json!({ "speech_ms": 700, "embeddings": base64::encode(&bytes) })
+    };
+    let here = std::env::current_exe().unwrap();
+    let program = format!("emberwick|{}", here.parent().unwrap().display()).to_lowercase();
+    let dir = setup.dir.join(r"data\modules\wakeword");
+    files::create_dirs(&dir).unwrap();
+    files::write(
+        dir.join("enrollments.json"),
+        json!({ "version": 1, "enrollments": [
+            { "program": program, "phrase": "hey jarvis", "display": "Hey Jarvis",
+              "created_ms": 10, "takes": [take(1), take(2), take(3)] },
+            { "program": r"tool|c:\tools", "phrase": "hallo rechner", "display": "Hallo Rechner",
+              "created_ms": 20, "takes": [take(4), take(5), take(6)] },
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+
+    // The app sees both, may change the one it recorded, and may use neither yet.
+    let mut emberwick = app(&setup, "Emberwick");
+    let list = emberwick.call("wakeword.phrases", json!({})).unwrap();
+    let phrases = list["phrases"].as_array().unwrap();
+    assert_eq!(phrases.len(), 2, "{list}");
+    let id_of = |name: &str| {
+        phrases.iter().find(|p| p["phrase"] == name).unwrap()["id"].as_str().unwrap().to_string()
+    };
+    let (jarvis, rechner) = (id_of("Hey Jarvis"), id_of("Hallo Rechner"));
+    let editable = |name: &str| phrases.iter().find(|p| p["phrase"] == name).unwrap()["editable"].clone();
+    assert_eq!(editable("Hey Jarvis"), true);
+    assert_eq!(editable("Hallo Rechner"), false);
+    assert!(phrases.iter().all(|p| p["consents"] == json!({ "notify": false, "audio": false })));
+    assert!(phrases.iter().find(|p| p["phrase"] == "Hallo Rechner").unwrap().get("details").is_none());
+    let stored = files::read_to_string(dir.join("enrollments.json")).unwrap();
+    assert!(stored.contains("\"version\":2"), "{stored}");
+
+    // Without asking: refused. Asking: the user says no, then yes.
+    let mut plugin = app(&setup, "obsidian-plugin");
+    assert_eq!(
+        rpc_code(plugin.call("wakeword.subscribe", json!({ "id": jarvis, "ask": false }))),
+        code::NOT_APPROVED
+    );
+    let ask = |client: &mut Client, params: Value, answers: &[(&str, bool)]| {
+        std::thread::scope(|s| {
+            let asking = s.spawn(|| client.call("wakeword.request", params));
+            let shown = answer_requests(&setup, answers);
+            (asking.join().unwrap(), shown)
+        })
+    };
+    let (r, shown) = ask(&mut plugin, json!({ "id": jarvis }), &[("wakeword.notify", false)]);
+    assert_eq!(rpc_code(r), code::CONSENT_DENIED);
+    assert_eq!(shown[0]["app"]["name"], "obsidian-plugin");
+    assert_eq!(shown[0]["phrase"]["name"], "Hey Jarvis");
+    let (r, _) = ask(&mut plugin, json!({ "id": jarvis }), &[("wakeword.notify", true)]);
+    assert_eq!(r.unwrap()["consents"], json!({ "notify": true, "audio": false }));
+    // The audio is a question of its own; being told is not asked again.
+    let (r, _) = ask(&mut plugin, json!({ "id": jarvis, "audio": true }), &[("wakeword.audio", false)]);
+    assert_eq!(r.unwrap()["consents"], json!({ "notify": true, "audio": false }));
+    let (r, _) = ask(&mut plugin, json!({ "id": jarvis, "audio": true }), &[("wakeword.audio", true)]);
+    assert_eq!(r.unwrap()["consents"], json!({ "notify": true, "audio": true }));
+    // The other phrase is asked for on its own.
+    let (r, shown) = ask(&mut plugin, json!({ "id": rechner }), &[("wakeword.notify", false)]);
+    assert_eq!(rpc_code(r), code::CONSENT_DENIED);
+    assert_eq!(shown[0]["phrase"]["name"], "Hallo Rechner");
+    // The app has asked for nothing: what the plugin got is the plugin's.
+    assert_eq!(
+        rpc_code(emberwick.call("wakeword.subscribe", json!({ "id": jarvis, "ask": false }))),
+        code::NOT_APPROVED
+    );
+
+    // Two programs on one phrase share its detector; each is told.
+    let r = plugin
+        .call("wakeword.subscribe", json!({ "id": jarvis, "ask": false, "audio": true }))
+        .unwrap();
+    assert_eq!(r["consents"], json!({ "notify": true, "audio": true }));
+    // Testing silences everybody else: only for whoever may change the phrase.
+    assert_eq!(
+        rpc_code(plugin.call("wakeword.subscribe", json!({ "id": jarvis, "test": true }))),
+        code::NOT_APPROVED
+    );
+    let mut manager = app(&setup, emberwick_core::app::RUNTIME_MANAGER_CLIENT_NAME);
+    let all = manager.call("runtime.wakeword.list", json!({})).unwrap();
+    let j = all["phrases"].as_array().unwrap().iter().find(|p| p["id"] == jarvis.as_str()).unwrap();
+    assert_eq!(j["apps"][0]["name"], "obsidian-plugin", "{all}");
+    assert_eq!(j["apps"][0]["listening"], true);
+    assert_eq!(j["apps"][0]["consents"], json!(["notify", "audio"]));
+
+    // Sensitivity is the phrase's, set by whoever may change it.
+    assert_eq!(
+        rpc_code(plugin.call("wakeword.update", json!({ "id": jarvis, "sensitivity": "strict" }))),
+        code::NOT_APPROVED
+    );
+    let r = emberwick
+        .call("wakeword.update", json!({ "id": jarvis, "sensitivity": "strict" }))
+        .unwrap();
+    assert_eq!(r["details"]["threshold"], 0.55);
+    // The manager may change any phrase and needs no consent; the app may not delete the tool's.
+    assert_eq!(
+        rpc_code(emberwick.call("wakeword.delete", json!({ "id": rechner }))),
+        code::NOT_APPROVED
+    );
+    let r = manager.call("wakeword.subscribe", json!({ "id": rechner, "ask": false })).unwrap();
+    assert_eq!(r["consents"], json!({ "notify": true, "audio": true }));
+    manager.call("wakeword.unsubscribe", json!({})).unwrap();
+    manager.call("wakeword.update", json!({ "id": rechner, "sensitivity": "sensitive" })).unwrap();
+    assert_eq!(manager.call("wakeword.delete", json!({ "id": rechner })).unwrap()["deleted"], 1);
+
+    // Deleting a phrase ends who listens for it.
+    emberwick.call("wakeword.delete", json!({ "id": jarvis })).unwrap();
+    let (_plugin, stopped) = notification_where(plugin, Duration::from_secs(5), |n| {
+        n.method == "wakeword.state" && n.params["state"] == "stopped"
+    });
+    assert_eq!(stopped.unwrap().params["reason"], "deleted");
+    assert_eq!(emberwick.call("wakeword.phrases", json!({})).unwrap()["phrases"], json!([]));
 }
 
 /// What listening costs when nobody speaks: room noise in real time.
@@ -1325,16 +1608,19 @@ fn wakeword_listening_costs_little() {
     ]) {
         return;
     }
-    let setup = Setup::new("[runtime.wakeword]\nidle_s = 5\n");
-    let mut c = setup.connect();
+    let setup = wake_setup("silence");
+    // The manager's own test needs no consent, so nothing has to answer a dialog.
+    let mut c = app(&setup, emberwick_core::app::RUNTIME_MANAGER_CLIENT_NAME);
     let samples: Vec<Value> = ["1.0_+0%", "0.85_+0%", "1.2_+0%"]
         .iter()
         .map(|n| json!({ "path": clip(n) }))
         .collect();
-    c.call("wakeword.add_samples", json!({ "phrase": "Hey Pilo", "samples": samples }))
-        .unwrap();
+    let id = c
+        .call("wakeword.add_samples", json!({ "phrase": "Hey Pilo", "samples": samples }))
+        .unwrap()["id"]
+        .clone();
     let pid = c.call("runtime.status", json!({})).unwrap()["pid"].as_u64().unwrap() as u32;
-    c.call("wakeword.subscribe", json!({ "phrase": "Hey Pilo" })).unwrap();
+    c.call("wakeword.subscribe", json!({ "id": id })).unwrap();
     // Past the start, then a stretch of plain listening.
     std::thread::sleep(Duration::from_secs(2));
     let cpu0 = (cpu_time(pid), Instant::now());

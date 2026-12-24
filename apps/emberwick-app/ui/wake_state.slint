@@ -1,0 +1,97 @@
+// What the Weckwort tab and the wake word card of the Assistent tab share: the user's
+// wake words, the recording of one, and which one the assistant listens for.
+
+// state: 0 empty, 1 recording, 2 checking, 3 good, 4 problem.
+export struct WakeTake {
+    state: int,
+    text: string,
+}
+
+export struct WakeDay {
+    date: string,
+    text: string,
+}
+
+// One of the user's wake words.
+export struct WakePhrase {
+    id: string,
+    name: string,
+    // Under the name: recordings and sensitivity, or which program it was recorded with.
+    detail: string,
+    // Recorded with this app: it may record it again, change and delete it here.
+    editable: bool,
+    // The assistant listens for it.
+    assistant: bool,
+}
+
+// Properties the user changes through a control are in-out with a two-way binding, so
+// the code can set them back (a refused consent, a failed save).
+export global WakeState {
+    // The user's wake words; `selected` is the one shown below the list, -1 none.
+    in property <[WakePhrase]> phrases;
+    in property <int> selected: -1;
+    in property <bool> loaded;
+
+    // Recording: of a new phrase, or of the selected one again (its name).
+    in property <string> recording-for;
+    in-out property <string> phrase;
+    // Length check of the phrase; 0 neutral, 2 warning.
+    in property <string> phrase-note;
+    in property <int> phrase-note-kind;
+    in property <[WakeTake]> takes;
+    // A take is recording: its level, 0…1.
+    in property <float> level;
+    in property <bool> playing;
+    in property <bool> can-save;
+    in property <bool> busy;
+    // The takes sound like another wake word.
+    in property <string> similar;
+
+    // The selected wake word.
+    in property <[string]> sensitivities;
+    in-out property <int> sensitivity;
+    in property <string> owner-note;
+    in property <string> stored;
+    in property <bool> testing;
+    in property <float> score;
+    in property <float> threshold;
+    in property <float> test-level;
+    in property <string> test-text;
+    in property <bool> detected;
+    in property <[WakeDay]> days;
+    in property <string> stats-summary;
+    // Status line: severity 0 info, 1 success, 2 warning, 3 error.
+    in property <string> status;
+    in property <int> status-severity;
+
+    // The assistant (Assistent tab): whether it uses a wake word, which one (index in
+    // `phrases`, -1 none), only on mains power, and what it may do with it.
+    in-out property <bool> enabled;
+    in property <[string]> phrase-names;
+    in-out property <int> assistant-phrase: -1;
+    in-out property <bool> only-on-ac;
+    in property <string> assistant-note;
+    in property <int> assistant-note-kind;
+    // A consent dialog of the runtime manager is open.
+    in property <bool> asking;
+
+    callback select(int);
+    callback rerecord();
+    callback cancel-rerecord();
+    callback phrase-edited(string);
+    callback record(int);
+    callback stop-recording();
+    callback play(int);
+    callback save-takes();
+    callback delete-phrase();
+    callback sensitivity-chosen(int);
+    callback test(bool);
+    callback refresh-stats();
+    callback dismiss-status();
+
+    callback toggled(bool);
+    callback assistant-phrase-chosen(int);
+    callback ac-toggled(bool);
+    callback open-wake-page();
+    callback open-manager();
+}

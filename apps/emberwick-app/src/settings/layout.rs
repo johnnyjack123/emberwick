@@ -82,8 +82,8 @@ impl Block {
                 runtime = runtime
             ),
             Block::WakeShare => tr!(
-                "Das Weckwort läuft in der {runtime}: Jedes Programm, auch der Assistent, meldet dort sein eigenes an. Abschalten stoppt es für alle Programme, auch für den Assistenten.",
-                "The wake word runs in the {runtime}: every program, the assistant too, registers its own there. Turning it off stops it for all programs, the assistant included.",
+                "Deine Weckwörter liegen in der {runtime}. Jedes Programm, auch der Assistent, braucht deine Zustimmung, um davon zu erfahren, und eine zweite für das, was du danach sagst; beides verwaltest du in der {runtime}-Verwaltung. Abschalten stoppt das Weckwort für alle Programme, auch für den Assistenten.",
+                "Your wake words live in the {runtime}. Every program, the assistant too, needs your consent to be told about one, and a second one for what you say after it; you manage both in the {runtime} manager. Turning it off stops the wake word for all programs, the assistant included.",
                 runtime = runtime
             ),
             Block::SearchShare => tr!(

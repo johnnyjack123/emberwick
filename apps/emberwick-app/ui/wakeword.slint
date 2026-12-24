@@ -1,67 +1,16 @@
-// Weckwort: switch, phrase, three recordings with level and playback, sensitivity,
-// mains power only, a test with the live score, and the trigger statistics.
+// Weckwort: the user's wake words (each recorded three times, with its own
+// sensitivity, test and statistics) and the recording of a new one. Which programs may
+// use them is decided in the runtime manager; the assistant's choice is on its own tab.
 
-import { LineEdit, Button, Switch, ComboBox, ProgressIndicator } from "std-widgets.slint";
+import { LineEdit, Button, ComboBox } from "std-widgets.slint";
 import { Theme, Glyph } from "@fluent/theme.slint";
-import { Icon, InfoBar, Card } from "@fluent/widgets.slint";
+import { Icon, InfoBar, Card, Badge, SectionTitle } from "@fluent/widgets.slint";
 import { SettingsState, SettingsList } from "settings.slint";
 import { ModelsState, ModelGroupView } from "models.slint";
-import { FeaturePage } from "features.slint";
+import { FeaturePage, Names } from "features.slint";
+import { WakeState, WakeTake, WakeDay, WakePhrase } from "wake_state.slint";
 
-// state: 0 empty, 1 recording, 2 checking, 3 good, 4 problem.
-export struct WakeTake {
-    state: int,
-    text: string,
-}
-
-export struct WakeDay {
-    date: string,
-    text: string,
-}
-
-export global WakeState {
-    in property <bool> enabled;
-    in property <string> phrase;
-    // Length check of the phrase; 0 neutral, 2 warning.
-    in property <string> phrase-note;
-    in property <int> phrase-note-kind;
-    in property <[WakeTake]> takes;
-    // A take is recording: its level, 0…1.
-    in property <float> level;
-    in property <bool> playing;
-    in property <bool> can-save;
-    in property <bool> busy;
-    // What the runtime has stored, e.g. "3 Aufnahmen von „Hey Pille“".
-    in property <string> stored;
-    in property <bool> has-stored;
-    in property <[string]> sensitivities;
-    in property <int> sensitivity;
-    in property <bool> only-on-ac;
-    in property <bool> testing;
-    in property <float> score;
-    in property <float> threshold;
-    in property <float> test-level;
-    in property <string> test-text;
-    in property <bool> detected;
-    in property <[WakeDay]> days;
-    in property <string> stats-summary;
-    // Status line: severity 0 info, 1 success, 2 warning, 3 error.
-    in property <string> status;
-    in property <int> status-severity;
-
-    callback toggled(bool);
-    callback phrase-edited(string);
-    callback record(int);
-    callback stop-recording();
-    callback play(int);
-    callback save-takes();
-    callback delete-takes();
-    callback sensitivity-chosen(int);
-    callback ac-toggled(bool);
-    callback test(bool);
-    callback refresh-stats();
-    callback dismiss-status();
-}
+export { WakeState, WakeTake, WakeDay, WakePhrase }
 
 component Row inherits HorizontalLayout {
     in property <string> glyph;
@@ -114,10 +63,69 @@ component Bar inherits Rectangle {
     }
 }
 
+component Divider inherits Rectangle {
+    height: 1px;
+    background: Theme.divider;
+}
+
+// A wake word in the list: name, what is known about it, selectable.
+component PhraseItem inherits Rectangle {
+    in property <WakePhrase> item;
+    in property <bool> selected;
+    callback clicked();
+    height: max(56px, row.preferred-height);
+    background: root.selected ? Theme.selected : touch.has-hover ? Theme.subtle-hover : transparent;
+    accessible-role: list-item;
+    accessible-label: root.item.name;
+    accessible-item-selected: root.selected;
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+    if root.selected: Rectangle {
+        x: 0;
+        width: 3px;
+        height: parent.height - 24px;
+        border-radius: 1.5px;
+        background: Theme.accent;
+    }
+    row := HorizontalLayout {
+        padding: 16px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 16px;
+        Icon {
+            glyph: Glyph.ringer;
+            width: 20px;
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.item.name;
+                color: Theme.text;
+                font-weight: root.selected ? 600 : 400;
+            }
+            Text {
+                text: root.item.detail;
+                font-size: 12px;
+                color: Theme.text-secondary;
+                wrap: word-wrap;
+            }
+        }
+        if root.item.assistant: VerticalLayout {
+            alignment: center;
+            Badge {
+                text: Names.assistant;
+            }
+        }
+    }
+}
+
 export component WakePage inherits VerticalLayout {
     FeaturePage {
         title: @tr("Weckwort");
-        intro: @tr("Sag eine Phrase, die du dreimal aufgenommen hast, und der Assistent öffnet sich. Erkannt wird auf diesem Rechner; gespeichert werden nur Merkmale deiner Aufnahmen, keine Tonaufnahmen. Solange das Weckwort zuhört, zeigt Windows das Mikrofon-Symbol in der Taskleiste.");
+        intro: @tr("Deine Weckwörter gehören dir: Du nimmst jedes dreimal auf und entscheidest für jedes Programm, ob es davon erfahren darf, auch für den Assistenten. Erkannt wird auf diesem Rechner; gespeichert werden nur Merkmale deiner Aufnahmen, keine Tonaufnahmen. Solange ein Programm zuhört, zeigt Windows das Mikrofon-Symbol in der Taskleiste; zugehört wird nur bei entsperrtem Bildschirm und nicht, solange ein anderes Programm das Mikrofon nutzt.");
         VerticalLayout {
             padding-top: 8px;
             spacing: 8px;
@@ -129,21 +137,216 @@ export component WakePage inherits VerticalLayout {
             }
 
             Card {
-                Row {
-                    glyph: Glyph.mic;
-                    label: @tr("Auf das Weckwort hören");
-                    help: @tr("Hört nur bei entsperrtem Bildschirm zu und pausiert, solange ein anderes Programm das Mikrofon nutzt.");
-                    Switch {
-                        text: WakeState.enabled ? @tr("Ein") : @tr("Aus");
-                        checked: WakeState.enabled;
-                        toggled => { WakeState.toggled(self.checked); }
-                        accessible-label: @tr("Auf das Weckwort hören");
+                VerticalLayout {
+                    Row {
+                        glyph: Glyph.ringer;
+                        label: @tr("Deine Weckwörter");
+                        help: @tr("Jedes Weckwort wird für sich erkannt. Versehentliche Auslösungen addieren sich deshalb ungefähr je Weckwort: Nimm nur auf, was du auch nutzt.");
+                    }
+                    if WakeState.loaded && WakeState.phrases.length == 0: HorizontalLayout {
+                        padding-left: 52px;
+                        padding-right: 16px;
+                        padding-bottom: 14px;
+                        Text {
+                            text: @tr("Noch keine Weckwörter. Nimm unten dein erstes auf.");
+                            font-size: 12px;
+                            color: Theme.text-secondary;
+                            wrap: word-wrap;
+                        }
+                    }
+                    for p[i] in WakeState.phrases: VerticalLayout {
+                        Divider { }
+                        PhraseItem {
+                            item: p;
+                            selected: WakeState.selected == i;
+                            clicked => { WakeState.select(i); }
+                        }
                     }
                 }
             }
 
+            // The selected wake word: change it, test it, see how often it triggered.
+            if WakeState.selected >= 0: VerticalLayout {
+                spacing: 8px;
+                VerticalLayout {
+                    padding-top: 16px;
+                    SectionTitle {
+                        text: WakeState.phrases[WakeState.selected].name;
+                    }
+                }
+                if WakeState.owner-note != "": InfoBar {
+                    severity: 0;
+                    message: WakeState.owner-note;
+                }
+                Card {
+                    VerticalLayout {
+                        Row {
+                            glyph: Glyph.mic;
+                            label: @tr("Aufnahmen");
+                            help: WakeState.stored;
+                            VerticalLayout {
+                                alignment: center;
+                                Button {
+                                    text: @tr("Neu aufnehmen");
+                                    enabled: WakeState.phrases[WakeState.selected].editable && !WakeState.busy && !WakeState.testing;
+                                    clicked => { WakeState.rerecord(); }
+                                }
+                            }
+                        }
+                        Divider { }
+                        Row {
+                            glyph: Glyph.shield;
+                            label: @tr("Empfindlichkeit");
+                            help: @tr("Gilt für jedes Programm, das auf dieses Weckwort hört. Empfindlich überhört es seltener, löst aber öfter versehentlich aus.");
+                            VerticalLayout {
+                                alignment: center;
+                                ComboBox {
+                                    min-width: 200px;
+                                    enabled: WakeState.phrases[WakeState.selected].editable && !WakeState.busy;
+                                    model: WakeState.sensitivities;
+                                    current-index <=> WakeState.sensitivity;
+                                    selected(value) => { WakeState.sensitivity-chosen(self.current-index); }
+                                    accessible-label: @tr("Empfindlichkeit");
+                                }
+                            }
+                        }
+                        Divider { }
+                        Row {
+                            glyph: Glyph.check;
+                            label: @tr("Testen");
+                            help: @tr("Zeigt, wie sehr das Mikrofon gerade nach diesem Weckwort klingt. Kein Programm reagiert währenddessen darauf. Beim ersten Test fragt die Laufzeit-Verwaltung, ob diese App davon erfahren darf.");
+                            VerticalLayout {
+                                alignment: center;
+                                Button {
+                                    text: WakeState.testing ? @tr("Test beenden") : @tr("Test starten");
+                                    enabled: WakeState.phrases[WakeState.selected].editable && !WakeState.busy;
+                                    clicked => { WakeState.test(!WakeState.testing); }
+                                }
+                            }
+                        }
+                        if WakeState.testing: VerticalLayout {
+                            padding-left: 52px;
+                            padding-right: 16px;
+                            padding-bottom: 12px;
+                            spacing: 6px;
+                            HorizontalLayout {
+                                spacing: 12px;
+                                Text {
+                                    text: @tr("Ähnlichkeit");
+                                    font-size: 12px;
+                                    color: Theme.text-secondary;
+                                    min-width: 90px;
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    horizontal-stretch: 1;
+                                    Bar {
+                                        value: WakeState.score;
+                                        mark: WakeState.threshold;
+                                        fill: WakeState.detected ? Theme.success : Theme.accent;
+                                    }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 12px;
+                                Text {
+                                    text: @tr("Pegel");
+                                    font-size: 12px;
+                                    color: Theme.text-secondary;
+                                    min-width: 90px;
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    horizontal-stretch: 1;
+                                    Bar {
+                                        value: WakeState.test-level;
+                                        fill: Theme.text-secondary;
+                                    }
+                                }
+                            }
+                            Text {
+                                text: WakeState.test-text;
+                                font-size: 12px;
+                                color: WakeState.detected ? Theme.success : Theme.text-secondary;
+                                wrap: word-wrap;
+                            }
+                        }
+                        Divider { }
+                        VerticalLayout {
+                            padding-bottom: WakeState.days.length > 0 ? 12px : 0px;
+                            Row {
+                                glyph: Glyph.history;
+                                label: @tr("Auslösungen");
+                                help: WakeState.stats-summary;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Button {
+                                        text: @tr("Aktualisieren");
+                                        clicked => { WakeState.refresh-stats(); }
+                                    }
+                                }
+                            }
+                            for d in WakeState.days: HorizontalLayout {
+                                padding-left: 52px;
+                                padding-right: 16px;
+                                spacing: 12px;
+                                Text {
+                                    text: d.date;
+                                    font-size: 12px;
+                                    color: Theme.text;
+                                    min-width: 90px;
+                                }
+                                Text {
+                                    text: d.text;
+                                    font-size: 12px;
+                                    color: Theme.text-secondary;
+                                    wrap: word-wrap;
+                                    horizontal-stretch: 1;
+                                }
+                            }
+                        }
+                        Divider { }
+                        Row {
+                            glyph: Glyph.shield;
+                            label: @tr("Programme");
+                            help: @tr("Welche Programme davon erfahren und hören dürfen, was du danach sagst, siehst und änderst du in der Laufzeit-Verwaltung.");
+                            VerticalLayout {
+                                alignment: center;
+                                Button {
+                                    text: @tr("Verwaltung öffnen");
+                                    clicked => { WakeState.open-manager(); }
+                                }
+                            }
+                        }
+                        Divider { }
+                        Row {
+                            glyph: Glyph.delete;
+                            label: @tr("Weckwort löschen");
+                            help: @tr("Löscht die Merkmale der Aufnahmen und alle Freigaben. Programme, die darauf hören, hören auf.");
+                            VerticalLayout {
+                                alignment: center;
+                                Button {
+                                    text: @tr("Löschen");
+                                    enabled: WakeState.phrases[WakeState.selected].editable && !WakeState.busy;
+                                    clicked => { WakeState.delete-phrase(); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            VerticalLayout {
+                padding-top: 16px;
+                SectionTitle {
+                    text: WakeState.recording-for != ""
+                        ? @tr("„{}“ neu aufnehmen", WakeState.recording-for)
+                        : @tr("Neues Weckwort aufnehmen");
+                }
+            }
             Card {
                 VerticalLayout {
+                    padding-bottom: 12px;
                     Row {
                         glyph: Glyph.text;
                         label: @tr("Phrase");
@@ -152,7 +355,8 @@ export component WakePage inherits VerticalLayout {
                             alignment: center;
                             LineEdit {
                                 width: 240px;
-                                text: WakeState.phrase;
+                                text <=> WakeState.phrase;
+                                enabled: WakeState.recording-for == "";
                                 placeholder-text: @tr("z. B. Hallo Rechner");
                                 edited(text) => { WakeState.phrase-edited(text); }
                                 accessible-label: @tr("Phrase");
@@ -170,12 +374,7 @@ export component WakePage inherits VerticalLayout {
                             wrap: word-wrap;
                         }
                     }
-                }
-            }
-
-            Card {
-                VerticalLayout {
-                    padding-bottom: 12px;
+                    Divider { }
                     Row {
                         glyph: Glyph.mic;
                         label: @tr("Aufnahmen");
@@ -228,164 +427,31 @@ export component WakePage inherits VerticalLayout {
                             }
                         }
                     }
+                    if WakeState.similar != "": HorizontalLayout {
+                        padding-left: 52px;
+                        padding-right: 16px;
+                        padding-bottom: 8px;
+                        InfoBar {
+                            severity: 2;
+                            title: @tr("Ähnlich wie ein anderes Weckwort");
+                            message: WakeState.similar;
+                        }
+                    }
                     HorizontalLayout {
                         padding-left: 52px;
                         padding-right: 16px;
                         spacing: 8px;
-                        Text {
-                            horizontal-stretch: 1;
-                            text: WakeState.stored;
-                            font-size: 12px;
-                            color: Theme.text-secondary;
-                            vertical-alignment: center;
-                            wrap: word-wrap;
-                        }
-                        Button {
-                            text: @tr("Aufnahmen löschen");
-                            enabled: WakeState.has-stored && !WakeState.busy;
-                            clicked => { WakeState.delete-takes(); }
+                        alignment: end;
+                        if WakeState.recording-for != "": Button {
+                            text: @tr("Abbrechen");
+                            enabled: !WakeState.busy;
+                            clicked => { WakeState.cancel-rerecord(); }
                         }
                         Button {
                             text: @tr("Aufnahmen übernehmen");
                             primary: true;
                             enabled: WakeState.can-save && !WakeState.busy;
                             clicked => { WakeState.save-takes(); }
-                        }
-                    }
-                }
-            }
-
-            Card {
-                VerticalLayout {
-                    Row {
-                        glyph: Glyph.shield;
-                        label: @tr("Empfindlichkeit");
-                        help: @tr("Empfindlich überhört das Weckwort seltener, löst aber öfter versehentlich aus.");
-                        VerticalLayout {
-                            alignment: center;
-                            ComboBox {
-                                min-width: 200px;
-                                model: WakeState.sensitivities;
-                                current-index: WakeState.sensitivity;
-                                selected(value) => { WakeState.sensitivity-chosen(self.current-index); }
-                                accessible-label: @tr("Empfindlichkeit");
-                            }
-                        }
-                    }
-                    Rectangle {
-                        height: 1px;
-                        background: Theme.layer-stroke;
-                    }
-                    Row {
-                        glyph: Glyph.power;
-                        label: @tr("Nur am Netzteil");
-                        help: @tr("Im Akkubetrieb hört das Weckwort nicht zu.");
-                        Switch {
-                            text: WakeState.only-on-ac ? @tr("Ein") : @tr("Aus");
-                            checked: WakeState.only-on-ac;
-                            toggled => { WakeState.ac-toggled(self.checked); }
-                            accessible-label: @tr("Nur am Netzteil");
-                        }
-                    }
-                }
-            }
-
-            Card {
-                VerticalLayout {
-                    padding-bottom: WakeState.testing ? 12px : 0px;
-                    Row {
-                        glyph: Glyph.check;
-                        label: @tr("Testen");
-                        help: @tr("Zeigt, wie sehr das Mikrofon gerade nach deinem Weckwort klingt. Der Assistent öffnet sich währenddessen nicht.");
-                        VerticalLayout {
-                            alignment: center;
-                            Button {
-                                text: WakeState.testing ? @tr("Test beenden") : @tr("Test starten");
-                                enabled: WakeState.has-stored && !WakeState.busy;
-                                clicked => { WakeState.test(!WakeState.testing); }
-                            }
-                        }
-                    }
-                    if WakeState.testing: VerticalLayout {
-                        padding-left: 52px;
-                        padding-right: 16px;
-                        spacing: 6px;
-                        HorizontalLayout {
-                            spacing: 12px;
-                            Text {
-                                text: @tr("Ähnlichkeit");
-                                font-size: 12px;
-                                color: Theme.text-secondary;
-                                min-width: 90px;
-                            }
-                            VerticalLayout {
-                                alignment: center;
-                                horizontal-stretch: 1;
-                                Bar {
-                                    value: WakeState.score;
-                                    mark: WakeState.threshold;
-                                    fill: WakeState.detected ? Theme.success : Theme.accent;
-                                }
-                            }
-                        }
-                        HorizontalLayout {
-                            spacing: 12px;
-                            Text {
-                                text: @tr("Pegel");
-                                font-size: 12px;
-                                color: Theme.text-secondary;
-                                min-width: 90px;
-                            }
-                            VerticalLayout {
-                                alignment: center;
-                                horizontal-stretch: 1;
-                                Bar {
-                                    value: WakeState.test-level;
-                                    fill: Theme.text-secondary;
-                                }
-                            }
-                        }
-                        Text {
-                            text: WakeState.test-text;
-                            font-size: 12px;
-                            color: WakeState.detected ? Theme.success : Theme.text-secondary;
-                            wrap: word-wrap;
-                        }
-                    }
-                }
-            }
-
-            Card {
-                VerticalLayout {
-                    padding-bottom: WakeState.days.length > 0 ? 12px : 0px;
-                    Row {
-                        glyph: Glyph.history;
-                        label: @tr("Auslösungen");
-                        help: WakeState.stats-summary;
-                        VerticalLayout {
-                            alignment: center;
-                            Button {
-                                text: @tr("Aktualisieren");
-                                clicked => { WakeState.refresh-stats(); }
-                            }
-                        }
-                    }
-                    for d in WakeState.days: HorizontalLayout {
-                        padding-left: 52px;
-                        padding-right: 16px;
-                        spacing: 12px;
-                        Text {
-                            text: d.date;
-                            font-size: 12px;
-                            color: Theme.text;
-                            min-width: 90px;
-                        }
-                        Text {
-                            text: d.text;
-                            font-size: 12px;
-                            color: Theme.text-secondary;
-                            wrap: word-wrap;
-                            horizontal-stretch: 1;
                         }
                     }
                 }

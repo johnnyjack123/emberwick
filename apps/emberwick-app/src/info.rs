@@ -38,21 +38,7 @@ pub fn init(ui: &AppWindow, renderer: &str) {
     RENDERER.with(|r| *r.borrow_mut() = renderer.to_string());
     refresh(ui);
     let w = ui.as_weak();
-    state.on_open_runtime_manager(move || {
-        if let Err(e) = open_runtime_manager() {
-            emberwick_core::warn!("Laufzeit-Verwaltung nicht gestartet: {e}");
-            ui::toast(
-                &w.unwrap(),
-                &tr!(
-                    "{runtime} lässt sich nicht öffnen: {e}",
-                    "Can't open {runtime}: {e}",
-                    runtime = emberwick_core::app::RUNTIME_DISPLAY_NAME,
-                    e = e
-                ),
-                Severity::Warning,
-            );
-        }
-    });
+    state.on_open_runtime_manager(move || open_runtime_manager(&w.unwrap(), ""));
     let w = ui.as_weak();
     state.on_open_path(move |id| {
         let Some((_, _, path)) = folders().into_iter().find(|(i, _, _)| *i == id.as_str()) else {
@@ -77,8 +63,25 @@ pub fn init(ui: &AppWindow, renderer: &str) {
     });
 }
 
+/// Opens the runtime manager with `args` (e.g. `--page weckwort`); says so if it can't.
+pub fn open_runtime_manager(ui: &AppWindow, args: &str) {
+    if let Err(e) = spawn_runtime_manager(args) {
+        emberwick_core::warn!("Laufzeit-Verwaltung nicht gestartet: {e}");
+        ui::toast(
+            ui,
+            &tr!(
+                "{runtime} lässt sich nicht öffnen: {e}",
+                "Can't open {runtime}: {e}",
+                runtime = emberwick_core::app::RUNTIME_DISPLAY_NAME,
+                e = e
+            ),
+            Severity::Warning,
+        );
+    }
+}
+
 /// The installed runtime manager, else the one next to this program (a build folder).
-fn open_runtime_manager() -> Result<(), String> {
+fn spawn_runtime_manager(args: &str) -> Result<(), String> {
     use emberwick_core::app;
     let beside = std::env::current_exe()
         .ok()
@@ -88,7 +91,7 @@ fn open_runtime_manager() -> Result<(), String> {
         .chain(beside)
         .find(|p| emberwick_core::files::probe(p) == Some(emberwick_core::files::Kind::File))
         .ok_or_else(|| tr!("nicht installiert", "not installed").to_string())?;
-    emberwick_runtime_client::spawn_program(&exe, "", Default::default())
+    emberwick_runtime_client::spawn_program(&exe, args, Default::default())
         .map(|_| ())
         .map_err(|e| e.to_string())
 }

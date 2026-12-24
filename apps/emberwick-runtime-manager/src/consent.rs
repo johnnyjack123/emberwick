@@ -46,7 +46,8 @@ enum Cmd {
 }
 
 enum Update {
-    Show(View),
+    // Boxed: a request is a few hundred bytes, `Done` nothing.
+    Show(Box<View>),
     Done,
 }
 
@@ -288,7 +289,7 @@ fn work(
         // Also unchanged: the count of waiting requests may have changed, and an
         // answer that found its request gone must release the buttons.
         if let Some(view) = view_of(&q) {
-            send(Update::Show(view));
+            send(Update::Show(Box::new(view)));
         }
     }
 }

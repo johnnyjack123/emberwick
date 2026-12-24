@@ -134,6 +134,10 @@ pub const ARG_CONSENT: &str = "--consent";
 /// treats them as one program and a folder approved in one is approved in the other.
 pub const RUNTIME_CLIENT_NAME: &str = "Emberwick";
 
+/// How the runtime manager introduces itself. Together with its registered executable it
+/// is the user's own window onto the runtime: it needs no consent to the user's wake words.
+pub const RUNTIME_MANAGER_CLIENT_NAME: &str = "emberwick-runtime-manager";
+
 /// Named pipe of the local AI runtime: `\\.\pipe\` + this name + `.` + the user's SID
 /// ([`crate::paths::runtime_pipe`]), so every signed-in user has their own runtime.
 /// Other programs connect to it, so a rename breaks them; see `docs/runtime-api.md`.

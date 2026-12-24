@@ -79,6 +79,8 @@ pub struct State {
     pub stt: Service<stt::Models>,
     pub embed: Service<embed::Embedder>,
     pub index: index::Index,
+    /// Open questions to the user, for folders and wake words.
+    pub consents: consent::Consents,
     pub tts: tts::Tts,
     pub wakeword: wakeword::WakeWord,
     pub photos: photos::Photos,
@@ -121,6 +123,7 @@ impl State {
                 power::from_env(),
                 index::task_from_env(),
             ),
+            consents: consent::Consents::default(),
             tts: tts::Tts::new(Service::new(speech_out, idle_unload(speech_out, &config))),
             wakeword: wakeword::WakeWord::new(
                 Service::new(wake, idle_unload(wake, &config)),
@@ -198,6 +201,7 @@ impl State {
             || self.embed.active()
             || self.index.vectors.active()
             || self.index.busy()
+            || self.consents.open() > 0
             || self.tts.service.active()
             || self.wakeword.service.active()
             || self.wakeword.listening()

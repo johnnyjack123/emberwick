@@ -39,7 +39,7 @@ pub fn set_language(ui: &AppWindow, lang: Lang) {
     crate::search_page::relabel(ui);
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Severity {
     Info = 0,
     Success = 1,

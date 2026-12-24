@@ -24,6 +24,10 @@ const GATE_OFF: f32 = 0.35;
 const DEBOUNCE: u64 = 2 * RATE;
 /// The template starts 0.2 s after the phrase does (see `enroll`).
 const TEMPLATE_DELAY: u64 = RATE / 5;
+/// After a detection the match is followed this long: it fires as soon as it is good
+/// enough, often in the last syllable, and settles on where the phrase ended a few
+/// frames later, when the confidence peaks.
+const REFINE: u64 = 5 * CHUNK as u64;
 /// Enough for 3 s before a detection and the 10 s `take_audio` may hand out after it.
 pub const RING_SECONDS: u64 = 14;
 
@@ -118,8 +122,13 @@ pub enum Event {
         sub: u32,
         confidence: f32,
         word_start: u64,
+        /// The end of the embedding that triggered.
         word_end: u64,
+        /// Where the phrase ended, as far as the match tells by now.
+        phrase_end: u64,
     },
+    /// Where the phrase of the last detection of `sub` ended, once the match settled.
+    PhraseEnd { sub: u32, phrase_end: u64 },
     /// For test subscriptions: the score of every embedding while the gate is open.
     Score { sub: u32, confidence: f32, at: u64 },
 }
@@ -130,6 +139,15 @@ struct Listening {
     threshold: f32,
     test: bool,
     quiet_until: u64,
+    refine: Option<Refine>,
+}
+
+/// Following a detection to settle where its phrase ended.
+#[derive(Clone, Copy)]
+struct Refine {
+    until: u64,
+    best: f32,
+    phrase_end: u64,
 }
 
 pub struct Detector {
@@ -199,8 +217,21 @@ impl Detector {
                 matcher: Matcher::new(&s.templates),
                 threshold: s.threshold,
                 test: s.test,
+                refine: None,
             })
             .collect();
+    }
+
+    /// Ends the following of detections: their phrase ends stay as they are.
+    fn settle(&mut self, out: &mut Vec<Event>) {
+        for s in &mut self.subs {
+            if let Some(r) = s.refine.take() {
+                out.push(Event::PhraseEnd {
+                    sub: s.sub,
+                    phrase_end: r.phrase_end,
+                });
+            }
+        }
     }
 
     /// Runs on the audio the ring received since the last call. `vad_input` is that
@@ -228,6 +259,7 @@ impl Detector {
                     self.silence = 0;
                     let from = at.saturating_sub(PREROLL);
                     let start = lock(ring).start_pos().max(from);
+                    self.settle(out);
                     self.stream.reset();
                     self.subs.iter_mut().for_each(|s| s.matcher.reset());
                     self.start = start;
@@ -242,6 +274,7 @@ impl Detector {
                 self.silence += models.vad.frame_len();
                 if self.silence >= HANGOVER {
                     self.open = false;
+                    self.settle(out);
                 }
             } else {
                 self.silence = 0;
@@ -290,6 +323,25 @@ impl Detector {
                         at: end,
                     });
                 }
+                // Embedding `k` ends at `start + k * CHUNK`; so does the one the match
+                // put at the end of the phrase. That one ends 0–80 ms after the speech
+                // did in the recording (see `enroll`): half a chunk is the middle.
+                let phrase_end = (start + score.end * CHUNK as u64)
+                    .saturating_sub(CHUNK as u64 / 2)
+                    .min(end);
+                if let Some(r) = s.refine.as_mut() {
+                    if score.confidence > r.best {
+                        r.best = score.confidence;
+                        r.phrase_end = phrase_end;
+                    }
+                    if end >= r.until {
+                        out.push(Event::PhraseEnd {
+                            sub: s.sub,
+                            phrase_end: r.phrase_end,
+                        });
+                        s.refine = None;
+                    }
+                }
                 if score.confidence >= s.threshold && end >= s.quiet_until {
                     s.quiet_until = end + DEBOUNCE;
                     let path_start = start + score.start * CHUNK as u64;
@@ -298,6 +350,12 @@ impl Detector {
                         confidence: score.confidence,
                         word_start: path_start.saturating_sub(TEMPLATE_DELAY + CHUNK as u64),
                         word_end: end,
+                        phrase_end,
+                    });
+                    s.refine = Some(Refine {
+                        until: end + REFINE,
+                        best: score.confidence,
+                        phrase_end,
                     });
                 }
             }

@@ -20,7 +20,7 @@ use emberwick_speech::vad::SileroVad;
 use super::detector::{Detector, Event, Models, Ring, SubSpec};
 use super::enroll;
 use super::features::{DIM, Features, Stream};
-use super::matcher::{Template, normalize};
+use super::matcher::{self, Template, normalize};
 
 const RATE: usize = 16_000;
 
@@ -249,11 +249,14 @@ fn detection_on_synthetic_streams() {
                     &mut seed,
                 ));
                 match enroll::take(&mut m.features, &mut enroll_vad, &audio).unwrap() {
-                    Ok(t) => templates.push(Template(t.raw.iter().map(normalize).collect())),
+                    Ok(t) => templates.push(Template::new(
+                        t.raw.iter().map(normalize).collect(),
+                        Some(t.end_frame),
+                    )),
                     Err(p) => println!("{key} {voice}: Aufnahme unbrauchbar ({})", p.id()),
                 }
             }
-            let frames: Vec<usize> = templates.iter().map(|t| t.0.len()).collect();
+            let frames: Vec<usize> = templates.iter().map(|t| t.frames.len()).collect();
             println!("{key} {voice}: Vorlagen {frames:?}");
             for (ti, th) in THRESHOLDS.iter().enumerate() {
                 subs.push(((vi * 10 + ti) as u32, templates.clone(), *th));
@@ -340,6 +343,203 @@ fn detection_on_synthetic_streams() {
                     n as f64 / (hours * voices.len() as f64)
                 );
             }
+        }
+    }
+}
+
+/// Templates of `files` (clean clips of one voice), as enrollment makes them.
+fn enroll_clips(m: &mut Models, vad: &mut SileroVad, files: &[PathBuf]) -> Vec<Template> {
+    let mut out = Vec::new();
+    for f in files {
+        if !files::is_file(f) {
+            continue;
+        }
+        let mut seed = 7;
+        let mut audio = emberwick_speech::wav::comfort_noise(RATE, &mut seed);
+        audio.extend(load(f));
+        audio.extend(emberwick_speech::wav::comfort_noise(RATE * 6 / 10, &mut seed));
+        if let Ok(Ok(t)) = enroll::take(&mut m.features, vad, &audio) {
+            out.push(Template::new(t.raw.iter().map(normalize).collect(), Some(t.end_frame)));
+        }
+    }
+    out
+}
+
+/// How alike the spike's phrases are to `matcher::similarity`, per voice: the wake
+/// words against each other and against the words picked to sound like them. Sets
+/// `SIMILAR` in `mod.rs`.
+#[test]
+#[ignore = "needs the spike's test data"]
+fn similarity_between_phrases() {
+    let Some(mut m) = models() else {
+        eprintln!("Modelle fehlen");
+        return;
+    };
+    let Some(spikes) = spikes_dir() else {
+        eprintln!("Testdaten fehlen");
+        return;
+    };
+    let mut vad = second_vad();
+    let win = spikes.join(r"wakeword\testdata\tts\win");
+    let jobs: Value = serde_json::from_str(
+        &files::read_to_string(spikes.join(r"wakeword\testdata\tts\win_jobs.json")).unwrap(),
+    )
+    .unwrap();
+    // File name in conf_* → spoken text.
+    let mut texts: BTreeMap<String, String> = BTreeMap::new();
+    for j in jobs.as_array().unwrap() {
+        let out = j["out"].as_str().unwrap();
+        let mut parts = out.rsplit('\\');
+        let (file, dir) = (parts.next().unwrap(), parts.next().unwrap());
+        texts.insert(format!("{dir}/{file}"), j["text"].as_str().unwrap().to_string());
+    }
+    for voice in ["Hedda", "Katja", "Stefan", "David", "Zira", "George"] {
+        let phrase = |key: &str| {
+            let files: Vec<PathBuf> = ["0.85_+0%", "1.0_+0%", "1.2_+0%"]
+                .iter()
+                .map(|v| win.join(key).join(format!("{voice}_{v}.wav")))
+                .collect();
+            files
+        };
+        let jarvis = enroll_clips(&mut m, &mut vad, &phrase("jarvis"));
+        let pilo = enroll_clips(&mut m, &mut vad, &phrase("pilo"));
+        if jarvis.len() < 3 || pilo.len() < 3 {
+            continue;
+        }
+        let mut rows = vec![(
+            "Hey Jarvis ↔ Hey Pilo".to_string(),
+            matcher::similarity(&jarvis, &pilo),
+        )];
+        for (key, own) in [("conf_jarvis", &jarvis), ("conf_pilo", &pilo)] {
+            for n in 0..20 {
+                let files: Vec<PathBuf> = ["0.9", "1.1"]
+                    .iter()
+                    .map(|r| win.join(key).join(format!("{n:02}_{voice}_{r}.wav")))
+                    .collect();
+                let Some(text) = texts.get(&format!("{key}/{n:02}_{voice}_0.9.wav")) else {
+                    continue;
+                };
+                let other = enroll_clips(&mut m, &mut vad, &files);
+                if other.is_empty() {
+                    continue;
+                }
+                let base = if key == "conf_jarvis" { "Hey Jarvis" } else { "Hey Pilo" };
+                rows.push((format!("{base} ↔ {text}"), matcher::similarity(own, &other)));
+            }
+        }
+        rows.sort_by(|a, b| b.1.total_cmp(&a.1));
+        for (name, s) in rows {
+            println!("{voice}: {s:.3}  {name}");
+        }
+    }
+}
+
+/// Where the detector puts the end of the phrase, against where it ended in the
+/// spike's streams (the clips are trimmed, so an event ends with its speech; half of
+/// them are followed by a command 150 ms later). `take_audio` hands out audio from
+/// there on: too early leaves the end of the phrase in the transcript, too late cuts
+/// off the start of the command.
+#[test]
+#[ignore = "needs the spike's test data; a minute of CPU"]
+fn phrase_end_on_synthetic_streams() {
+    let Some(mut m) = models() else {
+        eprintln!("Modelle fehlen");
+        return;
+    };
+    let Some(spikes) = spikes_dir() else {
+        eprintln!("Testdaten fehlen");
+        return;
+    };
+    let streams = spikes.join(r"wakeword\testdata\streams");
+    let mut enroll_vad = second_vad();
+    for key in ["jarvis", "pilo"] {
+        let wav = streams.join(format!("pos_{key}.wav"));
+        if !files::is_file(&wav) {
+            continue;
+        }
+        let pcm = load(&wav);
+        let evs = events(&streams.join(format!("pos_{key}.json")));
+        let mut voices: Vec<String> = evs
+            .iter()
+            .filter(|e| e.src == "win" && (e.lang == "de" || e.lang == "en"))
+            .map(|e| e.voice.clone())
+            .collect();
+        voices.sort();
+        voices.dedup();
+        // (first estimate, settled) − end of the clip, in ms; and whether a command followed.
+        let mut errors: Vec<(f64, f64, bool)> = Vec::new();
+        let mut missed = 0;
+        for voice in &voices {
+            let takes = enrollment(&evs, voice);
+            let mut templates = Vec::new();
+            for e in &takes {
+                let a = e.start.saturating_sub(RATE);
+                let mut audio = pcm[a..e.end.min(pcm.len())].to_vec();
+                let mut seed = 7;
+                audio.extend(emberwick_speech::wav::comfort_noise(RATE * 6 / 10, &mut seed));
+                if let Ok(Ok(t)) = enroll::take(&mut m.features, &mut enroll_vad, &audio) {
+                    templates.push(Template::new(
+                        t.raw.iter().map(normalize).collect(),
+                        Some(t.end_frame),
+                    ));
+                }
+            }
+            for e in evs.iter().filter(|e| {
+                &e.voice == voice
+                    && e.cond != "reverb"
+                    && !takes.iter().any(|t| t.start == e.start)
+            }) {
+                let a = e.start.saturating_sub(RATE * 3 / 2);
+                let b = (e.end + RATE * 4).min(pcm.len());
+                let ring = Mutex::new(Ring::default());
+                let mut d = Detector::new(&mut m.vad, 0);
+                d.set_subs(vec![SubSpec {
+                    id: 1,
+                    templates: templates.clone(),
+                    threshold: 0.5,
+                    test: false,
+                }]);
+                let (mut first, mut settled) = (None, None);
+                let mut out = Vec::new();
+                for chunk in pcm[a..b].chunks(1600) {
+                    ring.lock().unwrap().push(chunk, SystemTime::now());
+                    out.clear();
+                    d.process(&mut m, &ring, chunk, &mut out).unwrap();
+                    for ev in &out {
+                        match *ev {
+                            Event::Detected { phrase_end, .. } if first.is_none() => {
+                                first = Some(phrase_end)
+                            }
+                            Event::PhraseEnd { phrase_end, .. } if settled.is_none() => {
+                                settled = Some(phrase_end)
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                let end = (e.end - a) as f64;
+                let ms = |p: u64| (p as f64 - end) / RATE as f64 * 1000.0;
+                match (first, settled) {
+                    (Some(f), Some(s)) => errors.push((ms(f), ms(s), e.src == "win" && evs.iter().any(|x| x.start == e.start))),
+                    _ => missed += 1,
+                }
+            }
+        }
+        for (name, pick) in [("erste Schätzung", 0usize), ("nach dem Nachführen", 1)] {
+            let mut v: Vec<f64> = errors.iter().map(|e| if pick == 0 { e.0 } else { e.1 }).collect();
+            v.sort_by(f64::total_cmp);
+            let q = |p: f64| v.get(((v.len() as f64 - 1.0) * p).round() as usize).copied().unwrap_or(f64::NAN);
+            let late = v.iter().filter(|x| **x > 150.0).count();
+            let early = v.iter().filter(|x| **x < -150.0).count();
+            println!(
+                "{key} {name}: {} Erkennungen ({missed} verpasst), Abstand zum Ende der Phrase p10 {:.0} / p50 {:.0} / p90 {:.0} ms, min {:.0}, max {:.0}; > 150 ms zu spät {late}, > 150 ms zu früh {early}",
+                v.len(),
+                q(0.1),
+                q(0.5),
+                q(0.9),
+                q(0.0),
+                q(1.0)
+            );
         }
     }
 }

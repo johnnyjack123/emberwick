@@ -15,8 +15,12 @@ use serde_json::{Value, json};
 use crate::protocol::{code, method};
 use crate::{Client, Error};
 
-/// A folder for the semantic search; the only kind so far.
+/// A folder for the semantic search.
 pub const KIND_INDEX_FOLDER: &str = "index.folder";
+/// Being told when the user says one of their wake words.
+pub const KIND_WAKEWORD_NOTIFY: &str = "wakeword.notify";
+/// Getting the audio of what the user says after a wake word.
+pub const KIND_WAKEWORD_AUDIO: &str = "wakeword.audio";
 /// What a program may read in a shared folder (`content` of a request).
 pub const CONTENT_NOTES: &str = "notes";
 pub const CONTENT_PHOTOS: &str = "photos";
@@ -30,9 +34,13 @@ pub struct ConsentRequest {
     pub app_name: String,
     /// Full path of the program's executable, from the pipe.
     pub app_exe: String,
+    /// The folder of an `index.folder` request; empty for the other kinds.
     pub folder: String,
     /// What the program wants to read there: `notes` or `photos`.
     pub content: String,
+    /// The wake word of a `wakeword.*` request: its id and how the user wrote it.
+    pub phrase_id: String,
+    pub phrase: String,
     /// When the runtime stops waiting for the answer.
     pub deadline: Instant,
 }
@@ -45,16 +53,32 @@ impl ConsentRequest {
             return None;
         }
         let text = |v: Option<&Value>| v.and_then(Value::as_str).map(str::to_string);
+        let kind = text(v.get("kind")).unwrap_or_else(|| KIND_INDEX_FOLDER.into());
+        let (folder, phrase_id, phrase) = match kind.as_str() {
+            KIND_INDEX_FOLDER => (text(v.get("folder"))?, String::new(), String::new()),
+            KIND_WAKEWORD_NOTIFY | KIND_WAKEWORD_AUDIO => {
+                let p = v.get("phrase")?;
+                (String::new(), text(p.get("id"))?, text(p.get("name"))?)
+            }
+            // A kind this manager does not know: it cannot say what it would allow.
+            _ => return None,
+        };
         Some(ConsentRequest {
             id: text(v.get("id")).filter(|id| !id.is_empty())?,
-            kind: text(v.get("kind")).unwrap_or_else(|| KIND_INDEX_FOLDER.into()),
+            kind,
             app_name: text(v.get("app").and_then(|a| a.get("name"))).unwrap_or_default(),
             app_exe: text(v.get("app").and_then(|a| a.get("exe"))).unwrap_or_default(),
-            folder: text(v.get("folder"))?,
+            folder,
             // Runtimes from before photos asked only for notes.
             content: text(v.get("content")).unwrap_or_else(|| CONTENT_NOTES.into()),
+            phrase_id,
+            phrase,
             deadline: now + Duration::from_millis(v.get("expires_in_ms")?.as_u64()?),
         })
+    }
+
+    pub fn is_wakeword(&self) -> bool {
+        self.kind == KIND_WAKEWORD_NOTIFY || self.kind == KIND_WAKEWORD_AUDIO
     }
 
     pub fn remaining(&self, now: Instant) -> Duration {
@@ -316,6 +340,30 @@ mod tests {
         answered["answered"] = json!(true);
         assert!(ConsentRequest::parse(&answered, now).is_none());
         assert!(ConsentRequest::parse(&json!({"id": "x"}), now).is_none());
+        assert!(!r.is_wakeword());
+    }
+
+    #[test]
+    fn wake_word_requests_carry_their_phrase() {
+        let now = Instant::now();
+        for kind in [KIND_WAKEWORD_NOTIFY, KIND_WAKEWORD_AUDIO] {
+            let v = json!({
+                "id": "w", "kind": kind, "app": {"name": "Plugin", "exe": r"C:\P\p.exe"},
+                "phrase": {"id": "0123456789abcdef", "name": "Hey Pille"},
+                "expires_in_ms": 1000, "answered": false,
+            });
+            let r = ConsentRequest::parse(&v, now).unwrap();
+            assert!(r.is_wakeword());
+            assert_eq!((r.phrase_id.as_str(), r.phrase.as_str()), ("0123456789abcdef", "Hey Pille"));
+            assert_eq!(r.kind, kind);
+            assert!(r.folder.is_empty());
+            let mut no_phrase = v.clone();
+            no_phrase.as_object_mut().unwrap().remove("phrase");
+            assert!(ConsentRequest::parse(&no_phrase, now).is_none());
+        }
+        // Never shown as something it is not.
+        let unknown = json!({"id": "u", "kind": "camera.photo", "folder": r"C:\X", "expires_in_ms": 1000});
+        assert!(ConsentRequest::parse(&unknown, now).is_none());
     }
 
     #[test]
