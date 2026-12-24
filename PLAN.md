@@ -352,7 +352,8 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
       Apache-2.0; das Embedding-Modell ist eine Umwandlung von Googles `speech_embedding` (TF-Hub, Apache-2.0).
       Die vortrainierten Wörter (CC BY-NC-SA) nutzen wir nicht. Silero VAD kommt aus dem Paket `vad` der
       Spracherkennung (Manifest-Feld `uses`; Deinstallieren lässt es liegen).
-    - Laufzeit-Modul `wakeword` mit `check`, `add_samples` (Pfad oder Base64, `dry_run`), `enrollments`, `delete`,
+    - Laufzeit-Modul `wakeword` mit `check`, `add_samples` (Pfad oder Base64, `dry_run`), `enrollments`
+      (seit v2 `phrases`), `delete`,
       `subscribe` (Empfindlichkeit 0,45/0,5/0,55, `only_on_ac`, Testmodus mit `wakeword.score`), `unsubscribe`,
       `pause`/`resume`, `take_audio`, `feedback`, `stats`; Notifications `detected`, `score`, `state`. Mikrofon nur
       mit Abo, nur entsperrt und mit Bildschirm an, Pause bei fremder Mikrofon-Nutzung (Datenschutz-Registry),
@@ -394,6 +395,51 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
       0,55), die Sprecherprüfung, eine Messung mit echten Stimmen am echten Mikrofon (Nutzer). Wird die Pille vom
       Weckwort geöffnet, darf Windows ihr den Vordergrund verweigern; Diktat und Antwort laufen trotzdem, nur das
       Tippen braucht dann einen Klick.
+  - **Stand v2: Weckwörter gehören dem Nutzer** (Entscheidung des Nutzers):
+    - Der Nutzer nimmt ein Weckwort einmal auf (3×), in der App (Seite „Weckwort“) oder in jedem anderen Programm;
+      es bekommt eine Kennung und gehört ihm, nicht dem Programm. Mehrere sind möglich, jedes mit eigenen Aufnahmen,
+      eigener Empfindlichkeit (statt einer Einstellung des Assistenten) und eigener Statistik. Ändern, neu aufnehmen,
+      testen und löschen darf nur das Programm, mit dem es aufgenommen wurde, und die Laufzeit-Verwaltung; andere
+      Programme sehen nur Kennung und Namen (`wakeword.phrases`).
+    - Programme abonnieren ein Weckwort und brauchen dafür **zwei Zustimmungen** je Programm (Name plus
+      Programmordner): `wakeword.notify` (erfahren, wann es gesagt wird) und `wakeword.audio` (den Ton danach über
+      `take_audio`). Beide über den normalen Zustimmungsdialog der Verwaltung, nacheinander und jede mit eigenem
+      Text; der zweite sagt klar, dass das Programm bekommt, was der Nutzer als Nächstes sagt. Die Verwaltung hat eine
+      Seite „Weckwort“: je Weckwort Aufnahme-Programm, Auslösungen der letzten 7 Tage, Empfindlichkeit, Löschen und
+      die Programme mit ihren Zustimmungen („hört gerade zu“), jede einzeln widerrufbar.
+    - **Der Assistent macht es genauso**, ohne Abkürzung: „Weckwort verwenden“ auf der Seite „Assistent“ mit Auswahl
+      des Weckworts fragt per `wakeword.request {id, audio: true}` nach beiden Zustimmungen für das Programm
+      `Emberwick` (App und Hintergrundprozess, ein Ordner, wie bei den Ordnerfreigaben); erst mit der ersten wird es
+      eingeschaltet (`wakeword.enabled`, `wakeword.phrase_id`). Der Hintergrundprozess abonniert mit `ask: false`
+      und gibt ohne Zustimmung auf, bis sich die Einstellungen ändern: kein Dialog beim Anmelden, den niemand
+      ausgelöst hat. Ohne die Ton-Zustimmung öffnet sich die Pille trotzdem, hört aber erst mit ihrem eigenen
+      Mikrofon zu. „Einstellungen öffnen“ in der Pille öffnet die App auf der Seite „Assistent“ (`--page`).
+    - Je Weckwort und Testlauf ein Detektor, gleich wie viele Programme es abonnieren; die Erkennung geht an alle
+      (ein Token, eine Protokollzeile). Versehentliche Auslösungen addieren sich damit ungefähr je Weckwort, nicht
+      je Programm; App und Verwaltung sagen das. Ähnlichkeit zweier Weckwörter: mittlere beste Übereinstimmung, mit
+      der der Detektor des einen die Aufnahmen des anderen fände (beide Richtungen, das Maximum). Gemessen
+      (`similarity_between_phrases`, 6 Stimmen): „Hey Jarvis“ ↔ „Hey Pilo“ 0,34–0,44; Paare mit einem anderen Laut
+      („Hey Travis“, „Hey Kilo“, „Pillow“, „Jarvis“ allein) 0,5–0,83. Ab 0,45 (Schwelle „empfindlich“) warnt die
+      Aufnahme, gespeichert wird trotzdem.
+    - **Fehler „Weckwort in der Frage“:** Der Ton, den `take_audio` übergab, begann bis zu 1 s vor dem erkannten
+      Wortende, und das Wortende selbst lag im Mittel 0,16–0,2 s zu früh: Das Ende der Phrase landete im Diktat.
+      Jetzt kennt die Vorlage ihr Phrasenende (erste Merkmalszeile nach dem Ende der Sprache), der DTW-Pfad trägt
+      mit, welche Stelle des Mikrofons ihm entspricht, und der Detektor verfolgt eine Erkennung noch 400 ms und
+      nimmt die Stelle mit der höchsten Übereinstimmung (−40 ms Ausgleich). `take_audio` wartet darauf höchstens
+      0,8 s und gibt den Ton erst ab dem Phrasenende (kein `pre_ms` mehr). Gemessen
+      (`phrase_end_on_synthetic_streams`, Befehl 150 ms nach dem Weckwort): Abweichung vom wahren Ende vorher
+      p50 −198 ms („Hey Jarvis“) / −160 ms („Hey Pilo“), jetzt +22 ms (p10–p90 −30…+90) / +32 ms (−48…+92), keine
+      über 150 ms. Im Integrationstest beginnt der Ton 38 ms nach dem Ende der Phrase und 262 ms vor der Frage.
+      Als Netz schneidet die Pille die Phrase weiter vom Anfang des Transkripts ab (`strip_phrase`), jetzt auch über
+      Satzzeichen hinweg, ohne Rücksicht auf Groß- und Kleinschreibung und bei kleinen Verschreibern.
+    - Umstellung: `enrollments.json` Version 1 (je Programm) wird beim ersten Laden Version 2; jede Phrase wird ein
+      Weckwort des Nutzers (bei mehreren Programmen die jüngsten Aufnahmen), aufgenommen vom Programm von damals,
+      Empfindlichkeit `normal`, **ohne Zustimmungen**. Das bisherige „Hey Jarvis“ bleibt also erhalten; der Assistent
+      findet es über den Text in den alten Einstellungen, zeigt „nicht freigegeben“ und fragt beim Einschalten.
+    - Messwerte (Integrationstests, Profil `ci`, Datei statt Mikrofon, Rechner nebenbei mit Builds belastet):
+      Zuhören mit Sprache privat 27,8–27,9 MB (Working Set 50,3 MB), 2,3–2,9 % eines Kerns; ohne Sprache 26,0 MB,
+      1,2–1,7 %; Prüfen und Speichern von 3 Aufnahmen 0,43 s; Erkennung 46 ms nach dem Wortende. Ähnlichkeit
+      „Pillow“ ↔ „Hey Pilo“ im Test 0,77 (Warnung).
 - **Sprachausgabe** (Ergebnis von `spikes/tts-bench`, Prototyp 9): Modul `tts`, liest Antworten der Pille und
   anderer Apps vor. ✅ Branch `feat/tts`: Crate `emberwick-tts`, Pille, Einstellungen der App und Laufzeit-Modul.
   - Standard ohne Download: Windows-Stimmen (OneCore) über `Windows.Media.SpeechSynthesis`, je Sprache die

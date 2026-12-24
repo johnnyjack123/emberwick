@@ -496,23 +496,44 @@ Stoppen und Anhalten blenden in 15 ms aus statt hart abzuschneiden. SSML und ges
 
 ## Weckwort (`wakeword`)
 
-Hört auf eine Phrase, die der Nutzer dreimal aufgenommen hat („Hallo Rechner“), und meldet sie den Programmen, die
-sie abonniert haben. Erkannt wird nur auf dem Rechner, ohne vortrainierte Wörter: Die Laufzeit vergleicht die
+Hört auf Phrasen, die der Nutzer je dreimal aufgenommen hat („Hallo Rechner“), und meldet sie den Programmen, denen
+er sie freigegeben hat. Erkannt wird nur auf dem Rechner, ohne vortrainierte Wörter: Die Laufzeit vergleicht die
 Merkmale des Mikrofons mit denen der Aufnahmen (Query by Example mit den Merkmalsmodellen von openWakeWord und
 Dynamic Time Warping), aber erst, wenn Silero VAD Sprache hört. Das Modul braucht das Paket `wakeword`
 (openWakeWord 0.5.1, Apache-2.0, 2,4 MB) und nutzt `vad` aus der Spracherkennung mit; beim Deinstallieren bleibt
 `vad`.
 
-**Ablauf:** Ein Programm nimmt die Phrase dreimal auf (eigene Aufnahme, z. B. 16 kHz mono) und gibt sie
-`wakeword.add_samples`. Die Laufzeit prüft jede Aufnahme, schneidet die Sprache aus und speichert nur deren
-Merkmale (96 Zahlen je 80 ms), keine Tonaufnahme. Danach abonniert das Programm mit `wakeword.subscribe`; solange
-mindestens ein Abo besteht, hört die Laufzeit zu und meldet `wakeword.detected`, etwa 0,1–0,3 s nach dem Wortende.
+**Wem was gehört:** Die Weckwörter gehören dem **Nutzer**, nicht einem Programm. Jedes hat eine Kennung (`id`,
+16 Hex-Zeichen), seinen Namen (so geschrieben, wie es aufgenommen wurde), eigene Aufnahmen, eine eigene
+Empfindlichkeit und eine eigene Statistik. Ein neues Weckwort aufnehmen kann jedes Programm; neu aufnehmen, die
+Empfindlichkeit ändern, testen und löschen darf nur das Programm, mit dem es aufgenommen wurde (Name und
+Programmordner wie bei den Freigaben, siehe „Freigaben und Zustimmung“), und die Laufzeit-Verwaltung. Von den
+übrigen Weckwörtern sieht ein Programm nur Kennung und Namen (`wakeword.phrases`). Phrasen werden verglichen ohne
+Groß- und Kleinschreibung und überzählige Leerzeichen; jede gibt es nur einmal.
 
-**Wem was gehört:** Aufnahmen, Abos und Statistik gehören dem **Programm**, wie bei den Freigaben: dem Namen aus
-`runtime.hello` zusammen mit dem Ordner der Programmdatei (siehe „Freigaben und Zustimmung“). `emberwick.exe` und
-`emberwick-app.exe` (beide `Emberwick`, ein Ordner) teilen sich deshalb die Aufnahmen; ein anderes Programm, auch
-ein Skript hinter demselben Interpreter, sieht sie nicht und kann sie nicht nutzen. Phrasen werden verglichen ohne Groß- und Kleinschreibung und überzählige
-Leerzeichen.
+**Zwei Zustimmungen je Programm und Weckwort:**
+
+1. `wakeword.notify`: Das Programm erfährt, wann der Nutzer das Weckwort sagt (`wakeword.detected`). Ohne sie gibt
+   es kein Abo.
+2. `wakeword.audio`: Das Programm bekommt mit `wakeword.take_audio`, was der Nutzer direkt danach sagt (höchstens
+   10 s Ton ab dem Ende des Weckworts).
+
+Beide holt die Laufzeit-Verwaltung ein wie eine Ordnerfreigabe, jede mit eigenem Dialog, nacheinander. Die zweite
+sagt ausdrücklich, dass das Programm bekommt, was der Nutzer als Nächstes sagt. So schleicht sich keine von beiden
+mit der anderen ein. Die Verwaltung zeigt auf der Seite „Weckwort“ je Weckwort, welche Programme was dürfen und ob
+sie gerade zuhören, und widerruft jede Zustimmung einzeln. Sie selbst braucht keine Zustimmung.
+
+**Der Assistent** von Emberwick nutzt das wie jedes andere Programm, ohne Abkürzung: Schaltet der Nutzer auf der
+Seite „Assistent“ der App „Weckwort verwenden“ ein und wählt ein Weckwort, fragt die App mit
+`wakeword.request {"id": …, "audio": true}` nach beiden Zustimmungen für das Programm `Emberwick`. App und
+Hintergrundprozess (`emberwick-app.exe`, `emberwick.exe`) liegen im selben Ordner und gelten als ein Programm, genau
+wie bei den Ordnerfreigaben. Der Hintergrundprozess abonniert danach mit `"ask": false`; fehlt die Zustimmung, wartet
+er auf die nächste Änderung der Einstellungen, statt beim Anmelden einen Dialog zu öffnen, den niemand ausgelöst hat.
+
+**Mehrere Weckwörter:** Jedes wird für sich erkannt, mit einem Vergleich je Weckwort, gleich wie viele Programme es
+abonniert haben; die Erkennung geht an alle. Versehentliche Auslösungen addieren sich deshalb ungefähr je Weckwort,
+und die Rechenlast steigt je Weckwort ein wenig. Klingt ein neues Weckwort wie ein vorhandenes, warnt
+`wakeword.add_samples` (`similar`): Sagt der Nutzer das eine, kann das andere mit auslösen.
 
 **Wann zugehört wird:** nur, solange ein Abo besteht, und nur, wenn
 
@@ -525,15 +546,21 @@ Leerzeichen.
 Sonst ist das Mikrofon zu; die Laufzeit prüft die Bedingungen alle 2 s und meldet Wechsel mit `wakeword.state`.
 Solange sie zuhört, zeigt Windows das Mikrofon-Symbol in der Taskleiste, und unter Einstellungen › Datenschutz ›
 Mikrofon steht `emberwick-runtime.exe` als Programm, das gerade zuhört. Programme, die das Weckwort nutzen, sollen
-das dem Nutzer sagen. Das Abo hält die
-Laufzeit am Leben (kein Beenden nach 10 s), die Modelle bleiben geladen.
+das dem Nutzer sagen. Das Abo hält die Laufzeit am Leben (kein Beenden nach 10 s), die Modelle bleiben geladen.
 
-**Datenschutz:** Audio verlässt die Laufzeit nur über `wakeword.take_audio`, und nur für eine eigene Erkennung,
-einmal, innerhalb von 10 s und höchstens 3 s vor bis 10 s nach dem Wortende. Gespeichert werden die Merkmale der
-Aufnahmen (`modules\wakeword\enrollments.json`) und ein Protokoll der Auslösungen ohne Audio
-(`modules\wakeword\triggers.jsonl`: Zeit, Programm, Phrase, Sicherheit; 90 Tage, höchstens 5000 Zeilen).
-Abschalten behält beides; Deinstallieren löscht Modelle, Aufnahmen und Protokoll. Die Phrase sollte nicht zu kurz
-sein: Unter 8 Lauten löst sie öfter versehentlich aus, unter 6 sehr oft (`wakeword.check`).
+**Datenschutz:** Audio verlässt die Laufzeit nur über `wakeword.take_audio`, nur mit der Zustimmung `wakeword.audio`,
+nur für eine eigene Erkennung, einmal, innerhalb von 10 s und erst ab dem Ende des Weckworts. Gespeichert werden die
+Merkmale der Aufnahmen mit den Zustimmungen (`modules\wakeword\enrollments.json`) und ein Protokoll der Auslösungen
+ohne Audio (`modules\wakeword\triggers.jsonl`: Zeit, Kennung und Name des Weckworts, Programme, Sicherheit; 90 Tage,
+höchstens 5000 Zeilen). Abschalten behält beides; Deinstallieren löscht Modelle, Aufnahmen, Zustimmungen und
+Protokoll. Die Phrase sollte nicht zu kurz sein: Unter 8 Lauten löst sie öfter versehentlich aus, unter 6 sehr oft
+(`wakeword.check`).
+
+**Aufnahmen von früher:** `enrollments.json` der Version 1 (Aufnahmen je Programm) schreibt die Laufzeit beim ersten
+Laden um (Version 2): Jede Phrase wird ein Weckwort des Nutzers, gibt es sie bei mehreren Programmen, mit den
+jüngsten Aufnahmen. Aufgenommen hat es das Programm von damals, die Empfindlichkeit ist `normal`, und es gibt **keine
+Zustimmungen**: Jedes Programm, auch der Assistent, fragt einmal neu. Die Kennung leitet sich aus der Phrase ab, ein
+zweites Umschreiben ergibt dieselbe.
 
 ### `wakeword.check`
 
@@ -549,59 +576,107 @@ sein: Unter 8 Lauten löst sie öfter versehentlich aus, unter 6 sehr oft (`wake
 `length`: `good` (ab 8 Lauten), `short`, `too_short` (unter 6). `warnings` enthält zusätzlich `single_word`.
 Die Laute schätzt eine einfache Regel aus den Buchstaben (Doppellaute wie „ei“, „sch“ zählen einmal).
 
+### `wakeword.phrases`
+
+Ohne Felder. Alle Weckwörter des Nutzers mit dem, was dieses Programm damit darf:
+
+```json
+{"jsonrpc":"2.0","id":2,"result":{"phrases":[
+  {"id":"5c1f0a9e3d2b7c41","phrase":"Hey Pilo","editable":true,"consents":{"notify":true,"audio":true},
+   "details":{"sensitivity":"normal","threshold":0.5,"takes":3,"speech_ms":[820,790,860],"created_ms":…}},
+  {"id":"a90e44c1b2d35f60","phrase":"Hallo Notizbuch","editable":false,"consents":{"notify":false,"audio":false}}]}}
+```
+
+`editable`: Dieses Programm hat es aufgenommen (oder ist die Verwaltung); nur dann kommen `details` mit.
+
 ### `wakeword.add_samples`
 
 | Feld | Typ | |
 |---|---|---|
-| `phrase` | Text | |
+| `phrase` | Text | ein neues Weckwort, oder eines, das dieses Programm ändern darf |
+| `id` | Text, statt `phrase` | ein vorhandenes neu aufnehmen; Name und Kennung bleiben |
 | `samples` | Liste von 1–5 Audio-Objekten | wie `audio` bei `stt.transcribe` (`path`, `wav_base64` oder `pcm16_base64` mit `sample_rate`), je höchstens 10 s |
-| `replace` | true/false, optional | Standard `true`: ersetzt frühere Aufnahmen dieser Phrase; `false` ergänzt (höchstens 5) |
+| `replace` | true/false, optional | Standard `true`: ersetzt frühere Aufnahmen; `false` ergänzt (höchstens 5) |
+| `sensitivity` | `"sensitive"`/`"normal"`/`"strict"`, optional | Standard bei neuen `normal` |
 | `dry_run` | true/false, optional | nur prüfen, nichts speichern (für die Rückmeldung nach jeder Aufnahme) |
 
 ```json
-{"jsonrpc":"2.0","id":2,"result":{"phrase":"Hallo Rechner","stored":3,"check":{…},"takes":[
-  {"ok":true,"speech_ms":820,"frames":14,"warnings":[],"messages":[]},
-  {"ok":true,"speech_ms":790,"frames":13,"warnings":["quiet"],"messages":["Sehr leise: näher ans Mikrofon gehen."]},
-  {"ok":true,"speech_ms":860,"frames":14,"warnings":[],"messages":[]}]}}
+{"jsonrpc":"2.0","id":3,"result":{"id":"5c1f0a9e3d2b7c41","phrase":"Hey Kilo","stored":3,"check":{…},
+ "takes":[{"ok":true,"speech_ms":820,"frames":14,"warnings":[],"messages":[]},
+          {"ok":true,"speech_ms":790,"frames":13,"warnings":["quiet"],"messages":["Sehr leise: näher ans Mikrofon gehen."]},
+          {"ok":true,"speech_ms":860,"frames":14,"warnings":[],"messages":[]}],
+ "similar":[{"id":"…","phrase":"Hey Pilo","similarity":0.77}],
+ "similar_message":"Klingt ähnlich wie „Hey Pilo“. Beide werden getrennt erkannt: …","details":{…}}}
 ```
 
 - Probleme (`ok: false`, `problem`): `no_speech`, `too_short` (unter 0,3 s Sprache), `too_long` (über 3,5 s).
   Warnungen: `clipped`, `quiet`, `different` (klingt anders als die übrigen; ab drei Aufnahmen).
-- Gespeichert wird nur, wenn alle Aufnahmen brauchbar sind; sonst `-32003` mit dem Bericht in `data`.
-- Laufende Abos dieser Phrase nutzen die neuen Aufnahmen sofort.
+- `similar`: andere Weckwörter, die ähnlich klingen, das ähnlichste zuerst. Verglichen werden die Aufnahmen beider:
+  der Mittelwert der besten Übereinstimmung, mit der der Detektor des einen die Aufnahmen des anderen fände, in beide
+  Richtungen, der höhere Wert. Ab 0,45 (die Schwelle von `sensitive`) gilt es als ähnlich. Gemessen mit sechs
+  Stimmen: „Hey Jarvis“ und „Hey Pilo“ 0,34–0,44; Paare, die sich in einem Laut unterscheiden („Hey Pilo“, „Hey
+  Kilo“, „Pillow“; „Hey Jarvis“, „Hey Travis“), 0,5–0,83. Auch bei `dry_run`, damit die Warnung vor dem Speichern
+  kommt. Gespeichert wird trotzdem.
+- Gespeichert wird nur, wenn alle Aufnahmen brauchbar sind; sonst `-32003` mit dem Bericht in `data`. Ein Weckwort,
+  das ein anderes Programm aufgenommen hat, ergibt `-32009`.
+- Ein neues Weckwort hat keine Zustimmungen, auch nicht für das Programm, das es aufgenommen hat.
+- Laufende Abos des Weckworts nutzen die neuen Aufnahmen sofort.
 
-### `wakeword.enrollments`, `wakeword.delete`
+### `wakeword.update`, `wakeword.delete`
 
 | Methode | Felder | Ergebnis |
 |---|---|---|
-| `wakeword.enrollments` | – | `{"enrollments":[{"phrase":"Hallo Rechner","normalized":"hallo rechner","takes":3,"created_ms":…,"speech_ms":[820,790,860]}]}` |
-| `wakeword.delete` | `phrase`, optional; ohne: alle dieses Programms | `{"deleted":1}`; Abos der Phrase hören auf |
+| `wakeword.update` | `id`, `sensitivity` | `{"id":…,"details":{…}}`; laufende Abos nutzen die neue Schwelle sofort |
+| `wakeword.delete` | `id` | `{"deleted":1,"id":…}`; mit den Aufnahmen gehen alle Zustimmungen; Abos enden mit `wakeword.state` `stopped`, `reason: "deleted"` |
+
+Nur für das Programm, das es aufgenommen hat, und die Verwaltung; sonst `-32009`.
+
+### `wakeword.request`
+
+| Feld | Typ | |
+|---|---|---|
+| `id` | Text | das Weckwort |
+| `audio` | true/false, optional | auch nach dem Ton danach fragen |
+
+Fragt den Nutzer nach dem, was diesem Programm fehlt (erst `wakeword.notify`, dann `wakeword.audio`), ohne schon
+zuzuhören, etwa wenn der Nutzer ein Weckwort in den Einstellungen eines Programms einschaltet. Wartet, solange der
+Nutzer entscheidet (je Dialog höchstens 2 Minuten):
+
+```json
+{"jsonrpc":"2.0","id":4,"result":{"id":"5c1f0a9e3d2b7c41","phrase":"Hey Pilo","consents":{"notify":true,"audio":false}}}
+```
+
+Lehnt der Nutzer die erste ab: `-32010` (bzw. `-32011`, `-32012`). Lehnt er nur den Ton ab, steht das in
+`consents.audio`; das Programm kann das Weckwort trotzdem abonnieren.
 
 ### `wakeword.subscribe`, `wakeword.unsubscribe`
 
 | Feld | Typ | |
 |---|---|---|
-| `phrase` | Text | braucht Aufnahmen, sonst `-32014` |
-| `sensitivity` | `"sensitive"`/`"normal"`/`"strict"`, optional | Schwelle 0,45 / 0,5 / 0,55; Standard `normal` |
-| `threshold` | Zahl 0,2–0,9, optional | statt `sensitivity` |
+| `id` | Text | das Weckwort (`phrase` mit dem Text geht auch); unbekannt: `-32014` |
+| `audio` | true/false, optional | auch nach dem Ton fragen (wie `wakeword.request`) |
+| `ask` | true/false, optional | Standard `true`: fehlende Zustimmungen erfragen. `false`: nie fragen; ohne `wakeword.notify` dann `-32009` |
 | `only_on_ac` | true/false, optional | nur am Netzteil zuhören |
-| `test` | true/false, optional | Testmodus: `wakeword.score` laufend; solange ein Test läuft, melden andere Abos keine Erkennungen (der Assistent öffnet sich nicht, während der Nutzer übt) |
+| `test` | true/false, optional | Testmodus, nur für das Programm, das das Weckwort ändern darf, und auch nur mit `wakeword.notify`: `wakeword.score` laufend; solange ein Test läuft, melden andere Abos keine Erkennungen (der Assistent öffnet sich nicht, während der Nutzer übt) |
+
+Die Schwelle folgt der Empfindlichkeit des Weckworts: 0,45 / 0,5 / 0,55 für `sensitive` / `normal` / `strict`.
 
 ```json
-{"jsonrpc":"2.0","id":3,"result":{"subscription":1,"phrase":"Hallo Rechner","threshold":0.5,
- "listening":{"state":"listening","reason":null}}}
-{"jsonrpc":"2.0","method":"wakeword.detected","params":{"subscription":1,"detection":"5f0c…","phrase":"Hallo Rechner",
- "confidence":0.62,"time_ms":1766580000123,"word_start_ms":1766580000123,"word_end_ms":1766580000123,
- "latency_ms":140,"test":false}}
+{"jsonrpc":"2.0","id":5,"result":{"subscription":1,"id":"5c1f0a9e3d2b7c41","phrase":"Hey Pilo","threshold":0.5,
+ "sensitivity":"normal","consents":{"notify":true,"audio":true},"listening":{"state":"listening","reason":null}}}
+{"jsonrpc":"2.0","method":"wakeword.detected","params":{"subscription":1,"detection":"5f0c…","id":"5c1f0a9e3d2b7c41",
+ "phrase":"Hey Pilo","confidence":0.62,"time_ms":1766580000123,"word_start_ms":1766580000123,
+ "word_end_ms":1766580000123,"latency_ms":140,"test":false}}
 ```
 
 - `wakeword.detected`: `confidence` 0–1 (1 − mittlerer Abstand des besten Pfads) im Moment des Auslösens. Die
   Erkennung meldet sich, sobald die Ähnlichkeit die Schwelle überschreitet, oft noch während der letzten Silbe;
   `confidence` liegt deshalb meist knapp über der Schwelle. `word_start_ms`/`word_end_ms` sind die Unix-Zeit des
-  erkannten Worts, `latency_ms` die Zeit vom erkannten Wortende bis zur Meldung. Nach einer Erkennung ruht dasselbe
-  Abo 2 s.
+  erkannten Weckworts (das Ende, wie es im Moment der Meldung geschätzt wird), `latency_ms` die Zeit von dort bis zur
+  Meldung. Nach einer Erkennung ruht dasselbe Abo 2 s.
 - `wakeword.state`: `{"subscription":1,"state":"listening"|"paused"|"stopped"|"error","reason":…,"message":…}`;
-  `reason` bei `paused`: `paused` (eine Verbindung pausiert), `locked`, `screen_off`, `microphone_busy`, `battery`.
+  `reason` bei `paused`: `paused` (eine Verbindung pausiert), `locked`, `screen_off`, `microphone_busy`, `battery`;
+  bei `stopped`: `revoked` (Zustimmung widerrufen), `deleted` (Weckwort gelöscht).
 - `wakeword.score` (nur `test`): `{"subscription":1,"confidence":0.31,"gate":true,"level":0.4}` alle 80 ms, solange
   Sprache zu hören ist, sonst alle 400 ms; `level` ist der Pegel 0–1.
 - `wakeword.unsubscribe {subscription?}` beendet ein oder alle Abos dieser Verbindung (`{"removed":1}`); eine
@@ -609,33 +684,47 @@ Die Laute schätzt eine einfache Regel aus den Buchstaben (Doppellaute wie „ei
 
 ### `wakeword.pause`, `wakeword.resume`
 
-Ohne Felder; Ergebnis `{"paused":true}` bzw. `false`. Eine Pause gehört der Verbindung, die sie setzt, und gilt für
-alle Abos aller Programme, bis sie `wakeword.resume` ruft oder die Verbindung schließt. Der Assistent pausiert so,
-solange er offen ist und selbst zuhört.
+Ohne Felder (`wakeword.pause` optional `ms`); Ergebnis `{"paused":true}` bzw. `false`. Eine Pause gehört der
+Verbindung, die sie setzt, und gilt für alle Abos aller Programme, bis sie `wakeword.resume` ruft, `ms` vergangen
+sind oder die Verbindung schließt. Der Assistent pausiert so, solange er offen ist und selbst zuhört.
 
 ### `wakeword.take_audio`
 
 | Feld | Typ | |
 |---|---|---|
 | `detection` | Text, optional | Standard: die jüngste Erkennung dieses Programms |
-| `pre_ms` | 0–3000, optional | Standard 1000: so viel vor dem Wortende |
-| `max_ms` | 100–10000, optional | höchstens so viel nach dem Wortende |
+| `max_ms` | 100–10000, optional | höchstens so viel nach dem Ende des Weckworts |
 
 ```json
-{"jsonrpc":"2.0","id":4,"result":{"detection":"5f0c…","pcm16_base64":"…","sample_rate":16000,"channels":1,
- "start_ms":…,"end_ms":…,"word_start_ms":…,"word_end_ms":…}}
+{"jsonrpc":"2.0","id":6,"result":{"detection":"5f0c…","id":"5c1f0a9e3d2b7c41","phrase":"Hey Pilo",
+ "pcm16_base64":"…","sample_rate":16000,"channels":1,"start_ms":…,"end_ms":…,"word_start_ms":…,"word_end_ms":…}}
 ```
 
-Liefert, was das Mikrofon seit `pre_ms` vor dem Wortende bis jetzt aufgenommen hat (der Anfang des Satzes nach dem
-Weckwort), einmal je Erkennung und nur in den ersten 10 s; danach `-32014`. Der Assistent holt es, sobald sein
-eigenes Mikrofon läuft, und verwirft den überlappenden Teil anhand von `end_ms`.
+Liefert, was das Mikrofon **ab dem Ende des Weckworts** bis jetzt aufgenommen hat (der Anfang des Satzes danach),
+einmal je Erkennung und nur in den ersten 10 s; danach `-32014`. Ohne die Zustimmung `wakeword.audio`: `-32009`
+(gefragt wird hier nie). `start_ms` ist das Ende des Weckworts, `word_end_ms` dasselbe.
+
+Wo das Weckwort endet, bestimmt die Laufzeit genauer, als die Meldung es kann: Der Pfad des Vergleichs zeigt, welche
+Stelle des Mikrofons dem Ende der Aufnahmen entspricht, und der Detektor verfolgt ihn nach der Meldung noch 400 ms
+weiter und nimmt die Stelle mit der höchsten Übereinstimmung. `take_audio` wartet darauf höchstens 0,8 s. Gemessen
+auf synthetischen Strömen (sechs Stimmen, Befehl 150 ms nach dem Weckwort): Abweichung vom wahren Ende im Median
++22 ms („Hey Jarvis“) bzw. +32 ms („Hey Pilo“), 80 % zwischen −50 und +95 ms, nie mehr als 150 ms; die erste
+Schätzung allein lag im Median 160–200 ms zu früh und hätte das Ende des Weckworts mitgegeben. Was dennoch davon im
+Transkript landet, schneidet das Programm selbst ab: `emberwick_runtime_client::wakeword::strip_phrase` entfernt die
+Phrase am Anfang ohne Rücksicht auf Groß- und Kleinschreibung, Satzzeichen und kleine Verschreiber.
+
+Der Assistent holt den Ton, sobald sein eigenes Mikrofon läuft, und verwirft den überlappenden Teil anhand von
+`end_ms`.
 
 ### `wakeword.feedback`, `wakeword.stats`
 
 | Methode | Felder | Ergebnis |
 |---|---|---|
 | `wakeword.feedback` | `detection`, `false_trigger` (Standard `true`) | `{"recorded":true}`; für die Statistik, z. B. wenn der Assistent ohne Eingabe geschlossen wurde |
-| `wakeword.stats` | `days` 1–90 (Standard 7) | `{"detections":4,"false_triggers":1,"period_days":7,"days":[{"date":"2026-12-24","detections":4,"false_triggers":1,"mean_confidence":0.58}]}` |
+| `wakeword.stats` | `id`, `days` 1–90 (Standard 7) | `{"phrase":"5c1f…","detections":4,"false_triggers":1,"period_days":7,"days":[{"date":"2026-12-24","detections":4,"false_triggers":1,"mean_confidence":0.58}]}` |
+
+Die Statistik zählt die Auslösungen des Weckworts für alle Programme zusammen. Sehen darf sie das Programm, das es
+aufgenommen hat, jedes mit der Zustimmung `wakeword.notify` und die Verwaltung.
 
 ## Semantische Suche (`index`)
 
@@ -871,7 +960,7 @@ das noch nicht eingelesen ist, ergibt `-32014` mit `data.state` (`pending` oder 
 ## Freigaben und Zustimmung
 
 Ein Programm (das Paar aus dem **Namen** aus `runtime.hello` und dem **Ordner seiner Programmdatei**) bekommt einen
-Ordner nur, wenn der Nutzer zustimmt. Die Laufzeit liest den Pfad der Programmdatei selbst aus der Pipe
+Ordner nur, wenn der Nutzer zustimmt, ebenso ein Weckwort und den Ton danach (siehe „Weckwort“). Die Laufzeit liest den Pfad der Programmdatei selbst aus der Pipe
 (`GetNamedPipeClientProcessId`, `QueryFullProcessImageNameW`); der Name trennt Skripte, die sich einen Interpreter
 teilen. Programme mit demselben Namen im selben Ordner gelten als ein Programm: So teilen sich die Client-App und der
 Launcher von Emberwick (`emberwick-app.exe` und `emberwick.exe`, beide mit dem Namen `Emberwick`) eine Freigabe, die
@@ -881,7 +970,8 @@ erben. Das schützt vor Programmen, die mehr verlangen, als sie sollen, nicht vo
 
 Die Laufzeit hat keine Oberfläche. Zustimmung holt die **Laufzeit-Verwaltung** (eigene App „Emberwick Runtime“) ein:
 
-1. Ein Programm ruft `index.add_folder` für einen Ordner, der ihm (für diese Art) nicht freigegeben ist.
+1. Ein Programm ruft `index.add_folder` für einen Ordner, der ihm (für diese Art) nicht freigegeben ist, oder
+   `wakeword.request`/`wakeword.subscribe` für ein Weckwort, dessen Zustimmung ihm fehlt.
 2. Die Laufzeit legt eine Anfrage an (Kennung: 32 Hex-Zeichen, gültig 2 Minuten) und startet die Verwaltung:
    `"<Manager>" --consent <id>`. `<Manager>` steht in `HKEY_CURRENT_USER\Software\Emberwick\Runtime`, Wert `Manager`
    (REG_SZ, vollständiger Pfad, vom Installer eingetragen; für Entwicklung `EMBERWICK_RUNTIME_MANAGER`). Fehlt er
@@ -889,19 +979,22 @@ Die Laufzeit hat keine Oberfläche. Zustimmung holt die **Laufzeit-Verwaltung** 
 3. Die Verwaltung verbindet sich und liest die Anfrage mit `runtime.consent.get {"id": …}`:
    `{"id":"…","kind":"index.folder","app":{"name":"obsidian-semantic-search","exe":"C:\\…\\Obsidian.exe","dir":"C:\\…"},
    "folder":"C:\\Users\\me\\Documents\\Tresor","content":"notes","expires_in_ms":118500,"answered":false}`.
-   `content` ist `notes` oder `photos`; der Dialog sagt, was gelesen würde.
+   `content` ist `notes` oder `photos`; der Dialog sagt, was gelesen würde. `kind` ist `index.folder`,
+   `wakeword.notify` oder `wakeword.audio`; Weckwort-Anfragen tragen statt `folder` das Weckwort:
+   `{"id":"…","kind":"wakeword.audio","app":{…},"phrase":{"id":"5c1f0a9e3d2b7c41","name":"Hey Pilo"},…}`. Eine Art,
+   die sie nicht kennt, zeigt die Verwaltung nicht an (die Anfrage läuft dann ab).
    Läuft sie schon, findet sie alle offenen Anfragen mit `runtime.consent.list` (`{"requests":[…]}`).
-4. Sie zeigt Programm (Name und vollständiger Pfad der Programmdatei) und Ordner und antwortet mit
+4. Sie zeigt Programm (Name und vollständiger Pfad der Programmdatei) und Ordner bzw. Weckwort und antwortet mit
    `runtime.consent.answer {"id": …, "allow": true|false}`. Der Dialog steht über allen Fenstern, blinkt in der
    Taskleiste, hat „Ablehnen“ im Fokus und nimmt „Erlauben“ erst nach einer Sekunde an; Esc und Schließen lehnen ab.
    Startet die Laufzeit für eine weitere Anfrage eine zweite Verwaltung, übergibt diese an den offenen Dialog, der die
    Anfragen nacheinander zeigt („Anfrage 2 von 3“) und dafür jede Sekunde `runtime.consent.list` fragt.
 5. `index.add_folder` kehrt zurück: freigegeben, `-32010` (abgelehnt) oder nach 2 Minuten `-32011`. Legt das
    Programm vorher auf, verfällt die Anfrage. Fragt dasselbe Programm zweimal nach demselben Ordner, warten beide auf
-   eine Antwort.
+   eine Antwort. Für Weckwörter genauso, siehe `wakeword.request`.
 
-`runtime.consent.*` und `runtime.approvals.*` beantwortet die Laufzeit nur einer Verbindung, deren Programmdatei die
-eingetragene Verwaltung ist; allen anderen mit `-32013`. Eine unbekannte oder abgelaufene Kennung ergibt `-32014`.
+`runtime.consent.*`, `runtime.approvals.*` und `runtime.wakeword.*` beantwortet die Laufzeit nur einer Verbindung,
+deren Programmdatei die eingetragene Verwaltung ist; allen anderen mit `-32013`. Eine unbekannte oder abgelaufene Kennung ergibt `-32014`.
 
 ### `runtime.approvals.list`
 
@@ -920,8 +1013,34 @@ die Freigabe gilt für alle Programme mit `name` in `dir`.
 
 Antwort `{"index":…,"revoked":1,"index_deleted":true}`. Ohne Programm wird der Index gelöscht.
 
-**Ohne Verwaltung (Entwicklung):** `EMBERWICK_DEV_AUTO_APPROVE=1` in der Umgebung der Laufzeit gibt jeden Ordner ohne
-Rückfrage frei (mit Warnung im Log und `via: "dev-auto-approve"`). Nichts setzt die Variable, auch kein Installer.
+### `runtime.wakeword.list`
+
+Alle Weckwörter mit dem Programm, das sie aufgenommen hat, der Statistik der letzten 7 Tage und den Programmen, denen
+sie freigegeben sind:
+
+```json
+{"phrases":[{"id":"5c1f0a9e3d2b7c41","phrase":"Hey Pilo","recorded_by":{"name":"Emberwick","exe":"C:\\…\\emberwick-app.exe","dir":"C:\\…"},
+ "details":{"sensitivity":"normal","threshold":0.5,"takes":3,…},"detections_7d":9,"false_triggers_7d":2,
+ "apps":[{"name":"Emberwick","exe":"C:\\…\\emberwick.exe","dir":"C:\\…","approved_ms":…,"via":"consent",
+          "consents":["notify","audio"],"listening":true}]}]}
+```
+
+`listening`: Das Programm hat das Weckwort gerade abonniert. Mit `wakeword.update` und `wakeword.delete` ändert und
+löscht die Verwaltung jedes Weckwort.
+
+### `runtime.wakeword.revoke`
+
+| Feld | Typ | |
+|---|---|---|
+| `id` | Text | das Weckwort |
+| `app` | Objekt, optional | das Programm wie in `runtime.wakeword.list` (`name` und `exe` zählen). Ohne: alle Programme |
+| `consent` | `"notify"` oder `"audio"`, optional | `audio`: nur den Ton entziehen; sonst alles (ohne Benachrichtigung ist der Ton nichts wert) |
+
+Antwort `{"id":…,"revoked":1}`. Programme, die nicht mehr benachrichtigt werden dürfen, hören sofort auf
+(`wakeword.state` `stopped`, `reason: "revoked"`); mit `audio` hören sie weiter, `wakeword.take_audio` ergibt `-32009`.
+
+**Ohne Verwaltung (Entwicklung):** `EMBERWICK_DEV_AUTO_APPROVE=1` in der Umgebung der Laufzeit gibt jeden Ordner und
+jedes Weckwort ohne Rückfrage frei (mit Warnung im Log und `via: "dev-auto-approve"`). Nichts setzt die Variable, auch kein Installer.
 
 **Umgebungsvariablen und die installierte Laufzeit.** Die Laufzeit erbt die Umgebung des Programms, das sie startet.
 Damit kein Programm darüber Zustimmungen umgeht, gilt:
@@ -957,12 +1076,12 @@ Was das nicht verhindert: Schadsoftware unter demselben Konto kann `folders.json
 | -32006 | Processing failed | Erkennung ist fehlgeschlagen |
 | -32007 | Unsupported protocol | `runtime.hello` mit einer anderen Protokollversion. `data`: `{"protocol":1}` |
 | -32008 | Module disabled | Modul ist in den Einstellungen abgeschaltet. `data`: `{"module":"ocr"}` |
-| -32009 | Not approved | Der Ordner ist diesem Programm nicht freigegeben |
+| -32009 | Not approved | Der Ordner oder das Weckwort (bzw. der Ton danach) ist diesem Programm nicht freigegeben; ein Weckwort, das ein anderes Programm aufgenommen hat, lässt sich nicht ändern |
 | -32010 | Consent denied | Der Nutzer hat die Freigabe abgelehnt |
 | -32011 | Consent timeout | Keine Antwort innerhalb von 2 Minuten (oder das Programm hat aufgelegt) |
 | -32012 | Consent unavailable | Keine Laufzeit-Verwaltung installiert, die fragen könnte |
 | -32013 | Not manager | Nur die Laufzeit-Verwaltung darf diese Methode aufrufen |
-| -32014 | Not found | Anfrage oder Index unbekannt (oder abgelaufen); Weckwort: keine Aufnahmen der Phrase, keine abholbare Erkennung |
+| -32014 | Not found | Anfrage oder Index unbekannt (oder abgelaufen); Weckwort unbekannt oder gelöscht, keine abholbare Erkennung |
 
 ## Versionierung
 
