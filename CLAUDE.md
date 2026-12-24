@@ -24,7 +24,13 @@ Plan, Entscheidungen und Messergebnisse stehen in `PLAN.md`; die Prototypen und 
 - `apps/emberwick-runtime-manager`: Laufzeit-Verwaltung „Emberwick Runtime“ (Slint): Module, Modelle, Freigaben,
   Index; mit `--consent <id>` der Zustimmungsdialog, den die Laufzeit startet. Ohne Laufzeit ansehen: `--demo`.
 - `crates/fluent` (`emberwick-fluent`): was beide Slint-Apps teilen: `ui/theme.slint` und `ui/widgets.slint` (Import
-  als `@fluent/…`), Fensterhelfer, Einzelinstanz, Schnappschüsse, Messung des ersten Bildes, Übersetzungstest.
+  als `@fluent/…`), Fensterhelfer, Einzelinstanz, Schnappschüsse, Messung des ersten Bildes, Übersetzungstest,
+  Listenmodelle an Ort und Stelle aktualisieren (`rows::update`; `set_vec` auf einem Timer lässt lange Seiten nicht
+  bis zum Ende scrollen).
+- `apps/emberwick-shell`: Explorer-Kontextmenü „Mit Emberwick durchsuchen“ (`emberwick_shell.dll`, `IExplorerCommand`,
+  läuft im Prozess von explorer.exe). Eigenes Profil `shell` mit `panic = "unwind"`, jede COM-Methode fängt Panics ab;
+  registriert über das Sparse-Paket, sonst klassischer Eintrag (`packaging/README.md`). Nie auf diesem Rechner
+  registrieren, um es zu testen: Tests rufen die Klasse direkt auf.
 - `apps/emberwick-setup`: Installer für Nutzer (`emberwick-setup.exe`) und sein Packwerkzeug `emberwick-pack`; gebaut mit
   `packaging\build-setup.ps1`, beschrieben in `packaging/README.md`.
 - `.github/workflows/build.yml`: CI, nativ auf x64 (`windows-latest`) und ARM64 (`windows-11-arm`): Clippy (mit den
