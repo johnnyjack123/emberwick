@@ -677,12 +677,16 @@ impl<'a> Pill<'a> {
         let mut banner = None;
         let mut transcript = false;
         let mut type_instead = false;
+        let mut no_speech = false;
         for ev in v.poll() {
             match ev {
                 VoiceEvent::Listening { ms } => info!("Mikrofon offen nach {ms:.0} ms"),
                 VoiceEvent::Transcript => transcript = true,
-                VoiceEvent::Ready(text) => ready = Some(text),
-                VoiceEvent::NoSpeech => info!("Diktat: nichts gehört"),
+                VoiceEvent::Ready(text) => ready = Some(super::wake::strip(&text, true)),
+                VoiceEvent::NoSpeech => {
+                    info!("Diktat: nichts gehört");
+                    no_speech = true;
+                }
                 VoiceEvent::Notice(t) => banner = Some((BannerKind::Info, t, None)),
                 VoiceEvent::MicUnavailable { text, denied } => {
                     type_instead = true;
@@ -694,7 +698,10 @@ impl<'a> Pill<'a> {
             }
         }
         if transcript && ready.is_none() {
-            let committed = voice::join_words(&self.voice_prefix, &v.committed);
+            let committed = voice::join_words(
+                &self.voice_prefix,
+                &super::wake::strip(&v.committed, false),
+            );
             self.field.set_text(&committed);
             let partial = v.partial.trim();
             let sep = if committed.is_empty() || partial.is_empty() {
@@ -721,6 +728,22 @@ impl<'a> Pill<'a> {
             );
             self.voice = None;
             self.field.set_preview("");
+        }
+        let untouched = self.turns.is_empty() && self.field.text().trim().is_empty();
+        if super::wake::via_wake() && untouched {
+            // Only the wake word was said: listen once more, then give up.
+            if ready.as_deref().is_some_and(|t| t.trim().is_empty()) {
+                ready = None;
+                if super::wake::listen_again() {
+                    self.start_voice(Mode::Continuous);
+                    return;
+                }
+                no_speech = true;
+            }
+            if no_speech {
+                self.close(cx, "Weckwort ohne Frage");
+                return;
+            }
         }
         if let Some(text) = ready {
             let q = voice::join_words(&self.voice_prefix, &text);
@@ -2276,6 +2299,7 @@ impl Pill<'_> {
     /// caller can let it finish writing before the process exits.
     pub fn shutdown(&mut self) -> Option<Writer> {
         self.voice = None;
+        super::wake::finish(self.turns.is_empty() && self.field.text().trim().is_empty());
         self.read.stop("Pille schließt");
         if self.stream.is_some() && self.finish_after_close {
             self.finish_headless();

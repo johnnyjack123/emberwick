@@ -15,6 +15,7 @@ mod pill;
 mod read_aloud;
 pub(crate) mod snapshot;
 mod voice;
+mod wake;
 
 use std::collections::VecDeque;
 use std::sync::{Arc, OnceLock};
@@ -101,6 +102,11 @@ pub fn run(ipc: &Ipc, via: &str) -> i32 {
     emberwick_core::i18n::init(&loaded.config);
     let config = loaded.config;
     let wake = Wake::default();
+    // Before the microphone: a wake pill's dictation waits for the audio around the
+    // wake word, and the wake word pauses while the pill listens.
+    if opts.wav.is_empty() {
+        self::wake::start(&config, via);
+    }
 
     // The microphone first: everything else can happen while it listens.
     let mode = if via == "hold" {

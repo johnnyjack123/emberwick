@@ -35,6 +35,8 @@ pub enum Via {
     Ipc,
     /// The assistant asked from the launcher: no dictation.
     Launcher,
+    /// The wake word (from the runtime).
+    Wake,
 }
 
 impl Via {
@@ -46,6 +48,7 @@ impl Via {
             Via::Hotkey => "hotkey",
             Via::Ipc => "ipc",
             Via::Launcher => "launcher",
+            Via::Wake => "wake",
         }
     }
 }

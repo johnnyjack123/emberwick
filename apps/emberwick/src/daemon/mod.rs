@@ -15,6 +15,7 @@ mod held;
 mod hook;
 mod press;
 mod tray;
+mod wake;
 mod workers;
 
 use std::cell::RefCell;
@@ -59,6 +60,8 @@ pub struct Options {
 }
 
 const WM_TRAY: u32 = WM_APP + 2;
+/// From the wake word thread: the runtime heard the wake word.
+const WM_WAKE: u32 = WM_APP + 3;
 const TIMER_EXIT: usize = 1;
 const TIMER_MEMORY: usize = 2;
 const TIMER_HOLD_POLL: usize = 3;
@@ -87,6 +90,7 @@ enum Event {
     LauncherHotkey,
     /// A question for the assistant (from the launcher).
     Ask(String),
+    Wake,
     EndSession,
 }
 
@@ -179,6 +183,8 @@ pub fn run(opts: Options) -> i32 {
         hotkey: None,
         hotkey_press: None,
         launcher_hotkey: None,
+        wake: None,
+        dev_run: opts.run_for.is_some(),
     };
     if !daemon.tray.add() {
         warn!("Tray-Symbol konnte nicht angelegt werden (Explorer läuft nicht?)");
@@ -250,6 +256,11 @@ struct Daemon {
     hotkey_press: Option<HotkeyPress>,
     /// The registered launcher hotkey.
     launcher_hotkey: Option<Chord>,
+    /// The wake word subscription, while it is switched on.
+    wake: Option<wake::Listener>,
+    /// Started with `--for` (measurements, tests): leaves the autostart value alone,
+    /// which belongs to the installed or registered build.
+    dev_run: bool,
 }
 
 /// Keeps chord and action of the press, so a config reload in the middle of a
@@ -341,6 +352,7 @@ impl Daemon {
                 let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
                 self.workers.ask(text, self.hwnd);
             }
+            Event::Wake => self.trigger(WorkerMode::Assist, Command::OpenAssist, Via::Wake),
             Event::EndSession => self.shutdown(),
         }
     }
@@ -575,7 +587,18 @@ impl Daemon {
         }
 
         self.register_launcher_hotkey();
-        autostart::sync(self.config.general.autostart);
+        if !self.dev_run {
+            autostart::sync(self.config.general.autostart);
+        }
+
+        let same = self
+            .wake
+            .as_ref()
+            .is_some_and(|w| w.matches(&self.config.wakeword));
+        if !same {
+            self.wake = None;
+            self.wake = wake::Listener::start(&self.config.wakeword, self.hwnd, WM_WAKE);
+        }
     }
 
     /// After the extra hotkey, which keeps its combination if both are the same.
@@ -634,6 +657,7 @@ impl Daemon {
             hook::uninstall();
         }
         self.unregister_hotkey();
+        self.wake = None;
     }
 }
 
@@ -700,6 +724,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 LAUNCHER_HOTKEY_ID => push(Event::LauncherHotkey),
                 _ => {}
             }
+            LRESULT(0)
+        }
+        WM_WAKE => {
+            push(Event::Wake);
             LRESULT(0)
         }
         WM_TIMER => {

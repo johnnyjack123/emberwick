@@ -112,6 +112,9 @@ impl Voice {
             models.silero_vad(),
             OrtRuntime::Dll(emberwick_core::paths::ort_dll()),
         );
+        if matches!(input, AudioInput::Microphone(_)) {
+            dc.prefix = super::wake::take_prefix();
+        }
         dc.input = input;
         dc.notify = notify;
         let silence = cfg.silence_ms.clamp(200, 5000);

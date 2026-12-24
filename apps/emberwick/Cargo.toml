@@ -13,7 +13,8 @@ emberwick-net = { path = "../../crates/net" }
 emberwick-ocr = { path = "../../crates/ocr" }
 # The local AI runtime, so `emberwick.exe --runtime` works until it ships as its own exe.
 emberwick-runtime = { path = "../../crates/runtime" }
-# The launcher's notes search asks the runtime like any other client.
+# The launcher's notes search asks the runtime like any other client; the background
+# process subscribes to the wake word, and the pill takes the audio around it.
 emberwick-runtime-client = { path = "../../crates/runtime-client" }
 emberwick-speech = { path = "../../crates/speech" }
 emberwick-store = { path = "../../crates/store" }
@@ -36,6 +37,7 @@ windows = { version = "0.101", features = [
     "Win32_Storage_Packaging_Appx",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
+    "Win32_System_IO",
     "Win32_System_JobObjects",
     "Win32_System_LibraryLoader",
     "Win32_System_Ole",
