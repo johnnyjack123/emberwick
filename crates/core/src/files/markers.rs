@@ -126,6 +126,11 @@ fn log(dir: &Path, done: &Upgraded) {
 /// in its place, upgrades nothing.
 pub(super) fn upgrade_tree(dir: &Path) -> Upgraded {
     let mut done = Upgraded::default();
+    // Before a first install not even the parent may exist, and a guard cannot take a
+    // missing folder as its root.
+    if !super::exists_unguarded(dir) {
+        return done;
+    }
     // A guard of its own that may only read below the parent, as for `remove_owned_dir`:
     // it tells a link in the folder's place from the folder.
     let walked = with_parent(dir, Perms::READ, |g| {
@@ -258,9 +263,15 @@ mod tests {
         let own = PathBuf::from(r"C:\Users\x\AppData\Local\EmberwickOwnTest");
         add_own(&own);
         assert!(is_own(&own.join("models")));
-        assert!(is_own(Path::new(r"c:\users\x\appdata\local\emberwickowntest\a")));
+        assert!(is_own(Path::new(
+            r"c:\users\x\appdata\local\emberwickowntest\a"
+        )));
         assert!(!is_own(&own.join("..").join("Other")));
-        assert!(!is_own(&own.join("models").join("..").join("..").join("Other")));
-        assert!(!is_own(Path::new(r"C:\Users\x\AppData\Local\EmberwickOwnTest2")));
+        assert!(!is_own(
+            &own.join("models").join("..").join("..").join("Other")
+        ));
+        assert!(!is_own(Path::new(
+            r"C:\Users\x\AppData\Local\EmberwickOwnTest2"
+        )));
     }
 }

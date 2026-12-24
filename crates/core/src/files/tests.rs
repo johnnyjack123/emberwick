@@ -701,6 +701,16 @@ fn remove_lookalikes(cases: &Path) {
 }
 
 #[test]
+fn folders_that_do_not_exist_yet_upgrade_nothing_and_report_nothing() {
+    let tmp = TestDir::new("old-markers-missing");
+    for dir in [tmp.join("missing"), tmp.join("no-parent").join("missing")] {
+        let done = markers::upgrade_tree(&dir);
+        assert_eq!(done.markers, 0);
+        assert!(done.problems.is_empty(), "{dir:?}: {:?}", done.problems);
+    }
+}
+
+#[test]
 fn links_and_lookalikes_named_like_the_marker_are_left_alone() {
     let tmp = TestDir::new("old-markers-links");
     let cases = tmp.join("cases");
