@@ -38,19 +38,24 @@ pub fn render_all(dir: &Path) -> Result<()> {
         windows::core::Error::new(windows::core::HRESULT(0x8007_0003u32 as i32), e.to_string())
     })?;
     let gfx = Gfx::new()?;
-    let states: [(&str, Prepare); 6] = [
+    let states: [(&str, Prepare); 10] = [
         ("empty", empty),
         ("all", all),
         ("photos", photos),
         ("notes-obsidian", notes_obsidian),
         ("loading", loading),
         ("error", error),
+        ("folder-add", folder_add),
+        ("folder-search", folder_search),
+        ("folder-asking", folder_asking),
+        ("folder-added", folder_added),
     ];
     for mode in [Mode::Dark, Mode::Light] {
         let theme = Theme::new(mode, AccentPalette::DEFAULT);
         let desk = desktop(&gfx, mode)?;
         for (name, prepare) in states {
-            let mut l = launcher(&gfx);
+            let folder = name.starts_with("folder-").then(|| PathBuf::from(FOLDER));
+            let mut l = launcher(&gfx, folder);
             prepare(&mut l);
             let off = render_offscreen(&gfx, &mut l, &theme, (WIDTH, MAX_H), DPI, 0.5, 60.0)?;
             let suffix = if mode == Mode::Dark { "dark" } else { "light" };
@@ -62,17 +67,21 @@ pub fn render_all(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn launcher(gfx: &Gfx) -> Launcher<'static> {
+/// The folder of the Explorer menu's states: not in the notes search.
+const FOLDER: &str = r"C:\Users\Demo\Documents\Steuererklärung 2026";
+
+fn launcher(gfx: &Gfx, folder: Option<PathBuf>) -> Launcher<'static> {
     let mut l = Launcher::new(Setup {
         ipc: None,
         settings: Settings::default(),
-        folder: None,
+        folder,
         sources: Sources {
             apps: None,
             files: None,
             notes: None,
             photos: None,
         },
+        wake: None,
         max_h: MAX_H,
         width: WIDTH,
         query: None,
@@ -326,4 +335,44 @@ fn demo_thumb(path: &std::path::Path, seed: usize) -> Thumb {
         height: h as u32,
         bgra,
     }
+}
+
+/// Opened from Explorer on a folder outside the notes search: the offer to add it.
+fn folder_add(l: &mut Launcher) {
+    l.rebuild(true);
+}
+
+/// Files in the folder, the offer to add it after the actions.
+fn folder_search(l: &mut Launcher) {
+    type_query(l, &t("beleg", "receipt"));
+    l.files = vec![
+        file(&format!(r"{FOLDER}\{}", t("Belege Handwerker.pdf", "Receipts tradesmen.pdf")), false),
+        file(&format!(r"{FOLDER}\{}", t("Belege", "Receipts")), true),
+    ];
+    l.rebuild(false);
+}
+
+/// The runtime asks whether the folder may be searched.
+fn folder_asking(l: &mut Launcher) {
+    l.set_adding_for_demo();
+}
+
+/// The user agreed: the folder is being indexed, and the status line says so.
+fn folder_added(l: &mut Launcher) {
+    if let Some(Ok(f)) = &mut l.folders {
+        f.push(Folder {
+            path: PathBuf::from(FOLDER),
+            state: "syncing".into(),
+            files: 0,
+            synced_ms: 0,
+        });
+    }
+    l.rebuild(true);
+    l.set_notice_for_demo(
+        &t(
+            "Ordner hinzugefügt, er wird jetzt indexiert.",
+            "Folder added, it's being indexed now.",
+        ),
+        false,
+    );
 }

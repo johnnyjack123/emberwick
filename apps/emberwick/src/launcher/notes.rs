@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use emberwick_core::files::{self, Kind};
-use emberwick_core::{app, info, warn};
+use emberwick_core::{app, info, tr, warn};
 use emberwick_runtime_client::protocol::{code, method};
 use emberwick_runtime_client::{Client, Error};
 
@@ -28,6 +28,115 @@ pub struct Folder {
     pub state: String,
     pub files: u64,
     pub synced_ms: i64,
+}
+
+/// How a launcher's `--folder` relates to the folders approved for the notes search.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Coverage {
+    /// An approved folder or a folder inside one: searched as a whole.
+    Inside,
+    /// It holds approved folders, which are searched; the rest of it is not.
+    Contains,
+    /// Nothing of it is approved: the notes search has nothing to look in.
+    Outside,
+}
+
+pub fn coverage(folder: &Path, approved: &[Folder]) -> Coverage {
+    let f = normalized(folder);
+    if approved.iter().any(|a| within(&f, &normalized(&a.path))) {
+        Coverage::Inside
+    } else if approved.iter().any(|a| within(&normalized(&a.path), &f)) {
+        Coverage::Contains
+    } else {
+        Coverage::Outside
+    }
+}
+
+/// Whether a search limited to `scope` reaches the approved `folder`: the scope lies
+/// inside it or holds it.
+pub fn reaches(scope: Option<&Path>, folder: &Path) -> bool {
+    scope.is_none_or(|s| {
+        let (s, f) = (normalized(s), normalized(folder));
+        within(&s, &f) || within(&f, &s)
+    })
+}
+
+/// Lower case, backslashes, no `\\?\` and no trailing separator: Windows paths compare
+/// without case, and `C:\` must match `C:\Daten`.
+fn normalized(p: &Path) -> String {
+    let s = p.to_string_lossy().replace('/', "\\");
+    let s = s.strip_prefix(r"\\?\").unwrap_or(&s);
+    s.trim_end_matches('\\').to_lowercase()
+}
+
+fn within(inner: &str, outer: &str) -> bool {
+    inner == outer || inner.strip_prefix(outer).is_some_and(|rest| rest.starts_with('\\'))
+}
+
+/// Asks the runtime to add `folder` to the notes search; it asks the user first, in a
+/// window of its own, and answers when they did (or after two minutes). `Ok`: added.
+/// Either way the text says what happened.
+pub fn add_folder(folder: &Path) -> Result<String, String> {
+    let r = connect().and_then(|mut c| c.add_folder(folder));
+    match &r {
+        Ok(_) => info!("Launcher: Ordner für die Notizsuche hinzugefügt"),
+        Err(e) => warn!("Launcher: Ordner nicht hinzugefügt: {e}"),
+    }
+    added(r)
+}
+
+pub fn added(r: Result<Value, Error>) -> Result<String, String> {
+    match r {
+        Ok(v) if v["approved"] == "before" => Ok(tr!(
+            "Dieser Ordner war schon freigegeben.",
+            "This folder was already shared."
+        )
+        .into()),
+        Ok(_) => Ok(tr!(
+            "Ordner hinzugefügt, er wird jetzt indexiert.",
+            "Folder added, it's being indexed now."
+        )
+        .into()),
+        Err(Error::Rpc { code: c, message, .. }) => Err(match c {
+            code::CONSENT_DENIED => tr!(
+                "Die Freigabe wurde abgelehnt; der Ordner wird nicht durchsucht.",
+                "Sharing was declined; the folder won't be searched."
+            )
+            .into(),
+            code::CONSENT_TIMEOUT => tr!(
+                "Auf die Rückfrage kam keine Antwort. Bitte noch einmal versuchen.",
+                "The request for permission wasn't answered. Please try again."
+            )
+            .into(),
+            code::CONSENT_UNAVAILABLE => tr!(
+                "Die Laufzeit-Verwaltung „{manager}“ ließ sich nicht starten. Fehlt sie, installiere {app} bitte neu.",
+                "The runtime manager \"{manager}\" couldn't be started. If it's missing, please reinstall {app}.",
+                manager = app::RUNTIME_DISPLAY_NAME,
+                app = app::DISPLAY_NAME
+            ),
+            code::MODULE_DISABLED => tr!(
+                "Die semantische Suche ist abgeschaltet (Einstellungen › Lokale KI-Laufzeit).",
+                "Semantic search is turned off (Settings › Local AI runtime)."
+            )
+            .into(),
+            code::INVALID_PARAMS => tr!(
+                "Dieser Ordner lässt sich nicht durchsuchen: {message}",
+                "This folder can't be searched: {message}",
+                message = message
+            ),
+            code::INVALID_INPUT => tr!(
+                "Der Ordner fehlt oder ist nicht lesbar.",
+                "The folder is missing or can't be read."
+            )
+            .into(),
+            _ => tr!("Ordner nicht hinzugefügt: {message}", "Folder not added: {message}", message = message),
+        }),
+        Err(e) => Err(tr!(
+            "Die lokale KI-Laufzeit ist nicht erreichbar: {e}",
+            "The local AI runtime can't be reached: {e}",
+            e = e
+        )),
+    }
 }
 
 #[derive(Debug)]
@@ -159,7 +268,8 @@ fn keyword_loop(rx: Receiver<Query>, folder: Option<PathBuf>, tx: Sender<Event>,
         since_start(),
         found.as_ref().map_or(0, Vec::len)
     );
-    let none = found.as_ref().map_or(true, Vec::is_empty);
+    // A `--folder` outside every approved folder: the runtime would refuse each search.
+    let none = found.as_ref().map_or(true, |f| !searchable(folder.as_deref(), f));
     let _ = tx.send(Event::Folders(found.map_err(|e| e.to_string())));
     wake();
     if none {
@@ -196,7 +306,8 @@ fn semantic_loop(rx: Receiver<Query>, folder: Option<PathBuf>, tx: Sender<Event>
         Err(_) => return,
     };
     match list(&mut c) {
-        Ok(f) if !f.is_empty() => {}
+        // Not even the model is loaded for a folder that cannot be searched.
+        Ok(f) if searchable(folder.as_deref(), &f) => {}
         _ => return,
     }
     // A search loads the model and the folder's vectors: the first real query
@@ -261,6 +372,12 @@ fn semantic_loop(rx: Receiver<Query>, folder: Option<PathBuf>, tx: Sender<Event>
             Err(e) => warn!("Notizsuche nach Bedeutung fehlgeschlagen: {e}"),
         }
     }
+}
+
+/// Whether a search can find anything: some folder is approved and `folder`, if
+/// given, has a part in one.
+fn searchable(folder: Option<&Path>, approved: &[Folder]) -> bool {
+    !approved.is_empty() && folder.is_none_or(|f| coverage(f, approved) != Coverage::Outside)
 }
 
 /// The newest query waiting; blocks for one if none is. `None`: the launcher is gone.
@@ -404,6 +521,47 @@ mod tests {
         assert!(folders(&json!({})).is_empty());
         let photos_only = json!({ "indexes": [{ "path": "C:\\B", "content": ["photos"] }] });
         assert!(folders(&photos_only).is_empty(), "photo folders are not notes folders");
+    }
+
+    #[test]
+    fn a_folder_is_inside_holds_or_misses_the_approved_ones() {
+        let approved = |paths: &[&str]| -> Vec<Folder> {
+            paths
+                .iter()
+                .map(|p| Folder { path: p.into(), state: "ready".into(), files: 1, synced_ms: 1 })
+                .collect()
+        };
+        let a = approved(&[r"C:\Users\Jörg\Tresor", r"D:\"]);
+        let at = |p: &str| coverage(Path::new(p), &a);
+        assert_eq!(at(r"C:\Users\Jörg\Tresor"), Coverage::Inside);
+        assert_eq!(at(r"c:\users\jörg\tresor\"), Coverage::Inside);
+        assert_eq!(at(r"C:\Users\Jörg\Tresor\Reisen\Norwegen"), Coverage::Inside);
+        assert_eq!(at(r"\\?\C:\Users\Jörg\Tresor\Reisen"), Coverage::Inside);
+        assert_eq!(at(r"D:\Fotos"), Coverage::Inside);
+        assert_eq!(at(r"C:\Users\Jörg"), Coverage::Contains);
+        assert_eq!(at(r"C:\"), Coverage::Contains);
+        assert_eq!(at(r"C:\Users\Jörg\Tresor alt"), Coverage::Outside);
+        assert_eq!(at(r"E:\Tresor"), Coverage::Outside);
+        assert_eq!(coverage(Path::new(r"C:\x"), &[]), Coverage::Outside);
+        assert!(searchable(None, &a) && !searchable(None, &[]));
+        assert!(searchable(Some(Path::new(r"C:\Users")), &a));
+        assert!(!searchable(Some(Path::new(r"E:\")), &a));
+    }
+
+    #[test]
+    fn adding_a_folder_explains_the_outcome() {
+        let _l = emberwick_core::i18n::scoped(emberwick_core::i18n::Lang::De);
+        let rpc = |c: i64| Error::Rpc { code: c, message: "kaputt".into(), data: None };
+        assert!(added(Ok(json!({ "index": "1", "approved": "consent" }))).unwrap().starts_with("Ordner hinzugefügt,"));
+        assert_eq!(added(Ok(json!({ "approved": "before" }))).unwrap(), "Dieser Ordner war schon freigegeben.");
+        assert!(added(Err(rpc(code::CONSENT_DENIED))).unwrap_err().contains("abgelehnt"));
+        assert!(added(Err(rpc(code::CONSENT_TIMEOUT))).unwrap_err().contains("keine Antwort"));
+        assert!(added(Err(rpc(code::CONSENT_UNAVAILABLE))).unwrap_err().contains(app::RUNTIME_DISPLAY_NAME));
+        assert!(added(Err(rpc(code::INVALID_PARAMS))).unwrap_err().ends_with("kaputt"));
+        assert!(added(Err(rpc(-1))).unwrap_err().ends_with("kaputt"));
+        assert!(added(Err(Error::NotInstalled)).unwrap_err().starts_with("Die lokale KI-Laufzeit"));
+        let _l = emberwick_core::i18n::scoped(emberwick_core::i18n::Lang::En);
+        assert!(added(Err(rpc(code::CONSENT_DENIED))).unwrap_err().starts_with("Sharing was declined"));
     }
 
     #[test]

@@ -4,7 +4,8 @@
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, Sender, TryRecvError};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 
 use windows::Win32::Graphics::Direct2D::{
     D2D1_BITMAP_OPTIONS_NONE, D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, ID2D1Bitmap1,
@@ -16,7 +17,7 @@ use windows::core::Result;
 
 use emberwick_core::config::Launcher as Settings;
 use emberwick_core::ipc::Command;
-use emberwick_core::{info, tr, warn};
+use emberwick_core::{app, info, tr, warn};
 use emberwick_ui::gfx::{Gfx, Rect, RectExt, inflate, rect, v2};
 use emberwick_ui::host::{Presence, Scene};
 use emberwick_ui::text::{self, icon};
@@ -24,11 +25,12 @@ use emberwick_ui::theme::{Color, Theme};
 use emberwick_ui::widget::{Action, Cx, DrawCx, Input, Router, Widget};
 use emberwick_ui::widgets::{TextField, TextFieldStyle};
 
-use super::notes::{Event as NotesEvent, Folder, Notes};
+use super::notes::{self, Coverage, Event as NotesEvent, Folder, Notes};
 use super::open::{self, How};
 use super::photos::{Event as PhotosEvent, Photos, Thumb};
 use super::results::{
-    self, AppEntry, Extras, FileHit, Group, Icon, NoteHit, PhotoHit, Row, Section, Selection, Target,
+    self, AddFolder, AppEntry, Extras, FileHit, Group, Icon, NoteHit, PhotoHit, Row, Section, Selection,
+    Target,
 };
 use crate::worker::Ipc;
 
@@ -53,6 +55,11 @@ const STRIP_H: f32 = TILE + 8.0 + 30.0;
 const MAX_THUMBS: usize = 36;
 /// Enter before the apps or files have answered waits this long for them.
 const ENTER_WAIT_S: f64 = 0.8;
+/// After the runtime's consent window took the focus, the answer stays this long
+/// before an unfocused launcher closes.
+const NOTICE_S: f64 = 6.0;
+/// The folder chip in the search box is at most this wide.
+const CHIP_MAX_W: f32 = 220.0;
 
 const ICON_APP: &str = "\u{E71D}";
 const ICON_FILE: &str = "\u{E8A5}";
@@ -98,11 +105,17 @@ pub enum Meaning {
     Off(String),
 }
 
+/// Wakes the window from a background thread.
+pub type Wake = Arc<dyn Fn() + Send + Sync>;
+
 pub struct Setup<'a> {
     pub ipc: Option<&'a Ipc>,
     pub settings: Settings,
     pub folder: Option<PathBuf>,
     pub sources: Sources,
+    /// For the threads the window starts itself (adding the folder, the notes search
+    /// after that); `None` in snapshots.
+    pub wake: Option<Wake>,
     pub max_h: f32,
     pub width: f32,
     pub query: Option<String>,
@@ -115,6 +128,15 @@ pub struct Launcher<'a> {
     settings: Settings,
     folder: Option<PathBuf>,
     sources: Sources,
+    wake: Option<Wake>,
+    /// The folder's name in the search box, and how wide its chip was drawn.
+    chip: Option<(String, f32)>,
+    /// The runtime is asking the user whether to add the folder.
+    adding: Option<Receiver<std::result::Result<String, String>>>,
+    /// What came of it: the text, and whether it failed.
+    notice: Option<(String, bool)>,
+    /// An unfocused launcher closes then, once the notice was seen.
+    close_at: Option<f64>,
     pub field: TextField,
     router: Router,
     w: f32,
@@ -165,14 +187,15 @@ pub struct Launcher<'a> {
 
 impl<'a> Launcher<'a> {
     pub fn new(s: Setup<'a>) -> Launcher<'a> {
+        // The chip names the folder; the placeholder says what is searched.
         let placeholder = match &s.folder {
-            Some(f) => format!(
-                "{} {}",
-                tr!("Suchen in", "Search in"),
-                f.file_name().map_or_else(|| f.display().to_string(), |n| n.to_string_lossy().into_owned())
-            ),
-            None => tr!("Apps, Dateien und Notizen suchen", "Search apps, files and notes").to_string(),
+            Some(_) => tr!("Dateien und Notizen in diesem Ordner suchen", "Search files and notes in this folder"),
+            None => tr!("Apps, Dateien und Notizen suchen", "Search apps, files and notes"),
         };
+        let chip = s.folder.as_ref().map(|f| {
+            let name = f.file_name().map_or_else(|| f.display().to_string(), |n| n.to_string_lossy().into_owned());
+            (name, 0.0)
+        });
         let mut field = TextField::new(placeholder).with_style(TextFieldStyle::Embedded);
         if let Some(f) = s.font {
             field = field.with_format(f);
@@ -182,6 +205,11 @@ impl<'a> Launcher<'a> {
             settings: s.settings,
             folder: s.folder,
             sources: s.sources,
+            wake: s.wake,
+            chip,
+            adding: None,
+            notice: None,
+            close_at: None,
             field,
             router: Router::default(),
             w: s.width,
@@ -355,7 +383,94 @@ impl<'a> Launcher<'a> {
                 }
             }
         }
+        if let Some(rx) = &self.adding {
+            match rx.try_recv() {
+                Ok(outcome) => {
+                    self.adding = None;
+                    if outcome.is_ok() {
+                        self.restart_notes();
+                    }
+                    self.notice = Some(match outcome {
+                        Ok(text) => (text, false),
+                        Err(text) => (text, true),
+                    });
+                    if !self.focused {
+                        self.close_at = Some(self.now + NOTICE_S);
+                    }
+                    changed = true;
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => {
+                    self.adding = None;
+                    changed = true;
+                }
+            }
+        }
         changed
+    }
+
+    /// Asks the runtime, on a thread of its own, to add `folder` to the notes search.
+    /// The runtime asks the user in a window of its own and answers once they did;
+    /// the launcher stays open meanwhile (closing it withdraws the question).
+    fn start_adding(&mut self, folder: PathBuf, cx: &mut Cx) {
+        let (tx, rx) = channel();
+        let wake = self.wake.clone();
+        let started = std::thread::Builder::new()
+            .name("emberwick-add-folder".into())
+            .spawn(move || {
+                let _ = tx.send(notes::add_folder(&folder));
+                if let Some(w) = wake {
+                    w();
+                }
+            });
+        if let Err(e) = started {
+            warn!("Thread emberwick-add-folder startet nicht: {e}");
+            return;
+        }
+        info!("Launcher: frage nach dem Ordner für die Notizsuche");
+        self.adding = Some(rx);
+        self.notice = None;
+        self.error = None;
+        self.rebuild(false);
+        cx.redraw();
+    }
+
+    /// The notes search again, now that the folder is approved: a new `index.list`,
+    /// and the current query once more.
+    fn restart_notes(&mut self) {
+        let Some(wake) = self.wake.clone() else {
+            return;
+        };
+        if !self.settings.notes {
+            return;
+        }
+        let n = Notes::start(self.folder.clone(), true, wake);
+        let text = self.query.trim();
+        if text.chars().count() >= MIN_SEARCH_CHARS {
+            n.search(self.generation, text);
+        }
+        self.sources.notes = Some(n);
+        self.folders = None;
+        self.meaning = Meaning::Loading;
+    }
+
+    /// The offer to add the `--folder` to the notes search, while none of it, or only
+    /// folders inside it, is approved.
+    fn add_folder_offer(&self) -> Option<AddFolder> {
+        let folder = self.folder.as_ref()?;
+        let Some(Ok(approved)) = &self.folders else {
+            return None;
+        };
+        if !self.settings.notes || self.adding.is_some() {
+            return None;
+        }
+        match notes::coverage(folder, approved) {
+            Coverage::Inside => None,
+            c => Some(AddFolder {
+                path: folder.clone(),
+                partly: c == Coverage::Contains,
+            }),
+        }
     }
 
     fn on_query_changed(&mut self) {
@@ -367,6 +482,7 @@ impl<'a> Launcher<'a> {
         self.generation += 1;
         self.pending_enter = None;
         self.error = None;
+        self.notice = None;
         let text = self.query.trim().to_string();
         // One letter finds every file and every note: noise, and slow.
         if text.chars().count() < MIN_SEARCH_CHARS {
@@ -416,6 +532,7 @@ impl<'a> Launcher<'a> {
             ask: s.ask_assistant,
             web: s.web_search,
             add_folders_hint: s.notes && matches!(&self.folders, Some(Ok(f)) if f.is_empty()) && self.folder.is_none(),
+            add_folder: self.add_folder_offer(),
             now_ms: emberwick_core::time::now_ms(),
         };
         let mut groups = results::merge(&self.query, apps, files, &notes, photos, extras);
@@ -514,7 +631,8 @@ impl<'a> Launcher<'a> {
 
     fn layout(&mut self) {
         let left = 52.0;
-        self.field.set_rect(rect(left, 0.0, self.w - 20.0, SEARCH_H));
+        let chip = self.chip.as_ref().map_or(0.0, |(_, w)| w + 12.0);
+        self.field.set_rect(rect(left, 0.0, self.w - 20.0 - chip, SEARCH_H));
         self.rows.clear();
         let mut y = SEARCH_H + 1.0 + LIST_PAD;
         let mut i = 0;
@@ -582,6 +700,10 @@ impl<'a> Launcher<'a> {
         if self.demo {
             return;
         }
+        if let Target::AddFolder(folder) = target {
+            self.start_adding(folder, cx);
+            return;
+        }
         // We hold the foreground; whatever opens next may take it.
         // SAFETY: plain call.
         let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
@@ -607,6 +729,16 @@ impl<'a> Launcher<'a> {
     fn status(&self) -> Option<String> {
         if let Some(e) = &self.error {
             return Some(e.clone());
+        }
+        if self.adding.is_some() {
+            return Some(tr!(
+                "Warte auf deine Zustimmung im Fenster von {runtime} …",
+                "Waiting for your consent in the {runtime} window …",
+                runtime = app::RUNTIME_DISPLAY_NAME
+            ));
+        }
+        if let Some((text, _)) = &self.notice {
+            return Some(text.clone());
         }
         if self.query.trim().is_empty() {
             return None;
@@ -791,6 +923,28 @@ impl<'a> Launcher<'a> {
             self.text(dc, &detail, x, cy - h / 2.0, th.c.text_secondary);
         }
         Ok(())
+    }
+}
+
+impl Launcher<'_> {
+    /// The folder the search is limited to, as a chip at the right end of the search
+    /// box; returns its width.
+    fn draw_chip(&mut self, dc: &DrawCx) -> Result<Option<f32>> {
+        let Some((name, _)) = self.chip.clone() else {
+            return Ok(None);
+        };
+        let (gfx, th) = (dc.gfx, dc.theme);
+        let (il, iw, ih) = self.labels.get(gfx, 3, &dc.fonts.icon_small, ICON_FOLDER)?;
+        let label = fitted(gfx, &dc.fonts.caption, &name, CHIP_MAX_W - iw - 28.0)?;
+        let m = text::metrics(&label);
+        let w = (12.0 + iw + 6.0 + m.width + 12.0).ceil();
+        let (right, cy) = (self.w - 16.0, SEARCH_H / 2.0);
+        let r = rect(right - w, cy - 14.0, right, cy + 14.0);
+        gfx.fill_rrect(r, 14.0, th.c.control_fill);
+        gfx.stroke_rrect(r, 14.0, th.c.control_stroke, 1.0);
+        self.text(dc, &il, r.left + 12.0, cy - ih / 2.0, th.c.text_secondary);
+        self.text(dc, &label, r.left + 12.0 + iw + 6.0, cy - m.height / 2.0, th.c.text_primary);
+        Ok(Some(w))
     }
 }
 
@@ -982,7 +1136,16 @@ impl Scene for Launcher<'_> {
             {
                 self.activate(how, cx);
             }
-            if self.had_focus && !self.focused && !self.closing {
+            // The consent window takes the focus: no reason to close while it asks.
+            if let Some(at) = self.close_at {
+                if self.focused {
+                    self.close_at = None;
+                } else if cx.now >= at {
+                    self.close(cx, "Fokus verloren nach der Rückfrage");
+                } else {
+                    cx.wake_at(at);
+                }
+            } else if self.had_focus && !self.focused && !self.closing && self.adding.is_none() {
                 self.close(cx, "Fokus verloren");
             }
         }
@@ -999,6 +1162,15 @@ impl Scene for Launcher<'_> {
         let (gfx, th): (&Gfx, &Theme) = (dc.gfx, dc.theme);
         let (il, _, ih) = self.labels.get(gfx, 0, &dc.fonts.icon, icon::SEARCH)?;
         self.text(dc, &il, 22.0, SEARCH_H / 2.0 - ih / 2.0, th.c.text_secondary);
+        if let Some(w) = self.draw_chip(dc)? {
+            // Measured only now: the field ends where the chip begins, from this frame on.
+            if self.chip.as_ref().is_some_and(|(_, old)| (old - w).abs() > 0.5) {
+                if let Some(c) = &mut self.chip {
+                    c.1 = w;
+                }
+                self.layout();
+            }
+        }
         self.field.draw(dc)?;
         if self.h <= SEARCH_H + 1.0 {
             return Ok(());
@@ -1046,7 +1218,8 @@ impl Scene for Launcher<'_> {
         let (l, w, h) = self.labels.get(gfx, 1, &dc.fonts.caption, hints)?;
         self.text(dc, &l, self.w - 16.0 - w, cy - h / 2.0, th.c.text_tertiary);
         if let Some(s) = self.status() {
-            let c = if self.error.is_some() { th.c.accent_text } else { th.c.text_secondary };
+            let failed = self.error.is_some() || (self.adding.is_none() && matches!(self.notice, Some((_, true))));
+            let c = if failed { th.c.accent_text } else { th.c.text_secondary };
             let l = fitted(gfx, &dc.fonts.caption, &s, self.w - 48.0 - w)?;
             let h = text::metrics(&l).height;
             self.text(dc, &l, 16.0, cy - h / 2.0, c);
@@ -1109,5 +1282,16 @@ impl Launcher<'_> {
             let flat = results::flat(&self.groups);
             self.sel.set((r.start + n).min(r.end - 1), &flat);
         }
+    }
+
+    /// Snapshots: the runtime is asking whether to add the folder.
+    pub fn set_adding_for_demo(&mut self) {
+        let (_, rx) = channel();
+        self.adding = Some(rx);
+        self.rebuild(false);
+    }
+
+    pub fn set_notice_for_demo(&mut self, text: &str, failed: bool) {
+        self.notice = Some((text.to_string(), failed));
     }
 }

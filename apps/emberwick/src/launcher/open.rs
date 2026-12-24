@@ -45,7 +45,8 @@ pub fn open(target: &Target, how: How) -> Result<(), String> {
             None => Ok(()),
         },
         Target::AddFolders => open_app_search_page(),
-        Target::Ask(_) => Ok(()),
+        // The launcher asks the runtime itself and stays open meanwhile.
+        Target::Ask(_) | Target::AddFolder(_) => Ok(()),
     }
 }
 

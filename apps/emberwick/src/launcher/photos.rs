@@ -28,7 +28,7 @@ use emberwick_core::{app, info, warn};
 use emberwick_runtime_client::protocol::{code, method};
 use emberwick_runtime_client::{Client, Error};
 
-use super::notes::has_content;
+use super::notes::{has_content, reaches};
 use super::results::PhotoHit;
 
 /// Typing pauses this long before a search starts.
@@ -118,11 +118,15 @@ fn since_start() -> f64 {
     emberwick_ui::metrics::ms_since_process_start()
 }
 
-/// Photo folders in an `index.list` answer.
-pub fn photo_folders(v: &Value) -> usize {
-    v["indexes"]
-        .as_array()
-        .map_or(0, |a| a.iter().filter(|f| has_content(f, "photos")).count())
+/// Photo folders in an `index.list` answer that a search limited to `scope` reaches;
+/// with none, the text tower is not even loaded.
+pub fn photo_folders(v: &Value, scope: Option<&Path>) -> usize {
+    v["indexes"].as_array().map_or(0, |a| {
+        a.iter()
+            .filter(|f| has_content(f, "photos"))
+            .filter(|f| f["path"].as_str().is_some_and(|p| reaches(scope, Path::new(p))))
+            .count()
+    })
 }
 
 fn search_loop(rx: Receiver<Query>, folder: Option<PathBuf>, tx: Sender<Event>, wake: Wake) {
@@ -130,7 +134,7 @@ fn search_loop(rx: Receiver<Query>, folder: Option<PathBuf>, tx: Sender<Event>, 
     let connected = Client::connect().and_then(|mut c| {
         c.hello(app::RUNTIME_CLIENT_NAME)?;
         let list = c.call(method::INDEX_LIST, json!({}))?;
-        Ok((c, photo_folders(&list)))
+        Ok((c, photo_folders(&list, folder.as_deref())))
     });
     let (mut c, n) = match connected {
         Ok(v) => v,
@@ -437,8 +441,14 @@ mod tests {
             { "path": "C:\\C", "content": ["notes", "photos"] },
             { "path": "C:\\D", "content": ["notes"] },
         ]});
-        assert_eq!(photo_folders(&v), 2);
-        assert_eq!(photo_folders(&json!({})), 0);
+        assert_eq!(photo_folders(&v, None), 2);
+        assert_eq!(photo_folders(&json!({}), None), 0);
+        // `--folder`: a photo folder around it or inside it, not one beside it.
+        let scope = |s: &str| photo_folders(&v, Some(Path::new(s)));
+        assert_eq!(scope(r"c:\b\Urlaub"), 1);
+        assert_eq!(scope(r"C:\"), 2);
+        assert_eq!(scope(r"C:\D"), 0);
+        assert_eq!(scope(r"C:\Bilder"), 0);
     }
 
     #[test]

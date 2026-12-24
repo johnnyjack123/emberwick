@@ -42,6 +42,8 @@ pub enum Target {
     Web(String),
     /// Opens the app's page where folders for the notes search are added.
     AddFolders,
+    /// Asks the runtime to add the launcher's `--folder` to the notes search.
+    AddFolder(PathBuf),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,14 +128,54 @@ pub struct PhotoHit {
 }
 
 /// Everything besides the hits that shapes the list.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Extras {
     pub ask: bool,
     pub web: bool,
     /// No folder is approved for the notes search yet: offer to add one.
     pub add_folders_hint: bool,
+    /// The launcher's `--folder` is not (or only partly) in the notes search: offer
+    /// to add it.
+    pub add_folder: Option<AddFolder>,
     /// Now, for "indexed 5 minutes ago".
     pub now_ms: i64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AddFolder {
+    pub path: PathBuf,
+    /// Folders inside it are approved already.
+    pub partly: bool,
+}
+
+impl AddFolder {
+    fn row(&self, section: Section) -> Row {
+        let name = self
+            .path
+            .file_name()
+            .map_or_else(|| self.path.display().to_string(), |n| n.to_string_lossy().into_owned());
+        Row {
+            section,
+            icon: Icon::Add,
+            title: tr!("Ordner für die Suche hinzufügen", "Add this folder to the search").into(),
+            detail: if self.partly {
+                tr!(
+                    "Bisher werden nur freigegebene Ordner darin nach Bedeutung durchsucht",
+                    "So far only shared folders inside it are searched by meaning"
+                )
+                .into()
+            } else {
+                tr!(
+                    "Notizen in „{name}“ nach Bedeutung finden; du wirst vorher gefragt",
+                    "Find notes in \"{name}\" by meaning; you'll be asked first",
+                    name = name
+                )
+            },
+            meta: String::new(),
+            target: Target::AddFolder(self.path.clone()),
+            score: 0.0,
+        }
+    }
 }
 
 /// Rows per section, by how many sections have something: one section may fill
@@ -210,6 +252,14 @@ pub fn merge(
             }],
         });
     }
+    // Without a query it is the only row; with one it comes after the actions, so Enter
+    // on a query never starts a question about folders.
+    if let Some(a) = x.add_folder.as_ref().filter(|_| q.is_empty()) {
+        groups.push(Group {
+            section: Section::Notes,
+            rows: vec![a.row(Section::Notes)],
+        });
+    }
     let mut actions = Vec::new();
     if !q.is_empty() && x.ask {
         actions.push(Row {
@@ -232,6 +282,9 @@ pub fn merge(
             target: Target::Web(text.into()),
             score: 0.0,
         });
+    }
+    if let Some(a) = x.add_folder.as_ref().filter(|_| !q.is_empty()) {
+        actions.push(a.row(Section::Actions));
     }
     if !actions.is_empty() {
         groups.push(Group {
@@ -499,6 +552,7 @@ mod tests {
             ask: true,
             web: true,
             add_folders_hint: false,
+            add_folder: None,
             now_ms: 1_000 + 5 * 60_000,
         }
     }
@@ -575,9 +629,46 @@ mod tests {
             add_folders_hint: true,
             ..x()
         };
-        let g = merge("", &apps(), &[], &[], &[], hint);
+        let g = merge("", &apps(), &[], &[], &[], hint.clone());
         assert_eq!(g[0].rows[0].target, Target::AddFolders);
         assert!(merge("word", &apps(), &[], &[], &[], hint).iter().all(|g| g.rows.iter().all(|r| r.target != Target::AddFolders)));
+    }
+
+    #[test]
+    fn a_folder_outside_the_search_is_offered_last() {
+        let _l = emberwick_core::i18n::scoped(emberwick_core::i18n::Lang::De);
+        let folder = PathBuf::from(r"C:\Projekte\Steuer 2026");
+        let add = Extras {
+            add_folder: Some(AddFolder {
+                path: folder.clone(),
+                partly: false,
+            }),
+            ..x()
+        };
+        // Alone without a query, so Enter adds it.
+        let g = merge("", &[], &[], &[], &[], add.clone());
+        assert_eq!(titles(&g), [(Section::Notes, vec!["Ordner für die Suche hinzufügen".to_string()])]);
+        assert_eq!(g[0].rows[0].target, Target::AddFolder(folder.clone()));
+        assert_eq!(g[0].rows[0].detail, "Notizen in „Steuer 2026“ nach Bedeutung finden; du wirst vorher gefragt");
+        // After the hits and the actions with one.
+        let files = vec![file(r"C:\Projekte\Steuer 2026\Belege.pdf")];
+        let g = merge("belege", &[], &files, &[], &[], add.clone());
+        let rows = flat(&g);
+        assert_eq!(rows[0].title, "Belege.pdf");
+        assert_eq!(rows.last().unwrap().target, Target::AddFolder(folder.clone()));
+        assert!(matches!(rows[1].target, Target::Ask(_)));
+        let partly = Extras {
+            add_folder: Some(AddFolder {
+                path: PathBuf::from(r"D:\"),
+                partly: true,
+            }),
+            ..x()
+        };
+        let g = merge("", &[], &[], &[], &[], partly);
+        assert!(g[0].rows[0].detail.starts_with("Bisher werden nur freigegebene Ordner"));
+        let _l = emberwick_core::i18n::scoped(emberwick_core::i18n::Lang::En);
+        let g = merge("", &[], &[], &[], &[], add);
+        assert_eq!(g[0].rows[0].title, "Add this folder to the search");
     }
 
     #[test]

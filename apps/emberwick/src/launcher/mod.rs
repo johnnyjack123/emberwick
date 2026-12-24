@@ -54,7 +54,7 @@ impl Options {
         let mut it = args.peekable();
         while let Some(a) = it.next() {
             match a.as_str() {
-                a if a == app::ARG_FOLDER => o.folder = it.next().map(PathBuf::from),
+                a if a == app::ARG_FOLDER => o.folder = it.next().map(|f| folder_arg(&f)),
                 "--snapshot" => o.snapshot = it.next().map(PathBuf::from),
                 "--max-seconds" => o.max_seconds = it.next().and_then(|v| v.parse().ok()),
                 "--no-activate" => o.no_activate = true,
@@ -64,6 +64,15 @@ impl Options {
         }
         o
     }
+}
+
+/// Repairs what Explorer's classic menu makes of a drive: its command line quotes
+/// `%V` as `"C:\"`, and the C runtime reads the backslash before the closing quote as
+/// an escaped quote, which leaves `C:"`.
+fn folder_arg(arg: &str) -> PathBuf {
+    let f = arg.trim().trim_end_matches('"');
+    let drive = f.len() == 2 && f.as_bytes()[1] == b':' && f.as_bytes()[0].is_ascii_alphabetic();
+    if drive { PathBuf::from(format!("{f}\\")) } else { PathBuf::from(f) }
 }
 
 pub fn run(ipc: &Ipc, via: &str) -> i32 {
@@ -149,6 +158,7 @@ pub fn run(ipc: &Ipc, via: &str) -> i32 {
         settings: config.launcher.clone(),
         folder,
         sources,
+        wake: Some(wake.shared()),
         max_h,
         width,
         query: opts.query.clone(),
@@ -322,6 +332,11 @@ mod tests {
         assert_eq!(o.query.as_deref(), Some("brot"));
         assert_eq!(o.max_seconds, Some(2.0));
         assert!(!o.no_activate && o.snapshot.is_none());
+        let folder = |arg: &str| Options::parse(["--launcher", "--folder", arg].into_iter().map(String::from)).folder;
+        // Explorer's classic menu on a drive (`"%V"` with `C:\`).
+        assert_eq!(folder("C:\"").as_deref(), Some(std::path::Path::new(r"C:\")));
+        assert_eq!(folder(r"D:\Fotos\Urlaub 2026").as_deref(), Some(std::path::Path::new(r"D:\Fotos\Urlaub 2026")));
+        assert_eq!(folder(r"\\nas\Fotos").as_deref(), Some(std::path::Path::new(r"\\nas\Fotos")));
     }
 
     #[test]
