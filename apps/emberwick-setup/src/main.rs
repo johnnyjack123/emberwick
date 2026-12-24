@@ -11,6 +11,7 @@ mod explorer;
 mod install;
 mod package;
 mod progress;
+mod protocol;
 mod system;
 mod ui;
 mod uninstall;

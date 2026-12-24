@@ -221,6 +221,12 @@ mod tests {
         );
         assert_eq!(parse(&["--send", "nonsense"]), Launch::Send(None));
         assert_eq!(parse(&["--runtime"]), Launch::Runtime);
+        // The `emberwick-runtime:` link runs `--runtime` and nothing else; were a link
+        // ever appended, nothing after it would count.
+        assert_eq!(
+            parse(&["--runtime", "emberwick-runtime:x", "--rpc", "--send", "quit"]),
+            Launch::Runtime
+        );
         assert_eq!(parse(&["--index-sync"]), Launch::IndexSync);
         assert_eq!(
             parse(&["--rpc", "runtime.status", "{}"]),

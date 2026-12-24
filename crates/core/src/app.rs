@@ -165,6 +165,12 @@ pub const RUNTIME_REG_PIPE: &str = "Pipe";
 /// consent requests and change approvals.
 pub const RUNTIME_REG_MANAGER: &str = "Manager";
 
+/// URL scheme that starts the runtime (`emberwick-runtime:`), for clients that may not
+/// start programs themselves (an Obsidian plugin). The installer registers it per user
+/// with a fixed command line: the link never reaches the program, so opening it does
+/// nothing but start the runtime, which exits again when unused.
+pub const RUNTIME_PROTOCOL: &str = "emberwick-runtime";
+
 /// Task Scheduler folder and task (with the user's SID appended) that keep the
 /// semantic search indexes current while at least one folder is indexed.
 pub const INDEX_TASK_FOLDER: &str = "\\Emberwick";
@@ -181,6 +187,15 @@ pub const SHELL_DLL_NAME: &str = "emberwick_shell.dll";
 pub const EXPLORER_COMMAND_CLSID: u128 = 0x621C4D24_7FB9_4FA9_BB47_0C3F56E3BA13;
 /// [`ARG_VIA`] of a launcher the Explorer entry starts.
 pub const VIA_EXPLORER: &str = "explorer";
+
+/// Name of the [`RUNTIME_PROTOCOL`] link type, as the installer registers it.
+pub fn runtime_protocol_title() -> String {
+    crate::tr!(
+        "URL:{name} (lokale KI-Laufzeit starten)",
+        "URL:{name} (start the local AI runtime)",
+        name = RUNTIME_DISPLAY_NAME
+    )
+}
 
 /// The Explorer entry's title in the current language, the same in Windows 11's menu
 /// (the COM class) and in the classic one (the setup's static verb).

@@ -28,6 +28,7 @@ use crate::env::{Env, Layout, RUN_KEY, UNINSTALL_KEY, UNINSTALLER};
 use crate::explorer;
 use crate::package;
 use crate::progress::Progress;
+use crate::protocol;
 use crate::system::{self, Elevation};
 
 /// The error when the client app is open; `main` maps it to its own exit code.
@@ -626,14 +627,17 @@ fn set_autostart(env: &Env, on: bool) -> Result<(), String> {
 }
 
 /// Tells clients of the local AI runtime how to start it: the program in `Path`
-/// (`emberwick.exe --runtime` until the runtime ships as its own exe). `Pipe` says
-/// where to connect, for clients that would rather read the name than compute it.
+/// (`emberwick.exe --runtime` until the runtime ships as its own exe) or, for clients
+/// that may not start programs, the link `emberwick-runtime:`. `Pipe` says where to
+/// connect, for clients that would rather read the name than compute it.
 fn register_runtime(env: &Env) -> Result<(), String> {
-    let exe = env.layout.daemon_exe().display().to_string();
+    let program = env.layout.daemon_exe();
+    let exe = program.display().to_string();
     env.change(
         &format!("KI-Laufzeit: HKCU\\{RUNTIME_REG_KEY} {RUNTIME_REG_PATH} = {exe}"),
         || system::set_reg_string(RUNTIME_REG_KEY, RUNTIME_REG_PATH, &exe),
     )?;
+    protocol::apply(env, &program)?;
     let account = emberwick_core::paths::runtime_account();
     let pipe = emberwick_core::paths::user_runtime_pipe(account.as_deref());
     env.change(

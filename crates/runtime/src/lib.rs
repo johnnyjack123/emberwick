@@ -276,6 +276,12 @@ impl Drop for Instance {
 pub fn run() -> i32 {
     let ignored = ignore_overrides_if_installed();
     emberwick_core::files::init(emberwick_core::files::Role::Runtime);
+    // Started through the link (`emberwick-runtime:`), it inherits the working folder
+    // of whatever opened the link; clients start it in its own folder. It must not keep
+    // another program's folder in use.
+    if let Some(dir) = std::env::current_exe().ok().as_deref().and_then(Path::parent) {
+        let _ = std::env::set_current_dir(dir);
+    }
     if !ignored.is_empty() {
         warn!(
             "Installierte Laufzeit: Entwickler-Variablen ignoriert: {}",

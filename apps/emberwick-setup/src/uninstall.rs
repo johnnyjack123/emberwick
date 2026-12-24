@@ -16,6 +16,7 @@ use crate::explorer;
 use crate::install;
 use crate::package;
 use crate::progress::Progress;
+use crate::protocol;
 use crate::system;
 
 pub fn run(env: &Env, delete_data: bool, progress: &Progress) -> Result<(), String> {
@@ -93,6 +94,7 @@ pub fn run(env: &Env, delete_data: bool, progress: &Progress) -> Result<(), Stri
             || system::delete_reg_value(RUNTIME_REG_KEY, RUNTIME_REG_MANAGER),
         )?;
     }
+    protocol::remove(env, &l.install_dir)?;
     // The runtime goes with the program folder; the task that wakes it for the
     // search indexes would only fail from now on.
     let (task_folder, task_name) = emberwick_core::sched::index_task();
