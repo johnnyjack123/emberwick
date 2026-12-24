@@ -169,6 +169,24 @@ pub const INDEX_TASK_NAME: &str = "Index Sync";
 pub const UNINSTALL_REG_KEY: &str =
     "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Emberwick";
 
+/// The Explorer context menu entry on folders: an in-process COM server next to
+/// [`EXE_NAME`] that Explorer loads through the sparse package. The class id must
+/// match `packaging/AppxManifest.xml`.
+pub const SHELL_DLL_NAME: &str = "emberwick_shell.dll";
+pub const EXPLORER_COMMAND_CLSID: u128 = 0x621C4D24_7FB9_4FA9_BB47_0C3F56E3BA13;
+/// [`ARG_VIA`] of a launcher the Explorer entry starts.
+pub const VIA_EXPLORER: &str = "explorer";
+
+/// The Explorer entry's title in the current language, the same in Windows 11's menu
+/// (the COM class) and in the classic one (the setup's static verb).
+pub fn explorer_command_title() -> String {
+    crate::tr!(
+        "Mit {name} durchsuchen",
+        "Search with {name}",
+        name = DISPLAY_NAME
+    )
+}
+
 /// User agent of our HTTP requests, `emberwick/<version>`.
 pub fn user_agent() -> String {
     format!("{}/{}", APP_ID.to_lowercase(), env!("CARGO_PKG_VERSION"))

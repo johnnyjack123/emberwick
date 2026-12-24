@@ -65,6 +65,8 @@ fn every_role_gets_only_its_folders() {
     );
     assert_eq!(names(Role::ManagerConsent), ["config", "logs"]);
     assert_eq!(names(Role::Rpc), ["config"]);
+    assert_eq!(names(Role::Shell), ["config"]);
+    assert!(policy(&Role::Shell, &l).iter().all(|s| !s.create));
     assert!(names(Role::Tool).is_empty());
     // Only the app and the runtime manager may write the settings; nobody but they and
     // the setup changes models.
@@ -76,6 +78,7 @@ fn every_role_gets_only_its_folders() {
         Role::Runtime,
         Role::ManagerConsent,
         Role::Rpc,
+        Role::Shell,
     ] {
         for s in policy(&role, &l) {
             if s.name == "config" || s.name == "models" || s.name == "onnxruntime" {

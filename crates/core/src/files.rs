@@ -235,6 +235,9 @@ pub enum Role {
     ManagerConsent,
     /// `emberwick.exe --rpc`: reads the settings; a parameter file gets a grant of its own.
     Rpc,
+    /// The Explorer entry (`emberwick_shell.dll`) inside explorer.exe: reads the settings
+    /// for the language. Creates no folder and keeps no log open in Explorer.
+    Shell,
     /// Install, update and uninstall.
     Setup(Box<SetupPaths>),
     /// The setup's elevated helper that trusts the certificate: its log and its own
@@ -256,7 +259,7 @@ impl Role {
             Role::Manager | Role::ManagerConsent => "manager",
             Role::Setup(s) => return Some((s.logs_dir.clone(), "setup")),
             Role::Elevated(_) => "setup",
-            Role::Rpc | Role::Tool => return None,
+            Role::Rpc | Role::Shell | Role::Tool => return None,
         };
         Some((layout.logs_dir(), name))
     }
@@ -474,6 +477,9 @@ pub fn policy(role: &Role, l: &Layout) -> Vec<RootSpec> {
             ),
         ],
         Role::Rpc => vec![config_read],
+        // Only an existing settings folder: nothing of the app's appears because
+        // someone right-clicked a folder.
+        Role::Shell => vec![spec("config", l.config_dir.clone(), r, false)],
         Role::Setup(s) => setup_policy(s),
         Role::Elevated(own_exe) => vec![logs, spec("setup-exe", own_exe.clone(), r, false)],
         Role::Tool => Vec::new(),
