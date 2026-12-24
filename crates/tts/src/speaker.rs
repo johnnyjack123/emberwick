@@ -254,7 +254,11 @@ enum Cmd {
     },
     Cancel(u64),
     WarmUp,
+    Run(EngineJob),
 }
+
+/// Work on the engine itself (`None` if it cannot be loaded).
+type EngineJob = Box<dyn FnOnce(Option<&mut (dyn Engine + 'static)>) + Send>;
 
 enum ToPlayer {
     Chunk(Chunk),
@@ -334,6 +338,22 @@ impl Speaker {
     /// Loads the engine now, so the first sentence starts without that delay.
     pub fn warm_up(&self) {
         self.send(Cmd::WarmUp);
+    }
+
+    /// Runs `job` on this speaker's engine, loading it if needed, between two pieces of
+    /// what it reads: a file rendered meanwhile shares the loaded voices instead of
+    /// loading them a second time. Reading waits while the job runs.
+    pub fn with_engine<R: Send + 'static>(
+        &self,
+        job: impl FnOnce(&mut (dyn Engine + 'static)) -> R + Send + 'static,
+    ) -> Result<R, TtsError> {
+        let (tx, rx) = mpsc::channel();
+        self.send(Cmd::Run(Box::new(move |engine| {
+            let _ = tx.send(engine.map(job));
+        })));
+        rx.recv()
+            .map_err(|_| TtsError::Engine("Sprachausgabe beendet".into()))?
+            .ok_or_else(|| TtsError::Engine("nicht geladen".into()))
     }
 
     /// Queues `text` (Markdown unless [`Request::plain`]); more may follow with
@@ -513,6 +533,12 @@ fn synth_thread(
                     if engine.is_none() {
                         engine = load(&factory);
                     }
+                }
+                Cmd::Run(job) => {
+                    if engine.is_none() {
+                        engine = load(&factory);
+                    }
+                    job(engine.as_deref_mut());
                 }
             }
             // Take every waiting command before synthesising.
@@ -916,6 +942,39 @@ mod tests {
         let c = r.speaker.speak("Dauert", false, Request::default());
         assert!(r.speaker.stop(c, Reason::Replaced));
         assert_eq!(until_done(&r.events, c).1, Reason::Replaced);
+    }
+
+    #[test]
+    fn jobs_share_the_loaded_engine() {
+        let loads = Arc::new(AtomicUsize::new(0));
+        let spoken = Arc::new(Mutex::new(Vec::new()));
+        let engine: EngineFactory = {
+            let (loads, spoken) = (loads.clone(), spoken.clone());
+            Box::new(move || {
+                loads.fetch_add(1, Ordering::Relaxed);
+                Ok(Box::new(FakeEngine {
+                    spoken: spoken.clone(),
+                    delay_ms: 0,
+                }) as Box<dyn Engine>)
+            })
+        };
+        let (tx, rx) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        let speaker = Speaker::new(engine, Box::new(|| Box::new(NullSink::default())), move |e| {
+            let _ = lock(&tx).send(e);
+        })
+        .unwrap();
+        let id = speaker.speak("Erst das.", true, Request::default());
+        let voice = speaker
+            .with_engine(|e| e.default_voice(Lang::De).map(|v| v.id))
+            .unwrap();
+        assert_eq!(voice.as_deref(), Some("fake:de-DE:Anna"));
+        assert_eq!(until_done(&rx, id).1, Reason::End);
+        assert_eq!(loads.load(Ordering::Relaxed), 1);
+
+        let failing: EngineFactory = Box::new(|| Err(TtsError::Engine("kaputt".into())));
+        let speaker = Speaker::new(failing, Box::new(|| Box::new(NullSink::default())), |_| {}).unwrap();
+        assert!(speaker.with_engine(|_| ()).is_err());
     }
 
     #[test]

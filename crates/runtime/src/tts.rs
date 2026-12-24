@@ -358,7 +358,13 @@ pub fn speak(
     modules::check(state.tts.service.module, &cfg)?;
     let s = parse_speak(&Params::new(params), &cfg)?;
     if let Some(path) = &s.file {
-        return write_file(path, s.text, &s.req);
+        // Through the module like any model request: the file shares the voices the
+        // speaker has loaded, and they go after the idle time.
+        let run = state
+            .tts
+            .service
+            .run(engine_name(), || load(state), |speaker| Ok(speaker.clone()))?;
+        return write_file(&run.value, path, s.text, s.req);
     }
     let run = state
         .tts
@@ -400,9 +406,12 @@ fn engine_name() -> &'static str {
     }
 }
 
-fn write_file(path: &Path, text: &str, req: &Request) -> Result<Value, RpcError> {
-    let mut engine = emberwick_tts::all_engines().map_err(engine_error)?;
-    let r = render::render(engine.as_mut(), text, req).map_err(engine_error)?;
+fn write_file(speaker: &Speaker, path: &Path, text: &str, req: Request) -> Result<Value, RpcError> {
+    let text = text.to_string();
+    let r = speaker
+        .with_engine(move |engine| render::render(engine, &text, &req))
+        .and_then(|r| r)
+        .map_err(engine_error)?;
     let wav = render::wav_bytes(&r.audio).map_err(|e| RpcError::failed(e.to_string()))?;
     emberwick_core::files::write_user_file(path, &wav).map_err(|e| {
         RpcError::invalid_input(tr!(
