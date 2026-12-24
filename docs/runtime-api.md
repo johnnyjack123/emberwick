@@ -11,7 +11,7 @@ Protokollversion: **1**. Alle Namen unten (Pipe, Registry-Schlüssel, Programme)
 ## Überblick
 
 ```
-Client ──(Named Pipe \\.\pipe\Emberwick.Runtime.<SID>, JSON-RPC 2.0, eine Zeile pro Nachricht)──► Laufzeit
+Client ──(Named Pipe \\.\pipe\Emberwick.Runtime.<h>, JSON-RPC 2.0, eine Zeile pro Nachricht)──► Laufzeit
    │                                                                                              ├─ Modul ocr
    └─ startet die Laufzeit, wenn die Pipe fehlt                                                    ├─ Modul stt
                                                                                                   ├─ Modul embed
@@ -22,11 +22,12 @@ Client ──(Named Pipe \\.\pipe\Emberwick.Runtime.<SID>, JSON-RPC 2.0, eine Ze
 
 - Die Laufzeit ist ein eigenes Produkt und braucht die Apps von Emberwick (Bildschirmsuche, Assistent) nicht. Sie läuft als
   `emberwick-runtime.exe` oder als `emberwick.exe --runtime`.
-- **Start bei Bedarf:** Fehlt die Pipe, startet der Client die Laufzeit und verbindet sich, sobald die Pipe da ist
-  (Kaltstart bis zur ersten Antwort gemessen ~30 ms).
+- **Start bei Bedarf:** Fehlt die Pipe, startet der Client die Laufzeit (als Programm oder über den Link
+  `emberwick-runtime:`) und verbindet sich, sobald die Pipe da ist (Kaltstart bis zur ersten Antwort gemessen ~30 ms).
 - **Ende ohne Bedarf:** Ohne Clients und ohne geladene Modelle beendet sich die Laufzeit nach etwa 10 s. Im Leerlauf
   kostet sie also keinen Arbeitsspeicher.
-- **Eine Instanz:** Eine Sperre (Mutex `Local\Emberwick.Runtime.<SID>`) sorgt für genau eine Laufzeit pro Benutzer.
+- **Eine Instanz:** Eine Sperre (Mutex `Local\Emberwick.Runtime.<h>`, `<h>` wie im [Pipe-Namen](#pipe-name)) sorgt
+  für genau eine Laufzeit pro Benutzer.
   Starten mehrere Clients gleichzeitig eine, beenden sich alle bis auf die erste.
 - Die Laufzeit besteht aus **Modulen** (`ocr`, `stt`, `embed`, `index`, `tts`, `wakeword`). Jedes lädt sein
   Modell beim ersten Aufruf und gibt es nach einer eigenen Leerlaufzeit wieder frei (Standard: OCR 60 s,
@@ -38,24 +39,25 @@ Client ──(Named Pipe \\.\pipe\Emberwick.Runtime.<SID>, JSON-RPC 2.0, eine Ze
 
 ## Starten
 
-Ein Client verbindet sich mit `\\.\pipe\Emberwick.Runtime.<SID>`. `<SID>` ist die SID des angemeldeten Benutzers
-(z. B. `S-1-5-21-…-1001`, siehe `whoami /user`), denn Pipe-Namen gelten rechnerweit: So hat
-jeder gleichzeitig angemeldete Benutzer (schneller Benutzerwechsel) seine eigene Laufzeit. Den vollständigen Namen
-trägt der Installer auch in die Registry ein (`Pipe`, unten); Clients ohne einfachen Zugriff auf die SID lesen ihn
-dort. Schlägt das Verbinden mit „nicht gefunden“ fehl
-(`ERROR_FILE_NOT_FOUND`, in Node `ENOENT`), startet er die Laufzeit und versucht es alle 25–50 ms erneut, bis etwa
-15 s vergangen sind.
+Ein Client verbindet sich mit der Pipe des Benutzers, unter dem er läuft (`\\.\pipe\Emberwick.Runtime.<h>`, siehe
+[Pipe-Name](#pipe-name)). Schlägt das Verbinden mit „nicht gefunden“ fehl (`ERROR_FILE_NOT_FOUND`, in Node
+`ENOENT`), startet er die Laufzeit und versucht es alle 25–50 ms erneut, bis etwa 15 s vergangen sind. Starten kann
+er sie auf zwei Wegen:
 
-Welches Programm die Laufzeit ist, steht in der Registry des Benutzers:
+- **Programm starten** (Rust-Client, Skripte): `"<Path>" --runtime` aus der Registry, unten.
+- **Link öffnen** (Clients, die keine Programme starten dürfen, etwa ein Obsidian-Plugin ohne `child_process`):
+  `emberwick-runtime:` öffnen, siehe [Start über den Link](#start-über-den-link-emberwick-runtime).
+
+Was der Installer in die Registry des Benutzers einträgt:
 
 | | |
 |---|---|
 | Schlüssel | `HKEY_CURRENT_USER\Software\Emberwick\Runtime` |
 | Wert | `Path` (REG_SZ): vollständiger Pfad zur Programmdatei |
-| Wert | `Pipe` (REG_SZ): vollständiger Pipe-Name, z. B. `\\.\pipe\Emberwick.Runtime.S-1-5-21-…-1001` |
+| Wert | `Pipe` (REG_SZ): vollständiger Pipe-Name, z. B. `\\.\pipe\Emberwick.Runtime.754cd07360a89ac4`; derselbe, den ein Client [berechnet](#pipe-name) |
 | Aufruf | `"<Path>" --runtime`, ohne Fenster, ohne auf das Ende zu warten |
 
-Der Installer trägt den Wert ein (heute `…\Programs\Emberwick\emberwick.exe`) und entfernt ihn beim Deinstallieren.
+Der Installer trägt die Werte ein (heute `…\Programs\Emberwick\emberwick.exe`) und entfernt sie beim Deinstallieren.
 Der Rust-Client sucht außerdem `EMBERWICK_RUNTIME_EXE` (Umgebungsvariable, für Entwicklung) und `emberwick-runtime.exe` bzw.
 `emberwick.exe` neben dem eigenen Programm.
 
@@ -67,11 +69,86 @@ Der Rust-Client sucht außerdem `EMBERWICK_RUNTIME_EXE` (Umgebungsvariable, für
   Sperre frei. Ein Client, der genau dann kommt, startet die nächste Laufzeit; die wartet auf die Sperre. Es geht
   also keine Verbindung verloren. Kam in letzter Sekunde doch noch ein Client an, bleibt die Laufzeit für ihn da.
 
+### Pipe-Name
+
+```
+\\.\pipe\Emberwick.Runtime.<h>
+<h> = die ersten 16 Hex-Zeichen (klein) von SHA-256( UTF-8( ascii_klein("<Domäne>\<Benutzer>") ) )
+```
+
+- **`<Domäne>\<Benutzer>`** ist das Konto, unter dem der Prozess läuft: `<Computername>\<Kontoname>` bei lokalen und
+  Microsoft-Konten, `AzureAD\<Name>` bei Microsoft Entra ID, `<NetBIOS-Domäne>\<Name>` bei Domänenkonten.
+  Laufzeit und Rust-Client fragen Windows nach dem Namen der SID ihres Prozesses (`LookupAccountSidW`). Andere
+  Clients nehmen die Umgebungsvariablen: `` `${process.env.USERDOMAIN}\\${process.env.USERNAME}` ``. Beides ergibt
+  denselben Namen, denn Windows setzt `USERDOMAIN` und `USERNAME` bei der Anmeldung aus demselben Konto; ebenso in
+  Prozessen, die die Aufgabenplanung (`--index-sync`) oder ein geöffneter Link starten.
+- **`ascii_klein`** ersetzt nur `A`–`Z` durch `a`–`z`; alle anderen Zeichen (`Ö`, `É`, …) bleiben, wie sie sind. Bei
+  einer Domänenanmeldung übernimmt Windows in `USERNAME` die Schreibweise der Eingabe, deshalb zählt sie nicht.
+  Volle Unicode-Kleinschreibung weicht zwischen Sprachen und Versionen ab (`İ`, `ẞ`); ASCII rechnet jede Sprache
+  gleich. In JavaScript: `key.replace(/[A-Z]/g, (c) => c.toLowerCase())`.
+- **Ein Hash statt des Namens:** Er ist kurz, enthält kein `\` (in Pipe-Namen verboten) und keine Leerzeichen, und die
+  Liste der Pipes, die jeder Benutzer des Rechners lesen kann, zeigt keine Benutzernamen.
+- **Eindeutig:** Pipe-Namen gelten rechnerweit. Zwei gleichzeitig angemeldete Benutzer (schneller Benutzerwechsel)
+  haben verschiedene Konten, also verschiedene Namen und je eine eigene Laufzeit. Alle Prozesse eines Benutzers
+  rechnen denselben Namen, ob mit oder ohne Paket-Identität.
+- **Warum die Laufzeit das Token fragt und nicht die Umgebung:** Jeder Prozess erbt seine Umgebung von dem, der ihn
+  startet. Nähme die Laufzeit `USERNAME`, könnte ein Client mit geänderter Umgebung eine zweite Laufzeit desselben
+  Benutzers unter anderem Namen starten, die mit der ersten auf denselben Daten arbeitet. Das Token kann der
+  Startende nicht ändern; Sperre und Pipe bleiben genau einmal pro Benutzer.
+- **Wenn etwas fehlt:** Kann Windows die SID nicht benennen (nie beobachtet), nehmen Laufzeit und Rust-Client
+  `USERDOMAIN\USERNAME`; fehlt auch eine der beiden Variablen (manche Dienst-Umgebungen), die SID selbst
+  (`S-1-5-21-…`, genauso gehasht). Ein Client ohne die Variablen findet die Laufzeit dann über den Registry-Wert
+  `Pipe`.
+- **Bekannte Abweichung:** Wird ein Konto umbenannt, behalten die Variablen den alten Namen bis zur nächsten
+  Anmeldung, die Laufzeit nimmt den neuen. Bis dahin finden Clients, die aus der Umgebung rechnen, die Laufzeit
+  nicht.
+- **Entwicklung und Tests:** `EMBERWICK_RUNTIME_PIPE` ersetzt den Namen (Name oder ganzer Pfad). Die installierte
+  Laufzeit ignoriert alle `EMBERWICK_*`-Variablen.
+
+Testvektoren (Konto → Pipe):
+
+| Konto | Pipe |
+|---|---|
+| `DESKTOP-ABC123\Jonas` | `\\.\pipe\Emberwick.Runtime.754cd07360a89ac4` |
+| `desktop-abc123\JONAS` | `\\.\pipe\Emberwick.Runtime.754cd07360a89ac4` |
+| `AzureAD\JörgÖlmann` (Schlüssel `azuread\jörgÖlmann`) | `\\.\pipe\Emberwick.Runtime.11130cd084906963` |
+| `CONTOSO\j.doe` | `\\.\pipe\Emberwick.Runtime.a71cbf2098e9dbb7` |
+
+Die Tests von `emberwick-core` (`paths::tests::the_runtime_pipe_belongs_to_the_account`) prüfen dieselben Werte.
+
+### Start über den Link `emberwick-runtime:`
+
+Für Clients, die keine Programme starten dürfen: Sie öffnen den Link `emberwick-runtime:`, und Windows startet die
+Laufzeit. In Electron `shell.openExternal("emberwick-runtime:")`; in Obsidian öffnet auch
+`window.open("emberwick-runtime:")` den Link über Windows. Der Installer registriert ihn pro Benutzer:
+
+| Schlüssel unter `HKEY_CURRENT_USER\Software\Classes\emberwick-runtime` | Wert |
+|---|---|
+| (Standard) | `URL:Emberwick Runtime (lokale KI-Laufzeit starten)` bzw. `URL:Emberwick Runtime (start the local AI runtime)` |
+| `URL Protocol` | leer (macht den Schlüssel zum Link-Typ) |
+| `shell\open\command`, (Standard) | `"<Programmordner>\emberwick.exe" --runtime`, also derselbe Aufruf wie `Path` |
+
+- **Kein `%1`:** Der Link erreicht das Programm nie. Was hinter `emberwick-runtime:` steht, ist bedeutungslos, und
+  ein präparierter Link kann keine Argumente einschleusen. Selbst ein angehängter Link bliebe wirkungslos, denn das
+  Programm wertet hinter `--runtime` nichts aus.
+- **Harmlos:** Jede Website kann den Link anbieten, und nach der Rückfrage des Browsers öffnet Windows ihn. Er
+  startet nur die Laufzeit, genau wie ein Client: Läuft schon eine, beendet sich die neue über die Sperre. Sonst
+  wartet sie ohne Fenster, Dialog oder Arbeit auf Clients und beendet sich nach etwa 10 s wieder. Ihr Arbeitsordner
+  wird ihr Programmordner, nicht der des Programms, das den Link geöffnet hat.
+- **Ablauf im Client:** Den Link nur öffnen, wenn das Verbinden mit `ENOENT` scheitert, und nur einmal pro Versuch;
+  dann bis etwa 15 s lang erneut verbinden. Kommt keine Pipe, ist Emberwick nicht installiert oder die Laufzeit
+  startet nicht. Ohne Registrierung fragt Windows, mit welcher App es den Link öffnen soll; ob der Installer da war,
+  kann ein Client vorher an `%LOCALAPPDATA%\Programs\Emberwick\emberwick.exe` sehen (Standard-Programmordner).
+- **Paket-Identität:** Der Link ist ein klassischer Eintrag, kein Teil des Sparse-Pakets; er wirkt mit und ohne
+  Paket. Ist das Paket registriert, bekommt `emberwick.exe` seine Identität, egal wer es startet: die Laufzeit über
+  den Link also genauso wie über einen Client (Einzelheiten in `packaging/README.md`, „Link für die Laufzeit“).
+- Die Deinstallation entfernt den Schlüssel, wenn sein Befehl in den eigenen Programmordner zeigt.
+
 ## Transport
 
 | | |
 |---|---|
-| Pipe | `\\.\pipe\Emberwick.Runtime.<SID>` (SID des Benutzers, siehe [Starten](#starten)) |
+| Pipe | `\\.\pipe\Emberwick.Runtime.<h>` (aus dem Konto des Benutzers, siehe [Pipe-Name](#pipe-name)) |
 | Art | Byte-Stream, Duplex |
 | Kodierung | UTF-8 |
 | Rahmen | eine JSON-Nachricht pro Zeile, abgeschlossen mit `\n` (`\r\n` wird akzeptiert, leere Zeilen ignoriert) |
@@ -92,12 +169,16 @@ Der Rust-Client sucht außerdem `EMBERWICK_RUNTIME_EXE` (Umgebungsvariable, für
 ## Sicherheit
 
 - **Nur der eigene Benutzer.** Die Pipe hat eine Zugriffsliste mit genau einem Eintrag: der SID des angemeldeten
-  Benutzers (`D:P(A;;GA;;;<SID>)`). Andere Benutzer, Dienste und Programme mit anderem Konto kommen nicht hinein.
+  Benutzers. Er ist auch ihr Besitzer, selbst wenn die Laufzeit mit Administratorrechten läuft
+  (`O:<SID>D:P(A;;GA;;;<SID>)`). Andere Benutzer, Dienste und Programme mit anderem Konto kommen nicht hinein.
 - **Kein Netzwerk.** `PIPE_REJECT_REMOTE_CLIENTS`: Verbindungen von anderen Rechnern (SMB) lehnt Windows ab.
 - **Kein Hijacking.** Die Laufzeit legt die Pipe mit `FILE_FLAG_FIRST_PIPE_INSTANCE` an. Hat ein anderes Programm den
   Namen schon belegt, scheitert das, und die Laufzeit beendet sich (Log-Eintrag), statt eine fremde Pipe
   mitzubenutzen. Clients verbinden sich mit `SECURITY_IDENTIFICATION`, damit ein fremder Pipe-Besitzer nicht in ihrem
-  Namen handeln kann.
+  Namen handeln kann. Der Rust-Client prüft nach dem Verbinden außerdem den Besitzer der Pipe
+  (`GetSecurityInfo`, `OWNER_SECURITY_INFORMATION`): Gehört sie nicht dem eigenen Benutzer, trennt er und meldet
+  „Ein fremdes Programm belegt den Namen der lokalen KI-Laufzeit“. Den Benutzer als Besitzer eintragen kann nur er
+  selbst oder ein Administrator.
 - **Dateipfade** liest die Laufzeit mit den Rechten des Benutzers, also genau die Dateien, die der Client selbst lesen
   könnte. Pfade müssen absolut sein.
 - **Keine Inhalte im Log.** Das Log (`%LOCALAPPDATA%\Emberwick\logs\runtime.log`) enthält Client-Namen, PIDs,
@@ -110,8 +191,14 @@ Der Rust-Client sucht außerdem `EMBERWICK_RUNTIME_EXE` (Umgebungsvariable, für
 - Grenzen gegen versehentliche Überlast: 64 MiB pro Nachricht, 40 Megapixel pro Bild, 256 MB pro Bilddatei,
   60 Minuten Audio.
 
-Pipe-Namen sind rechnerweit; deshalb endet der Name auf die SID des Benutzers. Bei mehreren gleichzeitig angemeldeten
-Benutzern hat jeder seine eigene Laufzeit, keiner sieht die Pipe des anderen als „Zugriff verweigert“.
+**Der Pipe-Name ist keine Sicherheitsgrenze, und er war es nie.** Jeder Benutzer des Rechners kann ihn ausrechnen
+(Konto oder SID sind kein Geheimnis: SIDs stehen etwa in der Profilliste der Registry) und eine Pipe dieses Namens
+anlegen, solange sie frei ist. Was schützt, sind die Zugriffsliste, `FILE_FLAG_FIRST_PIPE_INSTANCE` und die Prüfungen
+der Clients oben. Der Name sorgt nur für Eindeutigkeit: Pipe-Namen gelten rechnerweit, und bei mehreren gleichzeitig
+angemeldeten Benutzern hat jeder seine eigene Laufzeit; keiner sieht die Pipe des anderen als „Zugriff verweigert“.
+Der Wechsel von der SID zum Hash des Kontos ändert nur, wie Clients den Namen finden. Ein Client, der
+den Besitzer nicht prüfen kann (Node ohne natives Modul), verlässt sich darauf, dass kein anderer gleichzeitig
+angemeldeter Benutzer den Namen vorher belegt hat; das war mit der SID im Namen genauso.
 
 ## Module
 
@@ -1138,37 +1225,22 @@ Was das nicht verhindert: Schadsoftware unter demselben Konto kann `folders.json
 
 ## Beispiel: Node.js (z. B. in einem Obsidian-Plugin)
 
-Obsidian-Plugins laufen auf dem Desktop in Electron und dürfen Nodes `net` und `child_process` verwenden.
+Obsidian-Plugins laufen auf dem Desktop in Electron. Das Beispiel braucht nur Nodes `net`, `crypto` und `readline`
+und Electrons `shell`; es startet kein Programm selbst (kein `child_process`), liest nicht in der Registry und
+startet die Laufzeit über den Link `emberwick-runtime:`.
 
 ```js
 const net = require("net");
+const crypto = require("crypto");
 const readline = require("readline");
-const { execFileSync, spawn } = require("child_process");
+const { shell } = require("electron");
 
-const REG_KEY = "HKCU\\Software\\Emberwick\\Runtime";
-
-// Ein Wert, den der Installer unter REG_KEY eingetragen hat ("Path" oder "Pipe").
-function registryValue(name) {
-  try {
-    const out = execFileSync("reg", ["query", REG_KEY, "/v", name], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-    const m = out.match(new RegExp(`${name}\\s+REG_SZ\\s+(.+)`));
-    return m ? m[1].trim() : null;
-  } catch {
-    return null;
-  }
-}
-
-// Die Pipe gehört dem angemeldeten Benutzer: Ihr Name endet auf seine SID.
+// Die Pipe gehört dem angemeldeten Benutzer; ihr Name ist ein Hash seines Kontos (siehe "Pipe-Name").
 function pipePath() {
-  const registered = registryValue("Pipe");
-  if (registered) return registered;
-  // Ohne Installer (Entwicklerstand): SID selbst ermitteln, Ausgabe "domäne\name","S-1-5-…".
-  const csv = execFileSync("whoami", ["/user", "/fo", "csv", "/nh"], { encoding: "utf8" });
-  const sid = csv.trim().split(",").pop().replace(/"/g, "");
-  return `\\\\.\\pipe\\Emberwick.Runtime.${sid}`;
+  const account = `${process.env.USERDOMAIN ?? ""}\\${process.env.USERNAME ?? ""}`;
+  const key = account.replace(/[A-Z]/g, (c) => c.toLowerCase()); // nur A-Z, alles andere bleibt
+  const hash = crypto.createHash("sha256").update(key, "utf8").digest("hex").slice(0, 16);
+  return `\\\\.\\pipe\\Emberwick.Runtime.${hash}`;
 }
 
 function openPipe() {
@@ -1179,7 +1251,7 @@ function openPipe() {
   });
 }
 
-// Verbindet sich; fehlt die Pipe, startet es die Laufzeit und versucht es erneut.
+// Verbindet sich; fehlt die Pipe, öffnet es den Link, der die Laufzeit startet, und versucht es erneut.
 async function connectSocket(timeoutMs = 15000) {
   const deadline = Date.now() + timeoutMs;
   let started = false;
@@ -1187,11 +1259,13 @@ async function connectSocket(timeoutMs = 15000) {
     try {
       return await openPipe();
     } catch (e) {
-      if (e.code !== "ENOENT" || Date.now() > deadline) throw e;
+      if (e.code !== "ENOENT") throw e;
+      if (Date.now() > deadline) {
+        throw new Error("Die lokale KI-Laufzeit startet nicht. Ist Emberwick installiert?");
+      }
       if (!started) {
-        const exe = registryValue("Path");
-        if (!exe) throw new Error("Die lokale KI-Laufzeit ist nicht installiert.");
-        spawn(exe, ["--runtime"], { detached: true, stdio: "ignore" }).unref();
+        // In Obsidian geht auch window.open("emberwick-runtime:").
+        await shell.openExternal("emberwick-runtime:");
         started = true;
       }
       await new Promise((r) => setTimeout(r, 50));

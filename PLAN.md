@@ -24,10 +24,10 @@ Der Name steht nur in den Konstanten von `crates/core/src/app.rs`, in Crate- und
 `.rc`-Dateien, Packaging-Skripten, CI und Doku; ein weiteres Umbenennen ist Suchen und Ersetzen von `Emberwick`,
 `emberwick` und `EMBERWICK`. Daraus folgen Ordner (`%LOCALAPPDATA%\Emberwick`, `%APPDATA%\Emberwick`,
 `%LOCALAPPDATA%\Programs\Emberwick`), Registry (`HKCU\Software\Emberwick`, Deinstallationseintrag und Autostart-Wert
-`Emberwick`), Sparse-Paket (`Emberwick.App`, Herausgeber `CN=Emberwick`, Protokoll `emberwick-copilotkey`), Pipe
-(`Emberwick.Runtime.<SID>`) und Umgebungsvariablen (`EMBERWICK_*`). Eine Installation unter dem alten Namen wird
-nicht übernommen: vorher deinstallieren, dann neu installieren (Modelle lassen sich vorher nach
-`%LOCALAPPDATA%\Emberwick\models\` verschieben).
+`Emberwick`), Sparse-Paket (`Emberwick.App`, Herausgeber `CN=Emberwick`, Protokoll `emberwick-copilotkey`), Link
+`emberwick-runtime:`, Pipe (`Emberwick.Runtime.<Hash des Kontos>`) und Umgebungsvariablen (`EMBERWICK_*`). Eine
+Installation unter dem alten Namen wird nicht übernommen: vorher deinstallieren, dann neu installieren (Modelle lassen
+sich vorher nach `%LOCALAPPDATA%\Emberwick\models\` verschieben).
 
 ## Entscheidungen
 
@@ -105,11 +105,22 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
   Oberfläche fehlt noch). `runtime.modules` liefert die Manifeste, damit Apps ihre Pflicht- und optionalen Module
   prüfen können. Dazu `embed` und `index` (semantische Suche), `tts` (Sprachausgabe) und `wakeword` (Weckwort).
 - **Schnittstelle:**
-  - JSON-RPC 2.0 als zeilenweises UTF-8-JSON über die Named Pipe `\\.\pipe\Emberwick.Runtime.<SID>`: Pipe-Namen
-    sind rechnerweit, mit der SID hat jeder angemeldete Benutzer seine eigene Laufzeit. Der Installer trägt den
-    vollständigen Namen zusätzlich unter `HKCU\Software\Emberwick\Runtime` (`Pipe`) ein.
-  - Zugriff nur für den eigenen Benutzer (ACL), keine Verbindungen übers Netz (`PIPE_REJECT_REMOTE_CLIENTS`), erste
-    Instanz exklusiv (`FILE_FLAG_FIRST_PIPE_INSTANCE`).
+  - JSON-RPC 2.0 als zeilenweises UTF-8-JSON über die Named Pipe `\\.\pipe\Emberwick.Runtime.<h>`, `<h>` = die
+    ersten 16 Hex-Zeichen von SHA-256 über `<Domäne>\<Benutzer>` (A–Z klein). Pipe-Namen sind rechnerweit, so hat
+    jeder angemeldete Benutzer seine eigene Laufzeit. Laufzeit und Rust-Client nehmen das Konto aus dem Token
+    (`LookupAccountSidW`), andere Clients aus `USERDOMAIN` und `USERNAME`; Windows setzt beides aus demselben Konto.
+    Vorher stand die SID im Namen; die herauszufinden braucht in Node `whoami.exe` oder die Registry, und Obsidians
+    Prüfung bemängelt Plugins, die Programme starten. Der Installer trägt den vollständigen Namen zusätzlich unter
+    `HKCU\Software\Emberwick\Runtime` (`Pipe`) ein. Einzelheiten und Testvektoren in `docs/runtime-api.md`
+    („Pipe-Name“).
+  - Zugriff nur für den eigenen Benutzer (ACL, der Benutzer ist auch Besitzer), keine Verbindungen übers Netz
+    (`PIPE_REJECT_REMOTE_CLIENTS`), erste Instanz exklusiv (`FILE_FLAG_FIRST_PIPE_INSTANCE`); der Rust-Client
+    verbindet sich mit `SECURITY_IDENTIFICATION` und nur, wenn die Pipe dem Benutzer gehört. Der Name selbst schützt
+    nichts, er macht die Laufzeit nur pro Benutzer eindeutig.
+  - Start ohne eigenes Programm: Clients, die nichts starten dürfen (Obsidian-Plugin), öffnen den Link
+    `emberwick-runtime:`. Der Installer registriert ihn pro Benutzer unter `HKCU\Software\Classes` mit festem Befehl
+    `"<emberwick.exe>" --runtime`, ohne `%1`: Der Link erreicht das Programm nie, und ein Start schadet nicht (läuft
+    schon eine Laufzeit, endet die neue; sonst endet sie nach 10 s ohne Clients).
   - Fortschritt und Live-Ergebnisse kommen als Notifications. Bilder und Audio gehen als Dateipfad oder Base64.
   - Node/Electron (Obsidian) erreicht Named Pipes direkt über `net.connect`; eine HTTP-Brücke ist deshalb nicht
     nötig und bleibt höchstens eine spätere Option.

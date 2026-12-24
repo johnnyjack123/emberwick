@@ -113,6 +113,38 @@ mit Attrappen (Auswahl, Hintergrund eines Ordners) und prüft die Kommandozeile,
 durchsuchen“ direkt im Menü; dasselbe auf freier Fläche in einem offenen Ordner; „Weitere Optionen anzeigen“ zeigt
 den Eintrag genau einmal; mehrere markierte Ordner, eine Datei, eine ZIP-Datei und „Dieser PC“ zeigen ihn nicht.
 
+## Link für die Laufzeit (`emberwick-runtime:`)
+
+Clients, die keine Programme starten dürfen (das Obsidian-Plugin „Emberwick Search“ kommt ohne `child_process` aus),
+starten die KI-Laufzeit, indem sie den Link `emberwick-runtime:` öffnen; den Pipe-Namen rechnen sie aus `USERDOMAIN`
+und `USERNAME` aus (`docs/runtime-api.md`, „Pipe-Name“ und „Start über den Link“). Das Setup registriert den Link
+pro Benutzer unter `HKCU\Software\Classes\emberwick-runtime`: (Standard) „URL:Emberwick Runtime (lokale
+KI-Laufzeit starten)“ bzw. „… (start the local AI runtime)“, `URL Protocol` leer, `shell\open\command` =
+`"<Programmordner>\emberwick.exe" --runtime`. Einen älteren Eintrag löscht es vorher samt Unterschlüsseln, damit
+nichts anderes (ein `DelegateExecute`, ein weiteres Verb) bestimmt, was der Link tut. `uninstall.exe` entfernt den
+Schlüssel, wenn sein Befehl in den Programmordner zeigt; `--dry-run` protokolliert beides nur.
+
+- **Kein `%1`:** Der Link erreicht das Programm nie, also kann eine Website keine Argumente einschleusen. Ein Start
+  ist harmlos: Läuft schon eine Laufzeit, endet die neue über die Sperre; sonst wartet sie ohne Fenster und Arbeit
+  auf Clients und endet nach etwa 10 s. Ihren Arbeitsordner setzt sie auf den Programmordner, damit sie nicht den
+  Ordner des Programms belegt, das den Link geöffnet hat.
+- **Warum nicht im Paket:** Ein zweites `windows.protocol` neben `emberwick-copilotkey` gäbe es nur mit registriertem
+  Paket, also nur mit vertrautem Zertifikat, und Windows reicht bei Paket-Protokollen den Link als Argument an das
+  Programm (so kommt `emberwick-copilotkey://?state=Tap` an). Der klassische Eintrag gilt immer, mit festem Befehl.
+- **Paket-Identität:** Sie hängt an der Programmdatei, nicht am Startweg. `emberwick.exe` trägt das `<msix>`-Element;
+  ist das Paket registriert, bekommt jeder Start aus dem Programmordner die Identität `Emberwick.App`, ob ein Client
+  es per `CreateProcess` startet, die geplante Aufgabe über `--index-sync` oder Windows über den Link
+  (`ShellExecute`). Ohne Paket hat keiner sie. Der Pipe-Name hängt nicht davon ab: Das Paket läuft mit `mediumIL`
+  und `runFullTrust`, nicht in einem AppContainer, also liegen Pipe und Sperre (`Local\…`) im normalen Namensraum
+  der Sitzung; `unvirtualizedResources` leitet weder Registry noch Dateien um; und den Namen nimmt die Laufzeit aus
+  ihrem Token, nicht aus der geerbten Umgebung.
+- **Container:** Was der „Vorfall 24.12.“ oben beschreibt, gilt für eine über den Link gestartete Laufzeit genauso:
+  Baut Windows den Container des Pakets ab, endet auch sie. Ein Client, der danach keine Pipe findet, öffnet den
+  Link erneut.
+- **Entwicklerstand:** `register-dev.ps1` und `register-signed.ps1` biegen nur das Paket um; der Link zeigt weiter
+  auf den Programmordner des Setups und fehlt ohne Setup. Geprüft wird er ohne Registrierung:
+  `cargo test -p emberwick-setup protocol` (Schlüssel, Befehl ohne Platzhalter, Probelauf ändert nichts).
+
 ## Entwickler-Registrierung (ohne Signatur)
 
 Voraussetzung: Entwicklermodus (*Einstellungen › System › Für Entwickler*). Keine Adminrechte nötig.
@@ -252,8 +284,9 @@ Alles für den angemeldeten Nutzer und ohne Adminrechte, außer dem Zertifikat (
    ein vorhandenes bleibt) in `%APPDATA%\Emberwick\config.toml`,
 6. setzt den Autostart `HKCU\…\Run\Emberwick` (derselbe Wert, den `emberwick.exe` selbst schreibt), trägt die
    KI-Laufzeit unter `HKCU\Software\Emberwick\Runtime` ein (`Path` = `emberwick.exe`, `Pipe`, `Manager` =
-   `emberwick-runtime-manager.exe`, die einzige Verwaltung, die Freigaben erteilen darf) und schreibt den
-   Deinstallationseintrag `HKCU\…\Uninstall\Emberwick`,
+   `emberwick-runtime-manager.exe`, die einzige Verwaltung, die Freigaben erteilen darf), registriert den Link
+   `emberwick-runtime:` (siehe „Link für die Laufzeit“) und schreibt den Deinstallationseintrag
+   `HKCU\…\Uninstall\Emberwick`,
 7. startet den Hintergrundprozess und lädt, nur wenn `--models` welche nennt, diese Modelle nach
    `%LOCALAPPDATA%\Emberwick\models\` (vorhandene werden per SHA-256 geprüft, nicht neu geladen).
    Der Dialog fragt nicht nach Modellen: Er installiert Programm und KI-Laufzeit, die Modelle lädt
@@ -261,7 +294,7 @@ Alles für den angemeldeten Nutzer und ohne Adminrechte, außer dem Zertifikat (
 
 Ein erneuter Start aktualisiert an Ort und Stelle und fragt nicht noch einmal nach der Copilot-Taste
 (die Wahl steht im Deinstallationseintrag). `uninstall.exe` entfernt Programmordner, beide Verknüpfungen,
-den statischen Explorer-Eintrag, Autostart, den Eintrag der Laufzeit, Deinstallationseintrag, die geplante Aufgabe für den Suchindex (`\Emberwick\Index Sync <SID>`, legt
+den statischen Explorer-Eintrag, Autostart, den Eintrag der Laufzeit, den Link `emberwick-runtime:`, Deinstallationseintrag, die geplante Aufgabe für den Suchindex (`\Emberwick\Index Sync <SID>`, legt
 die Laufzeit mit dem ersten freigegebenen Ordner an) und das Paket (nur, wenn es auf den Programmordner zeigt) und fragt,
 ob Verlauf, Einstellungen, Modelle und API-Schlüssel auch weg sollen. Das Zertifikat bleibt
 vertrauenswürdig (Entfernen bräuchte wieder Adminrechte).
@@ -415,5 +448,6 @@ Geheimnissen dort und `environment: signing` am Job.
 Paketname und Herausgeber stehen an drei Stellen, die übereinstimmen müssen:
 `AppxManifest.xml` (`Identity`), `apps/emberwick/app.manifest` (`<msix>`) und `crates/core/src/app.rs`
 (`PACKAGE_NAME`, `PACKAGE_PUBLISHER`). Das Protokoll `emberwick-copilotkey` steht im Manifest und in
-`app.rs` (`COPILOT_PROTOCOL`). Ein neuer Herausgeber (Betreff des Zertifikats) ergibt eine neue
+`app.rs` (`COPILOT_PROTOCOL`); der Link `emberwick-runtime:` nur in `app.rs` (`RUNTIME_PROTOCOL`), andere Programme
+(das Obsidian-Plugin) öffnen ihn aber unter diesem Namen. Ein neuer Herausgeber (Betreff des Zertifikats) ergibt eine neue
 Paketfamilie: Nutzer müssen die App dann in den Einstellungen erneut für die Copilot-Taste auswählen.
