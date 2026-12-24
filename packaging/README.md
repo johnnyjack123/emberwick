@@ -358,8 +358,8 @@ je Architektur `tests` und `setup`.
 
 - `tests`: Rust 1.100.0 über rustup, Clippy (`--workspace --all-targets`, `-D warnings`, dazu
   `-D clippy::disallowed_methods -D clippy::disallowed_types` für die Regeln aus `clippy.toml`: kein direkter
-  Dateizugriff, siehe `docs/files.md`), auf x64 fsguards Bypass-Scan (`tools/bypass_scan.py` am Tag aus
-  `FSGUARD_TAG`), Tests
+  Dateizugriff, siehe `docs/files.md`), auf x64 fsguards Bypass-Scan (`tools/bypass_scan.py` am Commit aus
+  `FSGUARD_REF`), Tests
   (`cargo test --workspace --profile ci -- --test-threads=1`). Das Profil `ci` optimiert wie
   `release`, aber ohne `lto = "fat"`, das nur die ausgelieferten Programme kleiner macht und beim
   Linken jedes einzelnen Test-Binarys den Großteil der Zeit kostete. Die Zusammenfassung eines Laufs
@@ -377,17 +377,31 @@ ausgelieferten Programme ist gewollt (Größe, RAM). Bei einem privaten Repo zä
 Freikontingent des Kontos (Windows-Runner nach GitHubs Preisliste mit Faktor), bei einem öffentlichen
 nicht.
 
-**Updates von fsguard:** Renovate (`renovate.json`) beobachtet nur fsguard und öffnet für jede neue
-Version einen Pull Request auf `renovate/fsguard`, der `Cargo.toml`, `Cargo.lock` und `FSGUARD_TAG` in den
-Workflows gemeinsam anhebt (frühestens zwei Tage nach dem Release). Der PR startet `build.yml`;
-Patch-Versionen führt Renovate zusammen, sobald der Lauf grün ist, Minor- und Major-Versionen warten auf
-eine Prüfung von Hand. Renovate braucht dafür entweder die Mend-Renovate-App am Repo oder einen
+**Updates von fsguard:** fsguard ist als Commit festgelegt, der Tag steht als Kommentar dahinter
+(`rev = "<commit>" } # v1.0.0` in `crates/core/Cargo.toml`, `FSGUARD_REF: <commit> # v1.0.0` in beiden
+Workflows): Ein Tag lässt sich verschieben, ein Commit nicht. Renovate (`renovate.json`, aus fsguards Vorlage
+von v1.0.0) beobachtet nur fsguard und öffnet für jede neue Version einen Pull Request auf `renovate/fsguard`,
+frühestens zwei Tage nachdem GitHub das Release veröffentlicht hat. Er schreibt Commit und Tag-Kommentar in
+`Cargo.toml` und die Workflows, aber nicht `Cargo.lock`; weil `build.yml` mit `--locked` baut, ist der Lauf
+rot, bis jemand auf dem Branch nachzieht:
+
+```powershell
+git switch renovate/fsguard
+cargo update -p fsguard
+git commit -am "build(deps): update Cargo.lock for fsguard"
+git push
+```
+
+Der PR startet `build.yml`; Patch-Versionen führt Renovate danach zusammen, sobald der Lauf grün ist,
+Minor- und Major-Versionen warten auf eine Prüfung von Hand. Ändert ein PR nur den Commit einer
+unveränderten Version, wurde ihr Tag verschoben: nicht zusammenführen, sondern melden (Renovate schreibt das
+in den PR). Renovate braucht dafür entweder die Mend-Renovate-App am Repo oder einen
 selbst betriebenen Lauf mit einem eigenen Token (PRs mit dem `GITHUB_TOKEN` starten keine Workflows).
 GitHubs eigenes Auto-Merge (`platformAutomerge`) setzt „Allow auto-merge“ und eine Branch-Regel mit
 `build.yml` als Pflichtprüfung voraus; ohne sie führt Renovate den PR bei seinem nächsten Lauf selbst
 zusammen. Unabhängig davon prüft `fsguard-update.yml` jeden Montag und auf Knopfdruck
 (`gh workflow run fsguard-update.yml --ref main`), ob es eine neuere Version gibt, und schlägt fehl,
-wenn eine davon eine Sicherheitskorrektur ist.
+wenn eine davon eine Sicherheitskorrektur ist oder die Releases nicht abrufbar sind.
 
 **Was der Runner lädt:**
 
