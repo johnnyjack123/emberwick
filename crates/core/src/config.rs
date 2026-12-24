@@ -429,8 +429,8 @@ pub struct Speech {
     /// Erkennungsmodell. Parakeet ist genauer und schneller, Whisper braucht weniger Arbeitsspeicher.
     /// en: Recognition model. Parakeet is more accurate and faster, Whisper needs less memory.
     pub engine: SpeechEngineKind,
-    /// Sprache der Eingabe (ISO-Code, z. B. „de“). Leer = automatisch erkennen.
-    /// en: Spoken language (ISO code, such as "en"). Empty = detect automatically.
+    /// Sprache der Eingabe (ISO-Code, z. B. „de“), nur für Whisper; Parakeet erkennt sie selbst. Leer = automatisch erkennen.
+    /// en: Spoken language (ISO code, such as "en"), for Whisper only; Parakeet detects it by itself. Empty = detect automatically.
     pub language: String,
     /// Nach so viel Stille (ms) wird ein Satz abgeschlossen und erkannt.
     /// en: After this much silence (ms), a sentence is closed and recognized.

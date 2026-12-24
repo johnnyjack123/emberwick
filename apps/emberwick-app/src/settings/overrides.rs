@@ -653,8 +653,10 @@ pub fn field(path: &str) -> FieldOverride {
         "speech.language" => FieldOverride {
             label: Some(t("Sprache", "Spoken language")),
             help: Some(t(
-                "Sprachcode wie „de“ oder „en“. Leer = automatisch erkennen.",
-                "Language code such as \"en\" or \"de\". Empty = detect automatically.",
+                "Nur für Whisper: Sprachcode wie „de“ oder „en“, leer = automatisch erkennen. \
+                 Parakeet erkennt die Sprache immer selbst.",
+                "Whisper only: language code such as \"en\" or \"de\", empty = detect \
+                 automatically. Parakeet always detects the language by itself.",
             )),
             glyph: GLOBE,
             control: Some(Control::Language),

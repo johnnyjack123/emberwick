@@ -26,6 +26,8 @@ pub struct WhisperEngine {
     name: String,
     /// Shrink the encoder window for partial results (see `audio_ctx_for`).
     pub fast_partials: bool,
+    /// ISO code of the spoken language; `None` lets Whisper detect it per utterance.
+    language: Option<String>,
 }
 
 impl WhisperEngine {
@@ -61,12 +63,22 @@ impl WhisperEngine {
             threads: threads as i32,
             name: format!("whisper/{name}"),
             fast_partials: true,
+            language: None,
         })
+    }
+
+    /// The spoken language (`speech.language`); empty or `None` = detect it.
+    pub fn set_language(&mut self, code: Option<&str>) {
+        self.language = code
+            .map(str::trim)
+            .filter(|c| !c.is_empty())
+            .map(str::to_ascii_lowercase);
     }
 
     fn run(&mut self, pcm: &[f32], audio_ctx: i32) -> Result<Transcript, SpeechError> {
         let mut p = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
-        p.set_language(Some("de"));
+        // "auto" makes whisper.cpp detect the language of each utterance.
+        p.set_language(Some(self.language.as_deref().unwrap_or("auto")));
         p.set_n_threads(self.threads);
         p.set_translate(false);
         // Every utterance is independent; carrying context between calls

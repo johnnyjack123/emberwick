@@ -94,8 +94,13 @@ pub enum EngineChoice {
     /// Model folder with `nemo128.onnx`, `encoder-model.int8.onnx`,
     /// `decoder_joint-model.int8.onnx` and `vocab.txt`.
     Parakeet { model_dir: PathBuf, threads: usize },
-    /// A ggml model file, e.g. `ggml-small-q8_0.bin`.
-    Whisper { model: PathBuf, threads: usize },
+    /// A ggml model file, e.g. `ggml-small-q8_0.bin`; `language` is the spoken language
+    /// (ISO code), `None` to detect it.
+    Whisper {
+        model: PathBuf,
+        threads: usize,
+        language: Option<String>,
+    },
     /// Anything else, e.g. a test double.
     Custom { name: String, load: EngineLoader },
 }
@@ -112,8 +117,19 @@ impl EngineChoice {
             EngineKind::Whisper => Self::Whisper {
                 model: models.whisper_model("small-q8_0"),
                 threads: 8,
+                language: None,
             },
         }
+    }
+
+    /// The spoken language (`speech.language`, empty = detect). Only Whisper takes it:
+    /// Parakeet always detects the language by itself.
+    pub fn with_language(mut self, code: &str) -> Self {
+        if let Self::Whisper { language, .. } = &mut self {
+            let code = code.trim();
+            *language = (!code.is_empty()).then(|| code.to_ascii_lowercase());
+        }
+        self
     }
 
     pub fn kind(&self) -> Option<EngineKind> {
@@ -150,9 +166,15 @@ impl EngineChoice {
                 )?))
             }
             #[cfg(feature = "whisper")]
-            Self::Whisper { model, threads } => Ok(Box::new(crate::whisper::WhisperEngine::load(
-                &model, threads,
-            )?)),
+            Self::Whisper {
+                model,
+                threads,
+                language,
+            } => {
+                let mut engine = crate::whisper::WhisperEngine::load(&model, threads)?;
+                engine.set_language(language.as_deref());
+                Ok(Box::new(engine))
+            }
             #[cfg(not(feature = "whisper"))]
             Self::Whisper { .. } => Err(SpeechError::EngineUnavailable("Whisper")),
             Self::Custom { load, .. } => load(),
@@ -168,10 +190,15 @@ impl fmt::Debug for EngineChoice {
                 .field("model_dir", model_dir)
                 .field("threads", threads)
                 .finish(),
-            Self::Whisper { model, threads } => f
+            Self::Whisper {
+                model,
+                threads,
+                language,
+            } => f
                 .debug_struct("Whisper")
                 .field("model", model)
                 .field("threads", threads)
+                .field("language", language)
                 .finish(),
             Self::Custom { name, .. } => f
                 .debug_struct("Custom")
@@ -207,5 +234,19 @@ mod tests {
             EngineKind::Whisper.is_available(),
             cfg!(feature = "whisper")
         );
+    }
+
+    #[test]
+    fn only_whisper_takes_the_spoken_language() {
+        let models = ModelPaths::new(PathBuf::from(r"C:\m"));
+        let lang = |c: EngineChoice| match c {
+            EngineChoice::Whisper { language, .. } => language,
+            _ => Some("-".into()),
+        };
+        let whisper = || EngineChoice::recommended(EngineKind::Whisper, &models);
+        assert_eq!(lang(whisper().with_language(" EN ")), Some("en".into()));
+        assert_eq!(lang(whisper().with_language("")), None, "empty = detect");
+        let parakeet = EngineChoice::recommended(EngineKind::Parakeet, &models).with_language("en");
+        assert!(matches!(parakeet, EngineChoice::Parakeet { .. }));
     }
 }

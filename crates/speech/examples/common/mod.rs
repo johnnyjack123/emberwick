@@ -70,7 +70,7 @@ pub fn engine_choice(args: &Args) -> Result<EngineChoice, emberwick_speech::Spee
         EngineChoice::Parakeet { threads, .. } => {
             *threads = args.num("threads", *threads as u64) as usize
         }
-        EngineChoice::Whisper { model, threads } => {
+        EngineChoice::Whisper { model, threads, .. } => {
             *threads = args.num("threads", *threads as u64) as usize;
             if let Some(name) = args.get("whisper-model") {
                 *model = models.whisper_model(name);

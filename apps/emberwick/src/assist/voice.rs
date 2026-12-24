@@ -108,7 +108,7 @@ impl Voice {
             Source::Samples { pcm, realtime } => AudioInput::Samples { pcm, realtime },
         };
         let mut dc = DictationConfig::new(
-            EngineChoice::recommended(kind, &models),
+            EngineChoice::recommended(kind, &models).with_language(&cfg.language),
             models.silero_vad(),
             OrtRuntime::Dll(emberwick_core::paths::ort_dll()),
         );

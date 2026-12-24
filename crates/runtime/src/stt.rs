@@ -56,7 +56,7 @@ fn model_paths() -> ModelPaths {
 }
 
 fn choice(cfg: &Config) -> EngineChoice {
-    EngineChoice::recommended(engine_kind(cfg), &model_paths())
+    EngineChoice::recommended(engine_kind(cfg), &model_paths()).with_language(&cfg.speech.language)
 }
 
 fn speech_error(e: SpeechError) -> RpcError {
