@@ -12,6 +12,7 @@ mod jobs;
 mod mock;
 mod options;
 mod pill;
+mod read_aloud;
 mod snapshot;
 mod voice;
 

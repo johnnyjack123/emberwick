@@ -15,6 +15,7 @@ emberwick-ocr = { path = "../../crates/ocr" }
 emberwick-runtime = { path = "../../crates/runtime" }
 emberwick-speech = { path = "../../crates/speech" }
 emberwick-store = { path = "../../crates/store" }
+emberwick-tts = { path = "../../crates/tts" }
 emberwick-ui = { path = "../../crates/ui" }
 # Already in the graph through emberwick-net; the assistant's mock server reads requests with it.
 serde_json = "1"

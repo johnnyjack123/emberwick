@@ -18,11 +18,14 @@
 //! --auto-ask <text>        type and send a question at start
 //! --auto-screen <text|image>  press the screen button and choose (needs --screen-image)
 //! --auto-followup <text>   send a follow-up once the first answer is complete
-//! --auto-close             close once the last answer is complete
+//! --auto-close             close once the last answer is complete (and read aloud)
+//! --read-aloud <off|voice|always>  instead of the setting `assistant.read_aloud`
+//! --tts-silent             read aloud into nothing (measurements; nothing is heard)
 //! ```
 
 use std::path::PathBuf;
 
+use emberwick_core::config::ReadAloud;
 use emberwick_core::ipc::Command;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,6 +58,8 @@ pub struct Options {
     pub auto_screen: Option<ScreenChoice>,
     pub auto_followup: Option<String>,
     pub auto_close: bool,
+    pub read_aloud: Option<ReadAloud>,
+    pub tts_silent: bool,
 }
 
 impl Options {
@@ -120,6 +125,17 @@ impl Options {
                 }
                 "--auto-followup" => o.auto_followup = value("--auto-followup"),
                 "--auto-close" => o.auto_close = true,
+                "--read-aloud" => {
+                    let v = value("--read-aloud");
+                    o.read_aloud = ReadAloud::ALL
+                        .iter()
+                        .copied()
+                        .find(|r| Some(r.as_str()) == v.as_deref());
+                    if o.read_aloud.is_none() {
+                        problems.push(format!("--read-aloud {v:?} unbekannt"));
+                    }
+                }
+                "--tts-silent" => o.tts_silent = true,
                 _ => {}
             }
         }
@@ -192,9 +208,25 @@ mod tests {
 
     #[test]
     fn bad_values_are_reported() {
-        let (o, problems) = parse(&["--sim", "explode@1", "--mock-error", "x"]);
+        let (o, problems) = parse(&[
+            "--sim",
+            "explode@1",
+            "--mock-error",
+            "x",
+            "--read-aloud",
+            "loud",
+        ]);
         assert!(o.simulate.is_empty());
         assert_eq!(o.mock_failure, None);
-        assert_eq!(problems.len(), 2);
+        assert_eq!(o.read_aloud, None);
+        assert_eq!(problems.len(), 3);
+    }
+
+    #[test]
+    fn read_aloud_can_be_forced_and_silenced() {
+        let (o, problems) = parse(&["--read-aloud", "always", "--tts-silent"]);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(o.read_aloud, Some(ReadAloud::Always));
+        assert!(o.tts_silent);
     }
 }

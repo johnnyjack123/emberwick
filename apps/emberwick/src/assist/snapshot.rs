@@ -81,7 +81,7 @@ pub fn render_all(dir: &Path, opts: &Options) -> Result<()> {
         .as_deref()
         .and_then(|p| image::decode_file(p).ok())
         .map(|p| image::thumbnail(&p, 192, 120, true));
-    let states: [(&str, f64, Prepare); 14] = [
+    let states: [(&str, f64, Prepare); 15] = [
         ("listening", 1.2, listening),
         ("choice", 1.0, choice),
         ("choice-text-only", 1.0, choice_text_only),
@@ -98,6 +98,7 @@ pub fn render_all(dir: &Path, opts: &Options) -> Result<()> {
         ("tooltip-focus", 1.8, tooltip_focus),
         ("tooltip-choice", 1.8, tooltip_choice),
         ("tooltip-header", 2.2, tooltip_header),
+        ("reading", 2.2, reading),
     ];
     for mode in [Mode::Dark, Mode::Light] {
         let theme = Theme::new(mode, AccentPalette::DEFAULT);
@@ -320,6 +321,14 @@ fn tooltip_choice(p: &mut Pill, x: &Option<Pixels>) {
 fn tooltip_header(p: &mut Pill, x: &Option<Pixels>) {
     follow_up(p, x);
     p.demo_input.push((0.9, DemoInput::Hover(Control::Close)));
+}
+
+/// The answer is being read aloud: the speaker button turned into a stop
+/// button, with its tooltip.
+fn reading(p: &mut Pill, x: &Option<Pixels>) {
+    follow_up(p, x);
+    p.demo_reading = true;
+    p.demo_input.push((0.9, DemoInput::Hover(Control::Read)));
 }
 
 fn synthetic_thumb() -> Pixels {

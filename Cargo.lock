@@ -1399,6 +1399,7 @@ dependencies = [
  "emberwick-runtime",
  "emberwick-speech",
  "emberwick-store",
+ "emberwick-tts",
  "emberwick-ui",
  "serde_json",
  "windows 0.101.0",

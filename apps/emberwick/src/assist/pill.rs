@@ -26,7 +26,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{VK_BACK, VK_DELETE, VK_ESCAPE,
 use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
 use windows::core::Result;
 
-use emberwick_core::config::{Config, ScreenContext};
+use emberwick_core::config::{Config, ReadAloud as ReadMode, ScreenContext};
 use emberwick_core::i18n::Text;
 use emberwick_core::ipc::{Command, WorkerMode};
 use emberwick_core::tr;
@@ -53,6 +53,7 @@ use super::history::{self, HistAttachment, Op, Writer};
 use super::image::{self, Pixels};
 use super::jobs::{JobEvent, Jobs, ScreenInput};
 use super::options::{Options, ScreenChoice};
+use super::read_aloud::{self, Ended, ReadAloud};
 use super::voice::{self, Source, Voice, VoiceEvent};
 use super::{Wake, now_ms};
 use crate::worker::Ipc;
@@ -70,6 +71,8 @@ const BUTTON: f32 = 32.0;
 const ICON_ERROR: &str = "\u{E783}";
 const ICON_INFO: &str = "\u{E946}";
 const ICON_TEXT: &str = "\u{E8D2}";
+const ICON_SPEAKER: &str = "\u{E767}";
+const ICON_STOP_READING: &str = "\u{E71A}";
 
 const PLACEHOLDER: Text = Text::new("Frag mich etwas …", "Ask me anything…");
 /// An answer finishing without its window gets at most this long.
@@ -86,6 +89,8 @@ const TIP_MIC_STOP: Text = Text::new("Diktat beenden", "Stop dictation");
 const TIP_SEND: Text = Text::new("Senden (Eingabe)", "Send (Enter)");
 const TIP_STOP: Text = Text::new("Antwort stoppen", "Stop answer");
 const TIP_COPY: Text = Text::new("Antwort kopieren", "Copy answer");
+const TIP_READ: Text = Text::new("Vorlesen (Strg+Umschalt+U)", "Read aloud (Ctrl+Shift+U)");
+const TIP_READ_STOP: Text = Text::new("Vorlesen beenden (Esc)", "Stop reading (Esc)");
 const TIP_CLOSE: Text = Text::new("Schließen (Esc)", "Close (Esc)");
 const TIP_AS_TEXT: Text = Text::new(
     "Liest den Text auf dem Bildschirm jetzt einmalig lokal aus und schickt ihn mit deiner nächsten Frage.",
@@ -259,6 +264,7 @@ pub enum Control {
     Mic,
     Close,
     AsText,
+    Read,
 }
 
 pub struct Turn {
@@ -371,6 +377,11 @@ pub struct Pill<'a> {
     pub demo_streaming: bool,
     /// Snapshots: input delivered at the given second.
     pub demo_input: Vec<(f64, DemoInput)>,
+    read: ReadAloud,
+    /// Snapshots: draw as if the answer were being read aloud.
+    pub demo_reading: bool,
+    /// The question being sent was dictated (for `assistant.read_aloud = "voice"`).
+    asked_by_voice: bool,
     messages: Vec<Message>,
     pub turns: Vec<Turn>,
     has_image: bool,
@@ -397,6 +408,7 @@ pub struct Pill<'a> {
     mic_btn: Button,
     send_btn: Button,
     copy_btn: Button,
+    read_btn: Button,
     close_btn: Button,
     as_text: Button,
     as_image: Button,
@@ -444,6 +456,7 @@ impl<'a> Pill<'a> {
                 Some(BannerAction::OpenSettings),
             )
         });
+        let read = ReadAloud::new(s.opts.tts_silent, s.wake.clone());
         let mut pill = Pill {
             ipc: s.ipc,
             hwnd: s.hwnd,
@@ -466,6 +479,9 @@ impl<'a> Pill<'a> {
             stream: None,
             demo_streaming: false,
             demo_input: Vec::new(),
+            read,
+            demo_reading: false,
+            asked_by_voice: false,
             messages,
             turns: Vec::new(),
             has_image: false,
@@ -494,6 +510,7 @@ impl<'a> Pill<'a> {
                 .with_corner(16.0)
                 .with_tooltip(TIP_SEND.get()),
             copy_btn: Button::icon(icon::COPY).with_tooltip(TIP_COPY.get()),
+            read_btn: Button::icon(ICON_SPEAKER).with_tooltip(TIP_READ.get()),
             close_btn: Button::icon(icon::CANCEL).with_tooltip(TIP_CLOSE.get()),
             // Labelled, but what gets sent where is not obvious from the label.
             as_text: Button::new(tr!("Als Text", "As text")).with_tooltip(TIP_AS_TEXT.get()),
@@ -564,7 +581,56 @@ impl<'a> Pill<'a> {
             info!("Pille schließt: {why}");
             self.closing = true;
         }
+        // A closed pill does not keep talking.
+        self.read.stop("Pille schließt");
         cx.close();
+    }
+
+    // -------------------------------------------------------- read aloud
+
+    fn reading(&self) -> bool {
+        self.demo_reading || self.read.is_reading()
+    }
+
+    fn read_mode(&self) -> ReadMode {
+        self.opts
+            .read_aloud
+            .unwrap_or(self.config.assistant.read_aloud)
+    }
+
+    /// Reads the latest answer, from its start; a streaming one is followed.
+    fn read_answer(&mut self) {
+        let answer = self.current_answer();
+        let open = self.stream.is_some();
+        if answer.trim().is_empty() && !open {
+            return;
+        }
+        let question = self
+            .turns
+            .last()
+            .map(|t| t.question.clone())
+            .unwrap_or_default();
+        let req = read_aloud::request(&self.config, &question);
+        if let Err(e) = self.read.start(&answer, open, req) {
+            self.set_banner(BannerKind::Info, e, None);
+        }
+    }
+
+    fn toggle_reading(&mut self) {
+        if self.read.is_reading() {
+            self.read.stop("vom Nutzer");
+        } else {
+            self.read_answer();
+        }
+    }
+
+    fn poll_reading(&mut self, cx: &mut Cx) {
+        if let Some(ended) = self.read.poll() {
+            if let Ended::Failed(e) = ended {
+                self.set_banner(BannerKind::Info, e, None);
+            }
+            cx.redraw();
+        }
     }
 
     fn activate(&self) {
@@ -577,6 +643,7 @@ impl<'a> Pill<'a> {
     // ------------------------------------------------------------- voice
 
     fn start_voice(&mut self, mode: Mode) {
+        self.read.stop("Diktat beginnt");
         self.voice = None;
         self.voice_prefix = self.field.text();
         match start_voice(&self.config, mode, &mut self.wavs, self.opts, &self.wake) {
@@ -661,6 +728,7 @@ impl<'a> Pill<'a> {
             if let Some(t) = speech_end {
                 info!("Sprechende bis Absenden: {} ms", t.elapsed().as_millis());
             }
+            self.asked_by_voice = true;
             self.submit(q, cx);
         }
     }
@@ -842,6 +910,7 @@ impl<'a> Pill<'a> {
     // --------------------------------------------------------------- LLM
 
     fn submit(&mut self, text: String, cx: &mut Cx) {
+        let by_voice = std::mem::take(&mut self.asked_by_voice);
         let q = text.trim().to_string();
         if q.is_empty() {
             return;
@@ -857,11 +926,13 @@ impl<'a> Pill<'a> {
             // Sent as soon as the OCR or encoding is done.
             self.field.set_text(&q);
             self.pending_submit = Some(q);
+            self.asked_by_voice = by_voice;
             return;
         }
         if self.stream.is_some() {
             self.finish_stream(MessageStatus::Cancelled);
         }
+        self.read.stop("neue Frage");
 
         let mut attachment = self.attachment.take();
         let mut use_image = attachment.as_ref().is_some_and(|a| a.image.is_some());
@@ -936,6 +1007,18 @@ impl<'a> Pill<'a> {
                 .and_then(|a| a.text.as_deref())
                 .map_or(0, |t| t.chars().count())
         );
+        let read = match self.read_mode() {
+            ReadMode::Off => false,
+            ReadMode::Voice => by_voice,
+            ReadMode::Always => true,
+        };
+        if read {
+            // Starts before the first token, so the voice is loaded by then.
+            let req = read_aloud::request(&self.config, &q);
+            if let Err(e) = self.read.start("", true, req) {
+                self.set_banner(BannerKind::Info, e, None);
+            }
+        }
         self.stream = Some(Stream {
             session,
             model: model.clone(),
@@ -1018,6 +1101,7 @@ impl<'a> Pill<'a> {
                     s.answer.push_str(&c);
                     s.thinking = false;
                     self.scroll.content.push(&c);
+                    self.read.append(&c);
                 }
                 ChatEvent::Usage(u) => s.usage = Some(u),
                 ChatEvent::Error(e) => {
@@ -1059,6 +1143,11 @@ impl<'a> Pill<'a> {
         let Some(s) = self.stream.take() else {
             return;
         };
+        if status == MessageStatus::Done && s.error.is_none() {
+            self.read.finish();
+        } else {
+            self.read.stop("Antwort abgebrochen");
+        }
         // Dropping the session cancels it if it is still running.
         drop(s.session);
         let cfg = &self.config.assistant;
@@ -1147,6 +1236,16 @@ impl<'a> Pill<'a> {
                 meta,
                 status,
             });
+        }
+    }
+
+    fn has_answer(&self) -> bool {
+        match &self.stream {
+            Some(s) => !s.answer.trim().is_empty(),
+            None => self
+                .turns
+                .last()
+                .is_some_and(|t| !t.answer.trim().is_empty()),
         }
     }
 
@@ -1279,6 +1378,7 @@ impl<'a> Pill<'a> {
             && answered
             && all_asked
             && self.voice.is_none()
+            && !self.read.is_reading()
             && !self.turns.is_empty()
         {
             self.auto.close_at = Some(t + 0.6);
@@ -1304,6 +1404,7 @@ impl<'a> Pill<'a> {
             banner_btn,
             scroll,
             copy_btn,
+            read_btn,
             close_btn,
             choosing,
             attachment,
@@ -1325,6 +1426,7 @@ impl<'a> Pill<'a> {
         }
         if !turns.is_empty() {
             v.push(scroll);
+            v.push(read_btn);
             v.push(copy_btn);
             v.push(close_btn);
         }
@@ -1380,6 +1482,7 @@ impl<'a> Pill<'a> {
                     }
                 }
                 Action::Clicked(id) if id == self.close_btn.id() => self.close(cx, "X"),
+                Action::Clicked(id) if id == self.read_btn.id() => self.toggle_reading(),
                 Action::Clicked(id) if id == self.copy_btn.id() => {
                     let plain = emberwick_markdown::to_plain_text(&emberwick_markdown::parse(
                         &self.current_answer(),
@@ -1461,6 +1564,8 @@ impl<'a> Pill<'a> {
                 .set_rect(xywh(w - 8.0 - b, hd.top + by, b, b));
             self.copy_btn
                 .set_rect(xywh(w - 8.0 - 2.0 * b - 2.0, hd.top + by, b, b));
+            self.read_btn
+                .set_rect(xywh(w - 8.0 - 3.0 * b - 4.0, hd.top + by, b, b));
         }
         if let Some(a) = answer {
             self.scroll.set_rect(a);
@@ -1628,7 +1733,7 @@ impl<'a> Pill<'a> {
             .unwrap_or_default();
         if self.question_layout.is_none() {
             let wide = text::wide(&question);
-            let max_w = (self.copy_btn.bounds().left - 8.0 - 16.0).max(40.0);
+            let max_w = (self.read_btn.bounds().left - 8.0 - 16.0).max(40.0);
             // SAFETY: plain DirectWrite calls with valid arguments.
             unsafe {
                 let l = gfx
@@ -1655,6 +1760,7 @@ impl<'a> Pill<'a> {
                 th.c.text_primary,
             );
         }
+        self.read_btn.draw(dc)?;
         self.copy_btn.draw(dc)?;
         self.close_btn.draw(dc)?;
         if self.scroll.offset() > 0.5 {
@@ -1862,6 +1968,20 @@ impl Scene for Pill<'_> {
         if self.voice.is_some() && self.field.is_focused() && is_typing(e) {
             self.take_over_dictation();
         }
+        if self.read.is_reading() && is_typing(e) {
+            self.read.stop("Tippen");
+        }
+        if let Input::KeyDown { key, mods, .. } = e
+            && *key == b'U' as u16
+            && mods.ctrl_only()
+            && mods.shift
+        {
+            if self.has_conversation() {
+                self.toggle_reading();
+            }
+            self.handle_actions(cx);
+            return;
+        }
         let consumed = {
             let (router, mut ws) = self.widgets();
             router.dispatch(e, &mut ws, cx)
@@ -1873,6 +1993,8 @@ impl Scene for Pill<'_> {
             if self.choosing {
                 self.choosing = false;
                 self.focus_field(cx);
+            } else if self.read.is_reading() {
+                self.read.stop("Esc");
             } else {
                 self.close(cx, "Esc");
             }
@@ -1917,6 +2039,7 @@ impl Scene for Pill<'_> {
             self.poll_voice(cx);
             self.poll_jobs(cx);
             self.poll_stream();
+            self.poll_reading(cx);
             self.autopilot(cx);
             if !self.sims.is_empty() || self.opts.auto_close {
                 // Scripted runs need frames while nothing else happens.
@@ -1954,6 +2077,16 @@ impl Scene for Pill<'_> {
             .set_glyph(Some(if streaming { icon::STOP } else { icon::SEND }));
         self.send_btn
             .set_tooltip(if streaming { TIP_STOP } else { TIP_SEND }.get());
+        let reading = self.reading();
+        self.read_btn.set_glyph(Some(if reading {
+            ICON_STOP_READING
+        } else {
+            ICON_SPEAKER
+        }));
+        self.read_btn
+            .set_tooltip(if reading { TIP_READ_STOP } else { TIP_READ }.get());
+        self.read_btn
+            .set_enabled(reading || streaming || self.has_answer());
         self.measure_rows(cx);
 
         // Size first, so the scroll view updates against its final rect.
@@ -1987,6 +2120,7 @@ impl Scene for Pill<'_> {
             &mut self.mic_btn,
             &mut self.send_btn,
             &mut self.copy_btn,
+            &mut self.read_btn,
             &mut self.close_btn,
             &mut self.as_text,
             &mut self.as_image,
@@ -2104,6 +2238,7 @@ impl Pill<'_> {
                     let b = match c {
                         Control::Mic => &self.mic_btn,
                         Control::Close => &self.close_btn,
+                        Control::Read => &self.read_btn,
                         Control::AsText => &self.as_text,
                     };
                     Input::PointerMove {
@@ -2126,6 +2261,7 @@ impl Pill<'_> {
     /// caller can let it finish writing before the process exits.
     pub fn shutdown(&mut self) -> Option<Writer> {
         self.voice = None;
+        self.read.stop("Pille schließt");
         if self.stream.is_some() && self.finish_after_close {
             self.finish_headless();
         }
