@@ -8,7 +8,8 @@ Windows bietet nur signierte Pakete als Ziel der Copilot-Taste an. Das Skript
      nicht exportierbar) und legt den öffentlichen Teil als .cer-Datei ab,
   2. prüft, ob der Rechner diesem Zertifikat vertraut; falls nicht, nennt es den einen Befehl,
      der als Administrator nötig ist, und bricht ab,
-  3. beendet den laufenden Hintergrundprozess, baut emberwick.exe und emberwick-app.exe, packt Manifest,
+  3. beendet den laufenden Hintergrundprozess, baut emberwick.exe, emberwick-app.exe und emberwick_shell.dll
+     (Explorer-Kontextmenü; landet neben emberwick.exe), packt Manifest,
      Logos und Public als MSIX, signiert es und installiert es mit -ExternalLocation (ohne
      Adminrechte). Ist das Paket schon installiert, wird es mit höherer Versionsnummer an Ort und
      Stelle aktualisiert, damit die Auswahl in den Windows-Einstellungen erhalten bleibt,
@@ -96,10 +97,18 @@ if (-not $NoBuild) {
     # terminating error under 'Stop'; let cmd merge the streams instead.
     cmd /c "cargo build --release -p emberwick -p emberwick-app --manifest-path `"$(Join-Path $repo 'Cargo.toml')`" 2>&1"
     if ($LASTEXITCODE -ne 0) { throw 'cargo build fehlgeschlagen' }
+    cmd /c "cargo build --profile shell -p emberwick-shell --lib --manifest-path `"$(Join-Path $repo 'Cargo.toml')`" 2>&1"
+    if ($LASTEXITCODE -ne 0) { throw 'cargo build fehlgeschlagen (emberwick-shell)' }
 }
 if (-not (Test-Path $exe)) { throw "emberwick.exe nicht gefunden: $exe" }
 $ExternalLocation = (Resolve-Path $ExternalLocation).Path
 New-Item -ItemType Directory -Force (Join-Path $ExternalLocation 'Public') | Out-Null
+# The manifest's COM class for the Explorer menu is loaded from next to emberwick.exe.
+$shellDll = Join-Path $repo 'target\shell\emberwick_shell.dll'
+if (Test-Path $shellDll) {
+    try { Copy-Item -Force $shellDll (Join-Path $ExternalLocation 'emberwick_shell.dll') }
+    catch { Write-Warning "emberwick_shell.dll nicht ersetzt (Explorer hat sie noch geladen?): $_" }
+}
 
 $stage = Join-Path $repo 'target\package-signed'
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }

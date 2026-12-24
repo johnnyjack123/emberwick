@@ -16,6 +16,7 @@ use crate::args::Models;
 use crate::copilot;
 use crate::dialog::{self, Bar, Dialog, Event, Flow, ID_CANCEL, Icon, Page, Reply};
 use crate::env::Env;
+use crate::explorer;
 use crate::install::{self, Copilot, Outcome, Request};
 use crate::progress::Progress;
 use crate::system;
@@ -359,9 +360,10 @@ impl Wizard {
             name = DISPLAY_NAME
         );
         if !trusted {
-            content.push_str(tr!(
-                "\n\nDafür muss Windows dem Zertifikat der App einmalig vertrauen. Das braucht Administratorrechte, Windows fragt gleich danach.",
-                "\n\nFor this, Windows has to trust the app's certificate once. That needs administrator rights; Windows will ask right after."
+            content.push_str(&tr!(
+                "\n\nDafür muss Windows dem Zertifikat der App einmalig vertrauen. Das braucht Administratorrechte, Windows fragt gleich danach. Dann steht auch „{entry}“ direkt im Kontextmenü des Explorers.",
+                "\n\nFor this, Windows has to trust the app's certificate once. That needs administrator rights; Windows will ask right after. Then \"{entry}\" also shows directly in Explorer's context menu.",
+                entry = emberwick_core::app::explorer_command_title()
             ));
         }
         Page {
@@ -439,8 +441,8 @@ impl Wizard {
         Page {
             main: tr!("{name} deinstallieren?", "Uninstall {name}?", name = DISPLAY_NAME),
             content: tr!(
-                "Entfernt werden das Programm, der Startmenü-Eintrag, der Autostart und die Registrierung für die Copilot-Taste.",
-                "This removes the program, the Start menu entry, autostart and the registration for the Copilot key."
+                "Entfernt werden das Programm, der Startmenü- und der Explorer-Eintrag, der Autostart und die Registrierung für die Copilot-Taste.",
+                "This removes the program, the Start menu and Explorer entries, autostart and the registration for the Copilot key."
             )
             .into(),
             verification: Some((
@@ -522,6 +524,22 @@ impl Wizard {
                         chord = emberwick_core::hotkey::display(chord),
                         effect = hotkey_effect(&config)
                     ));
+                }
+                if out.explorer.new {
+                    let entry = emberwick_core::app::explorer_command_title();
+                    // The quoted name is Windows' own label for the classic menu.
+                    lines.push(match out.explorer.entry {
+                        explorer::Entry::Modern => tr!(
+                            "Neu im Explorer: Rechtsklick auf einen Ordner, dann „{entry}“.",
+                            "New in Explorer: right-click a folder, then \"{entry}\".",
+                            entry = entry
+                        ),
+                        explorer::Entry::Classic => tr!(
+                            "Neu im Explorer: Rechtsklick auf einen Ordner, „Weitere Optionen anzeigen“, dann „{entry}“.",
+                            "New in Explorer: right-click a folder, \"Show more options\", then \"{entry}\".",
+                            entry = entry
+                        ),
+                    });
                 }
                 if self.models == Models::None {
                     lines.push(

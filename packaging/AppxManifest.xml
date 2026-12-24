@@ -2,7 +2,10 @@
 <!--
   Sparse package ("packaged with external location"): it holds only this manifest,
   the logos and the Public folder; emberwick.exe stays in the external folder. That gives
-  the exe package identity, which the Copilot key provider extension requires.
+  the exe package identity, which the Copilot key provider extension requires, and lets
+  Windows 11's Explorer menu show "Search with Emberwick" on folders: Explorer loads the
+  COM class from emberwick_shell.dll in the external folder (apps/emberwick-shell; its
+  id is EXPLORER_COMMAND_CLSID in crates/core/src/app.rs).
 
   Name and Publisher must match the <msix> element in apps/emberwick/app.manifest and
   PACKAGE_NAME / PACKAGE_PUBLISHER in crates/core/src/app.rs.
@@ -13,7 +16,10 @@
   xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
   xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap uap3 uap10 rescap">
+  xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
+  xmlns:desktop5="http://schemas.microsoft.com/appx/manifest/desktop/windows10/5"
+  xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+  IgnorableNamespaces="uap uap3 uap10 rescap desktop4 desktop5 com">
 
   <Identity Name="Emberwick.App" Publisher="CN=Emberwick" Version="0.1.0.0" ProcessorArchitecture="arm64" />
 
@@ -66,6 +72,25 @@
             </uap3:Properties>
           </uap3:AppExtension>
         </uap3:Extension>
+        <!-- On a folder and on the background of an open folder; the class hides
+             itself for several items, files and places that are no folder on disk. -->
+        <desktop4:Extension Category="windows.fileExplorerContextMenus">
+          <desktop4:FileExplorerContextMenus>
+            <desktop5:ItemType Type="Directory">
+              <desktop5:Verb Id="EmberwickSearchFolder" Clsid="621C4D24-7FB9-4FA9-BB47-0C3F56E3BA13" />
+            </desktop5:ItemType>
+            <desktop5:ItemType Type="Directory\Background">
+              <desktop5:Verb Id="EmberwickSearchFolder" Clsid="621C4D24-7FB9-4FA9-BB47-0C3F56E3BA13" />
+            </desktop5:ItemType>
+          </desktop4:FileExplorerContextMenus>
+        </desktop4:Extension>
+        <com:Extension Category="windows.comServer" uap10:RuntimeBehavior="packagedClassicApp">
+          <com:ComServer>
+            <com:SurrogateServer DisplayName="Emberwick Explorer">
+              <com:Class Id="621C4D24-7FB9-4FA9-BB47-0C3F56E3BA13" Path="emberwick_shell.dll" ThreadingModel="STA" />
+            </com:SurrogateServer>
+          </com:ComServer>
+        </com:Extension>
       </Extensions>
     </Application>
   </Applications>

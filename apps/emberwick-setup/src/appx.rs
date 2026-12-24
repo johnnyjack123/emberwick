@@ -275,6 +275,20 @@ mod tests {
         assert_eq!(identity(&out, "ProcessorArchitecture").unwrap(), "x64");
     }
 
+    #[test]
+    fn the_manifest_names_the_explorer_command() {
+        let xml = include_str!("../../../packaging/AppxManifest.xml");
+        let clsid = format!("{:?}", windows::core::GUID::from_u128(emberwick_core::app::EXPLORER_COMMAND_CLSID));
+        // Two verbs (folder, background) and the class itself.
+        assert_eq!(xml.matches(&format!("Clsid=\"{clsid}\"")).count(), 2, "{clsid}");
+        assert!(xml.contains(&format!(
+            "<com:Class Id=\"{clsid}\" Path=\"{}\" ThreadingModel=\"STA\" />",
+            emberwick_core::app::SHELL_DLL_NAME
+        )));
+        assert!(xml.contains(r#"<desktop5:ItemType Type="Directory">"#));
+        assert!(xml.contains(r#"<desktop5:ItemType Type="Directory\Background">"#));
+    }
+
     fn installed(version: &str, external: &str, dev_mode: bool) -> Installed {
         Installed {
             full_name: "Emberwick.App_x".into(),

@@ -29,11 +29,16 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, REG_DWORD, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
-    RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW, RegSetKeyValueW,
+    HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, KEY_READ, REG_DWORD, REG_SZ, RRF_RT_REG_DWORD,
+    RRF_RT_REG_SZ, RegCloseKey, RegDeleteKeyValueW, RegDeleteTreeW, RegEnumKeyExW, RegGetValueW,
+    RegOpenKeyExW, RegSetKeyValueW,
+};
+use windows::Win32::System::SystemInformation::{
+    IMAGE_FILE_MACHINE, IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64,
 };
 use windows::Win32::System::Threading::{
-    CreateMutexW, GetExitCodeProcess, INFINITE, OpenProcess, PROCESS_NAME_WIN32,
+    CreateMutexW, GetCurrentProcess, GetExitCodeProcess, INFINITE, IsWow64Process2, OpenProcess,
+    PROCESS_NAME_WIN32,
     PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW,
     WaitForSingleObject,
 };
@@ -184,6 +189,30 @@ pub fn delete_reg_value(subkey: &str, name: &str) -> Result<(), String> {
         return Ok(());
     }
     win32(rc, name)
+}
+
+/// The names of the subkeys of `HKEY_CLASSES_ROOT\<subkey>` (machine and user
+/// classes merged), read only; none if it is missing.
+pub fn classes_subkeys(subkey: &str) -> Vec<String> {
+    let mut key = HKEY::default();
+    // SAFETY: the key is closed below; the buffer length is passed along.
+    unsafe {
+        if RegOpenKeyExW(HKEY_CLASSES_ROOT, &HSTRING::from(subkey), None, KEY_READ, &mut key) != ERROR_SUCCESS {
+            return Vec::new();
+        }
+        let mut names = Vec::new();
+        let mut buf = vec![0u16; 512];
+        for i in 0.. {
+            let mut len = buf.len() as u32;
+            let rc = RegEnumKeyExW(key, i, Some(PWSTR(buf.as_mut_ptr())), &mut len, None, None, None, None);
+            if rc != ERROR_SUCCESS {
+                break;
+            }
+            names.push(String::from_utf16_lossy(&buf[..len as usize]));
+        }
+        let _ = RegCloseKey(key);
+        names
+    }
 }
 
 /// Deletes the key with its values and subkeys; a missing key is fine.
@@ -448,6 +477,35 @@ pub fn delete_after_exit(dir: &Path, exe: &Path) -> Result<(), String> {
         .spawn()
         .map(drop)
         .map_err(|e| e.to_string())
+}
+
+/// Runs `cmd.exe /d /c <line>` once at the user's next sign-in (HKCU `RunOnce`), for
+/// what this process cannot delete now: a DLL Explorer still has loaded. Windows
+/// documents a limit of 260 characters for these commands; a longer one is refused.
+pub fn run_once(name: &str, line: &str) -> Result<(), String> {
+    let command = format!("cmd.exe /d /c {line}");
+    if command.chars().count() >= 260 {
+        return Err(format!("Befehl für RunOnce zu lang ({} Zeichen)", command.chars().count()));
+    }
+    set_reg_string(RUN_ONCE_KEY, name, &command)
+}
+
+pub const RUN_ONCE_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\RunOnce";
+
+/// Whether this program runs natively and not emulated (an x64 setup on an ARM64
+/// PC): only then can Explorer load a DLL built like it.
+pub fn runs_natively() -> bool {
+    let (mut process, mut native) = (IMAGE_FILE_MACHINE::default(), IMAGE_FILE_MACHINE::default());
+    // SAFETY: plain call with two out values.
+    if unsafe { IsWow64Process2(GetCurrentProcess(), &mut process, Some(&mut native)) }.is_err() {
+        return true;
+    }
+    let ours = if cfg!(target_arch = "aarch64") {
+        IMAGE_FILE_MACHINE_ARM64
+    } else {
+        IMAGE_FILE_MACHINE_AMD64
+    };
+    native == ours
 }
 
 // ---------------------------------------------------------------------------

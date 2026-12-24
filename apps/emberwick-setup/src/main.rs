@@ -7,6 +7,7 @@ mod args;
 mod copilot;
 mod dialog;
 mod env;
+mod explorer;
 mod install;
 mod package;
 mod progress;

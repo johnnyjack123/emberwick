@@ -1,5 +1,6 @@
 //! The install (and update) itself, in the order that keeps a half-finished run
-//! usable: stop, files, shortcut, Copilot key, config, registry, start, models.
+//! usable: stop, files, shortcut, package (Copilot key, Explorer menu), config,
+//! registry, start, models.
 //! The models come last, so cancelling a long download leaves a working app.
 
 use std::path::{Path, PathBuf};
@@ -24,6 +25,7 @@ use emberwick_setup::payload::{self, Payload};
 
 use crate::args::{Models, TRUST_CERTIFICATE};
 use crate::env::{Env, Layout, RUN_KEY, UNINSTALL_KEY, UNINSTALLER};
+use crate::explorer;
 use crate::package;
 use crate::progress::Progress;
 use crate::system::{self, Elevation};
@@ -93,6 +95,7 @@ impl Copilot {
 pub struct Outcome {
     pub updated: bool,
     pub copilot: Copilot,
+    pub explorer: explorer::Outcome,
     /// The extra hotkey as it is now active, if any.
     pub hotkey: Option<String>,
     /// Problems with the models, in German, for the final page.
@@ -205,16 +208,35 @@ fn steps(
     )?;
     info!("Verknüpfung: {}", l.runtime_menu_link.display());
 
-    if req.copilot_key {
+    // The package of this setup also declares the Explorer entry; registered from
+    // here, it serves it.
+    let carries = emberwick_setup::carries_package(&payload.index);
+    let fresh = if req.copilot_key {
         progress.step(tr!(
             "Copilot-Taste wird eingerichtet …",
             "Setting up the Copilot key…"
         ));
         out.copilot = setup_copilot_key(env, payload, owner);
         info!("Copilot-Taste: {:?}", out.copilot);
+        carries && out.copilot.in_use()
+    } else if carries && certificate_trusted(payload) {
+        // Trusted by an earlier install: the package costs no prompt, and Windows 11's
+        // menu shows the Explorer entry only for a packaged app.
+        match register(env, payload) {
+            Ok(_) => true,
+            Err(e) => {
+                warn!("Paket für den Explorer-Eintrag nicht registriert: {e}");
+                false
+            }
+        }
     } else {
         remove_own_package(env)?;
-    }
+        false
+    };
+    // An x64 setup on an ARM64 PC: Explorer (ARM64) cannot load its DLL.
+    let fresh = fresh && system::runs_natively();
+    out.explorer = explorer::apply(env, &l.daemon_exe(), fresh)?;
+    cancel_cleanup(env)?;
 
     progress.step(tr!(
         "Einstellungen werden gespeichert …",
@@ -364,6 +386,34 @@ fn setup_copilot_key(env: &Env, payload: &Payload, owner: Option<HWND>) -> Copil
     }
 }
 
+/// Whether the machine trusts the package certificate already (no prompt needed).
+fn certificate_trusted(payload: &Payload) -> bool {
+    let trusted = payload
+        .read(names::CERTIFICATE)
+        .map_err(|e| e.to_string())
+        .and_then(|der| system::certificate_trusted(&der));
+    match trusted {
+        Ok(t) => t,
+        Err(e) => {
+            warn!("Zertifikatsprüfung: {e}");
+            false
+        }
+    }
+}
+
+/// An uninstall left the Explorer DLL to be deleted at the next sign-in; installed
+/// again before that, the new one stays.
+fn cancel_cleanup(env: &Env) -> Result<(), String> {
+    let name = crate::uninstall::cleanup_name();
+    if system::reg_string(system::RUN_ONCE_KEY, &name).is_none() {
+        return Ok(());
+    }
+    env.change(
+        &format!("Aufräumen bei der Anmeldung abbrechen: HKCU\\{} {name}", system::RUN_ONCE_KEY),
+        || system::delete_reg_value(system::RUN_ONCE_KEY, &name),
+    )
+}
+
 fn key_state(family: &str) -> Copilot {
     let aumid = appx::app_user_model_id(family);
     if system::copilot_key_opens(&aumid) {
@@ -500,8 +550,9 @@ fn register(env: &Env, payload: &Payload) -> Result<Option<String>, String> {
     Ok(package::find()?.map(|i| i.family_name))
 }
 
-/// Without the Copilot key, a package this install registered earlier goes; one
-/// that points elsewhere (a development registration) stays.
+/// Without the Copilot key and without a trusted certificate, a package this install
+/// registered earlier goes; one that points elsewhere (a development registration)
+/// stays.
 fn remove_own_package(env: &Env) -> Result<(), String> {
     let Some(i) = package::find()? else {
         return Ok(());

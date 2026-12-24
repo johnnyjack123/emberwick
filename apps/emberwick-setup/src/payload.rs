@@ -383,17 +383,30 @@ pub fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     path.with_file_name(name)
 }
 
-/// Moves `new` over `dest`. A running exe cannot be overwritten or deleted, but
-/// it can be renamed; so the old file steps aside first and is deleted if possible
-/// (a leftover `.old` goes with the next update or the uninstall).
+/// Moves `new` over `dest`. A running exe (or a DLL Explorer has loaded) cannot be
+/// overwritten or deleted, but it can be renamed; so the old file steps aside first
+/// and is deleted if possible (a leftover `.old` goes with the next update or the
+/// uninstall).
 pub fn replace_file(new: &Path, dest: &Path) -> io::Result<()> {
     if files::exists(dest)? {
-        let old = with_suffix(dest, ".old");
-        let _ = files::delete_file_if_present(&old);
+        let old = aside(dest)?;
         files::rename(dest, &old, false)?;
         let _ = files::delete_file(&old);
     }
     Ok(files::rename(new, dest, false)?)
+}
+
+/// A free name for the old file: `<name>.old`, else `<name>.1.old` and so on while
+/// earlier ones are still in use (Explorer may keep a DLL loaded across updates).
+fn aside(dest: &Path) -> io::Result<PathBuf> {
+    for n in 0..32 {
+        let suffix = if n == 0 { ".old".to_string() } else { format!(".{n}.old") };
+        let old = with_suffix(dest, &suffix);
+        if files::delete_file_if_present(&old).is_ok() {
+            return Ok(old);
+        }
+    }
+    Err(io::Error::other(format!("{}: zu viele alte Fassungen in Gebrauch", dest.display())))
 }
 
 // ---------------------------------------------------------------------------
@@ -570,6 +583,50 @@ mod tests {
         let exe = std::env::current_exe().unwrap();
         let _read = files::grant_read(&exe).unwrap();
         assert!(Payload::open(&exe).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_file_in_use_steps_aside_under_a_new_name_each_time() {
+        use windows::Win32::Foundation::FreeLibrary;
+        use windows::Win32::System::LibraryLoader::{LOAD_LIBRARY_AS_IMAGE_RESOURCE, LoadLibraryExW};
+        use windows::core::HSTRING;
+
+        let tmp = files::TestDir::new("setup-in-use");
+        let dest = tmp.join("emberwick_shell.dll");
+        let me = std::env::current_exe().unwrap();
+        let image = {
+            let _read = files::grant_read(&me).unwrap();
+            files::read(&me).unwrap()
+        };
+        let mut held = Vec::new();
+        for round in 0..3 {
+            files::write(&dest, &image).unwrap();
+            files::check(files::Op::Read, &dest).unwrap();
+            // Mapped as an image, like a DLL Explorer has loaded.
+            // SAFETY: plain call; freed below.
+            let m = unsafe {
+                LoadLibraryExW(&HSTRING::from(dest.as_os_str()), None, LOAD_LIBRARY_AS_IMAGE_RESOURCE)
+            }
+            .unwrap();
+            held.push(m);
+            assert!(files::delete_file(&dest).is_err(), "round {round}: the file is in use");
+            let new = with_suffix(&dest, ".new");
+            files::write(&new, b"neu").unwrap();
+            replace_file(&new, &dest).unwrap();
+            assert_eq!(files::read(&dest).unwrap(), b"neu");
+        }
+        for name in ["emberwick_shell.dll.old", "emberwick_shell.dll.1.old", "emberwick_shell.dll.2.old"] {
+            assert!(files::exists(tmp.join(name)).unwrap(), "{name}");
+        }
+        for m in held {
+            // SAFETY: loaded above, freed once.
+            unsafe { FreeLibrary(m) }.unwrap();
+        }
+        // Free again: the next update reuses the first name.
+        let new = with_suffix(&dest, ".new");
+        files::write(&new, b"neuer").unwrap();
+        replace_file(&new, &dest).unwrap();
+        assert!(gone(&with_suffix(&dest, ".old")));
     }
 
     #[test]
