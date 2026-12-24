@@ -102,7 +102,7 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
   installiert → installiert und eingeschaltet → installiert und abgeschaltet (`[runtime.<id>] enabled`, Modelle
   bleiben). Sauberes Deinstallieren löscht Pakete und Datenordner des Moduls (Daten liegen im Manifest, eine
   Oberfläche fehlt noch). `runtime.modules` liefert die Manifeste, damit Apps ihre Pflicht- und optionalen Module
-  prüfen können. Spätere Module: `embed`, `index`, `wakeword`.
+  prüfen können. Spätere Module: `embed`, `index`, `wakeword`, `tts`.
 - **Schnittstelle:**
   - JSON-RPC 2.0 als zeilenweises UTF-8-JSON über die Named Pipe `\\.\pipe\Emberwick.Runtime.<SID>`: Pipe-Namen
     sind rechnerweit, mit der SID hat jeder angemeldete Benutzer seine eigene Laufzeit. Der Installer trägt den
@@ -214,6 +214,23 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
   - Deaktivieren: Prozess aus, Modelle, Vorlagen und Stimmprofil bleiben. Deinstallieren: Merkmal-Teil, Lautmodell
     mit Kalibrierdaten, Vorlagen, Sprechermodell und Stimmprofil löschen (~3 MB, mit Text-Weg ~80 MB, mit
     Sprecherprüfung +30 MB).
+- **Sprachausgabe** (Ergebnis von `spikes/tts-bench`, Prototyp 9): Modul `tts`, liest Antworten der Pille und
+  anderer Apps vor; optional, standardmäßig aus.
+  - Standard ohne Download: Windows-Stimmen (OneCore) über `Windows.Media.SpeechSynthesis`, Deutsch die
+    Systemstimme (Katja; Hedda, Stefan wählbar), Englisch Zira. ~20 MB, 10–20 ms je Satz, am verständlichsten,
+    klingt aber synthetisch. Die natürlichen Narrator-Stimmen sind für fremde Programme gesperrt.
+  - Optionales Paket „Natürliche Stimmen“: Kitten TTS 2 nano (Apache-2.0), eigene Rust-Ausführung mit `ort`.
+    17 MB je Sprache + Stimmen, RTF ~0,09, erster Ton ~0,3–0,5 s nach dem ersten fertigen Satz, ~55–70 MB
+    geladen, Spitze ~170 MB. Deutsch Mia/Anna, Englisch Eleanor. Lautschrift ohne espeak-ng (GPL): Deutsch über
+    ein Aussprachelexikon (Wiktionary, CC BY-SA, als getrennte Datei; muss noch ergänzt und kompakt gespeichert
+    werden), Englisch über Kittens Lexikon und BART-G2P (Apache-2.0).
+  - Nicht nehmen: Piper (Deutsch schwächer, espeak-ng), Supertonic 3 (400 MB, ~1,5 s, OpenRAIL-M), Kokoro
+    (5× langsamer), Chatterbox (RTF 4–5 auf der CPU, 1,5 GB, halluziniert).
+  - Ablauf: Markdown → Sätze im Token-Strom (Abkürzungen, Ordinalzahlen, Listen, Tabellen zeilenweise, Code
+    nur angesagt) → Normalisierung (Zahlen, Daten, Einheiten, URLs, Emoji) → Synthese 1–2 Sätze voraus → WASAPI
+    (`AudioCategory_Speech`). Stopp per Esc/neuer Frage mit kurzem Ausblenden; Unterbrechen durch Sprechen nur
+    mit Echounterdrückung. Methoden `tts.voices`, `tts.speak` (auch offen für Streaming mit `tts.append`),
+    `tts.stop`, `tts.pause`/`resume`; Vorschlag in `spikes/tts-bench/RESULTS.md`.
 
 ## Phase 0: Prototypen (`spikes/`)
 
@@ -231,6 +248,7 @@ Code, der sich bewährt, wandert in Phase 1 in die echten Crates.
 | 6 | `wakeword` | Lokales Weckwort: openWakeWord vs. KWS mit offenem Vokabular (sherpa-onnx), eigenes Wort, „nur meine Stimme“; CPU, RAM, Fehlauslösungen | ✅ openWakeWord „Hey Jarvis“: 97 % bei deutschen/englischen Stimmen (englisch ausgesprochen; deutsch gelesen 11–29 %), 0,2 Fehlauslösungen/h auf 5 h deutscher Sprache, 0 auf Geräusch, Auslösung ~60 ms nach dem Wort; mit Silero-Gate 2–5 % eines Kerns, ~27 MB. KWS ohne Deutsch und zu taub (35–46 %). Eigenes Wort im Mini-Training (50 min CPU): 16 Fehlauslösungen/h → volle Pipeline auf GPU nötig. Sprecherprüfung (CAM++): EER 5 % bei 1 s, 2 % bei 3 s – Komfort, keine Sicherheit. **Frei wählbares Wort ohne Training:** 3× einsprechen (openWakeWord-Merkmale + DTW) 96–98 % für die eigene Stimme bei ≤ 0,2/h, ~27 MB; nur Text (Lautmodell ZIPA + Spotting, Schwelle je Phrase kalibriert) 69–91 %, 0–0,4/h, ~140 MB, ~0,4 s Latenz; Parakeet-Textabgleich schlechter (57–76 %, 2,7 s) |
 | 7 | `embed-bench` | Einbettungsmodell und Index für die semantische Notizsuche: Deutsch/Englisch, RAM, Tempo, Tokenizer in Rust, SQLite | ✅ embeddinggemma-300m 4 Bit: beste Qualität (GermanQuAD MRR@10 0,84, englische Fragen über deutsche Texte 0,92; besser als bge-m3), 120–230 MB RAM, ~0,4 CPU-s je Chunk, Anfrage 20–35 ms. multilingual-e5-small: MRR 0,79 / 0,82, 5–7× weniger CPU, ~400 MB RAM (davon 275 MB Tokenizer). `tokenizers` 1.0 ohne Clang, IDs identisch zur Referenz. int8-Vektoren verlustfrei; 2.000 Notizen → ~7.000 Chunks, 17 MB Datenbank, Brute Force < 1 ms (100.000 Chunks: 2,6 ms) |
 | 8 | `photo-search` | Semantische Fotosuche und Schlagwörter auf Deutsch/Englisch: Dual-Encoder (SigLIP 2, OpenCLIP XLM-R) gegen Beschreibung (Florence-2) + EmbeddingGemma; WIC, HEIC, Kosten | ✅ SigLIP 2 B/16 4 Bit: XM3600 (3.600 Fotos) deutsch R@1 0,69 / R@10 0,93, englisch 0,58 / 0,88 (deckt sich mit Immich), Schlagwörter zero-shot mAP 0,85; 0,45 CPU-s je Foto, 10.000 Fotos ≈ 40 min mit 2 Threads, Anfrage 35–70 ms, ~1 KB je Foto. Dynamische int8-Exporte unbrauchbar (R@1 0,30), Kleinschreibung Pflicht. XLM-R B/32: 3× billiger, deutsch R@1 0,61–0,63. So400m +4,6 Punkte nur deutsch für 6–7× Kosten; Florence-2 + Gemma R@1 0,51 statt 0,82 (1.000 Fotos), 15–18× teurer. WIC: HEIC/RAW/JPEG XL vorhanden, Drehung nicht automatisch. Windows-APIs kein Ersatz |
+| 9 | `tts-bench` | Sprachausgabe für die Antworten: Windows-Stimmen, Piper, Kitten TTS 2, Kokoro, Supertonic 3, Chatterbox; Deutsch/Englisch, Tempo, RAM, Verständlichkeit (Parakeet), Natürlichkeit (UTMOS), Lizenzen | ✅ Windows OneCore: 0 MB, ~20 MB RAM, 10–20 ms je Satz, WER de 1,0–1,7 % / en 0–1,2 %, aber synthetisch (UTMOS de 2,9–3,1). Kitten TTS 2 nano (Apache-2.0): 17 MB je Sprache, RTF ~0,09, erster Satz ~0,45 s, UTMOS de 4,0–4,2 / en 4,4, WER de 2,1 % (espeak-ng) bzw. 2,4–3,5 % mit eigenem Lexikon statt GPL-espeak, en 0 %. Piper RTF 0,05, deutsch WER 5,2 % (verschluckt r). Supertonic 3 WER 1,0 %, aber 400 MB, RTF 0,26–0,29. Kokoro en UTMOS 4,5, RTF 0,48. Chatterbox auf der CPU RTF 4–5, 1,7–2,8 GB, halluziniert. Natürliche Windows-Stimmen ohne API; espeak-ng GPL |
 
 ### Erkenntnisse für die nächsten Phasen
 
