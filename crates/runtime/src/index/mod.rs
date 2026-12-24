@@ -263,6 +263,15 @@ fn describe(state: &State, f: &Folder) -> Value {
         && let Ok(db) = db::Db::open(&path)
         && let Ok(c) = db.counts()
     {
+        // With SQLite's write-ahead log, which holds recent changes until a checkpoint.
+        v["db_bytes"] = json!(["", "-wal"]
+            .iter()
+            .filter_map(|suffix| {
+                let mut name = path.as_os_str().to_owned();
+                name.push(suffix);
+                files::metadata(PathBuf::from(name)).ok().map(|m| m.size)
+            })
+            .sum::<u64>());
         v["files"] = json!(c.files);
         v["chunks"] = json!(c.chunks);
         v["embedded"] = json!(c.embedded);
@@ -351,8 +360,13 @@ fn launch_manager(id: &str) -> Result<(), String> {
         return Err(format!("{} fehlt", exe.display()));
     }
     let args = format!("{} {id}", emberwick_core::app::ARG_CONSENT);
-    emberwick_runtime_client::spawn_program(&exe, &args, Default::default())
-        .map_err(|e| format!("{}: {e}", exe.display()))
+    let pid = emberwick_runtime_client::spawn_program(&exe, &args, Default::default())
+        .map_err(|e| format!("{}: {e}", exe.display()))?;
+    // The asking client may have handed the foreground to the runtime (the Rust client
+    // does); pass it on, so the dialog opens in front instead of only flashing.
+    // SAFETY: plain call with a process id; fails harmlessly without the right.
+    let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(pid) };
+    Ok(())
 }
 
 /// `index.add_folder`: approves a folder for the calling program, asking the user
@@ -541,7 +555,17 @@ pub fn sync_request(state: &Arc<State>, conn: &Conn, params: &Map<String, Value>
     let app = conn.app();
     let ids: Vec<String> = {
         let reg = lock(&state.index.registry);
-        resolve(&reg, &app, &p)?.into_iter().map(|(f, _)| f.id).collect()
+        match p.str("index")? {
+            // The manager's "Sync now": any indexed folder, it has none of its own.
+            Some(id) if p.bool("any_app")?.unwrap_or(false) => {
+                require_manager(conn)?;
+                let f = reg.by_id(id).ok_or_else(|| {
+                    RpcError::new(code::NOT_FOUND, tr!("Diesen Index gibt es nicht.", "No such index."))
+                })?;
+                vec![f.id.clone()]
+            }
+            _ => resolve(&reg, &app, &p)?.into_iter().map(|(f, _)| f.id).collect(),
+        }
     };
     let queued = enqueue(state, &ids);
     Ok(json!({ "queued": queued, "indexes": ids }))

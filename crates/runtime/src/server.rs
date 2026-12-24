@@ -214,6 +214,12 @@ fn handle_line(conn: &Arc<Conn>, state: &Arc<State>, line: &[u8]) {
     }
 }
 
+/// Methods the runtime manager asks every second or few while it is open; their
+/// answers would bury everything else in the log. Refusals are still logged.
+fn polled(method: &str) -> bool {
+    matches!(method, method::CONSENT_LIST | method::APPROVALS_LIST)
+}
+
 /// Model work runs on its own thread, so this connection keeps answering
 /// (`runtime.status` during a long transcription) and other connections are
 /// never blocked by it.
@@ -257,6 +263,7 @@ fn spawn_model_request(conn: &Arc<Conn>, state: &Arc<State>, req: Request) {
                 _ => stt_transcribe(&conn, &state, &req),
             };
             match &outcome {
+                Ok(_) if polled(&req.method) => {}
                 Ok(_) => info!(
                     "{} für Client {} fertig nach {} ms",
                     req.method,

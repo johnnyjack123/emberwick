@@ -27,28 +27,48 @@ pub const TIMEOUT: Duration = Duration::from_secs(120);
 pub const ENV_TIMEOUT_MS: &str = "EMBERWICK_CONSENT_TIMEOUT_MS";
 /// The manager's executable instead of the registry value (development, tests).
 pub const ENV_MANAGER: &str = "EMBERWICK_RUNTIME_MANAGER";
-/// `1`: approve every request without asking. For development until the manager
-/// exists; nothing sets it, and every use is logged and marked on the approval.
+/// `1`: approve every request without asking. For development and tests; nothing
+/// sets it, and every use is logged and marked on the approval.
 pub const ENV_DEV_AUTO_APPROVE: &str = "EMBERWICK_DEV_AUTO_APPROVE";
 /// Requests waiting at the same time; more are refused as busy.
 const MAX_PENDING: usize = 8;
 
+/// The consent variables above only count while the approvals live in a data folder of
+/// their own (`EMBERWICK_DATA_DIR`, tests and development). A program that starts its
+/// own copy of the runtime with them reaches a folder of its own then, never the user's
+/// approvals. The installed runtime does not see them at all (`crate::run`).
+fn env_consent(name: &str) -> Option<String> {
+    gated(name, std::env::var(name).ok(), emberwick_core::paths::data_dir_redirected)
+}
+
+/// `value` of the consent variable `name`, if the data folder is `redirected`.
+fn gated(name: &str, value: Option<String>, redirected: impl FnOnce() -> bool) -> Option<String> {
+    let value = value.filter(|v| !v.trim().is_empty())?;
+    if redirected() {
+        return Some(value);
+    }
+    warn!(
+        "{name} gilt nur zusammen mit {}: ignoriert",
+        emberwick_core::paths::ENV_DATA_DIR
+    );
+    None
+}
+
 pub fn timeout() -> Duration {
-    std::env::var(ENV_TIMEOUT_MS)
-        .ok()
-        .and_then(|v| v.parse().ok())
+    env_consent(ENV_TIMEOUT_MS)
+        .and_then(|v| v.trim().parse().ok())
         .map(Duration::from_millis)
         .unwrap_or(TIMEOUT)
 }
 
 pub fn dev_auto_approve() -> bool {
-    std::env::var(ENV_DEV_AUTO_APPROVE).is_ok_and(|v| v.trim() == "1")
+    env_consent(ENV_DEV_AUTO_APPROVE).is_some_and(|v| v.trim() == "1")
 }
 
-/// The installed runtime manager: `EMBERWICK_RUNTIME_MANAGER`, else the registry value
-/// `HKCU\Software\Emberwick\Runtime\Manager` the setup writes.
+/// The installed runtime manager: `EMBERWICK_RUNTIME_MANAGER` (see [`env_consent`]),
+/// else the registry value `HKCU\Software\Emberwick\Runtime\Manager` the setup writes.
 pub fn manager_exe() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os(ENV_MANAGER).filter(|p| !p.is_empty()) {
+    if let Some(p) = env_consent(ENV_MANAGER) {
         return Some(PathBuf::from(p));
     }
     emberwick_runtime_client::registered_path(app::RUNTIME_REG_MANAGER)
@@ -256,6 +276,17 @@ mod tests {
             name: "Plugin".into(),
             exe: r"C:\Programme\Obsidian\Obsidian.exe".into(),
         }
+    }
+
+    #[test]
+    fn consent_variables_need_a_data_folder_of_their_own() {
+        let set = || Some("1".to_string());
+        assert_eq!(gated(ENV_DEV_AUTO_APPROVE, set(), || true).as_deref(), Some("1"));
+        // With the user's own data (a copy of the runtime started by some program): ignored.
+        assert_eq!(gated(ENV_DEV_AUTO_APPROVE, set(), || false), None);
+        assert_eq!(gated(ENV_MANAGER, Some(r"C:\x\m.exe".into()), || false), None);
+        assert_eq!(gated(ENV_TIMEOUT_MS, Some(" ".into()), || true), None);
+        assert_eq!(gated(ENV_TIMEOUT_MS, None, || panic!("not asked without a value")), None);
     }
 
     #[test]

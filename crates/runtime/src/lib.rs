@@ -246,8 +246,18 @@ impl Drop for Instance {
 
 /// `--runtime`: serves the pipe until there are no clients and no loaded models.
 /// Exit code 0 also when another instance already serves the pipe.
+///
+/// Call it first thing in `main`, before any other thread starts: the installed runtime
+/// clears the development overrides from its environment ([`ignore_overrides_if_installed`]).
 pub fn run() -> i32 {
+    let ignored = ignore_overrides_if_installed();
     emberwick_core::files::init(emberwick_core::files::Role::Runtime);
+    if !ignored.is_empty() {
+        warn!(
+            "Installierte Laufzeit: Entwickler-Variablen ignoriert: {}",
+            ignored.join(", ")
+        );
+    }
     let pipe = emberwick_core::paths::runtime_pipe();
     let instance = match Instance::acquire(&pipe) {
         Ok(Some(i)) => i,
@@ -281,6 +291,20 @@ pub fn run() -> i32 {
     // Stopped accepting before: the mutex goes last, so a successor waits for it.
     drop(instance);
     code
+}
+
+/// The installed runtime (the program registered as `Path`) takes no `EMBERWICK_*`
+/// variable from its environment, which comes from whichever client started it: they
+/// would move its data, models or manager, or approve folders without asking. Removed
+/// from the process, so the manager it starts does not inherit them either. Development
+/// and test builds keep them. Returns the names it removed.
+fn ignore_overrides_if_installed() -> Vec<String> {
+    use emberwick_runtime_client::overrides;
+    if !overrides::installed_as(app::RUNTIME_REG_PATH) {
+        return Vec::new();
+    }
+    // SAFETY: `run` is called by `main` before any other thread exists (see its docs).
+    unsafe { overrides::remove_overrides() }
 }
 
 /// Opens the listening instances. `first`: none of ours exists, so the name must

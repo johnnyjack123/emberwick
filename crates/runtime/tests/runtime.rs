@@ -887,6 +887,87 @@ fn consent_times_out_and_folders_are_checked() {
     assert_eq!(rpc_code(a.call("index.remove", json!({ "index": id }))), code::NOT_APPROVED);
 }
 
+/// The runtime manager's dialog flow against the real runtime: the request it was started
+/// for comes first, "Erlauben" approves the folder for exactly that program, closing the
+/// dialog denies the one still waiting, and the manager can sync any indexed folder.
+#[test]
+fn the_manager_dialog_answers_requests_in_turn() {
+    use emberwick_runtime_client::consent::{ConsentQueue, Decision};
+    let (setup, _) = index_setup(20_000);
+    let first = TestDir::new("index-dialog-a");
+    let second = TestDir::new("index-dialog-b");
+    notes(first.path());
+    notes(second.path());
+    let mut a = app(&setup, "app-a");
+    let mut b = app(&setup, "app-b");
+    let mut manager = app(&setup, "emberwick-runtime-manager");
+
+    let (shown, answers) = std::thread::scope(|s| {
+        let asking_a = s.spawn(|| a.call("index.add_folder", json!({ "path": first.path() })));
+        let id = next_request(&mut manager)["id"].as_str().unwrap().to_string();
+        let asking_b = s.spawn(|| b.call("index.add_folder", json!({ "path": second.path() })));
+        let until = Instant::now() + Duration::from_secs(15);
+        while manager.call("runtime.consent.list", json!({})).unwrap()["requests"]
+            .as_array()
+            .unwrap()
+            .len()
+            < 2
+        {
+            assert!(Instant::now() < until, "zweite Anfrage kommt nicht");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        // What `--consent <id>` does: that request first, the other one waits behind it.
+        let mut dialog = ConsentQueue::load(&mut manager, Some(&id), Instant::now()).unwrap();
+        let shown = dialog.current().unwrap().clone();
+        assert_eq!(shown.id, id);
+        assert_eq!(dialog.waiting(), 1);
+        assert_eq!(dialog.answer(&mut manager, true).unwrap(), Decision::Allowed);
+        assert!(dialog.close(&mut manager).is_empty());
+        assert_eq!(dialog.decisions()[1].1, Decision::Closed);
+        (shown, (asking_a.join().unwrap(), asking_b.join().unwrap()))
+    });
+    assert_eq!(shown.app_name, "app-a");
+    assert_eq!(
+        shown.app_exe.to_lowercase(),
+        std::env::current_exe().unwrap().display().to_string().to_lowercase()
+    );
+    assert_eq!(
+        shown.folder.to_lowercase(),
+        files::long_path(first.path()).display().to_string().to_lowercase()
+    );
+    let (added, refused) = answers;
+    let added = added.unwrap();
+    assert_eq!(added["approved"], "now");
+    assert_eq!(rpc_code(refused), code::CONSENT_DENIED);
+    let id = added["index"].as_str().unwrap().to_string();
+
+    // The folder is approved for app-a only, and the manager sees it under its program.
+    assert_eq!(a.call("index.list", json!({})).unwrap()["indexes"][0]["index"], id.as_str());
+    assert!(b.call("index.list", json!({})).unwrap()["indexes"].as_array().unwrap().is_empty());
+    let list = manager.call("runtime.approvals.list", json!({})).unwrap();
+    let folders = list["folders"].as_array().unwrap();
+    assert_eq!(folders.len(), 1);
+    assert_eq!(folders[0]["apps"][0]["name"], "app-a");
+
+    // "Jetzt abgleichen" in the manager: any indexed folder. Other programs only their own.
+    let any = |id: &str| json!({ "index": id, "any_app": true });
+    let queued = manager.call("index.sync", any(&id)).unwrap();
+    assert_eq!(queued["indexes"][0], id.as_str());
+    assert_eq!(rpc_code(b.call("index.sync", json!({ "index": id }))), code::NOT_APPROVED);
+    assert_eq!(rpc_code(manager.call("index.sync", any("0000"))), code::NOT_FOUND);
+    // After the first scan the manager also learns how large the index is.
+    let until = Instant::now() + Duration::from_secs(60);
+    loop {
+        let list = manager.call("runtime.approvals.list", json!({})).unwrap();
+        let folder = &list["folders"][0];
+        if folder["db_bytes"].as_u64().is_some_and(|n| n > 0) {
+            break;
+        }
+        assert!(Instant::now() < until, "keine Indexgröße: {folder}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Speech output
 // ---------------------------------------------------------------------------

@@ -97,16 +97,16 @@ pub fn start_runtime() -> Result<(), Error> {
 /// every inheritable handle, e.g. the client's redirected stdout, and a shell
 /// waiting for that pipe would then wait for the runtime to exit.
 fn spawn(exe: &Path, flags: PROCESS_CREATION_FLAGS) -> windows::core::Result<()> {
-    spawn_program(exe, app::ARG_RUNTIME, flags)
+    spawn_program(exe, app::ARG_RUNTIME, flags).map(|_| ())
 }
 
 /// Starts `exe` with `args` without waiting and without passing on handles; its
-/// working folder is its own. A console program gets no window.
+/// working folder is its own. A console program gets no window. Returns the process id.
 pub fn spawn_program(
     exe: &Path,
     args: &str,
     flags: PROCESS_CREATION_FLAGS,
-) -> windows::core::Result<()> {
+) -> windows::core::Result<u32> {
     let app = HSTRING::from(exe.as_os_str());
     let mut line: Vec<u16> = format!("\"{}\" {args}", exe.display())
         .encode_utf16()
@@ -138,5 +138,5 @@ pub fn spawn_program(
         let _ = CloseHandle(info.hThread);
         let _ = CloseHandle(info.hProcess);
     }
-    Ok(())
+    Ok(info.dwProcessId)
 }
