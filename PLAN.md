@@ -77,6 +77,7 @@ Der Arbeitsprozess beendet sich nach jeder Nutzung. So gibt Windows garantiert a
 | 5 – Client-App | Verlauf, Einstellungen, Modell-Downloads | ✅ Slint mit Software-Renderer: Fenster nach ~30 ms, 14 MB privat. Verlauf mit Suche und Export, alle Einstellungen aus dem Schema erzeugt, API-Key nur im Anmeldeinformationsspeicher, Modell-Downloads mit SHA-256 (nur Silero real getestet). Echter Key, Downloads großer Modelle und Tastenkürzel-Aufnahme noch von Hand prüfen |
 | 6 – Feinschliff | RAM-Ziele messen, mehrere Monitore/DPI, Admin-Fenster; Installer `emberwick-setup.exe` für arm64 und x64 (`packaging/build-setup.ps1`, siehe `packaging/README.md`): installiert pro Nutzer ohne Adminrechte, Autostart, Startmenü, Deinstallation, Modelle zum Auswählen; fragt nach der Copilot-Taste und erkennt sie, indem man sie einmal drückt (Windows bietet keine Abfrage). Nur dann Zertifikat nach UAC-Abfrage in `TrustedPeople` und Paket registrieren, sonst ein freies Tastenkürzel; Halten beim zusätzlichen Tastenkürzel erkennen, damit Push-to-Talk auch ohne Copilot-Taste geht; DLLs der Worker verzögert laden (Hintergrundprozess wieder ~2 MB); `speech.language` und `ocr.engine = windows` sind noch ohne Wirkung | Installer gebaut und im Probelauf (`--dry-run --target`) mit allen Seiten geprüft, Modell-Download und Reparatur echt getestet; die echte Installation macht der Nutzer. Tastenkürzel unterscheidet Tippen und Halten (300 ms; Ablauf per Unit-Test geprüft, an der Tastatur noch von Hand prüfen). Rest offen |
 | 7 – Lokale KI-Laufzeit | siehe „Phase 7: eigene lokale KI-Laufzeit“ | Schritt 1 ✅ (Branch `feat/runtime-core`): Laufzeit-Kern mit Modulen `ocr` und `stt`, Start bei Bedarf, Rust-Client, `--rpc`, API-Doku `docs/runtime-api.md`. Im Leerlauf 0 MB (kein Prozess), gestartet ohne Modelle 1,8 MB privat; Messwerte unten. Schritt 2 ✅ (Spike). Schritt 3 ✅ (Branch `feat/semantic-search`): Module `embed` und `index`, Freigaben je Programm mit Zustimmung über die Laufzeit-Verwaltung, Abgleich über die Aufgabenplanung; 2.000 Notizen: Suche warm 25–30 ms (Gemma) bzw. ~11 ms (e5), Abgleich ohne Änderung 0,33 s; Messwerte unter „Semantische Suche“. Verwaltung ✅ (Branch `feat/runtime-manager`): eigene App „Emberwick Runtime“ mit Zustimmungsdialog, Modulen, Modellen, Freigaben und Index; Dialog erstes Bild nach 41–63 ms, 6,2 MB privat; Hauptfenster nach 23–32 ms, 12 MB privat; Messwerte unter „Verwaltung“. Schritte 4–5 offen |
+| 8 – Launcher | Suchfenster auf Alt+Leertaste (`emberwick.exe --launcher`, kurzlebig wie die Pille): Apps, Dateien aus der Windows-Suche, Notizen über die Laufzeit, „Assistent fragen“, Websuche; Seite „Suche“ in der Client-App | ✅ (Branch `feat/launcher`): an DWM übergeben nach 46–51 ms, 21–23 MB privat, Apps sofort (Cache), Dateien nach ~25 ms, Notizen nach Bedeutung warm ~0,2 s, kalt ~1 s; Hintergrundprozess 2,9 MB. Messwerte unter „Launcher“. Tastatur, Fokus nach Alt+Leertaste und Obsidian-Öffnen noch von Hand prüfen |
 | später | NPU-Experimente, Windows-OCR als zweite Engine | offen |
 
 ### Phase 7: eigene lokale KI-Laufzeit
@@ -332,6 +333,55 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
     Kittens/misaki-Lexikon und BART-G2P als ONNX; int4-Variante auf Klang und Tempo prüfen; Modellpaket im
     Manifest des Moduls `tts` (dann greift auch die ONNX-Runtime-Prüfung) und im Setup; Einstellung für die
     Engine und gemeinsame Stimmenliste in `tts.voices` und der App.
+
+### Launcher
+
+Ein Suchfenster wie Spotlight: Alt+Leertaste öffnet es, ein zweiter Druck, Esc oder ein Klick daneben schließt es.
+
+- **Prozess:** Der Hintergrundprozess registriert nur das Tastenkürzel (`launcher.hotkey`, Standard Alt+Leertaste,
+  aufgenommen wie die anderen) und startet `emberwick.exe --launcher` als Worker wie die Pille; danach beendet sich
+  das Fenster. Ist die Kombination belegt (etwa von PowerToys Run), steht das im Protokoll und auf der Seite „Suche“
+  (der Hintergrundprozess beantwortet `QueryLauncherHotkey`). `--launcher --folder <Pfad>` sucht nur in einem
+  Ordner (für das spätere Explorer-Kontextmenü).
+- **Quellen**, in Abschnitten nach ihrem besten Treffer geordnet, Aktionen immer zuletzt:
+  - Apps aus `FOLDERID_AppsFolder` (Startmenü inklusive Store-Apps), unscharfe Suche mit Präfix, Wortanfängen,
+    Initialen und Umlauten in jeder Schreibweise (ü/u/ue, ß/ss). Das Startmenü aufzuzählen dauert ~0,35 s; die
+    Liste liegt deshalb im eigenen Cache (`cache\launcher\apps.json`) und wird nach jedem Öffnen im Hintergrund
+    erneuert.
+  - Dateien aus dem Windows-Suchindex (OLE DB, `CONTAINS` auf den Dateinamen mit Präfix je Wort, neueste zuerst).
+    Läuft der Dienst nicht, fehlt der Abschnitt und die Statuszeile sagt es.
+  - Notizen über `index.search` der Laufzeit: erst Stichworttreffer, dann die semantischen (150 ms Entprellung,
+    das Modell wird beim Öffnen vorgewärmt). Titel, Überschriftenpfad, Ausschnitt und Indexstand; Notizen in einem
+    Obsidian-Tresor (Ordner mit `.obsidian`) bieten „In Obsidian öffnen“ (`obsidian://open?path=…`, Umschalt+Enter).
+  - „Assistent fragen: …“ öffnet die Pille mit der Frage (ohne Diktat), „Im Web suchen: …“ den Browser.
+- **Bedienung:** ↑/↓, Enter öffnet, Strg+Enter zeigt die Datei im Explorer. Enter, bevor Apps oder Dateien
+  geantwortet haben, wartet bis zu 0,8 s auf sie, damit nicht das Falsche aufgeht. Dateien und Notizen ab zwei
+  Zeichen. Jede geöffnete Datei bekommt vorher eine eigene fsguard-Freigabe; die Rolle `launcher` darf sonst nur
+  Protokolle, Einstellungen und ihren Cache.
+- **Eine App für die Laufzeit:** Die Laufzeit erkennt ein Programm an seinem Namen aus `runtime.hello` und dem
+  Ordner seiner Programmdatei. Client-App und Launcher melden sich beide als „Emberwick“ und teilen sich so die
+  Freigaben; was die App auf der Seite „Suche“ hinzufügt, durchsucht auch der Launcher.
+- **Messwerte** (Profil `ci` = Release ohne LTO, Snapdragon X Elite, am Netzteil, Bildschirm aus; 300 synthetische
+  Notizen mit 473 Chunks, e5-small):
+
+  | | |
+  |---|---|
+  | Erstes Bild an DWM übergeben (wiederholter Start) | 46–51 ms (erster Start nach dem Bauen ~0,5 s: Virenscanner) |
+  | Launcher privat beim ersten Bild / Spitze / Ende | 21,4–22,7 / 23,6 / 19–20 MB |
+  | Apps im Fenster (Cache) / Startmenü neu gelesen | ~40 ms / 333–360 ms für 322 Programme |
+  | Windows-Suche: verbinden / Abfrage (24 Treffer) | 3 ms / 7–43 ms |
+  | Notizen nach Wörtern | 4 ms |
+  | Notizen nach Bedeutung, Laufzeit läuft mit geladenem Modell | ~0,2 s nach Start (Entprellung 150 ms, Suche 9–11 ms) |
+  | Notizen nach Bedeutung, Laufzeit nicht gestartet (kalt) | ~1,0 s nach Start (Verbindung 45 ms, Modell 0,77 s) |
+  | Hintergrundprozess im Leerlauf mit registriertem Launcher | 2,86 MB privat |
+
+  Weil der Bildschirm in der Nacht aus war (ein Bildwechsel in 4 s), wartete DWM 0,6–0,8 s mit dem Anzeigen; die
+  Zeit bis zum Übergeben ist die aussagekräftige Zahl, mit Bildschirm kommt etwa ein Bildwechsel dazu. Gemma
+  nicht eigens gemessen: kalt lädt es ~1,2 s statt 0,6 s (Tabelle oben), warm 17–21 ms statt 2–3 ms je Anfrage.
+  `ORDER BY System.Search.Rank` in der Windows-Suche kostet bei kurzen Anfragen bis 195 ms, deshalb nach Datum.
+- **Offen:** Tastatur und Fokus nach Alt+Leertaste von Hand prüfen (Alt loslassen darf kein Menü öffnen; die Fenster
+  schlucken `SC_KEYMENU`), Obsidian-Öffnen mit echtem Tresor, Explorer-Kontextmenü (`--folder`), Symbole der Apps
+  (bisher ein gemeinsames Glyph), Verlauf und häufig gewählte Treffer höher ranken.
 
 ## Phase 0: Prototypen (`spikes/`)
 

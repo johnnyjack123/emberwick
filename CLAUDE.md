@@ -18,8 +18,8 @@ Plan, Entscheidungen und Messergebnisse stehen in `PLAN.md`; die Prototypen und 
 - `crates/runtime` (`emberwick-runtime`, Bibliothek und `emberwick-runtime.exe`) und `crates/runtime-client`
   (`emberwick-runtime-client`): lokale KI-Laufzeit für andere Programme, ein eigenes Produkt ohne UI-Code. Clients starten
   sie bei Bedarf; Protokoll in `docs/runtime-api.md`.
-- `apps/emberwick`: ein Programm für Hintergrundprozess, `--circle` und `--assist`; `--runtime` und `--rpc` reichen an
-  `emberwick-runtime` weiter.
+- `apps/emberwick`: ein Programm für Hintergrundprozess, `--circle`, `--assist` und `--launcher` (Suchfenster auf
+  Alt+Leertaste); `--runtime` und `--rpc` reichen an `emberwick-runtime` weiter.
 - `apps/emberwick-app`: Client-App (Slint).
 - `apps/emberwick-runtime-manager`: Laufzeit-Verwaltung „Emberwick Runtime“ (Slint): Module, Modelle, Freigaben,
   Index; mit `--consent <id>` der Zustimmungsdialog, den die Laufzeit startet. Ohne Laufzeit ansehen: `--demo`.
