@@ -1108,6 +1108,25 @@ fn speech_output_streams_queues_stops_and_writes_files() {
     assert_eq!(r["segments"][0]["text"], "Das steht in der Datei.");
     let bytes = files::read(&wav).unwrap();
     assert_eq!(&bytes[..4], b"RIFF");
+
+    // Without a call waiting: whatever has arrived, never blocking.
+    let u = c.call("tts.speak", json!({ "text": "Kurz und gut." })).unwrap()["utterance"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let until = Instant::now() + Duration::from_secs(30);
+    let mut seen = Vec::new();
+    while !seen
+        .iter()
+        .any(|n: &emberwick_runtime_client::Notification| n.method == "tts.done" && n.params["utterance"] == u.as_str())
+    {
+        assert!(Instant::now() < until, "{seen:?}");
+        let t = Instant::now();
+        seen.extend(c.poll_notifications().unwrap());
+        assert!(t.elapsed() < Duration::from_millis(500), "poll_notifications wartet");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(seen.iter().any(|n| n.method == "tts.segment"), "{seen:?}");
 }
 
 /// The local voices, when the models folder has their packages: george speaks both

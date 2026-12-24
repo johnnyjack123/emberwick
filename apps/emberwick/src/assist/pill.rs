@@ -613,7 +613,8 @@ impl<'a> Pill<'a> {
             .map(|t| t.question.clone())
             .unwrap_or_default();
         let req = read_aloud::request(&self.config, &question);
-        if let Err(e) = self.read.start(&answer, open, req) {
+        let runtime = read_aloud::via_runtime(&self.config);
+        if let Err(e) = self.read.start(&answer, open, req, runtime) {
             self.set_banner(BannerKind::Info, e, None);
         }
     }
@@ -1040,7 +1041,8 @@ impl<'a> Pill<'a> {
         if read {
             // Starts before the first token, so the voice is loaded by then.
             let req = read_aloud::request(&self.config, &q);
-            if let Err(e) = self.read.start("", true, req) {
+            let runtime = read_aloud::via_runtime(&self.config);
+            if let Err(e) = self.read.start("", true, req, runtime) {
                 self.set_banner(BannerKind::Info, e, None);
             }
         }

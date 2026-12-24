@@ -7,10 +7,12 @@ use std::fmt;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::io::AsRawHandle;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use windows::Win32::System::Pipes::WaitNamedPipeW;
+use windows::Win32::Foundation::HANDLE;
+use windows::Win32::System::Pipes::{PeekNamedPipe, WaitNamedPipeW};
 use windows::core::HSTRING;
 
 use crate::protocol::{Frame, LineBuffer, MAX_MESSAGE_BYTES, PROTOCOL_VERSION, method};
@@ -304,6 +306,59 @@ impl Client {
 
     pub fn take_notifications(&mut self) -> Vec<Notification> {
         self.notifications.drain(..).collect()
+    }
+
+    /// Notifications that have arrived by now, without waiting: reads only what the pipe
+    /// already holds (for a client that also has other things to do, e.g. one that
+    /// follows `tts.done` while it appends text). Call it only while no call is waiting.
+    pub fn poll_notifications(&mut self) -> Result<Vec<Notification>, Error> {
+        loop {
+            let mut available = 0u32;
+            // SAFETY: the handle is the open pipe; only the byte count is written.
+            unsafe {
+                PeekNamedPipe(
+                    HANDLE(self.pipe.as_raw_handle()),
+                    None,
+                    0,
+                    None,
+                    Some(&mut available),
+                    None,
+                )
+            }
+            .map_err(|e| Error::Io(std::io::Error::from_raw_os_error(e.code().0)))?;
+            if available == 0 {
+                break;
+            }
+            let want = (available as usize).min(self.read_buf.len());
+            let n = self.pipe.read(&mut self.read_buf[..want])?;
+            if n == 0 {
+                return Err(Error::Protocol("Verbindung wurde beendet".into()));
+            }
+            let (lines, inbox) = (&mut self.lines, &mut self.inbox);
+            let mut too_large = false;
+            lines.push(&self.read_buf[..n], |frame| match frame {
+                Frame::Line(l) => inbox.push_back(l.to_vec()),
+                Frame::TooLarge => too_large = true,
+            });
+            if too_large {
+                return Err(Error::Protocol("Antwort zu groß".into()));
+            }
+        }
+        while let Some(line) = self.inbox.pop_front() {
+            let message: Value =
+                serde_json::from_slice(&line).map_err(|e| Error::Protocol(e.to_string()))?;
+            // Replies of calls that gave up waiting are of no use any more.
+            if message.get("id").is_some() {
+                continue;
+            }
+            if let Some(name) = message.get("method").and_then(Value::as_str) {
+                self.notifications.push_back(Notification {
+                    method: name.to_string(),
+                    params: message.get("params").cloned().unwrap_or(Value::Null),
+                });
+            }
+        }
+        Ok(self.take_notifications())
     }
 
     /// `embed.texts` as `f32` vectors of unit length. `query` selects the query
