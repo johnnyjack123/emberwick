@@ -130,6 +130,10 @@ fn run() -> i32 {
             return 1;
         }
     };
+    // Folders an earlier version created may carry ownership markers of fsguard 0.1.0, which
+    // the current one does not accept: neither the uninstall nor deleting a model package
+    // could remove them. Once upgraded they stay valid.
+    files::upgrade_own_markers();
 
     match (mode, payload) {
         (Mode::Install, Some(payload)) if args.silent => silent_install(env, &payload, &args),

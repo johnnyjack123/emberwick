@@ -15,9 +15,10 @@
 //!   own ([`grant_read`], [`write_user_file`]), revoked after use.
 //!
 //! Safety nets: writes are atomic; every folder Emberwick creates carries fsguard's
-//! ownership marker, and recursive deletes need it ([`remove_owned_dir`]); the circuit
-//! breaker of `delete_tree` stays at its defaults unless a call says why; names from
-//! outside are joined with [`safe_join`]; sensitive names ([`DENY`]) are never touched.
+//! ownership marker with Emberwick's own id ([`MARKER_ID`]), and recursive deletes need it
+//! ([`remove_owned_dir`]); markers of fsguard 0.1.0 are upgraded ([`upgrade_own_markers`]);
+//! the circuit breaker of `delete_tree` stays at its defaults unless a call says why; names
+//! from outside are joined with [`safe_join`]; sensitive names ([`DENY`]) are never touched.
 
 use std::fmt;
 use std::fs::File;
@@ -36,8 +37,16 @@ use crate::app::DISPLAY_NAME;
 use crate::paths;
 use crate::tr;
 
+mod markers;
+pub use markers::Upgraded;
+
 /// Never touched below any root, whatever the role: version control, secrets and keys.
 pub const DENY: &[&str] = &[".git", ".env", ".env.*", "*.key", "*.pem", "*.pfx", "*.p12"];
+
+/// The id in Emberwick's ownership markers (`fsguard-owned:Emberwick`). fsguard accepts a
+/// marker only with its guard's id, so a recursive delete never takes a folder that another
+/// program using fsguard marked as its own, nor the other way round.
+pub const MARKER_ID: &str = crate::app::APP_ID;
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -575,13 +584,19 @@ static ROLE: OnceLock<String> = OnceLock::new();
 /// The process-wide guard. Until [`init`] it allows nothing.
 pub fn guard() -> &'static Guard {
     GUARD.get_or_init(|| {
-        let g = Guard::new();
-        g.add_global_deny(DENY)
-            .expect("the deny patterns are valid");
+        let g = new_guard().expect("the deny patterns and the marker id are valid");
         // A recursive delete always needs the ownership marker.
         g.set_require_marker(true);
         g
     })
+}
+
+/// A guard without roots that denies [`DENY`] and writes and accepts Emberwick's markers.
+fn new_guard() -> Result<Guard> {
+    let g = Guard::new();
+    g.add_global_deny(DENY)?;
+    g.set_marker_id(MARKER_ID)?;
+    Ok(g)
 }
 
 /// Registers the roots of `role` and starts the role's log. Missing folders that are
@@ -594,6 +609,7 @@ pub fn init(role: Role) {
         return;
     }
     let problems = register(guard(), &policy(&role, &layout));
+    markers::set_own(own_dirs(&role, &layout));
     if let Some((dir, name)) = role.log(&layout) {
         crate::log::init_at(&dir, name, crate::log::MAX_BYTES);
     }
@@ -602,10 +618,41 @@ pub fn init(role: Role) {
     }
 }
 
+/// The folders Emberwick creates for `role`, in which markers of fsguard 0.1.0 are upgraded.
+/// Tools and the helpers without folders of their own get none.
+fn own_dirs(role: &Role, l: &Layout) -> Vec<PathBuf> {
+    match role {
+        // A dry run's folders lie in its target; the models folder there may be the real one,
+        // which the dry run only reads, so it is left out (an own one lies in `data_dir`).
+        Role::Setup(s) => vec![
+            s.install_dir.clone(),
+            s.config_dir.clone(),
+            s.data_dir.clone(),
+        ],
+        Role::Shell | Role::Elevated(_) | Role::Tool => Vec::new(),
+        _ => vec![l.data_dir.clone(), l.config_dir.clone(), l.temp_dir.clone()],
+    }
+}
+
+/// Upgrades the ownership markers of fsguard 0.1.0 in Emberwick's own folders (see
+/// [`init`]), as the setup does once per run. Deletes there upgrade on their own when an
+/// old marker stops them, so other programs need not call this.
+pub fn upgrade_own_markers() -> Upgraded {
+    markers::upgrade_own()
+}
+
+/// Runs `op`, a delete of `path`; when it fails because of a marker of fsguard 0.1.0 in
+/// Emberwick's own folders, upgrades the markers below `path` and runs it once more.
+fn upgrading<T>(path: &Path, op: impl Fn() -> Result<T>) -> Result<T> {
+    match op() {
+        Err(e) if markers::upgrade_for(path, e.code()) => op(),
+        other => other,
+    }
+}
+
 /// A fresh guard with the roots of `role`, for tests of the policy.
 pub fn build(role: &Role, layout: &Layout) -> Result<Guard> {
-    let g = Guard::new();
-    g.add_global_deny(DENY)?;
+    let g = new_guard()?;
     g.set_require_marker(true);
     if let Some(p) = register(&g, &policy(role, layout)).into_iter().next() {
         return Err(FileError::new(Code::InvalidPolicy, p));
@@ -764,8 +811,7 @@ fn with_parent<T>(path: &Path, perms: Perms, f: impl FnOnce(&Guard) -> Result<T>
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .ok_or_else(|| FileError::new(Code::InvalidPath, path))?;
-    let g = Guard::new();
-    g.add_global_deny(DENY)?;
+    let g = new_guard()?;
     g.add_root_with(parent, single_use_root(parent, perms).name("parent"))?;
     f(&g)
 }
@@ -920,13 +966,15 @@ pub fn delete_file_if_present(path: impl AsRef<Path>) -> Result<bool> {
 
 /// Deletes an empty folder (one that holds only the ownership marker counts as empty).
 pub fn delete_dir(path: impl AsRef<Path>) -> Result<()> {
-    Ok(guard().delete_dir(path)?)
+    let path = path.as_ref();
+    upgrading(path, || Ok(guard().delete_dir(path)?))
 }
 
 /// Deletes recursively inside a root: never follows links, needs the ownership marker
 /// and stays below the circuit breaker's limits unless `opts` raises them.
 pub fn delete_tree(path: impl AsRef<Path>, opts: TreeOptions) -> Result<DeleteStats> {
-    Ok(guard().delete_tree_with(path, opts)?)
+    let path = path.as_ref();
+    upgrading(path, || Ok(guard().delete_tree_with(path, opts)?))
 }
 
 /// For paths handed to code that opens the file itself (ONNX Runtime, SQLite, WIC, the
@@ -1131,14 +1179,16 @@ pub fn check_new_file(path: impl AsRef<Path>) -> Result<()> {
 /// delete in its parent. Refuses (and deletes nothing) if the folder lacks the
 /// ownership marker, is a link, or exceeds `limits`; a missing folder is fine.
 pub fn remove_owned_dir(dir: impl AsRef<Path>, limits: TreeOptions) -> Result<DeleteStats> {
-    owned_dir(dir.as_ref(), limits, false)
+    let dir = dir.as_ref();
+    upgrading(dir, || owned_dir(dir, limits, false))
 }
 
 /// The checks of [`remove_owned_dir`] without deleting anything: what it would delete,
 /// or why it would refuse. fsguard reserves the marker's name, so this is how to see that
-/// a folder carries a valid marker.
+/// a folder carries a valid marker. Upgrades markers of fsguard 0.1.0 like it.
 pub fn check_owned_dir(dir: impl AsRef<Path>, limits: TreeOptions) -> Result<DeleteStats> {
-    owned_dir(dir.as_ref(), limits, true)
+    let dir = dir.as_ref();
+    upgrading(dir, || owned_dir(dir, limits, true))
 }
 
 fn owned_dir(dir: &Path, limits: TreeOptions, dry_run: bool) -> Result<DeleteStats> {

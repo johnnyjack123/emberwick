@@ -212,6 +212,12 @@ fn created_folders_carry_the_marker() {
     create_dirs(&deep).unwrap();
     for d in [dir.join("a"), dir.join("a").join("b"), deep] {
         check_owned_dir(&d, TreeOptions::default()).unwrap();
+        assert_eq!(
+            marker_bytes(&d).unwrap(),
+            b"fsguard-owned:Emberwick\n",
+            "{}",
+            d.display()
+        );
         // The name is reserved: no operation of the guard names it.
         assert_eq!(
             exists(d.join(MARKER)).unwrap_err().code(),
@@ -361,6 +367,16 @@ fn the_setup_creates_folders_only_while_installing() {
     for p in [&s.install_dir, &s.config_dir, &s.models_dir] {
         check_owned_dir(p, TreeOptions::default()).unwrap();
     }
+    // Old markers are upgraded only in the setup's own folders, never in a models folder
+    // outside them (a dry run's is the real one).
+    assert_eq!(
+        own_dirs(&Role::Setup(Box::new(s.clone())), &l),
+        [
+            s.install_dir.clone(),
+            s.config_dir.clone(),
+            s.data_dir.clone()
+        ]
+    );
     assert!(probe(&s.scratch).is_none());
     g.write(s.install_dir.join("emberwick.exe"), b"x").unwrap();
     // The data folder itself is never a root of the setup: only `remove_owned_dir`
@@ -526,4 +542,199 @@ fn the_launcher_opens_only_what_it_was_granted() {
     assert_eq!(code(g.read(dir.join("Tresor").join("Andere.md"))), Code::OutsideRoots);
     drop(granted);
     assert_eq!(code(g.read(&note)), Code::OutsideRoots);
+}
+
+// ---------------------------------------------------------------------------
+// Markers of fsguard 0.1.0
+// ---------------------------------------------------------------------------
+
+/// Makes the marker of `dir` what fsguard 0.1.0 wrote: an empty file. fsguard refuses the
+/// reserved name, so the test writes it directly.
+// fsguard: allow(test fixture: fsguard refuses the reserved marker name)
+#[allow(clippy::disallowed_methods)]
+fn make_old(dir: &Path) {
+    std::fs::write(dir.join(MARKER), b"").unwrap(); // fsguard: allow(test fixture)
+}
+
+/// The bytes of the marker of `dir`, read directly for the same reason.
+// fsguard: allow(test fixture: fsguard refuses the reserved marker name)
+#[allow(clippy::disallowed_methods)]
+fn marker_bytes(dir: &Path) -> Option<Vec<u8>> {
+    std::fs::read(dir.join(MARKER)).ok() // fsguard: allow(test fixture)
+}
+
+/// A folder created without a marker, as another program would.
+fn unmarked(dir: &Path) {
+    with_parent(dir, Perms::CREATE, |g| {
+        Ok(g.create_dir_with(dir, DirOptions::default())?)
+    })
+    .unwrap();
+}
+
+#[test]
+fn old_markers_are_upgraded_once_and_the_folder_can_be_removed() {
+    let tmp = TestDir::new("old-markers");
+    let data = tmp.join("data");
+    let ocr = data.join("models").join("ocr");
+    let attachments = data.join("history").join("attachments");
+    create_dirs(&ocr).unwrap();
+    create_dirs(&attachments).unwrap();
+    write(ocr.join("det.onnx"), b"model").unwrap();
+    let all = [
+        data.clone(),
+        data.join("models"),
+        ocr.clone(),
+        data.join("history"),
+        attachments.clone(),
+    ];
+    for d in &all {
+        make_old(d);
+    }
+
+    // fsguard 1.0 refuses the old markers.
+    let e = remove_owned_dir(&data, TreeOptions::default()).unwrap_err();
+    assert_eq!(e.code(), Code::MarkerMissing);
+    assert!(exists(ocr.join("det.onnx")).unwrap());
+
+    let done = markers::upgrade_tree(&data);
+    assert_eq!(done.markers, all.len(), "{:?}", done.problems);
+    assert!(done.problems.is_empty(), "{:?}", done.problems);
+    for d in &all {
+        assert_eq!(
+            marker_bytes(d).unwrap(),
+            markers::marker_line().as_bytes(),
+            "{}",
+            d.display()
+        );
+    }
+    // A second run finds nothing to do and changes nothing.
+    let again = markers::upgrade_tree(&data);
+    assert_eq!((again.markers, again.problems.len()), (0, 0));
+    assert_eq!(
+        marker_bytes(&data).unwrap(),
+        markers::marker_line().as_bytes()
+    );
+
+    // Now the delete that needs the marker goes through.
+    remove_owned_dir(&data, TreeOptions::default()).unwrap();
+    assert!(!exists(&data).unwrap());
+}
+
+#[test]
+fn deletes_upgrade_old_markers_only_in_emberwicks_own_folders() {
+    let tmp = TestDir::new("old-markers-own");
+    let data = tmp.join("data");
+    let package = data.join("models").join("ocr");
+    let conversation = data.join("history").join("attachments").join("7");
+    create_dirs(&package).unwrap();
+    create_dirs(&conversation).unwrap();
+    write(conversation.join("bild.png"), b"png").unwrap();
+    let all = [
+        data.clone(),
+        data.join("models"),
+        package.clone(),
+        data.join("history"),
+        data.join("history").join("attachments"),
+        conversation.clone(),
+    ];
+    for d in &all {
+        make_old(d);
+    }
+
+    // Not one of Emberwick's own folders: refused, and the old markers stay as they are.
+    assert_eq!(
+        delete_dir(&package).unwrap_err().code(),
+        Code::DirectoryNotEmpty
+    );
+    let history = TreeOptions::default();
+    let e = delete_tree(data.join("history"), history).unwrap_err();
+    assert_eq!(e.code(), Code::MarkerMissing);
+    let e = remove_owned_dir(&data, TreeOptions::default()).unwrap_err();
+    assert_eq!(e.code(), Code::MarkerMissing);
+    for d in &all {
+        assert_eq!(marker_bytes(d).unwrap(), b"", "{}", d.display());
+    }
+
+    // Emberwick's own: each delete upgrades what stops it and goes through.
+    markers::add_own(&data);
+    // A model package folder that holds nothing but its marker.
+    delete_dir(&package).unwrap();
+    // A conversation's attachments: old markers in subfolders too.
+    delete_tree(data.join("history"), history).unwrap();
+    assert_eq!(marker_bytes(&data).unwrap(), b"");
+    // The uninstall.
+    remove_owned_dir(&data, TreeOptions::default()).unwrap();
+    assert!(!exists(&data).unwrap());
+}
+
+/// Entries named like the marker that are not a marker of fsguard 0.1.0, written directly
+/// (fsguard refuses the name): a junction to a folder, a second hard link and (if this
+/// account may create one) a symlink to an empty file, an empty file under another
+/// spelling, and a valid marker of another program. Returns whether the symlink exists.
+// fsguard: allow(test fixture: links and files with the reserved marker name)
+#[allow(clippy::disallowed_methods)]
+fn lookalikes(cases: &Path, empty: &Path, target_dir: &Path) -> bool {
+    let marker = |case: &str| cases.join(case).join(MARKER);
+    junction_for_tests(target_dir, &marker("junction")).unwrap();
+    std::fs::hard_link(empty, marker("hard-link")).unwrap(); // fsguard: allow(test fixture)
+    // Symlinks need developer mode or admin rights; without, the junction covers links.
+    // fsguard: allow(test fixture)
+    let symlink = std::os::windows::fs::symlink_file(empty, marker("symlink"));
+    if symlink.is_err() {
+        eprintln!("Symlink nicht angelegt (Entwicklermodus aus): nur die Junction geprüft");
+    }
+    // fsguard: allow(test fixture)
+    std::fs::write(cases.join("spelling").join(".FSGUARD-OWNED"), b"").unwrap();
+    // fsguard: allow(test fixture)
+    std::fs::write(marker("foreign-id"), b"fsguard-owned:fsguard\n").unwrap();
+    symlink.is_ok()
+}
+
+/// Removes what [`lookalikes`] wrote; fsguard does not delete entries with the reserved name.
+// fsguard: allow(test cleanup: entries with the reserved marker name)
+#[allow(clippy::disallowed_methods)]
+fn remove_lookalikes(cases: &Path) {
+    let _ = std::fs::remove_dir(cases.join("junction").join(MARKER)); // fsguard: allow(test cleanup)
+    for case in ["hard-link", "symlink", "spelling", "foreign-id"] {
+        let _ = std::fs::remove_file(cases.join(case).join(MARKER)); // fsguard: allow(test cleanup)
+    }
+}
+
+#[test]
+fn links_and_lookalikes_named_like_the_marker_are_left_alone() {
+    let tmp = TestDir::new("old-markers-links");
+    let cases = tmp.join("cases");
+    create_dirs(&cases).unwrap();
+    for case in ["junction", "hard-link", "symlink", "spelling", "foreign-id"] {
+        unmarked(&cases.join(case));
+    }
+    let target_dir = tmp.join("target");
+    create_dirs(&target_dir).unwrap();
+    write(target_dir.join("keep.txt"), b"keep").unwrap();
+    let empty = tmp.join("empty.txt");
+    write(&empty, b"").unwrap();
+    let symlink = lookalikes(&cases, &empty, &target_dir);
+
+    let done = markers::upgrade_tree(&cases);
+    let after = (
+        read(&empty).unwrap(),
+        read(target_dir.join("keep.txt")).unwrap(),
+        marker_bytes(&cases.join("spelling")).unwrap(),
+        marker_bytes(&cases.join("foreign-id")).unwrap(),
+        remove_owned_dir(cases.join("foreign-id"), TreeOptions::default()).map_err(|e| e.code()),
+        marker_bytes(&cases.join("symlink")),
+    );
+    remove_lookalikes(&cases);
+
+    assert_eq!(done.markers, 0, "{:?}", done.problems);
+    assert!(done.problems.is_empty(), "{:?}", done.problems);
+    assert_eq!(after.0, b"", "the links' target stays empty");
+    assert_eq!(after.1, b"keep");
+    assert_eq!(after.2, b"");
+    assert_eq!(after.3, b"fsguard-owned:fsguard\n");
+    // Another program's marker is not Emberwick's.
+    assert_eq!(after.4, Err(Code::MarkerMissing));
+    if symlink {
+        assert_eq!(after.5.unwrap(), b"");
+    }
 }
