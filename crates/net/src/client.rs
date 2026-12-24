@@ -203,7 +203,7 @@ pub struct Client {
 
 /// SChannel with the Windows certificate store: no embedded root list, and
 /// corporate TLS-inspection roots work like in the browser.
-fn tls_config() -> TlsConfig {
+pub(crate) fn tls_config() -> TlsConfig {
     TlsConfig::builder().provider(TlsProvider::NativeTls).root_certs(RootCerts::PlatformVerifier).build()
 }
 

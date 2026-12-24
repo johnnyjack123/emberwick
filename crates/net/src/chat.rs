@@ -21,6 +21,41 @@ pub enum Role {
     System,
     User,
     Assistant,
+    /// The result of a tool call, answering [`Message::tool_calls`] of the
+    /// assistant turn before it.
+    Tool,
+}
+
+/// A function the model asked to run.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    /// JSON object as text, exactly as the model wrote it (it may be invalid).
+    pub arguments: String,
+}
+
+/// A function the model may call, in the Chat Completions `tools` shape.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolSpec {
+    pub name: String,
+    pub description: String,
+    /// JSON Schema of the arguments object.
+    pub parameters: serde_json::Value,
+}
+
+impl Serialize for ToolSpec {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        serde_json::json!({
+            "type": "function",
+            "function": {
+                "name": self.name,
+                "description": self.description,
+                "parameters": self.parameters,
+            }
+        })
+        .serialize(s)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -34,11 +69,39 @@ pub enum Part {
 pub struct Message {
     pub role: Role,
     pub parts: Vec<Part>,
+    /// Assistant turns: the tools the model asked for.
+    pub tool_calls: Vec<ToolCall>,
+    /// Tool turns: the call this result answers.
+    pub tool_call_id: Option<String>,
 }
 
 impl Message {
     pub fn text(role: Role, text: impl Into<String>) -> Self {
-        Message { role, parts: vec![Part::Text(text.into())] }
+        Message { role, parts: vec![Part::Text(text.into())], tool_calls: Vec::new(), tool_call_id: None }
+    }
+
+    /// The assistant turn that asked for `calls`, with any text it wrote first.
+    pub fn assistant_tool_calls(text: impl Into<String>, calls: Vec<ToolCall>) -> Self {
+        let text = text.into();
+        let parts = if text.is_empty() { Vec::new() } else { vec![Part::Text(text)] };
+        Message { role: Role::Assistant, parts, tool_calls: calls, tool_call_id: None }
+    }
+
+    /// The result of the call `id`.
+    pub fn tool_result(id: impl Into<String>, text: impl Into<String>) -> Self {
+        Message { role: Role::Tool, parts: vec![Part::Text(text.into())], tool_calls: Vec::new(), tool_call_id: Some(id.into()) }
+    }
+
+    /// The text parts, joined.
+    pub fn plain_text(&self) -> String {
+        self.parts
+            .iter()
+            .filter_map(|p| match p {
+                Part::Text(t) => Some(t.as_str()),
+                Part::ImageUrl(_) => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     pub fn system(text: impl Into<String>) -> Self {
@@ -63,7 +126,12 @@ impl Message {
     /// OpenRouter recommends the text prompt before the image, so the image
     /// part always goes last.
     pub fn user_with_image_url(text: impl Into<String>, image_url: String) -> Self {
-        Message { role: Role::User, parts: vec![Part::Text(text.into()), Part::ImageUrl(image_url)] }
+        Message {
+            role: Role::User,
+            parts: vec![Part::Text(text.into()), Part::ImageUrl(image_url)],
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+        }
     }
 
     pub fn has_image(&self) -> bool {
@@ -106,13 +174,41 @@ impl Serialize for Message {
             url: &'a str,
         }
 
-        let mut st = s.serialize_struct("Message", 2)?;
+        struct Calls<'a>(&'a [ToolCall]);
+        impl Serialize for Calls<'_> {
+            fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                let calls: Vec<serde_json::Value> = self
+                    .0
+                    .iter()
+                    .map(|c| {
+                        serde_json::json!({
+                            "id": c.id,
+                            "type": "function",
+                            "function": {"name": c.name, "arguments": c.arguments},
+                        })
+                    })
+                    .collect();
+                calls.serialize(s)
+            }
+        }
+
+        let mut st = s.serialize_struct("Message", 4)?;
         st.serialize_field("role", &self.role)?;
         // A plain string keeps text-only requests compatible with providers
         // that reject the array form.
         match self.parts.as_slice() {
+            // An assistant turn with only tool calls has no content; `null`
+            // is what the Chat Completions API itself sends back.
+            [] if !self.tool_calls.is_empty() => st.serialize_field("content", &None::<&str>)?,
+            [] => st.serialize_field("content", "")?,
             [Part::Text(t)] => st.serialize_field("content", t)?,
             parts => st.serialize_field("content", &Parts(parts))?,
+        }
+        if !self.tool_calls.is_empty() {
+            st.serialize_field("tool_calls", &Calls(&self.tool_calls))?;
+        }
+        if let Some(id) = &self.tool_call_id {
+            st.serialize_field("tool_call_id", id)?;
         }
         st.end()
     }
@@ -204,6 +300,12 @@ pub struct ChatRequest {
     pub reasoning: Option<ReasoningOpts>,
     #[serde(skip_serializing_if = "ProviderPrefs::is_empty")]
     pub provider: ProviderPrefs,
+    /// Functions the model may call; empty = none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<ToolSpec>,
+    /// `"none"` keeps the tools in view but makes the model answer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_choice: Option<String>,
 }
 
 impl ChatRequest {
@@ -216,6 +318,8 @@ impl ChatRequest {
             max_tokens: None,
             reasoning: None,
             provider: ProviderPrefs::private(),
+            tools: Vec::new(),
+            tool_choice: None,
         }
     }
 
@@ -246,6 +350,10 @@ pub fn compatible_body(req: &ChatRequest, include_usage: bool) -> Vec<u8> {
         temperature: Option<f32>,
         #[serde(skip_serializing_if = "Option::is_none")]
         max_tokens: Option<u32>,
+        #[serde(skip_serializing_if = "<[ToolSpec]>::is_empty")]
+        tools: &'a [ToolSpec],
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tool_choice: Option<&'a str>,
     }
     let body = Body {
         model: &req.model,
@@ -254,6 +362,8 @@ pub fn compatible_body(req: &ChatRequest, include_usage: bool) -> Vec<u8> {
         stream_options: (req.stream && include_usage).then_some(StreamOptions { include_usage: true }),
         temperature: req.temperature,
         max_tokens: req.max_tokens,
+        tools: &req.tools,
+        tool_choice: req.tool_choice.as_deref(),
     };
     serde_json::to_vec(&body).expect("request serialization cannot fail")
 }
@@ -420,6 +530,30 @@ struct Delta {
     reasoning_content: Option<String>,
     #[serde(default)]
     reasoning_details: Option<Vec<ReasoningDetail>>,
+    #[serde(default)]
+    tool_calls: Option<Vec<ToolCallDelta>>,
+}
+
+/// A piece of a tool call: the first names it, the rest append to the
+/// arguments. Some servers send the whole call at once, some leave out the
+/// index.
+#[derive(Debug, Default, Deserialize)]
+struct ToolCallDelta {
+    #[serde(default)]
+    index: Option<usize>,
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    function: Option<FunctionDelta>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct FunctionDelta {
+    #[serde(default)]
+    name: Option<String>,
+    /// Usually a string; a few servers send the object itself.
+    #[serde(default)]
+    arguments: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -489,6 +623,11 @@ pub struct StreamSummary {
     pub usage: Option<Usage>,
     pub error: Option<ApiError>,
     pub end: StreamEnd,
+    /// Tools the model asked for, complete once the stream ended.
+    pub tool_calls: Vec<ToolCall>,
+    /// The answer text of this stream: when the model also asked for tools,
+    /// it belongs into the assistant turn that carries the calls.
+    pub content: String,
 }
 
 impl StreamSummary {
@@ -582,8 +721,12 @@ fn handle_item(item: SseItem, started: &mut bool, sum: &mut StreamSummary, out: 
     if let Some(choice) = chunk.choices.into_iter().next() {
         if let Some(delta) = choice.delta.or(choice.message) {
             emit_reasoning(&delta, sum, out);
+            if let Some(calls) = &delta.tool_calls {
+                merge_tool_calls(&mut sum.tool_calls, calls);
+            }
             if let Some(c) = delta.content.filter(|c| !c.is_empty()) {
                 sum.content_chars += c.chars().count();
+                sum.content.push_str(&c);
                 out(StreamEvent::Content(c));
             }
         }
@@ -604,6 +747,40 @@ fn handle_item(item: SseItem, started: &mut bool, sum: &mut StreamSummary, out: 
     }
     if let Some(e) = chunk.error {
         report_error(e, sum, out);
+    }
+}
+
+fn merge_tool_calls(calls: &mut Vec<ToolCall>, deltas: &[ToolCallDelta]) {
+    for d in deltas {
+        let slot = match d.index {
+            Some(i) => {
+                while calls.len() <= i {
+                    calls.push(ToolCall::default());
+                }
+                i
+            }
+            // Without an index a new id starts a new call; pieces without
+            // either belong to the last one.
+            None if d.id.is_some() || calls.is_empty() => {
+                calls.push(ToolCall::default());
+                calls.len() - 1
+            }
+            None => calls.len() - 1,
+        };
+        let call = &mut calls[slot];
+        if let Some(id) = d.id.as_ref().filter(|id| !id.is_empty()) {
+            call.id = id.clone();
+        }
+        if let Some(f) = &d.function {
+            if let Some(name) = f.name.as_ref().filter(|n| !n.is_empty()) {
+                call.name = name.clone();
+            }
+            match &f.arguments {
+                Some(serde_json::Value::String(piece)) => call.arguments.push_str(piece),
+                Some(serde_json::Value::Null) | None => {}
+                Some(other) => call.arguments.push_str(&other.to_string()),
+            }
+        }
     }
 }
 
@@ -868,5 +1045,89 @@ data: [DONE]
         assert!(v["provider"].get("zdr").is_none());
         assert_eq!(v["reasoning"]["effort"], "low");
         assert!(v.get("max_tokens").is_none());
+    }
+
+    #[test]
+    fn tool_calls_are_assembled_from_pieces() {
+        // OpenAI style: the first piece names the call, the rest append to the
+        // arguments; a second call follows with its own index.
+        let s = concat!(
+            r#"data: {"choices":[{"index":0,"delta":{"role":"assistant","content":null,"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"web_search","arguments":""}}]}}]}"#,
+            "\n\n",
+            r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"query\":\"Haupt"}}]}}]}"#,
+            "\n\n",
+            r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"stadt Australien\"}"}}]}}]}"#,
+            "\n\n",
+            r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"call_2","function":{"name":"fetch_page","arguments":"{\"url\":\"https://example.org/\"}"}}]}}]}"#,
+            "\n\n",
+            r#"data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"#,
+            "\n\n",
+            "data: [DONE]\n\n",
+        );
+        for size in [1, 7, s.len()] {
+            let chunks: Vec<&[u8]> = s.as_bytes().chunks(size).collect();
+            let (c, sum) = run(&chunks);
+            assert_eq!(c.content, "");
+            assert!(sum.is_success(), "{sum:?}");
+            assert_eq!(sum.finish_reason.as_deref(), Some("tool_calls"));
+            assert_eq!(
+                sum.tool_calls,
+                [
+                    ToolCall {
+                        id: "call_1".into(),
+                        name: "web_search".into(),
+                        arguments: r#"{"query":"Hauptstadt Australien"}"#.into()
+                    },
+                    ToolCall {
+                        id: "call_2".into(),
+                        name: "fetch_page".into(),
+                        arguments: r#"{"url":"https://example.org/"}"#.into()
+                    },
+                ]
+            );
+        }
+
+        // Some local servers send the whole call at once, without an index
+        // and with the arguments as an object.
+        let s = concat!(
+            r#"data: {"choices":[{"delta":{"tool_calls":[{"id":"c1","function":{"name":"web_search","arguments":{"query":"x"}}}]},"finish_reason":"tool_calls"}]}"#,
+            "\n\n",
+        );
+        let (_, sum) = run(&[s.as_bytes()]);
+        assert_eq!(sum.tool_calls.len(), 1);
+        assert_eq!(sum.tool_calls[0].arguments, r#"{"query":"x"}"#);
+    }
+
+    #[test]
+    fn tool_turns_serialize_like_chat_completions() {
+        let mut r = ChatRequest::new("phi-4-mini");
+        r.messages.push(Message::user("Wie heißt die Hauptstadt?"));
+        r.messages.push(Message::assistant_tool_calls(
+            "",
+            vec![ToolCall { id: "c1".into(), name: "web_search".into(), arguments: r#"{"query":"x"}"#.into() }],
+        ));
+        r.messages.push(Message::tool_result("c1", "Canberra"));
+        r.tools.push(ToolSpec {
+            name: "web_search".into(),
+            description: "Sucht im Web.".into(),
+            parameters: serde_json::json!({"type": "object", "properties": {"query": {"type": "string"}}}),
+        });
+        r.tool_choice = Some("none".into());
+        for body in [r.to_json(), compatible_body(&r, true)] {
+            let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(v["messages"][1]["role"], "assistant");
+            assert!(v["messages"][1]["content"].is_null());
+            assert_eq!(v["messages"][1]["tool_calls"][0]["function"]["name"], "web_search");
+            assert_eq!(v["messages"][1]["tool_calls"][0]["function"]["arguments"], r#"{"query":"x"}"#);
+            assert_eq!(v["messages"][2]["role"], "tool");
+            assert_eq!(v["messages"][2]["tool_call_id"], "c1");
+            assert_eq!(v["messages"][2]["content"], "Canberra");
+            assert_eq!(v["tools"][0]["type"], "function");
+            assert_eq!(v["tools"][0]["function"]["name"], "web_search");
+            assert_eq!(v["tool_choice"], "none");
+            assert!(v["messages"][0].get("tool_calls").is_none());
+        }
+        let plain: serde_json::Value = serde_json::from_slice(&ChatRequest::new("m").to_json()).unwrap();
+        assert!(plain.get("tools").is_none() && plain.get("tool_choice").is_none());
     }
 }

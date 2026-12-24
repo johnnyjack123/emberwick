@@ -35,6 +35,10 @@ pub enum Error {
     InvalidImage(String),
     /// No browser could be started for the Lens handoff.
     NoBrowser(String),
+    /// A local model server could not be started; the text is for the user.
+    LocalServer(String),
+    /// The user stopped a command before it finished.
+    Cancelled,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -184,6 +188,8 @@ impl std::fmt::Display for Error {
                 "Can't process the image: {e}",
                 e = e
             ),
+            Error::LocalServer(e) => e.clone(),
+            Error::Cancelled => tr!("Abgebrochen.", "Cancelled.").into(),
             Error::NoBrowser(e) => tr!(
                 "Der Browser konnte nicht geöffnet werden: {e}",
                 "Couldn't open the browser: {e}",

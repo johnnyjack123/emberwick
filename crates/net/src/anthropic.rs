@@ -40,7 +40,9 @@ pub fn body(req: &ChatRequest) -> Vec<u8> {
     let messages: Vec<Value> = req
         .messages
         .iter()
-        .filter(|m| m.role != Role::System)
+        // Tool turns only exist with native tool calling, which this body does
+        // not offer; a turn without text would be rejected.
+        .filter(|m| m.role != Role::System && !m.parts.is_empty())
         .map(|m| {
             let role = if m.role == Role::Assistant {
                 "assistant"

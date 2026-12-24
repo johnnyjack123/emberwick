@@ -3,17 +3,25 @@
 //! ```text
 //! $env:OPENROUTER_API_KEY = "..."
 //! cargo run -p emberwick-net --example chat -- "Frage" [--model ID] [--image bild.png] [--reasoning low|none|high]
+//!     [--base http://127.0.0.1:5273/v1] [--web] [--compact] [--text-tools] [--rounds N]
 //! ```
 //!
+//! `--base` talks to an OpenAI-compatible server instead of OpenRouter (no
+//! key needed); `--web` adds the web tools with Wikipedia search,
+//! `--text-tools` asks for them in plain text instead of tool calling.
 //! The key comes from the environment here only; the app passes it in from
 //! the Windows credential store.
 
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Instant;
 
 use emberwick_net::image::encode_file;
+use emberwick_net::provider::ProviderKind;
+use emberwick_net::web::{Engine, WebConfig, WebTools};
 use emberwick_net::{
     ApiKey, ChatEvent, ChatRequest, ChatSession, Client, ClientConfig, ImageLimits, Message, ModelCatalog, ReasoningOpts,
+    SessionOptions, ToolMode,
 };
 
 const DEFAULT_MODEL: &str = "deepseek/deepseek-v4.1-flash";
@@ -25,16 +33,23 @@ fn main() {
         eprintln!("Aufruf: chat \"Frage\" [--model ID] [--image bild.png] [--reasoning low|none|high]");
         std::process::exit(2);
     };
-    let Some(key) = std::env::var("OPENROUTER_API_KEY").ok().and_then(ApiKey::new) else {
-        eprintln!("Es ist kein API-Schlüssel hinterlegt.");
-        eprintln!("Für dieses Beispiel OPENROUTER_API_KEY setzen.");
-        std::process::exit(1);
+    let client = match opt("--base") {
+        Some(base) => Client::new(ClientConfig::for_service(ProviderKind::OpenAiCompatible, &base, None)),
+        None => {
+            let Some(key) = std::env::var("OPENROUTER_API_KEY").ok().and_then(ApiKey::new) else {
+                eprintln!("Es ist kein API-Schlüssel hinterlegt.");
+                eprintln!("Für dieses Beispiel OPENROUTER_API_KEY setzen.");
+                std::process::exit(1);
+            };
+            Client::new(ClientConfig::with_key(key))
+        }
     };
-    let client = Client::new(ClientConfig::with_key(key));
     let model = opt("--model").unwrap_or_else(|| DEFAULT_MODEL.into());
 
     let mut request = ChatRequest::new(&model);
-    request.reasoning = Some(ReasoningOpts::effort(opt("--reasoning").unwrap_or_else(|| "low".into())));
+    if opt("--base").is_none() {
+        request.reasoning = Some(ReasoningOpts::effort(opt("--reasoning").unwrap_or_else(|| "low".into())));
+    }
     request.messages.push(Message::system("Antworte knapp auf Deutsch, in Markdown."));
     match opt("--image") {
         Some(path) => {
@@ -53,13 +68,28 @@ fn main() {
             }
             let image = encode_file(Path::new(&path), &ImageLimits::LLM).unwrap_or_else(|e| fail(e.to_string()));
             eprintln!("[Bild {}×{}, {} KB]", image.width, image.height, image.bytes.len() / 1024);
-            request.messages.push(Message::user_with_image(prompt, &image));
+            request.messages.push(Message::user_with_image(prompt.as_str(), &image));
         }
-        None => request.messages.push(Message::user(prompt)),
+        None => request.messages.push(Message::user(prompt.as_str())),
     }
 
+    let mut options = SessionOptions::default();
+    if args.iter().any(|a| a == "--web") {
+        let cfg = if args.iter().any(|a| a == "--compact") {
+            WebConfig::compact(Engine::Wikipedia, "de")
+        } else {
+            WebConfig::new(Engine::Wikipedia, "de")
+        };
+        let tools = WebTools::new(cfg);
+        tools.allow_text(&prompt);
+        options.tools = Some(Arc::new(tools));
+        if args.iter().any(|a| a == "--text-tools") {
+            options.mode = Some(ToolMode::Text);
+        }
+        options.max_rounds = opt("--rounds").and_then(|r| r.parse().ok());
+    }
     let started = Instant::now();
-    let session = ChatSession::start(&client, request, None);
+    let session = ChatSession::start_with(&client, request, options, None);
     let mut thinking = false;
     // A real UI polls `try_recv` from its event loop; a console can block.
     while let Ok(event) = session.events().recv() {
@@ -89,6 +119,13 @@ fn main() {
                 u.cost.map_or("?".into(), |c| format!("{c:.6} $"))
             ),
             ChatEvent::Error(e) => eprintln!("\nFehler: {e}"),
+            ChatEvent::Status(s) => eprintln!("[{s} nach {} ms]", started.elapsed().as_millis()),
+            ChatEvent::Source(s) => eprintln!("[Quelle: {} {}]", s.title, s.url),
+            ChatEvent::Confirm { id, url } => {
+                eprintln!("[Modell will {url} öffnen: abgelehnt]");
+                session.confirm(id, false);
+            }
+            ChatEvent::ToolTurn(t) => eprintln!("[Werkzeugrunde mit {} Nachrichten]", t.len()),
             ChatEvent::Done(summary) => {
                 eprintln!("[fertig nach {} ms: {:?}]", started.elapsed().as_millis(), summary.end);
                 std::process::exit(if summary.is_success() { 0 } else { 1 });

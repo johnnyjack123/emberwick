@@ -41,13 +41,20 @@ pub mod models;
 pub mod provider;
 mod session;
 pub mod sse;
+mod textcall;
+pub mod web;
 mod win;
 
-pub use chat::{ChatRequest, Message, ProviderPrefs, ReasoningOpts, Role, StreamEnd, StreamSummary, Usage};
+pub use chat::{
+    ChatRequest, Message, ProviderPrefs, ReasoningOpts, Role, StreamEnd, StreamSummary, ToolCall, ToolSpec, Usage,
+};
 pub use client::{ApiKey, Attribution, CancelToken, Client, ClientConfig};
 pub use error::{Error, Result};
 pub use image::{EncodedImage, ImageLimits};
 pub use lens::{Handoff, LensMode, LensOptions};
 pub use models::{Model, ModelCatalog};
 pub use provider::{ProviderKind, Service};
-pub use session::{ChatEvent, ChatSession, Waker};
+pub use session::{
+    ChatEvent, ChatSession, MAX_TOOL_ROUNDS, Prepare, Prepared, Progress, SessionOptions, Source, ToolMode, Tools, Waker, append_system,
+    parse_text_call,
+};
