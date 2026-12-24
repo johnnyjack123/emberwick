@@ -59,6 +59,10 @@ pub enum Phase {
     /// Reading and chunking new and changed notes.
     Read,
     Embed,
+    /// Decoding and embedding new and changed photos.
+    Photos,
+    /// Computing the tag vectors (once per model) and tagging the photos.
+    Tags,
 }
 
 impl Phase {
@@ -67,6 +71,8 @@ impl Phase {
             Phase::Scan => "scan",
             Phase::Read => "read",
             Phase::Embed => "embed",
+            Phase::Photos => "photos",
+            Phase::Tags => "tags",
         }
     }
 }
@@ -180,6 +186,16 @@ pub fn file_title(rel: &str) -> String {
 /// name starting with a dot) are skipped, links and junctions never followed, and
 /// names the file guard denies (keys, `.env`) never even listed.
 pub fn scan(root: &Path) -> Result<Vec<Entry>, String> {
+    scan_matching(root, is_note, MAX_FILES, "Notizen")
+}
+
+fn is_note(name: &str) -> bool {
+    extension(name).is_some_and(|x| EXTENSIONS.contains(&x.as_str()))
+}
+
+/// Like [`scan`] for the files `accept` takes by name; more than `max` of them is an error
+/// (`what` names them in it, German like every log).
+pub fn scan_matching(root: &Path, accept: fn(&str) -> bool, max: usize, what: &str) -> Result<Vec<Entry>, String> {
     let mut out = Vec::new();
     let mut stack: Vec<(PathBuf, String, usize)> = vec![(root.to_path_buf(), String::new(), 0)];
     while let Some((dir, rel, depth)) = stack.pop() {
@@ -201,7 +217,7 @@ pub fn scan(root: &Path) -> Result<Vec<Entry>, String> {
             };
             match e.kind {
                 Kind::Dir if depth < MAX_DEPTH => stack.push((e.path, child_rel, depth + 1)),
-                Kind::File if extension(&name).is_some_and(|x| EXTENSIONS.contains(&x.as_str())) => {
+                Kind::File if accept(&name) => {
                     let Ok(m) = files::metadata(&e.path) else {
                         continue;
                     };
@@ -215,11 +231,8 @@ pub fn scan(root: &Path) -> Result<Vec<Entry>, String> {
                         mtime,
                         size: m.size as i64,
                     });
-                    if out.len() > MAX_FILES {
-                        return Err(format!(
-                            "Mehr als {MAX_FILES} Notizen in {}: kein Notizordner?",
-                            root.display()
-                        ));
+                    if out.len() > max {
+                        return Err(format!("Mehr als {max} {what} in {}: zu viele für einen Index", root.display()));
                     }
                 }
                 _ => {}

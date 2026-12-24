@@ -24,6 +24,10 @@ pub const PARAKEET_MODEL: &str = "parakeet";
 /// The embedding models of the semantic search (packages `embed-gemma`, `embed-e5`).
 pub const EMBED_GEMMA: &str = "gemma";
 pub const EMBED_E5: &str = "e5";
+/// The photo search model (package `photos`).
+pub const PHOTO_MODEL: &str = "photos";
+/// The photo spike's XM3600 photos (`spikes/photo-search/testdata`).
+pub const PHOTO_IMAGES: &str = "photoimages";
 /// The spike's synthesized German clips (`spikes/stt-bench/testdata`).
 pub const TEST_AUDIO: &str = "testaudio";
 /// The spike's screenshots and crops (`spikes/ocr-paddle/testdata`).

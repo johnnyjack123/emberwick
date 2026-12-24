@@ -64,6 +64,8 @@ pub mod method {
     pub const INDEX_STATUS: &str = "index.status";
     pub const INDEX_SYNC: &str = "index.sync";
     pub const INDEX_SEARCH: &str = "index.search";
+    pub const PHOTOS_SIMILAR: &str = "photos.similar";
+    pub const PHOTOS_TAGS: &str = "photos.tags";
     /// Notification: how far a running sync of an index is.
     pub const INDEX_PROGRESS: &str = "index.progress";
     /// For the runtime manager only: a pending consent request and its answer.

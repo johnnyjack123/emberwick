@@ -133,11 +133,12 @@ Ein Modul ist ein Dienst mit eigenem Lebenszyklus:
   Weckwort; Deinstallieren lässt sie liegen), seine Datenordner (`%LOCALAPPDATA%\Emberwick\modules\<id>`) und die
   Standard-Leerlaufzeit. Kein Paket gehört zwei Modulen.
 - Programme prüfen damit, ob die Module, die sie brauchen, installiert und eingeschaltet sind (ein Diktat-Plugin
-  braucht `stt`, eine semantische Suche `embed` und `index`, der Assistent optional `wakeword`).
+  braucht `stt`, eine semantische Suche `embed` und `index`, eine Fotosuche `photos` und `index`, der Assistent
+  optional `wakeword`).
 - Die Einstellungen (`%APPDATA%\Emberwick\config.toml`, Abschnitte `[runtime.ocr]`, `[runtime.stt]`,
-  `[runtime.embed]` (dazu `model = "gemma"` oder `"e5"`), `[runtime.index]`, `[runtime.tts]` und `[runtime.wakeword]`, jeweils mit `enabled`
-  und `idle_s`) liest die Laufzeit bei jeder Modell-Anfrage und jedem `runtime.status` neu; Änderungen wirken ohne
-  Neustart. Ein abgeschaltetes Modul gibt sein Modell dann sofort frei.
+  `[runtime.embed]` (dazu `model = "gemma"` oder `"e5"`), `[runtime.index]`, `[runtime.photos]`, `[runtime.tts]` und
+  `[runtime.wakeword]`, jeweils mit `enabled` und `idle_s`) liest die Laufzeit bei jeder Modell-Anfrage und jedem
+  `runtime.status` neu; Änderungen wirken ohne Neustart. Ein abgeschaltetes Modul gibt sein Modell dann sofort frei.
 - Die Schalter gelten für Programme, die die Laufzeit nutzen. Bildschirmsuche und Assistent laden dieselben
   Modelle heute noch selbst.
 
@@ -635,8 +636,10 @@ eigenes Mikrofon läuft, und verwirft den überlappenden Teil anhand von `end_ms
 ## Semantische Suche (`index`)
 
 Die Laufzeit hält für Ordner mit Notizen (z. B. einen Obsidian-Tresor) einen Suchindex und findet Notizen nach
-Bedeutung, nicht nur nach Wörtern. Ein Ordner wird einmal indexiert, auch wenn mehrere Programme ihn nutzen; jedes
-Programm sieht nur die Ordner, die ihm freigegeben sind.
+Bedeutung, nicht nur nach Wörtern; für Fotoordner findet sie Fotos nach dem, was sie zeigen
+([Fotos](#fotos-modul-photos)). Ein Ordner wird einmal indexiert, auch wenn mehrere Programme ihn nutzen; jedes
+Programm sieht nur die Ordner, die ihm freigegeben sind, und darin nur, wofür sie ihm freigegeben sind: Notizen,
+Fotos oder beides. Jede Art braucht ihre eigene Zustimmung.
 
 - **Was gelesen wird:** `.md`, `.markdown` und `.txt` bis 2 MB, in allen Unterordnern. Nie: versteckte Einträge
   (Name beginnt mit `.`, also `.obsidian`, `.trash`, `.git`), was der Dateischutz sperrt (`.env`, `*.key`, …),
@@ -656,6 +659,34 @@ Programm sieht nur die Ordner, die ihm freigegeben sind.
   (`synced_at`). Notizen, die seitdem gelöscht wurden, lässt die Suche weg.
 - Mit dem letzten freigegebenen Ordner verschwindet die geplante Aufgabe; das Deinstallieren entfernt sie ebenfalls.
 
+### Fotos (Modul `photos`)
+
+Fotos liegen im selben Index wie Notizen (gleiche Ordner, Freigaben, Datenbank, Abgleich und `index.search`), aber
+in eigenen Tabellen: Ihre Vektoren kommen aus einem anderen Modell (SigLIP 2 B/16-224, 768 Dimensionen, 4 Bit) und
+sind mit denen der Notizen nicht vergleichbar.
+
+- **Was gelesen wird:** `jpg`, `jpeg`, `jpe`, `jfif`, `png`, `heic`, `heif`, `hif`, `avif`, `webp`, `jxl`, `tif`,
+  `tiff`, `bmp`, `gif` und RAW (`dng`, `cr2`, `cr3`, `nef`, `arw`, `raf`, `orf`, `rw2`, `pef`, `srw` und weitere), mit
+  den Decodern von Windows (WIC). HEIC braucht die „HEVC-Videoerweiterungen“, RAW die „Raw-Bilderweiterung“ und JPEG
+  XL die „JPEG XL-Bilderweiterung“ aus dem Microsoft Store; fehlt ein Decoder, wird das Foto übersprungen und gezählt
+  (`skipped.heic_codec` bzw. `skipped.codec`) und beim nächsten Abgleich erneut versucht, sobald Windows es lesen
+  kann. Bilder unter 64 Pixeln Seitenlänge (`too_small`) und kaputte Dateien (`unreadable`) werden übersprungen.
+  Die EXIF-Ausrichtung wird angewandt, RAW-Fotos über ihre eingebettete Vorschau gelesen. Die Laufzeit öffnet Fotos
+  nur lesend und schreibt nie hinein.
+- **Gespeichert je Foto:** der Vektor (int8), Schlagwörter, Breite und Höhe, Aufnahmezeit (`taken`, EXIF) und Kamera.
+  Schlagwörter kommen aus einem festen Wortschatz von 242 Begriffen auf Deutsch und Englisch: Ein Foto bekommt die
+  bis zu zehn Begriffe mit Kosinus ≥ 0,08 zu seinem Bildvektor; ab 0,09 werden sie angezeigt und sind über `keyword`
+  durchsuchbar (Deutsch und Englisch). Die Vektoren der Begriffe berechnet die Laufzeit einmal mit dem Textturm (rund
+  eine halbe Minute) und legt sie unter `modules\photos\tags-<hash>.bin` ab.
+- **Abgleich:** derselbe wie für Notizen (geplante Aufgabe, nur am Netzteil, zwei Threads, EcoQoS, unterbrechbar).
+  Fotos erkennt er an Größe und Änderungszeit, ohne sie zu lesen; ein verschobenes Foto (gleiche Größe und Zeit unter
+  neuem Pfad) behält Vektor und Schlagwörter. Neue Fotos liest er von den neuesten zum ältesten und lädt dafür nur den
+  Bildturm. Fehlen danach noch die Vektoren der Schlagwörter, gibt er den Bildturm frei, berechnet sie mit dem
+  Textturm (Phase `tags`) und vergibt die Schlagwörter aus den gespeicherten Vektoren; beide Türme sind nie zugleich
+  geladen.
+- **Suche:** `index.search` mit `kind: "photo"` lädt den Textturm (einmal gut 1,5 s) und vergleicht die Anfrage mit
+  den Fotos; `keyword` sucht in Dateinamen, Ordnernamen und Schlagwörtern und braucht kein Modell.
+
 ### `index.add_folder`
 
 Gibt einen Ordner für dieses Programm frei und startet seinen ersten Abgleich. Ist er dem Programm noch nicht
@@ -665,6 +696,7 @@ kommt erst, wenn er entschieden hat (höchstens 2 Minuten).
 | Feld | Typ | |
 |---|---|---|
 | `path` | Text | absoluter Pfad eines Ordners. Nicht erlaubt: ein ganzes Laufwerk und Ordner, die die Daten der Laufzeit enthalten oder in ihnen liegen |
+| `kind` | Text, optional | `notes` (Standard) oder `photos`: wofür der Ordner freigegeben wird. Für die andere Art fragt die Laufzeit erneut |
 
 ```json
 {"jsonrpc":"2.0","id":7,"method":"index.add_folder","params":{"path":"C:\\Users\\me\\Documents\\Tresor"}}
@@ -680,7 +712,8 @@ kommt erst, wenn er entschieden hat (höchstens 2 Minuten).
 - `index`: Kennung des Ordners (aus dem Pfad abgeleitet, bleibt gleich). `created`: Der Ordner war noch für kein
   Programm indexiert. `approved`: `now` (gerade freigegeben) oder `before` (war es schon; dann ohne Rückfrage).
 - Fehler: `-32010` abgelehnt, `-32011` keine Antwort, `-32012` keine Verwaltung installiert, `-32602` unzulässiger
-  Ordner, `-32003` Ordner fehlt oder ist nicht lesbar.
+  Ordner oder unbekannte Art, `-32003` Ordner fehlt oder ist nicht lesbar, `-32008` mit `kind: "photos"`, wenn das
+  Modul `photos` abgeschaltet ist.
 - Damit der Dialog vorn erscheint und nicht nur in der Taskleiste blinkt, erlaubt das fragende Programm der Laufzeit
   vorher, das Vordergrundfenster zu wechseln: `AllowSetForegroundWindow(<PID der Laufzeit>)`, die PID liefert
   `GetNamedPipeServerProcessId` auf dem Pipe-Handle (oder `pid` aus `runtime.status`). Der Rust-Client
@@ -689,8 +722,9 @@ kommt erst, wenn er entschieden hat (höchstens 2 Minuten).
 
 ### `index.remove`
 
-Das Programm gibt einen Ordner ab (`index` oder `folder`). Nutzt ihn kein Programm mehr, löscht die Laufzeit seinen
-Index; ohne Ordner entfällt die geplante Aufgabe.
+Das Programm gibt einen Ordner ab (`index` oder `folder`), mit `kind` (`notes` oder `photos`) nur für diese Art.
+Nutzt ihn kein Programm mehr, löscht die Laufzeit seinen Index; liest niemand mehr seine Notizen oder Fotos, löscht
+sie nur diesen Teil. Ohne Ordner entfällt die geplante Aufgabe.
 
 ```json
 {"jsonrpc":"2.0","id":8,"method":"index.remove","params":{"index":"78420129c992db41"}}
@@ -709,8 +743,18 @@ Die Ordner, die diesem Programm freigegeben sind, mit ihrem Zustand:
   "index":"78420129c992db41","path":"C:\\Users\\me\\Documents\\Tresor","added_ms":1798072808894,
   "state":"ready","files":1834,"chunks":2710,"embedded":2710,"pending_files":0,"pending_chunks":0,
   "model":"embeddinggemma-300m-q4@ad1dfee86e3f","synced_at":1798073100000,"scanned_at":1798073100000,
-  "last_sync":{"finished_at":1798073100100,"report":{"files":1834,"added":0,"changed":1,"removed":0, … ,"complete":true,"ms":61}}
+  "last_sync":{"finished_at":1798073100100,"report":{"files":1834,"added":0,"changed":1,"removed":0, … ,"complete":true,"ms":61}},
+  "content":["notes"]
 }]}}
+```
+
+`content` sagt, wofür der Ordner diesem Programm freigegeben ist (`notes`, `photos`). Nur mit `notes` gibt es die
+Zahlen der Notizen (`files`, `chunks`, …), nur mit `photos` das Objekt `photos`:
+
+```json
+"photos":{"photos":4211,"embedded":4180,"pending":0,"model":"siglip2-b16-224@03e61be280fb",
+          "skipped":{"heic_codec":27,"codec":0,"too_small":4,"unreadable":0},
+          "synced_at":1798073100000,"scanned_at":1798073100000}
 ```
 
 `state`:
@@ -719,19 +763,21 @@ Die Ordner, die diesem Programm freigegeben sind, mit ihrem Zustand:
 |---|---|
 | `new` | noch nie abgeglichen |
 | `queued` | Abgleich wartet |
-| `syncing` | Abgleich läuft; `sync` sagt `phase` (`scan`, `read`, `embed`), `done` und `total` |
-| `pending` | Notizen warten auf das Netzteil oder das Modell (`pending_files`, `pending_chunks`) |
+| `syncing` | Abgleich läuft; `sync` sagt `phase` (`scan`, `read`, `embed`, bei Fotos `photos` und einmalig `tags`), `done` und `total` |
+| `pending` | Notizen oder Fotos warten auf das Netzteil oder das Modell (`pending_files`, `pending_chunks`, `photos.pending`) |
 | `ready` | auf dem Stand des letzten Abgleichs |
 
 `synced_at` ist der letzte vollständige Abgleich (Millisekunden seit 1970, UTC), `scanned_at` der letzte überhaupt.
 `db_bytes` ist die Größe der Datenbank des Ordners (mit dem Write-Ahead-Log), sobald es sie gibt.
 `last_sync` gibt es nur, wenn diese Laufzeit seit ihrem Start abgeglichen hat; `report.stopped` sagt, warum ein
-Abgleich aufgehört hat (`battery`, `no_model`, `cancelled`).
+Abgleich aufgehört hat (`battery`, `no_model`, `cancelled`). Für Fotos steht der Bericht in `report.photos`
+(`added`, `changed`, `renamed`, `removed`, `embedded`, `retagged`, `pending`, `skipped`, `stopped`, …); ein Ordner nur
+für Fotos hat nur diesen.
 
 ### `index.status`
 
 Wie ein Eintrag von `index.list` für einen Ordner (`index` oder `folder`), dazu `on_ac_power`, `scheduled` (die
-geplante Aufgabe gibt es), `embed_model` und `model_ready`.
+geplante Aufgabe gibt es), `embed_model`, `model_ready`, `photo_model` und `photo_model_ready`.
 
 ### `index.sync`
 
@@ -764,10 +810,14 @@ Während des Abgleichs bekommt jede Verbindung, deren Programm den Ordner nutzen
 | `index` | Text, optional | nur dieser Ordner |
 | `folder` | Text, optional | absoluter Pfad: ein freigegebener Ordner oder ein Unterordner davon (z. B. ein Ordner im Tresor) |
 | `path_prefix` | Text, optional | Unterordner relativ zum Ordner, `/`-getrennt (`Projekte/2026`) |
-| `kind` | Text, optional | nur `note` (später kommen Fotos dazu) |
+| `kind` | Text oder Liste, optional | `note` (Standard), `photo` oder `["note","photo"]` |
+| `min_score` | Zahl, optional | nur `semantic`: Ergebnisse unter dieser Kosinus-Ähnlichkeit fallen weg |
 | `per_note` | true/false, optional | Standard `true`: je Notiz nur der beste Abschnitt |
 
-Ohne `index` und `folder` durchsucht die Laufzeit alle Ordner des Programms.
+Ohne `index` und `folder` durchsucht die Laufzeit alle Ordner des Programms, je Art nur die dafür freigegebenen.
+Mit beiden Arten rangiert sie jede für sich (die Werte sind nicht vergleichbar) und liefert bis zu `k` Notizen,
+dann bis zu `k` Fotos; jedes Ergebnis trägt `kind`. Die Antwort nennt `kinds`, `photo_model` und
+`timing_ms.embed_photo`.
 
 ```json
 {"jsonrpc":"2.0","id":11,"method":"index.search","params":{"query":"Wie backe ich Brot?","k":5}}
@@ -793,8 +843,26 @@ Ohne `index` und `folder` durchsucht die Laufzeit alle Ordner des Programms.
 - `heading`: Überschriftenpfad des Abschnitts (die H1 fehlt, wenn sie dem Titel gleicht); `line`: Zeile in der Datei,
   ab 1, Front Matter mitgezählt.
 - `indexes` nennt jeden durchsuchten Ordner mit seinem Stand, auch wenn er nichts gefunden hat.
+- Ein Foto als Ergebnis:
+  `{"kind":"photo","path":"C:\\Users\\me\\Pictures\\2024\\IMG_2041.jpg","relative_path":"2024/IMG_2041.jpg",
+  "title":"IMG_2041.jpg","index":"…","modified_ms":…,"bytes":…,"taken":"2024-08-12T14:03:00","width":4032,
+  "height":3024,"camera":"Google Pixel 8","tags":[{"id":"cat","de":"Katze","en":"cat","score":0.11}],"score":0.12}`.
+  SigLIP-Werte sind niedrig: Fotos, die zur Anfrage passen, liegen meist bei 0,10–0,14, unpassende unter 0,09.
 - Fehler: `-32009` Ordner nicht freigegeben; `-32001`/`-32008`, wenn `semantic` oder `hybrid` das Modell nicht
-  laden kann (dann geht `keyword`).
+  laden kann (dann geht `keyword`); `-32602` für eine unbekannte Art.
+
+### `photos.tags`
+
+Die Schlagwörter eines Fotos (`path`, absolut, in einem für Fotos freigegebenen Ordner), alle gespeicherten mit
+`shown` (ab 0,09 angezeigt), dazu die Felder eines Suchergebnisses und `state`: `ready`, `pending` (noch nicht
+eingelesen) oder `skipped` (mit `skip`: `heic_codec`, `codec`, `too_small`, `unreadable`). Fehler: `-32009` nicht
+freigegeben, `-32014` nicht im Index.
+
+### `photos.similar`
+
+Die Fotos, die einem Foto im Index am ähnlichsten sind (`path`, `k` 1–100, Standard 20), aus allen Fotoordnern des
+Programms, ohne das Foto selbst: `{"path":…,"results":[…],"timing_ms":{"search":4}}`. Braucht kein Modell. Ein Foto,
+das noch nicht eingelesen ist, ergibt `-32014` mit `data.state` (`pending` oder `skipped`).
 
 ## Freigaben und Zustimmung
 
@@ -809,14 +877,15 @@ erben. Das schützt vor Programmen, die mehr verlangen, als sie sollen, nicht vo
 
 Die Laufzeit hat keine Oberfläche. Zustimmung holt die **Laufzeit-Verwaltung** (eigene App „Emberwick Runtime“) ein:
 
-1. Ein Programm ruft `index.add_folder` für einen Ordner, der ihm nicht freigegeben ist.
+1. Ein Programm ruft `index.add_folder` für einen Ordner, der ihm (für diese Art) nicht freigegeben ist.
 2. Die Laufzeit legt eine Anfrage an (Kennung: 32 Hex-Zeichen, gültig 2 Minuten) und startet die Verwaltung:
    `"<Manager>" --consent <id>`. `<Manager>` steht in `HKEY_CURRENT_USER\Software\Emberwick\Runtime`, Wert `Manager`
    (REG_SZ, vollständiger Pfad, vom Installer eingetragen; für Entwicklung `EMBERWICK_RUNTIME_MANAGER`). Fehlt er
    oder startet er nicht: sofort `-32012`.
 3. Die Verwaltung verbindet sich und liest die Anfrage mit `runtime.consent.get {"id": …}`:
    `{"id":"…","kind":"index.folder","app":{"name":"obsidian-semantic-search","exe":"C:\\…\\Obsidian.exe","dir":"C:\\…"},
-   "folder":"C:\\Users\\me\\Documents\\Tresor","expires_in_ms":118500,"answered":false}`.
+   "folder":"C:\\Users\\me\\Documents\\Tresor","content":"notes","expires_in_ms":118500,"answered":false}`.
+   `content` ist `notes` oder `photos`; der Dialog sagt, was gelesen würde.
    Läuft sie schon, findet sie alle offenen Anfragen mit `runtime.consent.list` (`{"requests":[…]}`).
 4. Sie zeigt Programm (Name und vollständiger Pfad der Programmdatei) und Ordner und antwortet mit
    `runtime.consent.answer {"id": …, "allow": true|false}`. Der Dialog steht über allen Fenstern, blinkt in der
@@ -833,8 +902,8 @@ eingetragene Verwaltung ist; allen anderen mit `-32013`. Eine unbekannte oder ab
 ### `runtime.approvals.list`
 
 Alle indexierten Ordner (wie `index.list`, also auch mit `db_bytes`) mit `apps`:
-`[{"name":…,"exe":…,"dir":…,"approved_ms":…,"via":"consent"}]` (`via` ist `dev-auto-approve`, wenn die
-Entwickler-Freigabe sie erteilt hat). `exe` ist die Programmdatei, die die Freigabe bekommen hat, `dir` ihr Ordner;
+`[{"name":…,"exe":…,"dir":…,"approved_ms":…,"via":"consent","content":["notes","photos"]}]` (`via` ist
+`dev-auto-approve`, wenn die Entwickler-Freigabe sie erteilt hat; `content`, wofür sie gilt). `exe` ist die Programmdatei, die die Freigabe bekommen hat, `dir` ihr Ordner;
 die Freigabe gilt für alle Programme mit `name` in `dir`.
 
 ### `runtime.approvals.revoke`
@@ -843,6 +912,7 @@ die Freigabe gilt für alle Programme mit `name` in `dir`.
 |---|---|---|
 | `index` | Text | der Ordner |
 | `app` | Objekt, optional | das Programm genau wie in `approvals.list` (`{"name":…,"exe":…,"dir":…}`); es zählen `name` (ohne Groß- und Kleinschreibung) und der Ordner von `exe`, `dir` darf fehlen. Ohne: alle Programme |
+| `kind` | Text, optional | `notes` oder `photos`: nur diese Art entziehen. Ohne: beide |
 
 Antwort `{"index":…,"revoked":1,"index_deleted":true}`. Ohne Programm wird der Index gelöscht.
 
@@ -896,8 +966,7 @@ Was das nicht verhindert: Schadsoftware unter demselben Konto kann `folders.json
   oder Form bestehender Felder ändert oder Methoden wegfallen.
 - Neue Methoden, Module, Notifications und zusätzliche Felder erhöhen die Version nicht. Clients prüfen über
   `modules`, ob etwas da ist, und ignorieren unbekannte Felder.
-- Methoden heißen `<modul>.<verb>`; Methoden nur für die Laufzeit-Verwaltung `runtime.<bereich>.<verb>`. Geplant
-  sind Fotos in der semantischen Suche (`kind`).
+- Methoden heißen `<modul>.<verb>`; Methoden nur für die Laufzeit-Verwaltung `runtime.<bereich>.<verb>`.
 
 ## Beispiel: Node.js (z. B. in einem Obsidian-Plugin)
 

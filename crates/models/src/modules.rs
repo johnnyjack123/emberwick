@@ -120,6 +120,25 @@ pub static MODULES: &[Module] = &[
         idle_s: |c| c.runtime.index.idle_s,
         default_idle_s: 300,
     },
+    // Photos share the index module's folders, databases and sync; this module owns the
+    // model that sees them (SigLIP 2) and the photo-only methods. Its data folder holds
+    // the tag vectors, computed once from the vocabulary.
+    Module {
+        id: "photos",
+        name_de: "Fotosuche",
+        name_en: "Photo search",
+        description_de: "Findet Fotos in freigegebenen Ordnern nach ihrem Inhalt, vergibt Schlagwörter und findet ähnliche Fotos (SigLIP 2).",
+        description_en: "Finds photos in shared folders by what they show, tags them and finds similar photos (SigLIP 2).",
+        methods: &["photos.similar", "photos.tags"],
+        notifications: &[],
+        packages: &["photos"],
+        uses: &[],
+        required: |_| vec!["photos"],
+        data: &["modules/photos"],
+        enabled: |c| c.runtime.photos.enabled,
+        idle_s: |c| c.runtime.photos.idle_s,
+        default_idle_s: 180,
+    },
     Module {
         id: "tts",
         name_de: "Sprachausgabe",

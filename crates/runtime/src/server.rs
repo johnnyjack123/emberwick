@@ -14,7 +14,7 @@ use emberwick_runtime_client::protocol::{
 };
 
 use super::rpc::{self, Params, Request, RpcError};
-use super::{State, embed, index, modules, ocr, pipe, stt, tts, wakeword};
+use super::{State, embed, index, modules, ocr, photos, pipe, stt, tts, wakeword};
 use crate::handle::OwnedHandle;
 use crate::index::registry::App;
 
@@ -187,6 +187,8 @@ fn handle_line(conn: &Arc<Conn>, state: &Arc<State>, line: &[u8]) {
         | method::INDEX_STATUS
         | method::INDEX_SYNC
         | method::INDEX_SEARCH
+        | method::PHOTOS_SIMILAR
+        | method::PHOTOS_TAGS
         | method::CONSENT_LIST
         | method::CONSENT_GET
         | method::CONSENT_ANSWER
@@ -276,6 +278,8 @@ fn spawn_model_request(conn: &Arc<Conn>, state: &Arc<State>, req: Request) {
                 method::INDEX_STATUS => index::status(&state, &conn, p),
                 method::INDEX_SYNC => index::sync_request(&state, &conn, p),
                 method::INDEX_SEARCH => index::search_request(&state, &conn, p),
+                method::PHOTOS_SIMILAR => photos::similar_request(&state, &conn, p),
+                method::PHOTOS_TAGS => photos::tags_request(&state, &conn, p),
                 method::CONSENT_LIST => index::consent_list(&state, &conn),
                 method::CONSENT_GET => index::consent_get(&state, &conn, p),
                 method::CONSENT_ANSWER => index::consent_answer(&state, &conn, p),
@@ -361,6 +365,7 @@ fn hello(conn: &Conn, state: &State, params: &Map<String, Value>) -> Result<Valu
             "index": modules::summary(&state.index.vectors, &cfg),
             "tts": modules::summary(&state.tts.service, &cfg),
             "wakeword": modules::summary(&state.wakeword.service, &cfg),
+            "photos": state.photos.summary(&cfg),
         },
         "limits": {
             "max_message_bytes": MAX_MESSAGE_BYTES,
@@ -391,6 +396,7 @@ pub fn status(state: &State) -> Value {
             "index": modules::status(&state.index.vectors, &cfg, "sqlite"),
             "tts": modules::status(&state.tts.service, &cfg, "onecore"),
             "wakeword": wakeword_status(state, &cfg),
+            "photos": state.photos.status(&cfg),
         },
     })
 }

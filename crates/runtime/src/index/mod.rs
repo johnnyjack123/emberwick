@@ -34,8 +34,9 @@ use crate::power::{Eco, Power};
 use crate::rpc::{Params, RpcError};
 use crate::server::Conn;
 use crate::service::Service;
+use crate::photos;
 use crate::{State, modules};
-use registry::{App, Folder, Registry};
+use registry::{App, Content, Folder, Registry};
 use search::{Mode, Vectors};
 
 /// How often the scheduled task syncs.
@@ -173,7 +174,7 @@ impl Index {
         jobs.worker || !jobs.queue.is_empty() || self.consents.open() > 0
     }
 
-    fn generation(&self, id: &str) -> u64 {
+    pub(crate) fn generation(&self, id: &str) -> u64 {
         lock(&self.generations).get(id).copied().unwrap_or(0)
     }
 
@@ -181,7 +182,7 @@ impl Index {
         *lock(&self.generations).entry(id.to_string()).or_default() += 1;
     }
 
-    fn db_path(&self, id: &str) -> PathBuf {
+    pub(crate) fn db_path(&self, id: &str) -> PathBuf {
         db::db_path(&self.dir, id)
     }
 }
@@ -190,7 +191,7 @@ impl Index {
 // Errors
 // ---------------------------------------------------------------------------
 
-fn not_approved() -> RpcError {
+pub(crate) fn not_approved() -> RpcError {
     RpcError::new(
         code::NOT_APPROVED,
         tr!(
@@ -204,7 +205,7 @@ fn internal(e: impl std::fmt::Display) -> RpcError {
     RpcError::failed(e.to_string())
 }
 
-fn check_enabled(cfg: &Config) -> Result<(), RpcError> {
+pub(crate) fn check_enabled(cfg: &Config) -> Result<(), RpcError> {
     if cfg.runtime.index.enabled {
         return Ok(());
     }
@@ -240,7 +241,7 @@ fn resolve(reg: &Registry, app: &App, p: &Params) -> Result<Vec<(Folder, Option<
 }
 
 /// `inner` relative to `outer`, `/`-separated; `None` if they are the same folder.
-fn relative(inner: &Path, outer: &Path) -> Option<String> {
+pub(crate) fn relative(inner: &Path, outer: &Path) -> Option<String> {
     let (i, o) = (registry::normalize(inner), registry::normalize(outer));
     let rest = i.strip_prefix(o.trim_end_matches('\\'))?.trim_start_matches('\\');
     // Lower case on purpose: the filter compares without case.
@@ -251,16 +252,23 @@ fn relative(inner: &Path, outer: &Path) -> Option<String> {
 // Status
 // ---------------------------------------------------------------------------
 
-fn describe(state: &State, f: &Folder) -> Value {
+/// A folder's status as seen by a program that may read `content` there.
+fn describe(state: &State, f: &Folder, content: &[Content]) -> Value {
+    let notes = content.contains(&Content::Notes);
+    let photos = content.contains(&Content::Photos);
     let mut v = json!({
         "index": f.id,
         "path": f.path.display().to_string(),
         "added_ms": f.added_ms,
+        "content": Content::list_json(content),
     });
     let path = state.index.db_path(&f.id);
     // Only an index that exists: a listing must not create one.
-    if files::is_file(&path)
-        && let Ok(db) = db::Db::open(&path)
+    let db = files::is_file(&path).then(|| db::Db::open(&path).ok()).flatten();
+    if photos {
+        v["photos"] = db.as_ref().map_or(Value::Null, photos::describe);
+    }
+    if let Some(db) = db.as_ref().filter(|_| notes)
         && let Ok(c) = db.counts()
     {
         // With SQLite's write-ahead log, which holds recent changes until a checkpoint.
@@ -282,14 +290,18 @@ fn describe(state: &State, f: &Folder) -> Value {
         v["scanned_at"] = json!(db.meta_i64(db::key::SCANNED_AT));
     }
     let jobs = lock(&state.index.jobs);
+    let never_scanned = (notes && v["scanned_at"].is_null()) || (photos && v["photos"]["scanned_at"].is_null());
+    let pending = v["pending_files"].as_u64().unwrap_or(0) > 0
+        || v["pending_chunks"].as_u64().unwrap_or(0) > 0
+        || v["photos"]["pending"].as_u64().unwrap_or(0) > 0;
     let state_word = match &jobs.running {
         Some(r) if r.id == f.id => {
             v["sync"] = json!({ "phase": r.phase.as_str(), "done": r.done, "total": r.total });
             "syncing"
         }
         _ if jobs.queue.contains(&f.id) => "queued",
-        _ if v["scanned_at"].is_null() => "new",
-        _ if v["pending_files"].as_u64().unwrap_or(0) > 0 || v["pending_chunks"].as_u64().unwrap_or(0) > 0 => "pending",
+        _ if never_scanned => "new",
+        _ if pending => "pending",
         _ => "ready",
     };
     v["state"] = json!(state_word);
@@ -306,7 +318,7 @@ pub fn list(state: &State, conn: &Conn) -> Result<Value, RpcError> {
     let app = conn.app();
     let folders: Vec<Folder> = lock(&state.index.registry).for_app(&app).into_iter().cloned().collect();
     Ok(json!({
-        "indexes": folders.iter().map(|f| describe(state, f)).collect::<Vec<_>>(),
+        "indexes": folders.iter().map(|f| describe(state, f, &f.content_for(&app))).collect::<Vec<_>>(),
     }))
 }
 
@@ -327,11 +339,16 @@ pub fn status(state: &State, conn: &Conn, params: &Map<String, Value>) -> Result
         resolve(&reg, &app, &p)?
     };
     let (f, _) = &targets[0];
-    let mut v = describe(state, f);
+    let content = f.content_for(&app);
+    let mut v = describe(state, f, &content);
     v["on_ac_power"] = json!(state.index.power.on_ac());
     v["scheduled"] = json!(state.index.task.is_registered());
     v["embed_model"] = json!(embed::spec(cfg.runtime.embed.model).name);
     v["model_ready"] = json!(modules::check(state.embed.module, &cfg).is_ok());
+    if content.contains(&Content::Photos) {
+        v["photo_model"] = json!(photos::clip::NAME);
+        v["photo_model_ready"] = json!(photos::model_ready(state, &cfg));
+    }
     Ok(v)
 }
 
@@ -369,12 +386,30 @@ fn launch_manager(id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// `kind` of `index.add_folder` and `index.remove`: `notes` (the default) or `photos`.
+fn content_param(p: &Params) -> Result<Option<Content>, RpcError> {
+    match p.str("kind")? {
+        None => Ok(None),
+        Some(k) => Content::parse(k).map(Some).ok_or_else(|| {
+            RpcError::invalid_params(tr!(
+                "„kind“ ist „notes“ oder „photos“, nicht „{k}“.",
+                "\"kind\" is \"notes\" or \"photos\", not \"{k}\".",
+                k = k
+            ))
+        }),
+    }
+}
+
 /// `index.add_folder`: approves a folder for the calling program, asking the user
 /// first, and starts its first sync. Waits while the user decides.
 pub fn add_folder(state: &Arc<State>, conn: &Arc<Conn>, params: &Map<String, Value>) -> Result<Value, RpcError> {
     let cfg = state.reload_config();
     check_enabled(&cfg)?;
     let p = Params::new(params);
+    let content = content_param(&p)?.unwrap_or(Content::Notes);
+    if content == Content::Photos {
+        photos::check_enabled(&cfg)?;
+    }
     let path = crate::absolute_path(p.str("path")?.unwrap_or_default(), "path")?;
     refuse_folder(&path)?;
     // Must be a folder this process can read at all.
@@ -391,14 +426,15 @@ pub fn add_folder(state: &Arc<State>, conn: &Arc<Conn>, params: &Map<String, Val
     let app = conn.app();
     let already = lock(&state.index.registry)
         .by_path(&path)
-        .is_some_and(|f| f.approved_for(&app));
+        .is_some_and(|f| f.allows(&app, content));
     let via = if already {
         None
     } else if consent::dev_auto_approve() {
         warn!(
-            "{} ist gesetzt: {} für „{}“ ({}) ohne Rückfrage freigegeben",
+            "{} ist gesetzt: {} ({}) für „{}“ ({}) ohne Rückfrage freigegeben",
             consent::ENV_DEV_AUTO_APPROVE,
             path.display(),
+            content.as_str(),
             app.name,
             app.exe
         );
@@ -407,6 +443,7 @@ pub fn add_folder(state: &Arc<State>, conn: &Arc<Conn>, params: &Map<String, Val
         let outcome = state.index.consents.ask(
             &app,
             &path,
+            content,
             consent::timeout(),
             launch_manager,
             || conn.is_open(),
@@ -456,10 +493,11 @@ pub fn add_folder(state: &Arc<State>, conn: &Arc<Conn>, params: &Map<String, Val
     };
     let (folder, created) = {
         let mut reg = lock(&state.index.registry);
-        let (folder, created) = reg.approve(&path, &app, via.unwrap_or(registry::VIA_CONSENT), sync::now_ms());
+        let (folder, created) =
+            reg.approve_content(&path, &app, via.unwrap_or(registry::VIA_CONSENT), sync::now_ms(), content);
         if via.is_some() {
             reg.save().map_err(internal)?;
-            info!("{} für „{}“ ({}) freigegeben", path.display(), app.name, app.exe);
+            info!("{} ({}) für „{}“ ({}) freigegeben", path.display(), content.as_str(), app.name, app.exe);
         }
         (folder, created)
     };
@@ -467,16 +505,18 @@ pub fn add_folder(state: &Arc<State>, conn: &Arc<Conn>, params: &Map<String, Val
         warn!("Aufgabe für den Indexabgleich: {e}");
     }
     enqueue(state, std::slice::from_ref(&folder.id));
-    let mut v = describe(state, &folder);
+    let mut v = describe(state, &folder, &folder.content_for(&app));
     v["created"] = json!(created);
     v["approved"] = json!(if via.is_some() { "now" } else { "before" });
     Ok(v)
 }
 
 /// After approvals were taken back: a folder nobody uses loses its database, and
-/// with the last folder the scheduled task goes.
+/// with the last folder the scheduled task goes. A folder still in use loses what
+/// no program may read any more (its notes or its photos).
 fn after_revoke(state: &State, id: &str, folder_removed: bool) {
     if !folder_removed {
+        drop_unshared(state, id);
         return;
     }
     {
@@ -506,9 +546,31 @@ fn after_revoke(state: &State, id: &str, folder_removed: bool) {
     }
 }
 
+fn drop_unshared(state: &State, id: &str) {
+    let Some(folder) = lock(&state.index.registry).by_id(id).cloned() else {
+        return;
+    };
+    let path = state.index.db_path(id);
+    if lock(&state.index.jobs).running.as_ref().is_some_and(|r| r.id == id) || !files::is_file(&path) {
+        // The next sync drops it.
+        return;
+    }
+    let Ok(db) = db::Db::open(&path) else {
+        return;
+    };
+    let content = folder.content();
+    let notes = !content.contains(&Content::Notes) && db.clear_notes().unwrap_or(false);
+    let photos = !content.contains(&Content::Photos) && photos::store::clear(&db).unwrap_or(false);
+    if notes || photos {
+        info!("Index {id}: nicht mehr freigegebene Inhalte entfernt");
+        state.index.bump(id);
+    }
+}
+
 /// `index.remove`: the calling program gives up a folder.
 pub fn remove(state: &State, conn: &Conn, params: &Map<String, Value>) -> Result<Value, RpcError> {
     let p = Params::new(params);
+    let content = content_param(&p)?;
     let app = conn.app();
     let (id, revoked) = {
         let mut reg = lock(&state.index.registry);
@@ -521,11 +583,14 @@ pub fn remove(state: &State, conn: &Conn, params: &Map<String, Value>) -> Result
             )));
         };
         let id = targets[0].0.id.clone();
-        let revoked = reg.revoke(&id, Some(&app)).ok_or_else(not_approved)?;
+        let revoked = reg.revoke_content(&id, Some(&app), content).ok_or_else(not_approved)?;
         reg.save().map_err(internal)?;
         (id, revoked)
     };
-    info!("Index {id}: „{}“ gibt den Ordner ab", app.name);
+    match content {
+        Some(c) => info!("Index {id}: „{}“ gibt {} ab", app.name, c.as_str()),
+        None => info!("Index {id}: „{}“ gibt den Ordner ab", app.name),
+    }
     after_revoke(state, &id, revoked.folder_removed);
     Ok(json!({ "index": id, "removed": true, "index_deleted": revoked.folder_removed }))
 }
@@ -634,6 +699,10 @@ fn worker(state: Arc<State>) {
     if state.clients() == 0 && state.embed.unload_unused() {
         info!("Einbettungsmodell nach dem Abgleich entladen");
     }
+    // The vision tower serves only the sync; queries use the text tower.
+    if state.photos.vision.unload_unused() {
+        info!("Bildmodell nach dem Abgleich entladen");
+    }
     state.changed();
 }
 
@@ -715,10 +784,14 @@ fn sync_one(state: &Arc<State>, id: &str) {
     if let Err(e) = state.index.task.ensure() {
         warn!("Aufgabe für den Indexabgleich: {e}");
     }
-    let model_ready = cfg.runtime.embed.enabled && modules::check(state.embed.module, &cfg).is_ok();
-    let mut model = ServiceModel { state, cfg };
-    // Efficiency mode only while there is work for the model.
-    let _eco = (model_ready && state.index.power.on_ac()).then(|| state.index.eco.background());
+    let content = folder.content();
+    let notes = content.contains(&Content::Notes);
+    let with_photos = content.contains(&Content::Photos);
+    let model_ready = notes && cfg.runtime.embed.enabled && modules::check(state.embed.module, &cfg).is_ok();
+    let photo_model_ready = with_photos && photos::model_ready(state, &cfg);
+    let mut model = ServiceModel { state, cfg: cfg.clone() };
+    // Efficiency mode only while there is work for a model.
+    let _eco = ((model_ready || photo_model_ready) && state.index.power.on_ac()).then(|| state.index.eco.background());
     let mut last_note = Instant::now() - PROGRESS_EVERY;
     let mut last_phase = None;
     let mut progress = |phase: sync::Phase, done: usize, total: usize| {
@@ -743,14 +816,39 @@ fn sync_one(state: &Arc<State>, id: &str) {
         progress: &mut progress,
         changed: &mut changed,
     };
-    let result = sync::run(
-        &mut db,
-        &folder.path,
-        model_ready.then_some(&mut model as &mut dyn sync::Model),
-        hooks,
-    );
+    let result = if notes {
+        sync::run(
+            &mut db,
+            &folder.path,
+            model_ready.then_some(&mut model as &mut dyn sync::Model),
+            hooks,
+        )
+        .map(Some)
+    } else {
+        if db.clear_notes().unwrap_or(false) {
+            info!("Index {id}: Notizen entfernt (nicht mehr freigegeben)");
+            state.index.bump(id);
+        }
+        Ok(None)
+    };
+    let photo_report = if with_photos && result.is_ok() {
+        Some(sync_photos(state, id, &folder, &mut db, &cfg, photo_model_ready))
+    } else {
+        if photos::store::clear(&db).unwrap_or(false) {
+            info!("Index {id}: Fotos entfernt (nicht mehr freigegeben)");
+            state.index.bump(id);
+        }
+        None
+    };
+    let with_photo_report = |mut v: Value| {
+        if let Some(p) = &photo_report {
+            v["photos"] = p.clone();
+        }
+        v
+    };
     match result {
-        Ok(r) => {
+        Ok(None) => finish(with_photo_report(json!({}))),
+        Ok(Some(r)) => {
             info!(
                 "Index {id}: {} Dateien, {} neu, {} geändert, {} umbenannt, {} entfernt, {} Chunks eingebettet, \
                  {} offen{} in {} ms",
@@ -764,7 +862,7 @@ fn sync_one(state: &Arc<State>, id: &str) {
                 r.stopped.map(|s| format!(" (gestoppt: {})", s.as_str())).unwrap_or_default(),
                 started.elapsed().as_millis()
             );
-            finish(r.to_json());
+            finish(with_photo_report(r.to_json()));
         }
         Err(e) => {
             warn!("Index {id}: Abgleich fehlgeschlagen: {e}");
@@ -772,6 +870,89 @@ fn sync_one(state: &Arc<State>, id: &str) {
         }
     }
     state.index.bump(id);
+}
+
+/// The photo part of a sync: the vision tower for the photos, then, the first time,
+/// the tag table (computed once with the text tower, ~1 min) for tagging the stored
+/// vectors, so the search finds photos before their tags are there and the two
+/// towers are never in memory together. Returns the report as JSON.
+fn sync_photos(state: &Arc<State>, id: &str, folder: &Folder, db: &mut db::Db, cfg: &Config, ready: bool) -> Value {
+    let started = Instant::now();
+    let table = state.photos.cached_table();
+    let mut model = photos::VisionModel { state, cfg: cfg.clone() };
+    let mut last_note = Instant::now() - PROGRESS_EVERY;
+    let mut last_phase = None;
+    let mut progress = |phase: sync::Phase, done: usize, total: usize| {
+        if let Some(r) = lock(&state.index.jobs).running.as_mut() {
+            (r.phase, r.done, r.total) = (phase, done, total);
+        }
+        if last_phase != Some(phase) || last_note.elapsed() >= PROGRESS_EVERY || done == total {
+            last_phase = Some(phase);
+            last_note = Instant::now();
+            notify(state, id, json!({ "index": id, "phase": phase.as_str(), "done": done, "total": total }));
+        }
+    };
+    let mut changed = || state.index.bump(id);
+    let cancel = || lock(&state.index.jobs).cancel.contains(id);
+    let hooks = sync::Hooks {
+        power: &*state.index.power,
+        cancel: &cancel,
+        progress: &mut progress,
+        changed: &mut changed,
+    };
+    let result = photos::sync::run(
+        db,
+        &folder.path,
+        ready.then_some(&mut model as &mut dyn photos::sync::Model),
+        table.as_deref(),
+        hooks,
+    );
+    let mut result = result;
+    let cancelled = lock(&state.index.jobs).cancel.contains(id);
+    if let Ok(r) = result.as_mut()
+        && table.is_none()
+        && ready
+        && !cancelled
+        && r.counts.embedded > 0
+        && state.index.power.on_ac()
+    {
+        state.photos.vision.unload_unused();
+        progress(sync::Phase::Tags, 0, 1);
+        match state.photos.table(cfg) {
+            Ok(t) => match photos::sync::retag(db, &t) {
+                Ok(n) => {
+                    r.retagged = n;
+                    state.index.bump(id);
+                }
+                Err(e) => warn!("Index {id}: Schlagwörter: {e}"),
+            },
+            Err(e) => warn!("Index {id}: Schlagwörter nicht verfügbar: {e}"),
+        }
+        progress(sync::Phase::Tags, 1, 1);
+    }
+    match result {
+        Ok(r) => {
+            info!(
+                "Index {id}: {} Fotos, {} neu, {} geändert, {} verschoben, {} entfernt, {} eingelesen, {} übersprungen, \
+                 {} offen{} in {} ms",
+                r.photos,
+                r.added,
+                r.changed,
+                r.renamed,
+                r.removed,
+                r.embedded,
+                r.counts.skipped_total(),
+                r.counts.pending,
+                r.stopped.map(|s| format!(" (gestoppt: {})", s.as_str())).unwrap_or_default(),
+                started.elapsed().as_millis()
+            );
+            r.to_json()
+        }
+        Err(e) => {
+            warn!("Index {id}: Fotoabgleich fehlgeschlagen: {e}");
+            json!({ "error": "sync", "message": e })
+        }
+    }
 }
 
 /// Sends `index.progress` to every connection whose program may see this index.
@@ -793,6 +974,38 @@ fn notify(state: &State, id: &str, params: Value) {
 // ---------------------------------------------------------------------------
 // Search
 // ---------------------------------------------------------------------------
+
+/// `kind` of `index.search`: one kind or a list; notes if absent (what clients from
+/// before photos expect).
+fn kinds_param(params: &Map<String, Value>) -> Result<Vec<Content>, RpcError> {
+    let bad = |k: &str| {
+        RpcError::invalid_params(tr!(
+            "„kind“ ist „note“ oder „photo“ (oder eine Liste davon), nicht „{k}“.",
+            "\"kind\" is \"note\" or \"photo\" (or a list of them), not \"{k}\".",
+            k = k
+        ))
+    };
+    let one = |k: &str| match k {
+        "note" => Ok(Content::Notes),
+        "photo" => Ok(Content::Photos),
+        other => Err(bad(other)),
+    };
+    let mut kinds = match params.get("kind") {
+        None | Some(Value::Null) => vec![Content::Notes],
+        Some(Value::String(k)) => vec![one(k)?],
+        Some(Value::Array(list)) => list
+            .iter()
+            .map(|k| k.as_str().ok_or_else(|| bad(&k.to_string())).and_then(one))
+            .collect::<Result<Vec<_>, _>>()?,
+        Some(other) => return Err(bad(&other.to_string())),
+    };
+    kinds.sort();
+    kinds.dedup();
+    if kinds.is_empty() {
+        return Err(bad("[]"));
+    }
+    Ok(kinds)
+}
 
 /// `index.search`.
 pub fn search_request(state: &State, conn: &Conn, params: &Map<String, Value>) -> Result<Value, RpcError> {
@@ -816,17 +1029,12 @@ pub fn search_request(state: &State, conn: &Conn, params: &Map<String, Value>) -
     };
     let k = p.u32("k", 1..=100)?.unwrap_or(10) as usize;
     let per_note = p.bool("per_note")?.unwrap_or(true);
-    let kind = match p.str("kind")? {
-        None => None,
-        Some("note") => Some("note".to_string()),
-        Some(other) => {
-            return Err(RpcError::invalid_params(tr!(
-                "„kind“ kennt nur „note“, nicht „{other}“.",
-                "\"kind\" only knows \"note\", not \"{other}\".",
-                other = other
-            )));
-        }
-    };
+    let min_score = p.f32("min_score", -1.0..=1.0)?;
+    let kinds = kinds_param(params)?;
+    let (want_notes, want_photos) = (kinds.contains(&Content::Notes), kinds.contains(&Content::Photos));
+    if want_photos {
+        photos::check_enabled(&cfg)?;
+    }
     let extra_prefix = p.str("path_prefix")?.map(|s| s.replace('\\', "/").trim_matches('/').to_lowercase());
     let app = conn.app();
     let targets = {
@@ -834,12 +1042,15 @@ pub fn search_request(state: &State, conn: &Conn, params: &Map<String, Value>) -
         resolve(&reg, &app, &p)?
     };
     let _interactive = state.index.eco.interactive();
+    let may = |f: &Folder, c: Content| kinds.contains(&c) && f.allows(&app, c);
+    let notes_wanted = want_notes && targets.iter().any(|(f, _)| may(f, Content::Notes));
+    let photos_wanted = want_photos && targets.iter().any(|(f, _)| may(f, Content::Photos));
 
-    // The query vector first: the model may need loading.
+    // The query vectors first: the models may need loading.
     let spec = embed::spec(cfg.runtime.embed.model);
     let started = Instant::now();
     let mut embed_ms = 0;
-    let query_vec = if mode.needs_model() {
+    let query_vec = if mode.needs_model() && notes_wanted {
         if !cfg.runtime.embed.enabled {
             return Err(RpcError::new(
                 code::MODULE_DISABLED,
@@ -858,14 +1069,34 @@ pub fn search_request(state: &State, conn: &Conn, params: &Map<String, Value>) -
     } else {
         None
     };
+    let photo_started = Instant::now();
+    let mut photo_embed_ms = 0;
+    let photo_vec = if mode.needs_model() && photos_wanted {
+        modules::check(state.photos.text.module, &cfg)?;
+        let v = state.photos.embed_query(&cfg, &query)?;
+        photo_embed_ms = photo_started.elapsed().as_millis() as u64;
+        Some(v)
+    } else {
+        None
+    };
     let model_id = spec.model_id();
     let searched = Instant::now();
-    let mut results: Vec<Value> = Vec::new();
+    let mut notes_found: Vec<Value> = Vec::new();
+    let mut photos_found: Vec<Value> = Vec::new();
     let mut indexes: Vec<Value> = Vec::new();
     for (folder, folder_prefix) in &targets {
         let path = state.index.db_path(&folder.id);
+        let content: Vec<Content> = kinds.iter().copied().filter(|c| folder.allows(&app, *c)).collect();
+        if content.is_empty() {
+            continue;
+        }
         if !files::is_file(&path) {
-            indexes.push(json!({ "index": folder.id, "path": folder.path.display().to_string(), "state": "new" }));
+            indexes.push(json!({
+                "index": folder.id,
+                "path": folder.path.display().to_string(),
+                "content": Content::list_json(&content),
+                "state": "new",
+            }));
             continue;
         }
         let db = db::Db::open(&path).map_err(internal)?;
@@ -875,72 +1106,102 @@ pub fn search_request(state: &State, conn: &Conn, params: &Map<String, Value>) -
             (None, Some(b)) if !b.is_empty() => Some(b.clone()),
             _ => None,
         };
-        let filter = search::Filter {
-            path_prefix: prefix,
-            kind: kind.clone(),
-        };
-        let allowed = search::allowed_files(&db, &filter).map_err(internal)?;
-        let cand = search::candidates(k, per_note);
-        let dense = match &query_vec {
-            Some(q) => {
-                let vectors = vectors_for(state, &folder.id, &db, &model_id, spec.dim)?;
-                vectors.top(q, allowed.as_ref(), cand)
-            }
-            None => Vec::new(),
-        };
-        let ranked = match mode {
-            Mode::Semantic => dense,
-            Mode::Keyword => search::keyword(&db, &query, allowed.as_ref(), cand).map_err(internal)?,
-            Mode::Hybrid => {
-                let lexical = search::keyword(&db, &query, allowed.as_ref(), cand).map_err(internal)?;
-                search::fuse(&dense, &lexical)
-            }
-        };
-        let hits = search::hits(&db, &ranked, &query, per_note, k).map_err(internal)?;
-        let synced_at = db.meta_i64(db::key::SYNCED_AT);
-        let counts = db.counts().map_err(internal)?;
-        indexes.push(json!({
+        let mut info = json!({
             "index": folder.id,
             "path": folder.path.display().to_string(),
-            "synced_at": synced_at,
-            "scanned_at": db.meta_i64(db::key::SCANNED_AT),
-            "pending_files": db.meta_i64(db::key::PENDING_FILES).unwrap_or(0),
-            "pending_chunks": counts.chunks - counts.embedded,
-        }));
-        // A note deleted since the last sync is not offered.
-        let grant = files::grant_index_folder(&folder.path).ok();
-        for h in hits {
-            let abs = folder.path.join(h.rel.replace('/', "\\"));
-            if grant.is_some() && files::metadata(&abs).is_err() {
-                continue;
+            "content": Content::list_json(&content),
+        });
+        if content.contains(&Content::Notes) {
+            let filter = search::Filter {
+                path_prefix: prefix.clone(),
+                kind: Some("note".to_string()),
+            };
+            let allowed = search::allowed_files(&db, &filter).map_err(internal)?;
+            let cand = search::candidates(k, per_note);
+            let dense = match &query_vec {
+                Some(q) => {
+                    let vectors = vectors_for(state, &folder.id, &db, &model_id, spec.dim)?;
+                    vectors.top(q, allowed.as_ref(), cand)
+                }
+                None => Vec::new(),
+            };
+            let mut ranked = match mode {
+                Mode::Semantic => dense,
+                Mode::Keyword => search::keyword(&db, &query, allowed.as_ref(), cand).map_err(internal)?,
+                Mode::Hybrid => {
+                    let lexical = search::keyword(&db, &query, allowed.as_ref(), cand).map_err(internal)?;
+                    search::fuse(&dense, &lexical)
+                }
+            };
+            if mode == Mode::Semantic
+                && let Some(min) = min_score
+            {
+                ranked.retain(|(_, s)| *s >= min);
             }
-            results.push(json!({
-                "path": abs.display().to_string(),
-                "relative_path": h.rel,
-                "title": h.title,
-                "heading": h.heading,
-                "line": h.line,
-                "snippet": h.snippet,
-                "score": h.score,
-                "index": folder.id,
-                "synced_at": synced_at,
-            }));
+            let hits = search::hits(&db, &ranked, &query, per_note, k).map_err(internal)?;
+            let synced_at = db.meta_i64(db::key::SYNCED_AT);
+            let counts = db.counts().map_err(internal)?;
+            info["synced_at"] = json!(synced_at);
+            info["scanned_at"] = json!(db.meta_i64(db::key::SCANNED_AT));
+            info["pending_files"] = json!(db.meta_i64(db::key::PENDING_FILES).unwrap_or(0));
+            info["pending_chunks"] = json!(counts.chunks - counts.embedded);
+            // A note deleted since the last sync is not offered.
+            let grant = files::grant_index_folder(&folder.path).ok();
+            for h in hits {
+                let abs = folder.path.join(h.rel.replace('/', "\\"));
+                if grant.is_some() && files::metadata(&abs).is_err() {
+                    continue;
+                }
+                notes_found.push(json!({
+                    "kind": "note",
+                    "path": abs.display().to_string(),
+                    "relative_path": h.rel,
+                    "title": h.title,
+                    "heading": h.heading,
+                    "line": h.line,
+                    "snippet": h.snippet,
+                    "score": h.score,
+                    "index": folder.id,
+                    "synced_at": synced_at,
+                }));
+            }
         }
+        if content.contains(&Content::Photos) {
+            let q = photos::Query {
+                text: &query,
+                vector: photo_vec.as_deref(),
+                mode,
+                k,
+                min_score,
+            };
+            photos_found.extend(photos::search_folder(state, folder, &db, prefix.as_deref(), &q).map_err(internal)?);
+            info["photos"] = photos::describe(&db);
+        }
+        indexes.push(info);
     }
-    results.sort_by(|a, b| {
-        let (x, y) = (a["score"].as_f64().unwrap_or(0.0), b["score"].as_f64().unwrap_or(0.0));
-        y.total_cmp(&x)
-    });
-    results.truncate(k);
+    photos::sort_by_score(&mut notes_found);
+    notes_found.truncate(k);
+    photos::sort_by_score(&mut photos_found);
+    photos_found.truncate(k);
+    // Scores of different kinds come from different models: each kind is ranked on
+    // its own, notes first.
+    let mut results = notes_found;
+    results.extend(photos_found);
     state.changed();
-    Ok(json!({
+    let mut out = json!({
         "query": query,
         "mode": mode.as_str(),
-        "model": if mode.needs_model() { Some(spec.name) } else { None },
+        "kinds": kinds.iter().map(|c| if *c == Content::Notes { "note" } else { "photo" }).collect::<Vec<_>>(),
+        "model": if mode.needs_model() && notes_wanted { Some(spec.name) } else { None },
         "results": results,
         "indexes": indexes,
         "timing_ms": { "embed": embed_ms, "search": searched.elapsed().as_millis() as u64 },
-    }))
+    });
+    if want_photos {
+        out["photo_model"] = json!(if mode.needs_model() && photos_wanted { Some(photos::clip::NAME) } else { None });
+        out["timing_ms"]["embed_photo"] = json!(photo_embed_ms);
+    }
+    Ok(out)
 }
 
 /// The index's vectors from memory, loaded again if a sync changed them.
@@ -1027,23 +1288,26 @@ pub fn approvals_list(state: &State, conn: &Conn) -> Result<Value, RpcError> {
     let folders: Vec<Folder> = lock(&state.index.registry).folders.clone();
     Ok(json!({
         "folders": folders.iter().map(|f| {
-            let mut v = describe(state, f);
+            let mut v = describe(state, f, &f.content());
             v["apps"] = json!(f.apps.iter().map(|a| json!({
                 "name": a.app.name,
                 "exe": a.app.exe,
                 "dir": a.app.dir(),
                 "approved_ms": a.approved_ms,
                 "via": a.via,
+                "content": Content::list_json(&a.content),
             })).collect::<Vec<_>>());
             v
         }).collect::<Vec<_>>(),
     }))
 }
 
-/// `runtime.approvals.revoke`: takes back one program's approval of a folder, or all.
+/// `runtime.approvals.revoke`: takes back one program's approval of a folder, or all;
+/// only for notes or photos with `kind`.
 pub fn approvals_revoke(state: &State, conn: &Conn, params: &Map<String, Value>) -> Result<Value, RpcError> {
     require_manager(conn)?;
     let p = Params::new(params);
+    let content = content_param(&p)?;
     let id = p.str("index")?.ok_or_else(|| {
         RpcError::invalid_params(tr!("„index“ fehlt.", "\"index\" is missing."))
     })?;
@@ -1058,7 +1322,7 @@ pub fn approvals_revoke(state: &State, conn: &Conn, params: &Map<String, Value>)
     };
     let revoked = {
         let mut reg = lock(&state.index.registry);
-        let r = reg.revoke(id, app.as_ref()).ok_or_else(|| {
+        let r = reg.revoke_content(id, app.as_ref(), content).ok_or_else(|| {
             RpcError::new(code::NOT_FOUND, tr!("Diesen Index gibt es nicht.", "No such index."))
         })?;
         reg.save().map_err(internal)?;

@@ -117,6 +117,9 @@ pub struct Launcher {
     /// Notizen nach ihrer Bedeutung finden, in den Ordnern unten.
     /// en: Find notes by their meaning, in the folders below.
     pub notes: bool,
+    /// Fotos nach ihrem Inhalt finden, in den Fotoordnern unten.
+    /// en: Find photos by what they show, in the photo folders below.
+    pub photos: bool,
     /// „Assistent fragen“ als letzten Eintrag anbieten.
     /// en: Offer "Ask the assistant" as the last entry.
     pub ask_assistant: bool,
@@ -136,6 +139,7 @@ impl Default for Launcher {
             apps: true,
             files: true,
             notes: true,
+            photos: true,
             ask_assistant: true,
             web_search: true,
         }
@@ -611,6 +615,9 @@ pub struct Runtime {
     /// Modul Weckwort.
     /// en: Wake word module.
     pub wakeword: RuntimeWakeword,
+    /// Modul Fotosuche.
+    /// en: Photo search module.
+    pub photos: RuntimePhotos,
 }
 
 // One table per module (`[runtime.ocr]`, `[runtime.stt]`), so modules switch
@@ -674,6 +681,29 @@ impl Default for RuntimeWakeword {
         Self {
             enabled: true,
             idle_s: 30,
+        }
+    }
+}
+
+/// Modul Fotosuche.
+/// en: Photo search module.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RuntimePhotos {
+    /// Andere Programme dürfen Fotos in Ordnern, die du ihnen freigibst, nach ihrem Inhalt durchsuchen lassen.
+    /// en: Other programs may search photos in folders you share with them by what they show.
+    pub enabled: bool,
+    /// Das Modell wird nach so vielen Sekunden ohne Anfrage aus dem Arbeitsspeicher entfernt.
+    /// en: The model is removed from memory after this many seconds without a request.
+    pub idle_s: u32,
+}
+
+impl Default for RuntimePhotos {
+    fn default() -> Self {
+        // The text tower takes ~1.6 s and ~300 MB; a search session asks again within minutes.
+        Self {
+            enabled: true,
+            idle_s: 180,
         }
     }
 }
@@ -1249,6 +1279,8 @@ mod tests {
         assert_eq!((c.tts.rate, c.tts.voice(Lang::De)), (100, None));
         assert!(c.runtime.tts.enabled);
         assert_eq!(c.runtime.tts.idle_s, 30);
+        assert!(c.runtime.photos.enabled && c.launcher.photos);
+        assert_eq!(c.runtime.photos.idle_s, 180);
     }
 
     #[test]
@@ -1296,6 +1328,7 @@ mod tests {
             "[runtime.stt]",
             "[runtime.embed]",
             "[runtime.index]",
+            "[runtime.photos]",
             "[general]",
         ] {
             assert!(text.contains(header), "{header} missing");

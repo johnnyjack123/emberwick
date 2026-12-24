@@ -7,6 +7,10 @@
 //! them apart, and a program elsewhere cannot claim another's approval by borrowing its
 //! name. The folder rather than the executable lets one product with several programs
 //! (Emberwick's app and its launcher) share what the user approved once.
+//!
+//! An approval names what the program may read in the folder: notes, photos or both
+//! ([`Content`]); the user is asked again before a program gets more. Approvals
+//! written before photos existed are for notes.
 
 use std::path::{Path, PathBuf};
 
@@ -52,6 +56,34 @@ impl App {
     }
 }
 
+/// What a program may read in a shared folder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Content {
+    /// `.md`, `.markdown` and `.txt` files.
+    Notes,
+    /// Images (`photos::decode::EXTENSIONS`).
+    Photos,
+}
+
+impl Content {
+    pub const ALL: [Content; 2] = [Content::Notes, Content::Photos];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Content::Notes => "notes",
+            Content::Photos => "photos",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Content> {
+        Content::ALL.into_iter().find(|c| c.as_str() == s)
+    }
+
+    pub fn list_json(list: &[Content]) -> Value {
+        json!(list.iter().map(|c| c.as_str()).collect::<Vec<_>>())
+    }
+}
+
 /// How an approval came about.
 pub const VIA_CONSENT: &str = "consent";
 pub const VIA_DEV: &str = "dev-auto-approve";
@@ -61,6 +93,8 @@ pub struct Approval {
     pub app: App,
     pub approved_ms: i64,
     pub via: String,
+    /// Sorted, never empty.
+    pub content: Vec<Content>,
 }
 
 #[derive(Clone, Debug)]
@@ -73,8 +107,30 @@ pub struct Folder {
 }
 
 impl Folder {
+    /// For anything: the folder is the program's to list, sync and give up.
     pub fn approved_for(&self, app: &App) -> bool {
         self.apps.iter().any(|a| a.app.same(app))
+    }
+
+    /// What `app` may read here; empty if nothing.
+    pub fn content_for(&self, app: &App) -> Vec<Content> {
+        self.apps
+            .iter()
+            .find(|a| a.app.same(app))
+            .map(|a| a.content.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn allows(&self, app: &App, c: Content) -> bool {
+        self.content_for(app).contains(&c)
+    }
+
+    /// What any program may read here: what the sync indexes.
+    pub fn content(&self) -> Vec<Content> {
+        let mut all: Vec<Content> = self.apps.iter().flat_map(|a| a.content.iter().copied()).collect();
+        all.sort();
+        all.dedup();
+        all
     }
 }
 
@@ -143,10 +199,22 @@ impl Registry {
                 .into_iter()
                 .flatten()
                 .filter_map(|a| {
+                    let mut content: Vec<Content> = a["content"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|c| c.as_str().and_then(Content::parse))
+                        .collect();
+                    content.sort();
+                    content.dedup();
+                    if content.is_empty() {
+                        content.push(Content::Notes);
+                    }
                     Some(Approval {
                         app: App::from_json(&a["app"])?,
                         approved_ms: a["approved_ms"].as_i64().unwrap_or(0),
                         via: a["via"].as_str().unwrap_or(VIA_CONSENT).to_string(),
+                        content,
                     })
                 })
                 .collect();
@@ -173,6 +241,7 @@ impl Registry {
                         "app": a.app.to_json(),
                         "approved_ms": a.approved_ms,
                         "via": a.via,
+                        "content": Content::list_json(&a.content),
                     })).collect::<Vec<_>>(),
                 })
             })
@@ -198,9 +267,14 @@ impl Registry {
         self.folders.iter().filter(|f| f.approved_for(app)).collect()
     }
 
-    /// Approves `path` for `app`, adding the folder if it is new. Returns the folder
-    /// and whether the folder was new.
+    /// Approves `path` for `app`'s notes, adding the folder if it is new. Returns the
+    /// folder and whether the folder was new.
     pub fn approve(&mut self, path: &Path, app: &App, via: &str, now_ms: i64) -> (Folder, bool) {
+        self.approve_content(path, app, via, now_ms, Content::Notes)
+    }
+
+    /// Approves `content` of `path` for `app`, in addition to what it may read already.
+    pub fn approve_content(&mut self, path: &Path, app: &App, via: &str, now_ms: i64, content: Content) -> (Folder, bool) {
         let n = normalize(path);
         let pos = match self.folders.iter().position(|f| normalize(&f.path) == n) {
             Some(i) => i,
@@ -216,12 +290,18 @@ impl Registry {
         };
         let created = self.folders[pos].apps.is_empty();
         let f = &mut self.folders[pos];
-        if !f.approved_for(app) {
-            f.apps.push(Approval {
+        match f.apps.iter_mut().find(|a| a.app.same(app)) {
+            Some(a) if !a.content.contains(&content) => {
+                a.content.push(content);
+                a.content.sort();
+            }
+            Some(_) => {}
+            None => f.apps.push(Approval {
                 app: app.clone(),
                 approved_ms: now_ms,
                 via: via.to_string(),
-            });
+                content: vec![content],
+            }),
         }
         (f.clone(), created)
     }
@@ -229,12 +309,25 @@ impl Registry {
     /// Takes back `app`'s approval of the folder `id`, or every approval if `app` is
     /// `None`. A folder no program uses any more is dropped.
     pub fn revoke(&mut self, id: &str, app: Option<&App>) -> Option<Revoked> {
+        self.revoke_content(id, app, None)
+    }
+
+    /// Like [`Registry::revoke`], for one kind of content only if `content` is given;
+    /// an approval left with nothing is taken back.
+    pub fn revoke_content(&mut self, id: &str, app: Option<&App>, content: Option<Content>) -> Option<Revoked> {
         let pos = self.folders.iter().position(|f| f.id == id)?;
         let f = &mut self.folders[pos];
         let before = f.apps.len();
-        match app {
-            Some(app) => f.apps.retain(|a| !a.app.same(app)),
-            None => f.apps.clear(),
+        if let Some(c) = content {
+            for a in f.apps.iter_mut().filter(|a| app.is_none_or(|app| a.app.same(app))) {
+                a.content.retain(|x| *x != c);
+            }
+            f.apps.retain(|a| !a.content.is_empty());
+        } else {
+            match app {
+                Some(app) => f.apps.retain(|a| !a.app.same(app)),
+                None => f.apps.clear(),
+            }
         }
         let approvals = before - f.apps.len();
         let folder_removed = f.apps.is_empty();
@@ -330,6 +423,47 @@ mod tests {
         // Revoking through the other program's identity takes the shared approval back.
         let rev = r.revoke(&f.id, Some(&launcher)).unwrap();
         assert_eq!(rev, Revoked { approvals: 1, folder_removed: true });
+    }
+
+    #[test]
+    fn approvals_name_what_a_program_may_read() {
+        let dir = TestDir::new("registry-content");
+        let photos = dir.join("Bilder");
+        files::create_dirs(&photos).unwrap();
+        let client = app("Emberwick", r"C:\Programme\Emberwick\emberwick-app.exe");
+        let other = app("Galerie", r"C:\Programme\Galerie\galerie.exe");
+        let mut r = Registry::load(dir.path());
+        let (f, created) = r.approve_content(&photos, &client, VIA_CONSENT, 1, Content::Photos);
+        assert!(created);
+        assert_eq!(f.content_for(&client), vec![Content::Photos]);
+        assert!(f.allows(&client, Content::Photos) && !f.allows(&client, Content::Notes));
+        let (f, _) = r.approve(&photos, &client, VIA_CONSENT, 2);
+        assert_eq!(f.content_for(&client), vec![Content::Notes, Content::Photos]);
+        assert_eq!(f.apps.len(), 1, "one approval, more content");
+        r.approve_content(&photos, &other, VIA_CONSENT, 3, Content::Photos);
+        r.save().unwrap();
+
+        // Old files without "content" approve notes.
+        let text = files::read_to_string(dir.join(Registry::FILE)).unwrap();
+        assert!(text.contains("\"photos\""));
+        let old = text.replace("\"content\"", "\"ignored\"");
+        files::write(dir.join(Registry::FILE), old).unwrap();
+        let r2 = Registry::load(dir.path());
+        assert_eq!(r2.folders[0].content_for(&client), vec![Content::Notes]);
+
+        let mut r = Registry::load(dir.path());
+        let id = r.folders[0].id.clone();
+        files::write(dir.join(Registry::FILE), text).unwrap();
+        let mut r3 = Registry::load(dir.path());
+        assert_eq!(r3.folders[0].content(), vec![Content::Notes, Content::Photos]);
+        let rev = r3.revoke_content(&id, Some(&client), Some(Content::Notes)).unwrap();
+        assert_eq!(rev, Revoked { approvals: 0, folder_removed: false });
+        assert_eq!(r3.folders[0].content_for(&client), vec![Content::Photos]);
+        let rev = r3.revoke_content(&id, Some(&client), Some(Content::Photos)).unwrap();
+        assert_eq!(rev, Revoked { approvals: 1, folder_removed: false });
+        assert!(!r3.folders[0].approved_for(&client));
+        assert_eq!(r3.folders[0].content(), vec![Content::Photos], "the other program keeps its photos");
+        assert!(r.revoke(&id, None).unwrap().folder_removed);
     }
 
     #[test]

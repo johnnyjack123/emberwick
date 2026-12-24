@@ -1,0 +1,245 @@
+# Tag vocabulary: Open Images labels with >= 10 verified positives among the XM3600 images,
+# without abstract or duplicate labels (see RESULTS.md). German by hand, one tag per label.
+# mid	en	de
+/m/05s2s	plant	Pflanze
+/m/01g317	person	Person
+/m/07j7r	tree	Baum
+/m/01bqvp	sky	Himmel
+/m/02wbm	food	Essen
+/m/0k4j	car	Auto
+/m/02q08p0	dish	Gericht
+/m/04rky	mammal	Säugetier
+/m/09j2d	clothing	Kleidung
+/m/0cgh4	building	Gebäude
+/m/083wq	wheel	Rad
+/m/0838f	water	Wasser
+/m/07yv9	vehicle	Fahrzeug
+/m/0c9ph5	flower	Blume
+/m/083vt	wood	Holz
+/m/0jbk	animal	Tier
+/m/09qqq	wall	Wand
+/m/09t49	leaf	Blatt
+/m/09d_r	mountain	Berg
+/m/03q69	hair	Haare
+/m/04yx4	man	Mann
+/m/04hgtk	head	Kopf
+/m/01280g	wildlife	Wildtiere
+/m/04bcr3	table	Tisch
+/m/0csby	cloud	Wolke
+/m/0h9mv	tire	Reifen
+/m/0krfg	meal	Mahlzeit
+/m/0dzf4	arm	Arm
+/m/01cbzq	rock	Felsen
+/m/0dzct	face	Gesicht
+/m/06gfj	road	Straße
+/m/06ntj	sports	Sport
+/m/038hg	green	Grün
+/m/02cqfm	close-up	Nahaufnahme
+/m/050gv4	plate	Teller
+/m/02mnkq	bumper	Stoßstange
+/m/0k65p	hand	Hand
+/m/0l7_8	floor	Fußboden
+/m/0k0pj	nose	Nase
+/m/09j5n	footwear	Schuhe
+/m/03jm5	house	Haus
+/m/07s6nbt	text	Text
+/m/0jjw	art	Kunst
+/m/088fh	yellow	Gelb
+/m/068hy	pet	Haustier
+/m/0b3yr	beach	Strand
+/m/0d4v4	window	Fenster
+/m/06_dn	snow	Schnee
+/m/04scj	meat	Fleisch
+/m/05y5lj	sports equipment	Sportgerät
+/m/01ww8y	snack	Snack
+/oi/m_035r7c	leg	Bein
+/m/03bt1vf	woman	Frau
+/m/01c4rd	beak	Schnabel
+/m/019jd	boat	Boot
+/m/0bt9lr	dog	Hund
+/m/03f35r	wildflower	Wildblume
+/m/0hz4q	breakfast	Frühstück
+/m/05h0n	nature	Natur
+/m/039jq	glass	Glas
+/m/0283dt1	mouth	Mund
+/m/04t7l	metal	Metall
+/m/015p6	bird	Vogel
+/m/03gq1	herb	Kräuter
+/m/0c_jw	furniture	Möbel
+/m/012mq4	sports car	Sportwagen
+/m/083jv	white	Weiß
+/m/04kkgm	bowl	Schüssel
+/m/06npx	sea	Meer
+/m/04h4w	lake	See
+/m/02xwb	fruit	Obst
+/m/014sv8	eye	Auge
+/m/01g5v	blue	Blau
+/m/0270h	dessert	Nachtisch
+/m/052lwg6	baked goods	Backwaren
+/m/04brg2	tableware	Geschirr
+/m/05r655	girl	Mädchen
+/m/06fvc	red	Rot
+/m/021mp2	sedan	Limousine
+/m/0f4s2w	vegetable	Gemüse
+/m/013_1c	statue	Statue
+/m/01jfm_	license plate	Nummernschild
+/m/01_bhs	fast food	Fast Food
+/m/09dv7	soil	Erde
+/m/083s2	wing	Flügel
+/m/016q19	petal	Blütenblatt
+/m/0b5gs	branch	Ast
+/m/0gqbt	shrub	Strauch
+/m/06ht1	room	Zimmer
+/m/06nwz	seafood	Meeresfrüchte
+/m/01z1m1x	soup	Suppe
+/m/019sc	black	Schwarz
+/m/06msq	sculpture	Skulptur
+/m/03ktm1	body of water	Gewässer
+/m/05_5t0l	landmark	Sehenswürdigkeit
+/m/04_5sg	hill	Hügel
+/m/09q2t	brown	Braun
+/m/099fz	sand	Sand
+/m/019nj4	smile	Lächeln
+/m/02mrp	electronics	Elektronik
+/m/0jfd5	lunch	Mittagessen
+/m/01mzpv	chair	Stuhl
+/m/02rfdq	interior design	Inneneinrichtung
+/m/08t9c_	grass	Gras
+/m/0blz9	fence	Zaun
+/m/0271t	drink	Getränk
+/m/014f__	supercar	Supersportwagen
+/m/025s3q0	landscape	Landschaft
+/m/03nfmq	architecture	Architektur
+/m/01xsb3	classic car	Oldtimer
+/m/0641k	paper	Papier
+/m/0dnr7	textile	Stoff
+/m/09ggk	purple	Lila
+/m/04dr76w	bottle	Flasche
+/m/0284d	dairy product	Milchprodukt
+/m/01c7cq	grassland	Grasland
+/m/019sc6	lighting	Beleuchtung
+/m/0ch_cf	fish	Fisch
+/m/025st_8	meadow	Wiese
+/m/02dgv	door	Tür
+/m/01bl7v	boy	Junge
+/m/02zr8	forest	Wald
+/m/01fklc	pink	Rosa
+/m/0dkw5	machine	Maschine
+/m/0ctrp	SUV	SUV
+/m/01g6gs	black-and-white	Schwarzweiß
+/m/025rw19	iron	Eisen
+/m/06q74	ship	Schiff
+/m/0199g	bicycle	Fahrrad
+/m/06cnp	river	Fluss
+/m/01lrl	carnivore	Raubtier
+/m/0cmx8	spoon	Löffel
+/m/01f4td	rural area	ländliche Gegend
+/m/01sfb5	underwater	Unterwasser
+/m/086mh	winter	Winter
+/m/0bp3f6m	fried food	Frittiertes
+/m/0jwzhtg	carving	Schnitzerei
+/m/039xj_	ear	Ohr
+/m/01x314	facade	Fassade
+/m/01ttd6	plant stem	Stängel
+/m/0199b0	safari	Safari
+/m/0n5v01m	bag	Tasche
+/m/05czz6l	airplane	Flugzeug
+/m/07pbfj	fish dish	Fischgericht
+/m/047vmg8	rim	Felge
+/m/052mx	Mercedes-Benz	Mercedes-Benz
+/m/0dfbw	racing	Autorennen
+/m/0brn2d	field	Feld
+/m/0gkxy13	handwriting	Handschrift
+/m/01jypq	reef	Riff
+/m/012mj	alcoholic beverage	alkoholisches Getränk
+/m/0dpvm	arch	Bogen
+/m/01d1dj	coupé	Coupé
+/m/05zdp	public transport	öffentlicher Verkehr
+/m/0jyfg	glasses	Brille
+/m/0463sg	fashion accessory	Accessoire
+/m/0hr1s_w	curry	Curry
+/m/0zvk5	helmet	Helm
+/m/012v4j	hiking	Wandern
+/m/0mfnf	noodle	Nudeln
+/m/093shy	reservoir	Stausee
+/m/02pyg	extreme sport	Extremsport
+/m/01_m7	column	Säule
+/m/01gd91	pasture	Weide
+/m/03m4wn	boating	Bootfahren
+/m/0138tl	toy	Spielzeug
+/m/079cl	skyscraper	Wolkenkratzer
+/m/023bbt	wilderness	Wildnis
+/m/01y3fy	jungle	Dschungel
+/m/01bqk0	bicycle wheel	Fahrradreifen
+/m/03fp41	houseplant	Zimmerpflanze
+/m/03xxp	invertebrate	wirbelloses Tier
+/m/0hwky	pattern	Muster
+/m/02l215	reflection	Spiegelung
+/m/0grw1	salad	Salat
+/m/04wxr	mountain range	Gebirge
+/m/01d40f	dress	Kleid
+/m/06hyd	roof	Dach
+/m/025dyy	box	Kiste
+/m/01c648	laptop	Laptop
+/m/08pbxl	monkey	Affe
+/m/03vtj	ice	Eis
+/m/0bl0l	garden	Garten
+/m/015kr	bridge	Brücke
+/m/01c7d3	savanna	Savanne
+/m/01nn4f	tray	Tablett
+/m/03k3r	horse	Pferd
+/m/0bt_c3	book	Buch
+/m/01y9k5	desk	Schreibtisch
+/m/04shl0	spirits	Spirituosen
+/m/02ljgl	monument	Denkmal
+/m/01k0mv	road surface	Fahrbahn
+/m/01m2v	computer keyboard	Tastatur
+/m/01l7qd	whiskers	Schnurrhaare
+/m/01lxd	coast	Küste
+/m/02fm9k	shore	Ufer
+/m/03ct2_8	berry	Beere
+/m/0hkf	agriculture	Landwirtschaft
+/m/0cyhj_	orange	Orange
+/m/07mhn	trousers	Hose
+/m/03gfsp	ceiling	Decke
+/m/06l8d	restaurant	Restaurant
+/m/02mwzg	plateau	Hochebene
+/m/0355cw	ridge	Bergrücken
+/m/01mxf	concrete	Beton
+/m/01w5c_	aerial photography	Luftaufnahme
+/m/09759	rice	Reis
+/m/02tcwp	tree trunk	Baumstamm
+/m/01r_pn	race track	Rennstrecke
+/m/09qf5	winter sport	Wintersport
+/m/0ytgt	child	Kind
+/m/01lynh	stairs	Treppe
+/m/0hnyx	pastry	Gebäck
+/m/03d1rd	ruins	Ruine
+/m/05f725	leaf vegetable	Blattgemüse
+/m/02nvjx	place of worship	Gotteshaus
+/m/01n5jq	poster	Plakat
+/m/05qdh	painting	Gemälde
+/m/01jddz	concert	Konzert
+/m/0g2z8	fog	Nebel
+/m/024g6	cocktail	Cocktail
+/m/01cmcs	hatchback	Kompaktwagen
+/m/0bmgjqz	sports venue	Sportstätte
+/m/0hlzc	evergreen	immergrüne Pflanze
+/m/0ncqpsr	race car	Rennwagen
+/m/01fdzj	tower	Turm
+/m/02nfxt	residential area	Wohngebiet
+/m/02p5f1q	coffee cup	Kaffeetasse
+/m/02vqfm	coffee	Kaffee
+/m/04lmyz	horn	Horn
+/m/0b_rs	swimming pool	Schwimmbecken
+/m/089v3	zoo	Zoo
+/m/03120	flag	Flagge
+/m/0grtl	steak	Steak
+/m/01yrx	cat	Katze
+/m/07p__m	guard rail	Leitplanke
+/m/06z4ng	ski slope	Skipiste
+/m/012ww9	archaeological site	Ausgrabungsstätte
+/m/0cdl1	palm tree	Palme
+/m/07yxk	valley	Tal
+/m/0fszt	cake	Kuchen
+/m/06z0n	sunlight	Sonnenlicht

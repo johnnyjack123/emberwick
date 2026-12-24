@@ -5,19 +5,25 @@
 //! A chunk is stored before it is embedded (`emb` is NULL until then): keyword
 //! search works right after reading, an interrupted build resumes with the chunks
 //! still missing a vector, and a model change only clears the vectors.
+//!
+//! Photos of a photo folder live in tables of their own (`photos`, `photos_fts`, see
+//! `crate::photos::store`): one vector per photo from another model, in another
+//! vector space, with metadata and tags instead of chunks.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 use emberwick_core::files;
 
 use super::chunk::Chunk;
 
 /// Bumped when the tables change; an older database is rebuilt from the notes.
-const SCHEMA_VERSION: &str = "1";
+/// Version 1 (notes only) gains the photo tables in place.
+const SCHEMA_VERSION: &str = "2";
+const SCHEMA_ADDS_PHOTOS: &str = "1";
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -53,6 +59,26 @@ END;
 CREATE TRIGGER IF NOT EXISTS chunks_ad AFTER DELETE ON chunks BEGIN
   INSERT INTO chunks_fts(chunks_fts, rowid, text) VALUES ('delete', old.id, old.text);
 END;
+CREATE TABLE IF NOT EXISTS photos(
+  id INTEGER PRIMARY KEY,
+  path TEXT NOT NULL UNIQUE,
+  mtime INTEGER NOT NULL,
+  size INTEGER NOT NULL,
+  width INTEGER NOT NULL DEFAULT 0,
+  height INTEGER NOT NULL DEFAULT 0,
+  taken TEXT,
+  camera TEXT NOT NULL DEFAULT '',
+  tags TEXT NOT NULL DEFAULT '',
+  skip TEXT,
+  emb BLOB
+);
+CREATE INDEX IF NOT EXISTS photos_pending ON photos(mtime) WHERE emb IS NULL AND skip IS NULL;
+CREATE VIRTUAL TABLE IF NOT EXISTS photos_fts USING fts5(
+  name, tags, tokenize='unicode61 remove_diacritics 2'
+);
+CREATE TRIGGER IF NOT EXISTS photos_ad AFTER DELETE ON photos BEGIN
+  DELETE FROM photos_fts WHERE rowid = old.id;
+END;
 ";
 
 /// Keys of the `meta` table.
@@ -67,6 +93,13 @@ pub mod key {
     pub const SCANNED_AT: &str = "scanned_at";
     /// New or changed files the last sync left for later (battery, no model).
     pub const PENDING_FILES: &str = "pending_files";
+    /// `clip::model_id` of the vectors in `photos.emb`.
+    pub const PHOTO_MODEL: &str = "photo_model";
+    /// `tags::table_id` of the tags in `photos.tags`.
+    pub const PHOTO_TAGS: &str = "photo_tags";
+    /// Unix ms, like `synced_at` and `scanned_at`, for the photos.
+    pub const PHOTOS_SYNCED_AT: &str = "photos_synced_at";
+    pub const PHOTOS_SCANNED_AT: &str = "photos_scanned_at";
 }
 
 pub struct Db {
@@ -135,23 +168,49 @@ impl Db {
             conn,
             path: path.to_path_buf(),
         };
-        let version = db.meta(key::SCHEMA)?;
-        if version.as_deref() == Some(SCHEMA_VERSION) {
+        if db.meta(key::SCHEMA)?.as_deref() == Some(SCHEMA_VERSION) {
             // Nothing to write: readers next to a running sync do not wait for it.
             return Ok(db);
         }
-        if version.is_some() {
-            // Another layout: start over, the notes are still there to read.
-            db.conn
+        // One opener sets the tables up; another one (a status request next to the
+        // first sync) waits for the lock and then finds them there.
+        db.conn.execute_batch("BEGIN IMMEDIATE").map_err(sql)?;
+        match db.set_up() {
+            Ok(()) => db.conn.execute_batch("COMMIT").map_err(sql)?,
+            Err(e) => {
+                let _ = db.conn.execute_batch("ROLLBACK");
+                return Err(e);
+            }
+        }
+        Ok(db)
+    }
+
+    fn set_up(&self) -> Result<()> {
+        let version = self.meta(key::SCHEMA)?;
+        if version.as_deref() == Some(SCHEMA_VERSION) {
+            return Ok(());
+        }
+        if version.is_some() && version.as_deref() != Some(SCHEMA_ADDS_PHOTOS) {
+            // Another layout: start over, the notes and photos are still there to read.
+            self.conn
                 .execute_batch(
                     "DROP TABLE IF EXISTS chunks_fts; DROP TABLE IF EXISTS chunks; \
-                     DROP TABLE IF EXISTS files; DELETE FROM meta;",
+                     DROP TABLE IF EXISTS files; DROP TABLE IF EXISTS photos_fts; \
+                     DROP TABLE IF EXISTS photos; DELETE FROM meta;",
                 )
                 .map_err(sql)?;
         }
-        db.conn.execute_batch(SCHEMA).map_err(sql)?;
-        db.set_meta(key::SCHEMA, SCHEMA_VERSION)?;
-        Ok(db)
+        self.conn.execute_batch(SCHEMA).map_err(sql)?;
+        self.set_meta(key::SCHEMA, SCHEMA_VERSION)
+    }
+
+    /// A transaction that takes the write lock at once. A deferred one that reads
+    /// first fails at once with "database is locked" when another connection wrote
+    /// in between, without waiting for the busy timeout.
+    pub fn write_tx(&mut self) -> Result<Transaction<'_>> {
+        self.conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(sql)
     }
 
     pub fn meta(&self, k: &str) -> Result<Option<String>> {
@@ -213,7 +272,7 @@ impl Db {
     }
 
     pub fn delete_files(&mut self, ids: &[i64]) -> Result<()> {
-        let tx = self.conn.transaction().map_err(sql)?;
+        let tx = self.write_tx()?;
         for id in ids {
             tx.execute("DELETE FROM files WHERE id = ?1", [id])
                 .map_err(sql)?;
@@ -255,7 +314,7 @@ impl Db {
         tags: &str,
         chunks: &[(Chunk, Vec<u8>)],
     ) -> Result<usize> {
-        let tx = self.conn.transaction().map_err(sql)?;
+        let tx = self.write_tx()?;
         let reused = put_file_in(&tx, old, path, mtime, size, hash, title, tags, chunks)?;
         tx.commit().map_err(sql)?;
         Ok(reused)
@@ -284,7 +343,7 @@ impl Db {
 
     /// Stores vectors (chunk id, hash of model and text, blob) in one transaction.
     pub fn set_vectors(&mut self, rows: &[(i64, Vec<u8>, Vec<u8>)]) -> Result<()> {
-        let tx = self.conn.transaction().map_err(sql)?;
+        let tx = self.write_tx()?;
         {
             let mut q = tx
                 .prepare("UPDATE chunks SET hash = ?2, emb = ?3 WHERE id = ?1")
@@ -302,6 +361,19 @@ impl Db {
             .execute("UPDATE chunks SET emb = NULL WHERE emb IS NOT NULL", [])
             .map_err(sql)?;
         self.set_meta(key::MODEL, model)
+    }
+
+    /// Removes every note (the folder is no longer shared for notes); whether there were any.
+    pub fn clear_notes(&self) -> Result<bool> {
+        let n: i64 = self.conn.query_row("SELECT count(*) FROM files", [], |r| r.get(0)).map_err(sql)?;
+        if n == 0 {
+            return Ok(false);
+        }
+        self.conn.execute("DELETE FROM files", []).map_err(sql)?;
+        for k in [key::SYNCED_AT, key::SCANNED_AT, key::PENDING_FILES] {
+            self.conn.execute("DELETE FROM meta WHERE key = ?1", [k]).map_err(sql)?;
+        }
+        Ok(true)
     }
 
     pub fn counts(&self) -> Result<Counts> {

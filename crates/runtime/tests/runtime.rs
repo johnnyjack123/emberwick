@@ -523,7 +523,7 @@ fn modules_follow_their_switches() {
         .iter()
         .map(|m| m["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, ["ocr", "stt", "embed", "index", "tts", "wakeword"]);
+    assert_eq!(ids, ["ocr", "stt", "embed", "index", "photos", "tts", "wakeword"]);
     let stt = &list["modules"][1];
     assert_eq!(stt["name"]["de"], "Spracherkennung");
     assert!(
@@ -1349,4 +1349,254 @@ fn wakeword_listening_costs_little() {
     // Unsubscribing lets the runtime go idle; models unload after idle_s.
     let r = c.call("wakeword.unsubscribe", json!({})).unwrap();
     assert_eq!(r["removed"], 1);
+}
+
+// ---------------------------------------------------------------------------
+// Photo search: photo folders, consent per kind, sync and search
+// ---------------------------------------------------------------------------
+
+/// The photo model, if it is there.
+fn photo_model() -> bool {
+    let ort = ort_dll().unwrap_or_default();
+    let dir = models_dir().join(r"photos\siglip2-b16-224");
+    test_assets::available(&[
+        (test_assets::ORT, &ort),
+        (test_assets::PHOTO_MODEL, &dir.join("vision_model_q4.onnx")),
+        (test_assets::PHOTO_MODEL, &dir.join("text_model_q4g8.onnx")),
+        (test_assets::PHOTO_MODEL, &dir.join("tokenizer.json")),
+    ])
+}
+
+/// Photos from `spikes/photo-search/testdata` (XM3600, gitignored), by what they show.
+const PHOTOS: &[(&str, &str)] = &[
+    ("katze", "0bb03b3cad0efb39"),
+    ("katze", "3b953530d59d434c"),
+    ("katze", "897b96f7eb5410d8"),
+    ("hund", "16207a8b9ad43c91"),
+    ("hund", "1c2a29feb56cfcb6"),
+    ("hund", "24f7e68bc3c4c614"),
+    ("pizza", "059bbdbdb843af6a"),
+    ("pizza", "291471b91ff1b6d7"),
+    ("pizza", "d5ae45239b54251a"),
+    ("fahrrad", "0f2358e793950ca0"),
+    ("fahrrad", "1554f6fd493281ec"),
+    ("berge", "0c96676d3cc5df27"),
+    ("berge", "05ab8cb823b8df06"),
+    ("auto", "02c2d738fbe1b585"),
+    ("auto", "06c5f87181c30e00"),
+];
+
+/// Copies the test photos into `dir` (as `<what>/<id>.jpg`); false if they are missing.
+fn copy_photos(dir: &Path) -> bool {
+    let Some(images) = testdata(r"spikes\photo-search\testdata\images") else {
+        return test_assets::available(&[(test_assets::PHOTO_IMAGES, Path::new(r"spikes\photo-search\testdata\images"))]);
+    };
+    for (what, id) in PHOTOS {
+        let src = images.join(format!("{id}.jpg"));
+        if !test_assets::available(&[(test_assets::PHOTO_IMAGES, &src)]) {
+            return false;
+        }
+        let dst = dir.join(what).join(format!("{id}.jpg"));
+        files::create_dirs(dst.parent().unwrap()).unwrap();
+        files::write(&dst, files::read(&src).unwrap()).unwrap();
+    }
+    true
+}
+
+fn wait_photos_ready(c: &mut Client, index: &str, within: Duration) -> Value {
+    let until = Instant::now() + within;
+    loop {
+        let s = c.call("index.status", json!({ "index": index })).unwrap();
+        if s["state"] == "ready" && s["photos"]["photos"].as_u64().unwrap_or(0) > 0 {
+            return s;
+        }
+        assert!(Instant::now() < until, "Fotoindex wird nicht fertig: {s}");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// Asks for `folder`'s `kind` as the client while the manager answers `allow`; the
+/// request the manager saw, and the answer the client got.
+fn add_kind_with_answer(
+    setup: &Setup,
+    client: &mut Client,
+    folder: &Path,
+    kind: &str,
+    allow: bool,
+) -> (Value, Result<Value, Error>) {
+    std::thread::scope(|s| {
+        let asking = s.spawn(|| client.call("index.add_folder", json!({ "path": folder, "kind": kind })));
+        let mut manager = app(setup, "manager");
+        let req = next_request(&mut manager);
+        manager
+            .call("runtime.consent.answer", json!({ "id": req["id"], "allow": allow }))
+            .unwrap();
+        (req, asking.join().unwrap())
+    })
+}
+
+/// An approval names notes or photos; each needs its own yes, and searches only see
+/// what was approved. Runs without the photo model (the photos then wait).
+#[test]
+fn photo_folders_need_their_own_consent() {
+    let (setup, _) = index_setup(20_000);
+    let folder = TestDir::new("photo-consent");
+    notes(folder.path());
+    files::write(folder.join("bild.png"), b"kein Bild").unwrap();
+    let mut a = app(&setup, "app-a");
+
+    let (req, added) = add_kind_with_answer(&setup, &mut a, folder.path(), "notes", true);
+    assert_eq!(req["content"], "notes");
+    let added = added.unwrap();
+    let id = added["index"].as_str().unwrap().to_string();
+    assert_eq!(added["content"], json!(["notes"]));
+    assert!(added.get("photos").is_none(), "photos only for programs that may see them");
+
+    // Photos of the same folder are a new question.
+    let (req, added) = add_kind_with_answer(&setup, &mut a, folder.path(), "photos", true);
+    assert_eq!(req["content"], "photos");
+    let added = added.unwrap();
+    assert_eq!((added["index"].as_str(), added["approved"].as_str()), (Some(id.as_str()), Some("now")));
+    assert_eq!(added["content"], json!(["notes", "photos"]));
+    let again = a.call("index.add_folder", json!({ "path": folder.path(), "kind": "photos" })).unwrap();
+    assert_eq!(again["approved"], "before");
+    assert_eq!(
+        rpc_code(a.call("index.add_folder", json!({ "path": folder.path(), "kind": "videos" }))),
+        code::INVALID_PARAMS
+    );
+
+    // Another program: photos refused, so it sees nothing.
+    let mut b = app(&setup, "app-b");
+    let (req, refused) = add_kind_with_answer(&setup, &mut b, folder.path(), "photos", false);
+    assert_eq!((req["content"].as_str(), rpc_code(refused)), (Some("photos"), code::CONSENT_DENIED));
+    assert!(b.call("index.list", json!({})).unwrap()["indexes"].as_array().unwrap().is_empty());
+
+    // Kinds of a search.
+    for bad in [json!("video"), json!([]), json!(["note", 3])] {
+        assert_eq!(
+            rpc_code(a.call("index.search", json!({ "query": "x", "kind": bad, "mode": "keyword" }))),
+            code::INVALID_PARAMS,
+            "{bad}"
+        );
+    }
+    let s = wait_until_scanned(&mut a, &id);
+    assert_eq!(s["photos"]["photos"], 1, "{s}");
+    let r = a
+        .call("index.search", json!({ "query": "Sauerteig", "kind": ["note", "photo"], "mode": "keyword" }))
+        .unwrap();
+    assert_eq!(r["kinds"], json!(["note", "photo"]));
+    assert!(r["results"].as_array().unwrap().iter().all(|h| h["kind"] == "note"), "{r}");
+    assert_eq!(result_paths(&r).first().map(String::as_str), Some("Rezepte/Brot.md"));
+    let r = a.call("index.search", json!({ "query": "Sauerteig", "kind": "photo", "mode": "keyword" })).unwrap();
+    assert!(r["results"].as_array().unwrap().is_empty(), "{r}");
+
+    // Giving up photos keeps the notes; the manager sees what each program may read.
+    let mut manager = app(&setup, "manager");
+    let list = manager.call("runtime.approvals.list", json!({})).unwrap();
+    assert_eq!(list["folders"][0]["apps"][0]["content"], json!(["notes", "photos"]));
+    let removed = a.call("index.remove", json!({ "index": id, "kind": "photos" })).unwrap();
+    assert_eq!(removed["index_deleted"], false);
+    let listed = a.call("index.list", json!({})).unwrap();
+    assert_eq!(listed["indexes"][0]["content"], json!(["notes"]));
+    let r = a.call("index.search", json!({ "query": "Brot", "kind": "photo", "mode": "keyword" })).unwrap();
+    assert!(r["indexes"].as_array().unwrap().is_empty(), "{r}");
+    let revoked = manager
+        .call("runtime.approvals.revoke", json!({ "index": id, "app": list["folders"][0]["apps"][0], "kind": "notes" }))
+        .unwrap();
+    assert_eq!(revoked["index_deleted"], true);
+}
+
+/// Waits until a sync has read the folder (finished or waiting for the model).
+fn wait_until_scanned(c: &mut Client, index: &str) -> Value {
+    // Long: runtimes of tests running at once sync in background mode, with the
+    // lowest I/O priority, and load their models slowly next to each other.
+    let until = Instant::now() + Duration::from_secs(240);
+    loop {
+        let s = c.call("index.status", json!({ "index": index })).unwrap();
+        let busy = s["state"] == "syncing" || s["state"] == "queued" || s["state"] == "new";
+        if !busy {
+            return s;
+        }
+        assert!(Instant::now() < until, "Abgleich endet nicht: {s}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Real photos, the real model: found by what they show, in German and English, tagged,
+/// similar photos, and a deleted photo leaves the results.
+#[test]
+fn photos_are_found_by_what_they_show() {
+    if !photo_model() {
+        return;
+    }
+    let folder = TestDir::new("photo-search");
+    if !copy_photos(folder.path()) {
+        return;
+    }
+    files::write(folder.join("notiz.md"), "# Katze\n\nDiese Notiz ist für die Fotosuche unsichtbar.\n").unwrap();
+    let setup = Setup::new("[runtime.embed]\nenabled = false\n")
+        .env("EMBERWICK_INDEX_TASK", "off")
+        .env("EMBERWICK_POWER", "ac")
+        .env("EMBERWICK_DEV_AUTO_APPROVE", "1")
+        .env("EMBERWICK_RUNTIME_MANAGER", r"C:\gibt\es\nicht\manager.exe");
+    let mut a = app(&setup, "app-a");
+    let started = Instant::now();
+    let added = a.call("index.add_folder", json!({ "path": folder.path(), "kind": "photos" })).unwrap();
+    let id = added["index"].as_str().unwrap().to_string();
+    let s = wait_photos_ready(&mut a, &id, Duration::from_secs(400));
+    println!("Fotoindex: {} in {} ms", s["photos"], started.elapsed().as_millis());
+    assert_eq!(s["photos"]["embedded"], PHOTOS.len());
+    assert!(s.get("files").is_none(), "notes are not read for a photo-only folder");
+    assert_eq!(s["photo_model_ready"], true);
+
+    let search = |a: &mut Client, query: &str| -> Vec<String> {
+        let r = a.call("index.search", json!({ "query": query, "kind": "photo", "k": 3 })).unwrap();
+        println!("{query}: {} ms Text, {:?}", r["timing_ms"]["embed_photo"], result_paths(&r));
+        assert!(r["results"].as_array().unwrap().iter().all(|h| h["kind"] == "photo"));
+        result_paths(&r).iter().map(|p| p.split('/').next().unwrap().to_string()).collect()
+    };
+    for (query, want) in [("Katze", "katze"), ("Pizza", "pizza"), ("eine Katze", "katze"), ("pizza on a plate", "pizza")] {
+        let found = search(&mut a, query);
+        assert_eq!(found.iter().filter(|w| *w == want).count(), 3, "{query}: {found:?}");
+    }
+    for (query, want) in [("Hund", "hund"), ("a dog", "hund"), ("Fahrrad", "fahrrad"), ("Berge", "berge")] {
+        let found = search(&mut a, query);
+        assert_eq!(found.first().map(String::as_str), Some(want), "{query}: {found:?}");
+    }
+    // Notes are another kind, and not approved here.
+    let r = a.call("index.search", json!({ "query": "Katze", "mode": "keyword" })).unwrap();
+    assert!(r["results"].as_array().unwrap().is_empty(), "{r}");
+
+    // Tags, by keyword too.
+    let cat = folder.join(r"katze\897b96f7eb5410d8.jpg");
+    let t = a.call("photos.tags", json!({ "path": cat })).unwrap();
+    println!("Schlagwörter: {}", t["tags"]);
+    assert_eq!(t["state"], "ready");
+    assert!(t["width"].as_u64().unwrap() > 0 && t["height"].as_u64().unwrap() > 0);
+    assert!(t["tags"].as_array().unwrap().iter().any(|x| x["id"] == "cat"), "{t}");
+    let r = a.call("index.search", json!({ "query": "Katze", "kind": "photo", "mode": "keyword" })).unwrap();
+    assert!(result_paths(&r).iter().any(|p| p.starts_with("katze/")), "{r}");
+
+    // Similar photos: the other cats first.
+    let r = a.call("photos.similar", json!({ "path": cat, "k": 2 })).unwrap();
+    let found = result_paths(&r);
+    assert!(found.iter().all(|p| p.starts_with("katze/") && !p.contains("897b96f7eb5410d8")), "{r}");
+    assert_eq!(rpc_code(a.call("photos.tags", json!({ "path": folder.join("notiz.md") }))), code::NOT_FOUND);
+    let mut b = app(&setup, "app-b");
+    assert_eq!(rpc_code(b.call("photos.similar", json!({ "path": cat }))), code::NOT_APPROVED);
+
+    // A deleted photo leaves the results at once and the index with the next sync.
+    files::delete_file(&cat).unwrap();
+    let found = search(&mut a, "Katze");
+    assert_eq!(found.iter().filter(|w| *w == "katze").count(), 2, "{found:?}");
+    a.call("index.sync", json!({ "index": id })).unwrap();
+    let until = Instant::now() + Duration::from_secs(60);
+    loop {
+        let s = a.call("index.status", json!({ "index": id })).unwrap();
+        if s["state"] == "ready" && s["photos"]["photos"] == PHOTOS.len() - 1 {
+            break;
+        }
+        assert!(Instant::now() < until, "{s}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }

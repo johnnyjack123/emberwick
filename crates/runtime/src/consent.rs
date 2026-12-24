@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 use emberwick_core::{app, info, warn};
 
-use crate::index::registry::{self, App};
+use crate::index::registry::{self, App, Content};
 
 /// How long a request waits for the user.
 pub const TIMEOUT: Duration = Duration::from_secs(120);
@@ -94,6 +94,7 @@ pub enum Outcome {
 struct Pending {
     app: App,
     folder: PathBuf,
+    content: Content,
     deadline: Instant,
     answer: Option<bool>,
     /// Requests waiting for this answer (the same question asked twice).
@@ -124,12 +125,13 @@ fn new_id() -> String {
 }
 
 impl Consents {
-    /// Asks whether `app` may use `folder`. `launch` starts the manager for the
-    /// request id; `still_wanted` is false once the asking client hung up.
+    /// Asks whether `app` may read `content` in `folder`. `launch` starts the manager
+    /// for the request id; `still_wanted` is false once the asking client hung up.
     pub fn ask(
         &self,
         app: &App,
         folder: &Path,
+        content: Content,
         wait: Duration,
         launch: impl FnOnce(&str) -> Result<(), String>,
         still_wanted: impl Fn() -> bool,
@@ -138,7 +140,11 @@ impl Consents {
         // The same question already open: wait for that answer instead of asking twice.
         let existing = pending
             .iter()
-            .find(|(_, p)| p.app.same(app) && registry::same_path(&p.folder.to_string_lossy(), &folder.to_string_lossy()))
+            .find(|(_, p)| {
+                p.app.same(app)
+                    && p.content == content
+                    && registry::same_path(&p.folder.to_string_lossy(), &folder.to_string_lossy())
+            })
             .map(|(id, _)| id.clone());
         let id = match existing {
             Some(id) => {
@@ -157,6 +163,7 @@ impl Consents {
                     Pending {
                         app: app.clone(),
                         folder: folder.to_path_buf(),
+                        content,
                         deadline: Instant::now() + wait,
                         answer: None,
                         waiters: 1,
@@ -169,10 +176,11 @@ impl Consents {
                     return Outcome::Unavailable;
                 }
                 info!(
-                    "Zustimmung {id} angefragt: „{}“ ({}) möchte {} durchsuchen",
+                    "Zustimmung {id} angefragt: „{}“ ({}) möchte {} durchsuchen ({})",
                     app.name,
                     app.exe,
-                    folder.display()
+                    folder.display(),
+                    content.as_str()
                 );
                 pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
                 id
@@ -238,6 +246,7 @@ impl Consents {
             "kind": "index.folder",
             "app": p.app.to_json(),
             "folder": p.folder.display().to_string(),
+            "content": p.content.as_str(),
             "expires_in_ms": p.deadline.saturating_duration_since(Instant::now()).as_millis() as u64,
             "answered": p.answer.is_some(),
         }))
@@ -300,6 +309,7 @@ mod tests {
                     c.ask(
                         &app(),
                         Path::new(r"C:\Notizen"),
+                        Content::Notes,
                         Duration::from_secs(10),
                         |id| {
                             tx.send(id.to_string()).unwrap();
@@ -313,6 +323,7 @@ mod tests {
             let shown = c.get(&id).unwrap();
             assert_eq!(shown["app"]["name"], "Plugin");
             assert_eq!(shown["folder"], r"C:\Notizen");
+            assert_eq!(shown["content"], "notes");
             assert_eq!(id.len(), 32);
             assert!(c.answer(&id, allow));
             let want = if allow { Outcome::Allowed } else { Outcome::Denied };
@@ -326,20 +337,20 @@ mod tests {
     fn requests_time_out_and_end_with_their_client() {
         let c = Consents::default();
         let started = Instant::now();
-        let out = c.ask(&app(), Path::new(r"C:\N"), Duration::from_millis(300), |_| Ok(()), || true);
+        let out = c.ask(&app(), Path::new(r"C:\N"), Content::Photos, Duration::from_millis(300), |_| Ok(()), || true);
         assert_eq!(out, Outcome::Timeout);
         assert!(started.elapsed() >= Duration::from_millis(300));
         assert_eq!(c.open(), 0);
 
         let gone = AtomicBool::new(false);
-        let out = c.ask(&app(), Path::new(r"C:\N"), Duration::from_secs(30), |_| {
+        let out = c.ask(&app(), Path::new(r"C:\N"), Content::Photos, Duration::from_secs(30), |_| {
             gone.store(true, Ordering::SeqCst);
             Ok(())
         }, || !gone.load(Ordering::SeqCst));
         assert_eq!(out, Outcome::Cancelled);
         assert_eq!(c.open(), 0);
 
-        let out = c.ask(&app(), Path::new(r"C:\N"), Duration::from_secs(30), |_| Err("fehlt".into()), || true);
+        let out = c.ask(&app(), Path::new(r"C:\N"), Content::Photos, Duration::from_secs(30), |_| Err("fehlt".into()), || true);
         assert_eq!(out, Outcome::Unavailable);
         assert_eq!(c.open(), 0);
     }
@@ -352,7 +363,7 @@ mod tests {
             .map(|_| {
                 let (c, tx) = (c.clone(), tx.clone());
                 std::thread::spawn(move || {
-                    c.ask(&app(), Path::new(r"C:\N"), Duration::from_secs(10), |id| {
+                    c.ask(&app(), Path::new(r"C:\N"), Content::Photos, Duration::from_secs(10), |id| {
                         tx.send(id.to_string()).unwrap();
                         Ok(())
                     }, || true)

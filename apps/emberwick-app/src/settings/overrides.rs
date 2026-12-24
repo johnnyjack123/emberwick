@@ -203,6 +203,15 @@ pub fn section(path: &str) -> Option<(Text, Text)> {
                  every 15 minutes, new notes only while plugged in.",
             ),
         ),
+        "runtime.photos" => (
+            t("Modul Fotosuche", "Photo search module"),
+            t(
+                "Findet Fotos in freigegebenen Ordnern nach ihrem Inhalt und vergibt Schlagwörter. \
+                 Neue Fotos werden nur am Netzteil eingelesen. Das Modell steht unter „Modelle“.",
+                "Finds photos in shared folders by what they show and tags them. New photos are \
+                 read only while plugged in. The model is on the Models page.",
+            ),
+        ),
         "runtime.tts" => (
             t("Modul Sprachausgabe", "Speech output module"),
             t(
@@ -351,6 +360,15 @@ pub fn field(path: &str) -> FieldOverride {
                 "Notes by their meaning, in the folders below.",
             )),
             glyph: NOTE,
+            ..o()
+        },
+        "launcher.photos" => FieldOverride {
+            label: Some(t("Fotos", "Photos")),
+            help: Some(t(
+                "Fotos nach ihrem Inhalt, in den Fotoordnern unten; als Vorschaubilder.",
+                "Photos by what they show, in the photo folders below; as thumbnails.",
+            )),
+            glyph: PHOTO,
             ..o()
         },
         "launcher.ask_assistant" => FieldOverride {
@@ -756,6 +774,25 @@ pub fn field(path: &str) -> FieldOverride {
             help: Some(t(
                 "So lange ohne Anfrage bleiben die Suchdaten im Arbeitsspeicher.",
                 "How long the search data stays in memory without a request.",
+            )),
+            glyph: CLOCK,
+            control: Some(Control::Number {
+                min: 5,
+                max: 3600,
+                unit: SECONDS,
+            }),
+            ..o()
+        },
+        "runtime.photos.enabled" => FieldOverride {
+            label: Some(SHARE_WITH_PROGRAMS),
+            glyph: PHOTO,
+            ..o()
+        },
+        "runtime.photos.idle_s" => FieldOverride {
+            label: Some(UNLOAD_AFTER),
+            help: Some(t(
+                "So lange ohne Anfrage bleibt das Modell im Arbeitsspeicher (rund 300 MB beim Suchen).",
+                "How long the model stays in memory without a request (about 300 MB while searching).",
             )),
             glyph: CLOCK,
             control: Some(Control::Number {

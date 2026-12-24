@@ -64,6 +64,15 @@ pub struct Vectors {
 impl Vectors {
     /// The vectors of `model`; none if the index holds another model's.
     pub fn load(db: &Db, model: &str, dim: usize) -> Result<Vectors, String> {
+        Self::load_from(db, db::key::MODEL, "SELECT id, file_id, emb FROM chunks WHERE emb IS NOT NULL", model, dim)
+    }
+
+    /// The photo vectors of `model` (photo ids in place of chunk and file ids).
+    pub fn load_photos(db: &Db, model: &str, dim: usize) -> Result<Vectors, String> {
+        Self::load_from(db, db::key::PHOTO_MODEL, "SELECT id, id, emb FROM photos WHERE emb IS NOT NULL", model, dim)
+    }
+
+    fn load_from(db: &Db, meta_key: &str, select: &str, model: &str, dim: usize) -> Result<Vectors, String> {
         let mut v = Vectors {
             model: model.to_string(),
             dim,
@@ -72,13 +81,10 @@ impl Vectors {
             data: Vec::new(),
             scales: Vec::new(),
         };
-        if db.meta(db::key::MODEL)?.as_deref() != Some(model) {
+        if db.meta(meta_key)?.as_deref() != Some(model) {
             return Ok(v);
         }
-        let mut q = db
-            .conn
-            .prepare("SELECT id, file_id, emb FROM chunks WHERE emb IS NOT NULL")
-            .map_err(|e| e.to_string())?;
+        let mut q = db.conn.prepare(select).map_err(|e| e.to_string())?;
         let mut rows = q.query([]).map_err(|e| e.to_string())?;
         while let Some(r) = rows.next().map_err(|e| e.to_string())? {
             let blob = r.get_ref(2).and_then(|b| b.as_blob().map_err(Into::into));
@@ -133,7 +139,7 @@ impl Vectors {
 pub struct Filter {
     /// Relative folder inside the index (`Projekte/2026`), `/`-separated.
     pub path_prefix: Option<String>,
-    /// File kind; only `note` exists so far (photos will share the database).
+    /// File kind; only `note` lives in `files` (photos have tables of their own).
     pub kind: Option<String>,
 }
 

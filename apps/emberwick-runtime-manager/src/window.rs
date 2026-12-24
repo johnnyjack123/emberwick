@@ -929,6 +929,7 @@ fn module_switch<'a>(config: &'a mut Config, id: &str) -> Option<&'a mut bool> {
         "index" => &mut r.index.enabled,
         "tts" => &mut r.tts.enabled,
         "wakeword" => &mut r.wakeword.enabled,
+        "photos" => &mut r.photos.enabled,
         _ => return None,
     })
 }

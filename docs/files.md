@@ -21,9 +21,9 @@ umbenennen und löschen nur zum Rotieren (`*.log` → `*.old.log`).
 | Hintergrundprozess (`emberwick.exe`) | Protokolle; Einstellungen L |
 | Bildschirmsuche (`--circle`) | Protokolle; Einstellungen L; Modelle L; `onnxruntime.dll` L; Übergabe an den Assistenten `handoff\` A Ä X; Lens-Seiten `%TEMP%\Emberwick\lens` L A X. Kein Verlauf |
 | Assistent (`--assist`) | Protokolle; Einstellungen L; Modelle L; `onnxruntime.dll` L; Verlauf `history\` L A Ä X; Übergabe L X; Cache `cache\` L A Ä |
-| Launcher (`--launcher`) | Protokolle; Einstellungen L; eigener Cache `cache\launcher\` L A Ä (nur die Liste der Programme im Startmenü, damit sie sofort da ist; das Startmenü aufzuzählen dauert ~0,35 s). Sonst kein Datenordner: Ein Ergebnis, das der Nutzer öffnet (Datei, Ordner, Notiz), bekommt vor dem Öffnen eine eigene Freigabe nur für sich (`files::grant_read`); ob über einer Notiz ein Obsidian-Tresor liegt, prüft `files::probe` (nur Metadaten) |
+| Launcher (`--launcher`) | Protokolle; Einstellungen L; eigener Cache `cache\launcher\` L A Ä (nur die Liste der Programme im Startmenü, damit sie sofort da ist; das Startmenü aufzuzählen dauert ~0,35 s). Sonst kein Datenordner: Ein Ergebnis, das der Nutzer öffnet (Datei, Ordner, Notiz, Foto), bekommt vor dem Öffnen eine eigene Freigabe nur für sich (`files::grant_read`); ebenso ein Foto, dessen Vorschaubild die Shell liefert (`IShellItemImageFactory`, vorher `files::check`); ob über einer Notiz ein Obsidian-Tresor liegt, prüft `files::probe` (nur Metadaten) |
 | Client-App (`emberwick-app.exe`) | Datenordner L (Info-Seite); Protokolle (auch L); Einstellungen L A Ä; Verlauf L A Ä X; Modelle L A Ä U X; Cache L A Ä |
-| Runtime (`emberwick-runtime.exe`, `--runtime`) | Protokolle; Einstellungen L; Modelle L; `onnxruntime.dll` L; `index\` L A Ä X (je Ordner `<index>.db` mit SQLite-Nebendateien, Freigaben in `folders.json`); `modules\` L A Ä X (Weckwort: `modules\wakeword\` mit den Merkmalen der Aufnahmen und dem Auslöseprotokoll, kein Audio); freigegebene Notizordner nur L, solange ein Abgleich oder eine Suche läuft |
+| Runtime (`emberwick-runtime.exe`, `--runtime`) | Protokolle; Einstellungen L; Modelle L; `onnxruntime.dll` L; `index\` L A Ä X (je Ordner `<index>.db` mit SQLite-Nebendateien, Freigaben in `folders.json`); `modules\` L A Ä X (Weckwort: `modules\wakeword\` mit den Merkmalen der Aufnahmen und dem Auslöseprotokoll, kein Audio; Fotosuche: `modules\photos\tags-<hash>.bin`, die Vektoren der Schlagwörter); freigegebene Notiz- und Fotoordner nur L, solange ein Abgleich oder eine Suche läuft |
 | Laufzeit-Verwaltung (`emberwick-runtime-manager.exe`) | Protokolle; Einstellungen L Ä (Schalter der Module und Einbettungsmodell; die Datei legt das Setup an, die Verwaltung legt nichts daneben an); Modelle L A Ä U X (Downloads wie in der App, Deinstallieren eines Moduls löscht seine Modelldateien); `index\` und `modules\` nur X (Deinstallieren löscht die Datenordner eines Moduls, nachdem die Runtime die Freigaben widerrufen hat; gelesen oder geschrieben wird darin nichts) |
 | Zustimmungsdialog (`--consent <id>`) | Protokolle; Einstellungen L (Sprache, Farbschema); die Antwort geht über die Pipe |
 | `--rpc`, `--index-sync` | Einstellungen L |
@@ -43,9 +43,10 @@ Was der Nutzer angibt (`--image`, `--wav`, `--screen-image`, `@datei` bei `--rpc
 Runtime, WAV-Dateien von `tts.speak`, Exporte, Snapshots, Kommandozeile der Werkzeuge), bekommt eine Freigabe nur für diese eine Datei
 (`files::grant_read`, `write_user_file`, `grant_output_dir`), die nach der Nutzung wieder verfällt.
 
-Ordner für die semantische Suche bekommt die Runtime mit `files::grant_index_folder` (nur lesen), und nur, solange
-ein Abgleich oder eine Suche läuft; welche Ordner das sind, hat der Nutzer je Programm freigegeben
-(`docs/runtime-api.md`, „Freigaben und Zustimmung“). Die Sperrmuster gelten darin wie überall: `.env`, Schlüssel und
+Ordner für die semantische Suche und die Fotosuche bekommt die Runtime mit `files::grant_index_folder` (nur lesen),
+und nur, solange ein Abgleich oder eine Suche läuft; welche Ordner das sind und ob für Notizen, Fotos oder beides,
+hat der Nutzer je Programm freigegeben (`docs/runtime-api.md`, „Freigaben und Zustimmung“). Fotos öffnet WIC zum
+Dekodieren nur lesend (`GENERIC_READ`, vorher `files::check`); in ein Foto wird nie geschrieben. Die Sperrmuster gelten darin wie überall: `.env`, Schlüssel und
 `.git` werden nicht einmal aufgelistet. Versteckte Einträge (Name mit Punkt am Anfang) überspringt der Abgleich
 selbst, Verknüpfungen und Junctions folgt er nicht. Ein Ordner, der die Daten der Runtime enthält oder in ihnen
 liegt, und ein ganzes Laufwerk werden abgelehnt.
@@ -53,10 +54,10 @@ liegt, und ein ganzes Laufwerk werden abgelehnt.
 ## Indirekte Zugriffe
 
 Was eine Bibliothek oder Windows selbst öffnet, prüft vorher `files::check` (bzw. `check_sqlite`, `check_new_file`):
-ONNX Runtime (DLL und Modelle), SQLite (Datenbank mit `-wal`, `-shm`, `-journal`), WIC (Bilder dekodieren; PNGs
-werden im Speicher kodiert und über `files::write` geschrieben), der Standardbrowser (Lens-Seite), die
-Standard-App für Anhänge (`ShellExecute`), der Modellordner im Explorer (Verwaltung) und die Startmenü-Verknüpfungen
-(`IPersistFile::Save`).
+ONNX Runtime (DLL und Modelle), SQLite (Datenbank mit `-wal`, `-shm`, `-journal`), WIC (Bilder dekodieren, auch die
+Fotos der Fotosuche; PNGs werden im Speicher kodiert und über `files::write` geschrieben), die Shell (Vorschaubilder
+der Fotos im Launcher), der Standardbrowser (Lens-Seite), die Standard-App für Anhänge und Ergebnisse des Launchers
+(`ShellExecute`), der Modellordner im Explorer (Verwaltung) und die Startmenü-Verknüpfungen (`IPersistFile::Save`).
 
 ## Sicherheitsnetze
 

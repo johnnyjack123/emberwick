@@ -28,6 +28,7 @@ mod index;
 mod memory;
 mod modules;
 mod ocr;
+mod photos;
 mod pipe;
 mod power;
 mod rpc;
@@ -80,6 +81,7 @@ pub struct State {
     pub index: index::Index,
     pub tts: tts::Tts,
     pub wakeword: wakeword::WakeWord,
+    pub photos: photos::Photos,
     clients: AtomicUsize,
     /// Open connections, for notifications that are not replies (`index.progress`).
     connections: Mutex<Vec<Weak<server::Conn>>>,
@@ -106,7 +108,8 @@ impl State {
         // SAFETY: anonymous auto-reset event.
         let changed = OwnedHandle(unsafe { CreateEventW(None, false, false, None)? });
         let (ocr, stt, embed) = (module("ocr"), module("stt"), module("embed"));
-        let (index, speech_out, wake) = (module("index"), module("tts"), module("wakeword"));
+        let (index, speech_out, wake, photo) =
+            (module("index"), module("tts"), module("wakeword"), module("photos"));
         Ok(Self {
             started: Instant::now(),
             ocr: Service::new(ocr, idle_unload(ocr, &config)),
@@ -125,6 +128,7 @@ impl State {
                 wakeword::source::from_env(),
                 wakeword::source::is_microphone(),
             ),
+            photos: photos::Photos::new(photo, idle_unload(photo, &config)),
             config: Mutex::new(config),
             clients: AtomicUsize::new(0),
             connections: Mutex::new(Vec::new()),
@@ -162,6 +166,8 @@ impl State {
         self.wakeword
             .service
             .set_idle_unload(idle_unload(self.wakeword.service.module, &config));
+        self.photos
+            .set_idle_unload(idle_unload(self.photos.vision.module, &config));
         *self.config.lock().unwrap_or_else(PoisonError::into_inner) = config.clone();
         // Idle deadlines may have moved (a module switched off unloads now).
         self.changed();
@@ -195,6 +201,7 @@ impl State {
             || self.tts.service.active()
             || self.wakeword.service.active()
             || self.wakeword.listening()
+            || self.photos.active()
     }
 }
 
@@ -360,6 +367,8 @@ fn serve(pipe: &str, state: &Arc<State>) -> i32 {
             state.index.vectors.deadline(),
             state.tts.service.deadline(),
             state.wakeword.service.deadline(),
+            state.photos.vision.deadline(),
+            state.photos.text.deadline(),
         ]
         .into_iter()
             .flatten()
@@ -418,6 +427,8 @@ fn serve(pipe: &str, state: &Arc<State>) -> i32 {
             &state.index.vectors,
             &state.tts.service,
             &state.wakeword.service,
+            &state.photos.vision,
+            &state.photos.text,
         ] {
             if service.unload_if_idle(now) {
                 info!(

@@ -821,6 +821,7 @@ mod tests {
                 "launcher.apps",
                 "launcher.files",
                 "launcher.notes",
+                "launcher.photos",
                 "launcher.ask_assistant",
                 "launcher.web_search"
             ]

@@ -1,12 +1,14 @@
-//! The local models the OCR, speech and embedding engines need: where they come from, whether
-//! they are present, verification and download. Shared by the client app, the
+//! The local models the OCR, speech, embedding and photo search engines need: where they come
+//! from, whether they are present, verification and download. Shared by the client app, the
 //! installer and the local AI runtime (whose [`modules`] own these packages), so
 //! all of them agree on the same pinned files.
 //!
 //! Sources are pinned to a commit, and every file has its size and SHA-256, checked
 //! against the upstream metadata (Hugging Face LFS ids, GitHub blob ids) on
 //! 2026-12-22. A moved or replaced upstream file therefore fails verification
-//! instead of silently loading something else.
+//! instead of silently loading something else. Files we made ourselves (the photo search's
+//! text tower) are release assets of this repository, checked by downloading them again
+//! on 2026-12-24.
 
 pub mod download;
 pub mod http;
@@ -89,6 +91,10 @@ const HF_E5: &str = "https://huggingface.co/intfloat/multilingual-e5-small/resol
 // No commit-pinned copy exists on Hugging Face; the release tag plus the SHA-256 below pin
 // the files (release assets of v0.5.1, uploaded 2023-10-09).
 const GH_OWW: &str = "https://github.com/dscripka/openWakeWord/releases/download/v0.5.1";
+const HF_SIGLIP: &str = "https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX/resolve/dedd1e35000301332db9d8d769b3c0f9d5af72ad";
+// Self-made (the token table of the upstream 4-bit text tower as int8), so it is hosted as a
+// release asset of this repository; the release notes say how it was made and give its hash.
+const GH_SIGLIP: &str = "https://github.com/johnnyjack123/emberwick/releases/download/models-siglip2-b16-224-v1";
 
 macro_rules! file {
     ($rel:literal, $size:literal, $sha:literal, $base:expr, $remote:literal) => {
@@ -247,6 +253,29 @@ pub static PACKAGES: &[Package] = &[
             file!("wakeword/openwakeword-0.5.1/embedding_model.onnx", 1_326_578, "70d164290c1d095d1d4ee149bc5e00543250a7316b59f31d056cff7bd3075c1f", GH_OWW, "embedding_model.onnx"),
         ],
         in_use: |c| c.wakeword.enabled,
+    },
+    Package {
+        id: "photos",
+        name: Text::new("Fotosuche: SigLIP 2 B/16 (4 Bit)", "Photo search: SigLIP 2 B/16 (4-bit)"),
+        purpose: Text::new(
+            "Findet Fotos nach ihrem Inhalt, auf Deutsch und Englisch, und vergibt Schlagwörter. Braucht beim Indexieren etwa 120 MB und bei der Suche etwa 300 MB Arbeitsspeicher.",
+            "Finds photos by what they show, in German and English, and tags them. Uses about 120 MB of memory while indexing and about 300 MB while searching.",
+        ),
+        glyph: "\u{E91B}",
+        folder: "photos/siglip2-b16-224",
+        source: Text::new(
+            "Google SigLIP 2 (ONNX von onnx-community bei Hugging Face; Textturm mit int8-Tokentabelle aus dem Emberwick-Release bei GitHub)",
+            "Google SigLIP 2 (ONNX by onnx-community on Hugging Face; text tower with an int8 token table from the Emberwick release on GitHub)",
+        ),
+        source_url: "https://github.com/johnnyjack123/emberwick/releases/tag/models-siglip2-b16-224-v1",
+        license: "Apache-2.0",
+        terms: None,
+        files: &[
+            file!("photos/siglip2-b16-224/vision_model_q4.onnx", 63_267_466, "03e61be280fb24114facd87a1e1e6b2b654aad49845686da2f930c72740914aa", HF_SIGLIP, "onnx/vision_model_q4.onnx"),
+            file!("photos/siglip2-b16-224/text_model_q4g8.onnx", 252_856_079, "add9fdb8bb6dc319ee3d06433d7bdb4577fdccb4415518b2a33fa25c2bdc79aa", GH_SIGLIP, "text_model_q4g8.onnx"),
+            file!("photos/siglip2-b16-224/tokenizer.json", 34_363_039, "cb9140fae3ac5122c972d37adf83e1248471a38147ad76f8215c8872c6fd8322", HF_SIGLIP, "tokenizer.json"),
+        ],
+        in_use: |c| c.runtime.photos.enabled,
     },
 ];
 
@@ -537,6 +566,9 @@ mod tests {
             "embed/multilingual-e5-small/model_quantized.onnx",
             "wakeword/openwakeword-0.5.1/melspectrogram.onnx",
             "wakeword/openwakeword-0.5.1/embedding_model.onnx",
+            "photos/siglip2-b16-224/vision_model_q4.onnx",
+            "photos/siglip2-b16-224/text_model_q4g8.onnx",
+            "photos/siglip2-b16-224/tokenizer.json",
         ] {
             assert!(rels.contains(&needed), "{needed}");
         }

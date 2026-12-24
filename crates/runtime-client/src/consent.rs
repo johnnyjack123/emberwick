@@ -17,6 +17,9 @@ use crate::{Client, Error};
 
 /// A folder for the semantic search; the only kind so far.
 pub const KIND_INDEX_FOLDER: &str = "index.folder";
+/// What a program may read in a shared folder (`content` of a request).
+pub const CONTENT_NOTES: &str = "notes";
+pub const CONTENT_PHOTOS: &str = "photos";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConsentRequest {
@@ -28,6 +31,8 @@ pub struct ConsentRequest {
     /// Full path of the program's executable, from the pipe.
     pub app_exe: String,
     pub folder: String,
+    /// What the program wants to read there: `notes` or `photos`.
+    pub content: String,
     /// When the runtime stops waiting for the answer.
     pub deadline: Instant,
 }
@@ -46,6 +51,8 @@ impl ConsentRequest {
             app_name: text(v.get("app").and_then(|a| a.get("name"))).unwrap_or_default(),
             app_exe: text(v.get("app").and_then(|a| a.get("exe"))).unwrap_or_default(),
             folder: text(v.get("folder"))?,
+            // Runtimes from before photos asked only for notes.
+            content: text(v.get("content")).unwrap_or_else(|| CONTENT_NOTES.into()),
             deadline: now + Duration::from_millis(v.get("expires_in_ms")?.as_u64()?),
         })
     }
