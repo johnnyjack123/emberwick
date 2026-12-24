@@ -103,6 +103,12 @@ pub const ARG_VIA: &str = "--via";
 pub const ARG_RUNTIME: &str = "--runtime";
 /// Calls a runtime method and prints the result (`emberwick.exe --rpc <method> [params]`).
 pub const ARG_RPC: &str = "--rpc";
+/// Brings the semantic search indexes up to date (started by the scheduled task):
+/// asks the runtime, starting it if needed, and exits.
+pub const ARG_INDEX_SYNC: &str = "--index-sync";
+/// How the runtime starts the runtime manager for a consent request:
+/// `<manager> --consent <id>`.
+pub const ARG_CONSENT: &str = "--consent";
 
 // The local AI runtime is a product of its own: clients start it on demand and it
 // exits when idle; the daemon above has nothing to do with it.
@@ -125,6 +131,14 @@ pub const RUNTIME_REG_KEY: &str = "Software\\Emberwick\\Runtime";
 pub const RUNTIME_REG_PATH: &str = "Path";
 /// Value with the full pipe path, for clients that cannot look up the SID.
 pub const RUNTIME_REG_PIPE: &str = "Pipe";
+/// Value with the executable of the runtime manager, the only client that may answer
+/// consent requests and change approvals.
+pub const RUNTIME_REG_MANAGER: &str = "Manager";
+
+/// Task Scheduler folder and task (with the user's SID appended) that keep the
+/// semantic search indexes current while at least one folder is indexed.
+pub const INDEX_TASK_FOLDER: &str = "\\Emberwick";
+pub const INDEX_TASK_NAME: &str = "Index Sync";
 
 /// The installer's entry under `HKCU\…\Uninstall`.
 pub const UNINSTALL_REG_KEY: &str =

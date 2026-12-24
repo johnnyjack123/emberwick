@@ -34,6 +34,18 @@ pub mod code {
     pub const UNSUPPORTED_PROTOCOL: i64 = -32007;
     /// The module is installed but switched off in the settings.
     pub const MODULE_DISABLED: i64 = -32008;
+    /// The folder or index is not approved for this program.
+    pub const NOT_APPROVED: i64 = -32009;
+    /// The user declined the program's request.
+    pub const CONSENT_DENIED: i64 = -32010;
+    /// Nobody answered the request in time.
+    pub const CONSENT_TIMEOUT: i64 = -32011;
+    /// There is no program to ask the user (the runtime manager is not installed).
+    pub const CONSENT_UNAVAILABLE: i64 = -32012;
+    /// Only the runtime manager may call this method.
+    pub const NOT_MANAGER: i64 = -32013;
+    /// No such index or consent request.
+    pub const NOT_FOUND: i64 = -32014;
 }
 
 /// Method and notification names.
@@ -45,6 +57,22 @@ pub mod method {
     pub const STT_TRANSCRIBE: &str = "stt.transcribe";
     /// Notification: one finished segment of a running `stt.transcribe`.
     pub const STT_SEGMENT: &str = "stt.segment";
+    pub const EMBED_TEXTS: &str = "embed.texts";
+    pub const INDEX_ADD_FOLDER: &str = "index.add_folder";
+    pub const INDEX_REMOVE: &str = "index.remove";
+    pub const INDEX_LIST: &str = "index.list";
+    pub const INDEX_STATUS: &str = "index.status";
+    pub const INDEX_SYNC: &str = "index.sync";
+    pub const INDEX_SEARCH: &str = "index.search";
+    /// Notification: how far a running sync of an index is.
+    pub const INDEX_PROGRESS: &str = "index.progress";
+    /// For the runtime manager only: a pending consent request and its answer.
+    pub const CONSENT_LIST: &str = "runtime.consent.list";
+    pub const CONSENT_GET: &str = "runtime.consent.get";
+    pub const CONSENT_ANSWER: &str = "runtime.consent.answer";
+    /// For the runtime manager only: folders and the programs they are approved for.
+    pub const APPROVALS_LIST: &str = "runtime.approvals.list";
+    pub const APPROVALS_REVOKE: &str = "runtime.approvals.revoke";
 }
 
 /// What [`LineBuffer::push`] found.

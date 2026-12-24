@@ -83,6 +83,17 @@ pub fn run(env: &Env, delete_data: bool, progress: &Progress) -> Result<(), Stri
             || system::delete_reg_key(RUNTIME_REG_KEY),
         )?;
     }
+    // The runtime goes with the program folder; the task that wakes it for the
+    // search indexes would only fail from now on.
+    let (task_folder, task_name) = emberwick_core::sched::index_task();
+    if emberwick_core::sched::exists(&task_folder, &task_name).unwrap_or(false)
+        && let Err(e) = env.change(
+            &format!("Aufgabe {task_folder}\\{task_name} entfernen"),
+            || emberwick_core::sched::unregister(&task_folder, &task_name).map(|_| ()),
+        )
+    {
+        warn!("Aufgabe für den Indexabgleich bleibt: {e}");
+    }
     // A single-file root of the setup; registered only if it was there at the start.
     if files::probe(&l.start_menu_link).is_some() {
         files::delete_file(&l.start_menu_link)

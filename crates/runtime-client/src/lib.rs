@@ -23,4 +23,4 @@ pub mod protocol;
 mod start;
 
 pub use client::{Client, Error, Notification};
-pub use start::{runtime_exe, start_runtime};
+pub use start::{registered_path, runtime_exe, spawn_program, start_runtime};

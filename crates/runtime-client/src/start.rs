@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
 use windows::Win32::System::Threading::{
-    CREATE_BREAKAWAY_FROM_JOB, CreateProcessW, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION,
-    STARTUPINFOW,
+    CREATE_BREAKAWAY_FROM_JOB, CREATE_NO_WINDOW, CreateProcessW, PROCESS_CREATION_FLAGS,
+    PROCESS_INFORMATION, STARTUPINFOW,
 };
 use windows::core::{HSTRING, PCWSTR, PWSTR};
 
@@ -40,8 +40,14 @@ fn is_program(p: &std::path::Path) -> bool {
 }
 
 fn registered_exe() -> Option<PathBuf> {
+    registered_path(app::RUNTIME_REG_PATH)
+}
+
+/// A path the installer recorded under `HKCU\Software\Emberwick\Runtime` (`Path`,
+/// `Manager`), without surrounding quotes.
+pub fn registered_path(name: &str) -> Option<PathBuf> {
     let key = HSTRING::from(app::RUNTIME_REG_KEY);
-    let value = HSTRING::from(app::RUNTIME_REG_PATH);
+    let value = HSTRING::from(name);
     let mut len = 0u32;
     // SAFETY: size query, then a read into a buffer of that size.
     unsafe {
@@ -91,11 +97,22 @@ pub fn start_runtime() -> Result<(), Error> {
 /// every inheritable handle, e.g. the client's redirected stdout, and a shell
 /// waiting for that pipe would then wait for the runtime to exit.
 fn spawn(exe: &Path, flags: PROCESS_CREATION_FLAGS) -> windows::core::Result<()> {
+    spawn_program(exe, app::ARG_RUNTIME, flags)
+}
+
+/// Starts `exe` with `args` without waiting and without passing on handles; its
+/// working folder is its own. A console program gets no window.
+pub fn spawn_program(
+    exe: &Path,
+    args: &str,
+    flags: PROCESS_CREATION_FLAGS,
+) -> windows::core::Result<()> {
     let app = HSTRING::from(exe.as_os_str());
-    let mut line: Vec<u16> = format!("\"{}\" {}", exe.display(), app::ARG_RUNTIME)
+    let mut line: Vec<u16> = format!("\"{}\" {args}", exe.display())
         .encode_utf16()
         .chain([0])
         .collect();
+    let flags = flags | CREATE_NO_WINDOW;
     // Not the client's folder, which the runtime would otherwise keep in use.
     let dir = exe.parent().map(|d| HSTRING::from(d.as_os_str()));
     let startup = STARTUPINFOW {

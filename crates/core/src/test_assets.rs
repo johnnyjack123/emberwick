@@ -21,6 +21,9 @@ pub const ORT: &str = "ort";
 pub const OCR_MODELS: &str = "ocr";
 pub const VAD_MODEL: &str = "vad";
 pub const PARAKEET_MODEL: &str = "parakeet";
+/// The embedding models of the semantic search (packages `embed-gemma`, `embed-e5`).
+pub const EMBED_GEMMA: &str = "gemma";
+pub const EMBED_E5: &str = "e5";
 /// The spike's synthesized German clips (`spikes/stt-bench/testdata`).
 pub const TEST_AUDIO: &str = "testaudio";
 /// The spike's screenshots and crops (`spikes/ocr-paddle/testdata`).
