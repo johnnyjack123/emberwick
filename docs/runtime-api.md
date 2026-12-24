@@ -141,8 +141,13 @@ Ein Modul ist ein Dienst mit eigenem Lebenszyklus:
   Laufzeit bei jeder Modell-Anfrage und jedem `runtime.status` neu; Änderungen wirken ohne Neustart. Ein
   abgeschaltetes Modul gibt sein Modell dann sofort frei.
 - `speed` bestimmt, wie neue Notizen und Fotos eingelesen werden (immer nur am Netzteil): `eco` (Standard) rechnet
-  mit zwei Threads im EcoQoS-Modus von Windows, `fast` ohne EcoQoS mit so vielen Threads, wie der Prozessor
-  Leistungskerne hat. Die Modelle für Notizen und Fotos laden beim Wechsel neu, die Vektoren bleiben.
+  mit zwei Threads im EcoQoS-Modus von Windows. `fast` bittet Windows um hohe Priorität (HighQoS; ohne sie hält
+  Windows die fensterlose Laufzeit auf den Effizienzkernen) und nutzt alle Kerne bis auf zwei: Notizen bettet es
+  zu mehreren gleichzeitig ein, jede auf einem Kern mit einer eigenen Sitzung des Modells (je 80 MB bei Gemma,
+  130 MB bei e5, zusammen höchstens 1 GB und ein Viertel des freien Arbeitsspeichers; nur während des Abgleichs
+  und mit mindestens vier Abschnitten je Sitzung), Fotos mit so vielen Threads, bis zu vier gleichzeitig
+  dekodiert. Gemessen etwa viermal so schnell wie `eco`. Die Modelle für Notizen und Fotos laden beim Wechsel
+  neu, die Vektoren bleiben.
 - Die Schalter gelten für Programme, die die Laufzeit nutzen. Bildschirmsuche und Assistent laden dieselben
   Modelle heute noch selbst.
 
@@ -746,7 +751,8 @@ Fotos oder beides. Jede Art braucht ihre eigene Zustimmung.
   (Aufgabenplanung, Ordner `\Emberwick`, „Index Sync <SID>“) alle 15 Minuten `<Laufzeit> --index-sync`, nur am
   Netzteil. Ein Abgleich liest nur die Verzeichniseinträge (Zeit, Größe). Gelöschte und umbenannte Notizen verlassen
   den Index sofort, auch im Akkubetrieb. Neue und geänderte Notizen werden nur am Netzteil gelesen und eingebettet,
-  mit zwei Threads im Effizienzmodus (EcoQoS); ein unterbrochener Abgleich macht beim nächsten Mal weiter. Danach
+  mit zwei Threads im Effizienzmodus (EcoQoS) oder, mit `speed = "fast"`, auf allen Kernen bis auf zwei
+  ([Module](#module)); ein unterbrochener Abgleich macht beim nächsten Mal weiter. Danach
   gibt die Laufzeit das Modell frei und beendet sich. `index.sync` startet einen Abgleich sofort.
 - **Eine Suche gleicht nie vorher ab.** Jedes Ergebnis nennt den Zeitpunkt des letzten vollständigen Abgleichs
   (`synced_at`). Notizen, die seitdem gelöscht wurden, lässt die Suche weg.
@@ -771,7 +777,8 @@ sind mit denen der Notizen nicht vergleichbar.
   bis zu zehn Begriffe mit Kosinus ≥ 0,08 zu seinem Bildvektor; ab 0,09 werden sie angezeigt und sind über `keyword`
   durchsuchbar (Deutsch und Englisch). Die Vektoren der Begriffe berechnet die Laufzeit einmal mit dem Textturm (rund
   eine halbe Minute) und legt sie unter `modules\photos\tags-<hash>.bin` ab.
-- **Abgleich:** derselbe wie für Notizen (geplante Aufgabe, nur am Netzteil, zwei Threads, EcoQoS, unterbrechbar).
+- **Abgleich:** derselbe wie für Notizen (geplante Aufgabe, nur am Netzteil, zwei Threads und EcoQoS oder schnell,
+  unterbrechbar).
   Fotos erkennt er an Größe und Änderungszeit, ohne sie zu lesen; ein verschobenes Foto (gleiche Größe und Zeit unter
   neuem Pfad) behält Vektor und Schlagwörter. Neue Fotos liest er von den neuesten zum ältesten und lädt dafür nur den
   Bildturm. Fehlen danach noch die Vektoren der Schlagwörter, gibt er den Bildturm frei, berechnet sie mit dem

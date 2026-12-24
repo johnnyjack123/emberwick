@@ -229,6 +229,42 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
     - Erledigt: Fotos (`kind`, siehe „Fotosuche und Schlagwörter“), Explorer-Kontextmenü (unten); Verwaltung:
       Zustimmungsdialog, Widerruf und Indexstand als eigene App, der Installer trägt `Manager` ein, und die installierte
       Laufzeit ignoriert alle `EMBERWICK_*`-Überschreibungen, sodass kein Client über seine Umgebung die Zustimmung umgeht.
+  - **Einlesen „Schnell“** (`[runtime.index] speed = "fast"`, Stand 24.12.): „Sparsam“ bleibt wie oben (EcoQoS,
+    2 Threads). „Schnell“ war nur 1,4-mal so schnell; zwei Gründe:
+    - Windows hält die fensterlose Laufzeit als Hintergrundarbeit auf den vier Kernen, die es als Effizienzkerne
+      führt (Cluster 0 des X Elite; die anderen acht sind Klasse 1). 10 rechnende Threads bekamen 3,9 Kerne, mit
+      ausdrücklicher hoher QoS (`SetProcessInformation`, `EXECUTION_SPEED` in der Maske, Zustand 0) 9,7. Der alte
+      Test sah das nicht, weil er erst „Sparsam“ maß und das Ende von EcoQoS die hohe QoS hinterließ; eine frisch
+      gestartete Laufzeit bekam sie nie. Jetzt: hohe QoS, solange „Schnell“ einliest oder eine Suche läuft,
+      sonst wieder „Windows entscheidet“ statt hoher QoS für immer.
+    - Ein einzelner Abschnitt skaliert in ONNX Runtime kaum (Gemma: 1 Thread 27,7 s, 7 Threads 17,4 s, 10
+      Threads mit Spinning 19,5 s bei 9,9 belegten Kernen). Stapel helfen nicht (8 Abschnitte, 10 Threads:
+      16,5 s) und ändern die Vektoren (Kosinus 0,9976 zum Einzellauf). Getrennte Sitzungen mit je 1 Thread, eine
+      je Kern, skalieren fast linear: 10 Sitzungen 3,6 s (9,1 Kerne). `Session::run` braucht in `ort` `&mut`
+      (gleichzeitige Läufe auf einer Sitzung gelten dort als unsicher), also ein Satz Sitzungen; je Sitzung 77 MB
+      (Gemma) bzw. 125 MB (e5) privat. Geteilte vorgepackte Gewichte (`PrepackedWeights`) sparen nichts, ohne
+      Vorpacken nur 10 MB je Sitzung, aber 2,2-mal langsamer; Gewichte aus dem Speicher statt der Datei kosten mehr.
+    - Umsetzung: Notizen bettet „Schnell“ mit so vielen Sitzungen wie Kerne bis auf zwei ein (`Workers`), nur
+      wenn mindestens vier Abschnitte auf jede kommen, höchstens 1 GB zusammen und ein Viertel des freien
+      Speichers; geladen (parallel, ~0,5 s) für einen Abgleich und danach wieder freigegeben. Stapel von vier
+      Abschnitten je Sitzung, der längste zuerst; was in einem Stapel gelang, bleibt gespeichert, auch wenn ein
+      anderer Abschnitt scheiterte. Den Tokenizer hält dabei nur kurz die Sperre des Dienstes, eine Suche wartet
+      nicht auf den ganzen Stapel. Fotos skalieren mit Threads (10 Threads 1,47 s für 24 Fotos, 10 Sitzungen
+      1,60 s bei +890 MB), also keine Sitzungen, aber Kerne bis auf zwei als Threads und bis zu vier Fotos
+      gleichzeitig dekodiert (24 Fotos mit 12 MP: 1,7 s statt 2,6–3,0 s, +3 MB).
+    - Messwerte (Profil `ci`, Snapdragon X Elite, am Netzteil, `power::tests::index_speed`: 60 synthetische
+      Notizen mit 120 Abschnitten, 24 Fotos 800 × 600; vor jeder Messung 5 s Pause, weil der Rechner unter Last auf
+      allen Kernen nach Sekunden heruntertaktet; Spitze privat, vor dem Laden 19–37 MB):
+
+      | | Notizen | Abschnitte/s | Kerne | Spitze | Fotos | Fotos/s | Kerne | Spitze |
+      |---|---|---|---|---|---|---|---|---|
+      | Sparsam | 23,1 s | 5,2 | 1,3 | 129 MB | 5,1–5,7 s | 4,2–4,7 | 1,8 | 120 MB |
+      | Schnell bisher, frische Laufzeit | 18,6–18,8 s | 6,5 | 1,7 | 130 MB | 3,7 s | 6,5 | 3,3 | 124 MB |
+      | Schnell bisher, wie der alte Test maß | 17,1 s | 7,0 | 2,0–2,3 | 131 MB | 1,9 s | 12,5 | 5,5 | 124 MB |
+      | Schnell neu (10 Sitzungen bzw. 10 Threads) | 5,1–5,3 s | 22,6–23,8 | 9,3 | 953 MB | 1,5 s | 15,6–16,5 | 8,0 | 141 MB |
+
+      Schnell ist damit bei Notizen 4,4-mal, bei Fotos 3,6-mal so schnell wie Sparsam; die Notizen brauchen dafür
+      rund 820 MB mehr, solange sie eingelesen werden. Lesen und Schneiden der 60 Notizen kostet 0,1 s.
   - Explorer: Ins Suchfeld des Explorers kann sich kein Programm einklinken (keine offizielle Schnittstelle).
     Stattdessen ein Kontextmenü-Eintrag an Ordnern („Mit Emberwick durchsuchen“, `IExplorerCommand` über das
     vorhandene Paket), der den Launcher auf diesen Ordner eingegrenzt öffnet.
