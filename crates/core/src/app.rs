@@ -125,6 +125,10 @@ pub const RUNTIME_MUTEX_PREFIX: &str = "Local\\";
 /// Executable of the runtime on its own.
 pub const RUNTIME_EXE_NAME: &str = "emberwick-runtime.exe";
 
+/// The runtime manager, shown as [`RUNTIME_DISPLAY_NAME`] in the Start menu: modules,
+/// models, approvals and the index; the runtime starts it for consent requests.
+pub const MANAGER_EXE_NAME: &str = "emberwick-runtime-manager.exe";
+
 /// Per-user registry key (under HKCU) where the installer records how to start the
 /// runtime: value [`RUNTIME_REG_PATH`] is the executable, started with [`ARG_RUNTIME`].
 pub const RUNTIME_REG_KEY: &str = "Software\\Emberwick\\Runtime";

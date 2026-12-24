@@ -87,6 +87,19 @@ pub fn data_dir() -> PathBuf {
         .unwrap_or_else(|| known_folder(&FOLDERID_LocalAppData, "LOCALAPPDATA").join(APP_ID))
 }
 
+/// Whether `EMBERWICK_DATA_DIR` moves the data to a folder other than the user's own
+/// `%LOCALAPPDATA%\Emberwick`. Overrides that would decide approvals only count then: they
+/// reach a test folder, never the approvals of the user (a program that starts its own copy
+/// of the runtime with them gains nothing).
+pub fn data_dir_redirected() -> bool {
+    let own = known_folder(&FOLDERID_LocalAppData, "LOCALAPPDATA").join(APP_ID);
+    redirected(env_path(ENV_DATA_DIR).as_deref(), &own)
+}
+
+fn redirected(over: Option<&Path>, own: &Path) -> bool {
+    over.is_some_and(|over| !crate::files::same_location(over, own))
+}
+
 /// Folder names below the data folder.
 pub const HISTORY: &str = "history";
 pub const HANDOFF: &str = "handoff";
@@ -254,6 +267,20 @@ fn known_folder(id: &GUID, env_fallback: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_another_data_folder_counts_as_redirected() {
+        crate::files::init_for_tests();
+        let tmp = crate::files::TestDir::new("redirected");
+        let own = tmp.join("Emberwick");
+        crate::files::create_dirs(&own).unwrap();
+        assert!(!redirected(None, &own));
+        // The user's own folder, spelled differently, is no redirection.
+        let upper = PathBuf::from(own.display().to_string().to_uppercase());
+        assert!(!redirected(Some(&upper), &own));
+        assert!(!redirected(Some(&own.join("")), &own));
+        assert!(redirected(Some(&tmp.join("test-data")), &own));
+    }
 
     #[test]
     fn known_folders_resolve_to_absolute_app_dirs() {

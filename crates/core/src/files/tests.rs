@@ -58,14 +58,21 @@ fn every_role_gets_only_its_folders() {
             "onnxruntime"
         ]
     );
+    assert_eq!(
+        names(Role::Manager),
+        ["config", "index", "logs", "models", "modules"]
+    );
+    assert_eq!(names(Role::ManagerConsent), ["config", "logs"]);
     assert_eq!(names(Role::Rpc), ["config"]);
     assert!(names(Role::Tool).is_empty());
-    // Only the app may write the settings; nobody but the app and the setup changes models.
+    // Only the app and the runtime manager may write the settings; nobody but they and
+    // the setup changes models.
     for role in [
         Role::Daemon,
         Role::Circle,
         Role::Assist,
         Role::Runtime,
+        Role::ManagerConsent,
         Role::Rpc,
     ] {
         for s in policy(&role, &l) {
@@ -362,6 +369,83 @@ fn the_setup_creates_folders_only_while_installing() {
         code(g.write(s.models_dir.join("ocr.onnx"), b"x")),
         Code::PermissionMissing
     );
+}
+
+#[test]
+fn the_runtime_manager_gets_only_what_it_needs() {
+    let dir = TestDir::new("manager");
+    let l = layout(&dir);
+    for d in [l.index_dir(), l.modules_dir().join("embed"), l.history_dir()] {
+        create_owned(&d).unwrap();
+    }
+    let index_file = l.index_dir().join("folders.json");
+    write_user_file(&index_file, b"{}").unwrap();
+    let g = build(&Role::Manager, &l).unwrap();
+
+    // The settings: changed in place, nothing new next to them.
+    let config = l.config_dir.join("config.toml");
+    assert_eq!(g.read(&config).unwrap(), b"[ui]\n");
+    g.write(&config, b"[runtime.embed]\nmodel = \"e5\"\n").unwrap();
+    assert_eq!(
+        code(g.write(l.config_dir.join("other.toml"), b"x")),
+        Code::PermissionMissing
+    );
+    assert_eq!(code(g.delete_file(&config)), Code::PermissionMissing);
+
+    // Models: downloaded through `.part`, renamed into place, deleted on uninstall.
+    let part = l.models_dir.join("ocr").join("rec.onnx.part");
+    g.write(&part, b"model").unwrap();
+    let rec = l.models_dir.join("ocr").join("rec.onnx");
+    g.rename_with(&part, &rec, MoveOptions { overwrite: false })
+        .unwrap();
+    g.delete_file(&rec).unwrap();
+
+    // Data folders of modules: deleted, never read or written.
+    assert_eq!(code(g.read(&index_file)), Code::PermissionMissing);
+    assert_eq!(
+        code(g.write(l.index_dir().join("new.db"), b"x")),
+        Code::PermissionMissing
+    );
+    assert_eq!(code(g.list_dir(l.modules_dir())), Code::PermissionMissing);
+    let contents = TreeOptions {
+        contents_only: true,
+        ..TreeOptions::default()
+    };
+    g.delete_tree_with(l.index_dir(), contents).unwrap();
+    assert!(!exists(&index_file).unwrap());
+    g.delete_tree_with(l.modules_dir().join("embed"), TreeOptions::default())
+        .unwrap();
+
+    // Nothing of the apps' own data.
+    let db = l.history_dir().join("history.db");
+    assert_eq!(code(g.write(&db, b"x")), Code::OutsideRoots);
+    assert_eq!(code(g.read(l.cache_dir().join("x"))), Code::OutsideRoots);
+
+    // The consent dialog only reads the settings.
+    let consent = build(&Role::ManagerConsent, &l).unwrap();
+    assert!(consent.read(&config).is_ok());
+    assert_eq!(code(consent.write(&config, b"x")), Code::PermissionMissing);
+    assert_eq!(code(consent.read(l.models_dir.join("ocr").join("det.onnx"))), Code::OutsideRoots);
+    assert_eq!(code(consent.delete_file(&config)), Code::PermissionMissing);
+}
+
+#[test]
+fn locations_compare_through_links_and_case() {
+    let tmp = TestDir::new("same-location");
+    let real = tmp.join("Echt");
+    create_dirs(&real).unwrap();
+    let link = tmp.join("Verweis");
+    junction_for_tests(&real, &link).unwrap();
+    assert!(same_location(&real, &link));
+    let upper = PathBuf::from(real.display().to_string().to_uppercase());
+    assert!(same_location(&real, &upper));
+    assert!(same_location(&real, real.join("")));
+    assert!(!same_location(&real, tmp.path()));
+    // Not there: spelled-out names decide, and never equal to one that exists.
+    let missing = tmp.join("fehlt");
+    assert!(same_location(&missing, tmp.join("FEHLT")));
+    assert!(!same_location(&missing, &real));
+    with_parent(&link, Perms::DELETE, |g| Ok(g.delete_file(&link)?)).unwrap();
 }
 
 #[test]

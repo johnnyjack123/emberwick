@@ -226,6 +226,10 @@ pub enum Role {
     App,
     /// The local AI runtime.
     Runtime,
+    /// `emberwick-runtime-manager.exe`: the runtime's modules, models, approvals and index.
+    Manager,
+    /// `emberwick-runtime-manager.exe --consent`: only shows a consent request.
+    ManagerConsent,
     /// `emberwick.exe --rpc`: reads the settings; a parameter file gets a grant of its own.
     Rpc,
     /// Install, update and uninstall.
@@ -245,6 +249,7 @@ impl Role {
             Role::Assist => "assist",
             Role::App => "app",
             Role::Runtime => "runtime",
+            Role::Manager | Role::ManagerConsent => "manager",
             Role::Setup(s) => return Some((s.logs_dir.clone(), "setup")),
             Role::Elevated(_) => "setup",
             Role::Rpc | Role::Tool => return None,
@@ -434,6 +439,22 @@ pub fn policy(role: &Role, l: &Layout) -> Vec<RootSpec> {
             // The modules' own data (`modules\<id>`); `delete` as for the index.
             spec("modules", l.modules_dir(), perms(&[r, c, m, d]), true),
         ],
+        Role::Manager => vec![
+            logs,
+            // `modify`: the embedding model and the module switches. The setup writes the
+            // file, so nothing new is created here.
+            spec("config", l.config_dir.clone(), perms(&[r, m]), true),
+            // As in the app: verified downloads are renamed from `<file>.part` into place and
+            // a failed part is deleted; `delete` also removes the packages of a module the
+            // user uninstalls.
+            spec("models", l.models_dir.clone(), model_download_perms(), own_models),
+            // Only `delete`: uninstalling a module removes its data folders, after the runtime
+            // gave up what it held there. Nothing in them is read or written.
+            spec("index", l.index_dir(), d, false),
+            spec("modules", l.modules_dir(), d, false),
+        ],
+        // The dialog only reads the language and the theme; the answer goes over the pipe.
+        Role::ManagerConsent => vec![logs, config_read],
         Role::Rpc => vec![config_read],
         Role::Setup(s) => setup_policy(s),
         Role::Elevated(own_exe) => vec![logs, spec("setup-exe", own_exe.clone(), r, false)],
@@ -641,6 +662,32 @@ pub fn probe(path: impl AsRef<Path>) -> Option<Kind> {
             .first()
             .and_then(|(_, p, _)| g.metadata(p).ok())
             .map(|m| m.kind),
+    }
+}
+
+/// `path` with links, junctions and short names resolved, as fsguard registers a root
+/// there; `None` if it does not exist. Only names are resolved, nothing is read.
+pub fn resolved(path: impl AsRef<Path>) -> Option<PathBuf> {
+    let g = Guard::new();
+    g.add_root(path.as_ref(), Perms::READ).ok()?;
+    g.roots().into_iter().next().map(|(_, p, _)| p)
+}
+
+/// Whether `a` and `b` name the same file or folder, whatever links, junctions, short names
+/// or case say. Paths that do not exist are compared as spelled out (long names, any case);
+/// one that exists is never the same as one that does not.
+pub fn same_location(a: impl AsRef<Path>, b: impl AsRef<Path>) -> bool {
+    fn spelled(p: &Path) -> String {
+        p.to_string_lossy()
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_lowercase()
+    }
+    let (a, b) = (a.as_ref(), b.as_ref());
+    match (resolved(a), resolved(b)) {
+        (Some(a), Some(b)) => spelled(&a) == spelled(&b),
+        (None, None) => spelled(&long_path(a)) == spelled(&long_path(b)),
+        _ => false,
     }
 }
 
