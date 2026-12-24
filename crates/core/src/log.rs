@@ -1,7 +1,9 @@
 //! Minimal file logger: one file per process role under [`crate::paths::logs_dir`],
 //! capped in size with one rotated predecessor.
 //!
-//! Lines are written unbuffered, so a crash or a killed worker loses nothing.
+//! Lines are written unbuffered, so a crash or a killed worker loses nothing. A panic is
+//! written too, before the process aborts (release builds use `panic = "abort"` and have
+//! no console for the default message).
 //! Never log user content (keystrokes, transcripts, prompts): logs are not private data.
 //!
 //! The file is opened once through the guard ([`crate::files`]) and the handle kept, so a
@@ -12,7 +14,8 @@ use std::fmt;
 use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, Once, TryLockError};
+use std::time::Duration;
 
 use crate::time::LocalTime;
 
@@ -61,6 +64,32 @@ pub fn init_at(dir: &Path, name: &str, max: u64) {
         max,
     });
     *SINK.lock().unwrap_or_else(|e| e.into_inner()) = sink;
+    log_panics();
+}
+
+/// Puts every panic into the log, then hands it to the hook that was there before (the
+/// default one prints it to stderr, where tests show it).
+fn log_panics() {
+    static HOOK: Once = Once::new();
+    HOOK.call_once(|| {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            let thread = std::thread::current();
+            let message = info.payload_as_str().unwrap_or("(keine Nachricht)");
+            let place = info
+                .location()
+                .map(|l| format!(" in {}:{}", l.file(), l.line()))
+                .unwrap_or_default();
+            write_waiting(
+                Level::Error,
+                format_args!(
+                    "Panic im Thread „{}“{place}: {message}",
+                    thread.name().unwrap_or("ohne Namen")
+                ),
+            );
+            previous(info);
+        }));
+    });
 }
 
 fn open(path: &Path) -> Option<(File, u64)> {
@@ -69,23 +98,56 @@ fn open(path: &Path) -> Option<(File, u64)> {
     Some((file, len))
 }
 
+/// Ends logging and closes the file, for a test that logged into a folder of its own
+/// and removes it.
+pub fn stop() {
+    *SINK.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
 /// Path of the current log file, if logging is active.
 pub fn current_path() -> Option<PathBuf> {
     SINK.lock().ok()?.as_ref().map(|s| s.path.clone())
 }
 
 pub fn write(level: Level, args: fmt::Arguments<'_>) {
-    let line = format!(
+    let line = line(level, args);
+    let mut guard = SINK.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(sink) = guard.as_mut() {
+        append(sink, &line);
+    }
+}
+
+/// Like [`write`], but gives up after a while instead of waiting for good: a panic
+/// while this thread itself writes would otherwise wait for itself.
+fn write_waiting(level: Level, args: fmt::Arguments<'_>) {
+    let line = line(level, args);
+    for _ in 0..200 {
+        let mut guard = match SINK.try_lock() {
+            Ok(g) => g,
+            Err(TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(TryLockError::WouldBlock) => {
+                std::thread::sleep(Duration::from_millis(1));
+                continue;
+            }
+        };
+        if let Some(sink) = guard.as_mut() {
+            append(sink, &line);
+        }
+        return;
+    }
+}
+
+fn line(level: Level, args: fmt::Arguments<'_>) -> String {
+    format!(
         "{} [{}] {} {}\r\n",
         LocalTime::now().iso_millis(),
         std::process::id(),
         level.tag(),
         args
-    );
-    let mut guard = SINK.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(sink) = guard.as_mut() else {
-        return;
-    };
+    )
+}
+
+fn append(sink: &mut Sink, line: &str) {
     if sink.written + line.len() as u64 > sink.max {
         rotate(sink);
     }
@@ -140,6 +202,21 @@ mod tests {
         assert!(text.contains("INFO  hallo 1"), "{text}");
         assert!(text.contains("WARN  zweite Zeile"));
 
+        // A panic reaches the log before it unwinds (or, in release builds, aborts).
+        let panicked = std::thread::Builder::new()
+            .name("protokolltest".into())
+            .spawn(|| panic!("absichtlich"))
+            .unwrap()
+            .join();
+        assert!(panicked.is_err());
+        let text = files::read_to_string(&path).unwrap();
+        assert!(
+            text.contains("ERROR Panic im Thread „protokolltest“ in crates")
+                && text.contains("log.rs:")
+                && text.contains(": absichtlich\r\n"),
+            "{text}"
+        );
+
         for i in 0..20 {
             crate::error!("füllen {i}");
         }
@@ -160,7 +237,7 @@ mod tests {
         eprintln!("Protokoll: {per_line:?} pro Zeile");
         assert!(per_line < std::time::Duration::from_millis(1), "{per_line:?}");
 
-        *SINK.lock().unwrap() = None;
+        stop();
     }
 
     #[test]
