@@ -3,13 +3,14 @@
 //!
 //! Every runtime call runs on a thread of its own with a fresh connection: adding a
 //! folder waits up to two minutes for the user's consent, and the list must keep
-//! updating meanwhile.
+//! updating meanwhile. The list polls while a folder syncs share one connection.
 
 pub mod logic;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use emberwick_core::app;
@@ -28,6 +29,9 @@ pub const PAGE: i32 = 4;
 
 const POLL: Duration = Duration::from_secs(1);
 
+/// A connection to the runtime that threads take turns with.
+type Link = Arc<Mutex<Option<Box<dyn Runtime + Send>>>>;
+
 struct Ctl {
     folders: Vec<Folder>,
     rows: Rc<VecModel<FolderRow>>,
@@ -35,6 +39,9 @@ struct Ctl {
     visible: bool,
     listing: bool,
     poll: Timer,
+    /// Kept while the list is polled: a connection per poll cost the runtime a connect,
+    /// a hello and a disconnect every second.
+    poll_link: Link,
     /// `--search-demo`: synthetic folders, no runtime.
     demo: bool,
 }
@@ -61,6 +68,7 @@ pub fn init(ui: &AppWindow, demo: bool) {
             visible: false,
             listing: false,
             poll: Timer::default(),
+            poll_link: Link::default(),
             demo,
         })
     });
@@ -114,7 +122,16 @@ pub fn page_hidden() {
     with(|c| {
         c.visible = false;
         c.poll.stop();
+        close(&c.poll_link);
     });
+}
+
+/// Closes the poll connection unless a list call is using it; that call's answer
+/// closes it then, the page being hidden or nothing syncing any more.
+fn close(link: &Link) {
+    if let Ok(mut slot) = link.try_lock() {
+        *slot = None;
+    }
 }
 
 /// Texts in the current language after it changed.
@@ -132,7 +149,7 @@ pub fn config_saved(ui: &AppWindow) {
 }
 
 /// Opens a connection: the runtime, started if needed, or the demo.
-fn connect(demo: bool) -> Result<Box<dyn Runtime>, Failure> {
+fn connect(demo: bool) -> Result<Box<dyn Runtime + Send>, Failure> {
     if demo {
         return Ok(Box::new(logic::demo::Demo));
     }
@@ -165,40 +182,65 @@ fn load(ui: &AppWindow) {
     if with(|c| c.folders.is_empty()).unwrap_or(true) {
         state.set_loading(true);
     }
-    run(ui, logic::list, |ui, result| {
-        let state = ui.global::<SearchState>();
-        state.set_loading(false);
-        let poll = with(|c| {
-            c.listing = false;
-            match result {
-                Ok(folders) => {
-                    c.folders = folders;
-                    state.set_status(SharedString::new());
-                }
-                Err(e) => {
-                    emberwick_core::warn!("Ordnerliste der Notizsuche: {e:?}");
-                    state.set_status(logic::message(&e, Op::List).into());
-                    state.set_status_kind(3);
-                }
-            }
-            c.visible && logic::needs_poll(&c.folders)
-        })
-        .unwrap_or(false);
-        show_rows();
-        if poll {
-            let w = ui.as_weak();
-            with(|c| {
-                c.poll
-                    .start(slint::TimerMode::SingleShot, POLL, move || {
-                        if let Some(ui) = w.upgrade()
-                            && with(|c| c.visible).unwrap_or(false)
-                        {
-                            load(&ui);
-                        }
-                    })
-            });
+    let Some((link, demo)) = with(|c| (c.poll_link.clone(), c.demo)) else {
+        return;
+    };
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let mut slot = link.lock().unwrap_or_else(PoisonError::into_inner);
+        let result = match slot.take() {
+            Some(rt) => Ok(rt),
+            None => connect(demo),
         }
+        .and_then(|mut rt| {
+            let folders = logic::list(rt.as_mut())?;
+            // A failed call drops the connection: the runtime may have gone, and the
+            // next poll connects (and starts it) anew.
+            *slot = Some(rt);
+            Ok(folders)
+        });
+        drop(slot);
+        let _ = weak.upgrade_in_event_loop(move |ui| listed(&ui, result));
     });
+}
+
+fn listed(ui: &AppWindow, result: Result<Vec<Folder>, Failure>) {
+    let state = ui.global::<SearchState>();
+    state.set_loading(false);
+    let poll = with(|c| {
+        c.listing = false;
+        match result {
+            Ok(folders) => {
+                c.folders = folders;
+                state.set_status(SharedString::new());
+            }
+            Err(e) => {
+                emberwick_core::warn!("Ordnerliste der Notizsuche: {e:?}");
+                state.set_status(logic::message(&e, Op::List).into());
+                state.set_status_kind(3);
+            }
+        }
+        let poll = c.visible && logic::needs_poll(&c.folders);
+        if !poll {
+            close(&c.poll_link);
+        }
+        poll
+    })
+    .unwrap_or(false);
+    show_rows();
+    if poll {
+        let w = ui.as_weak();
+        with(|c| {
+            c.poll
+                .start(slint::TimerMode::SingleShot, POLL, move || {
+                    if let Some(ui) = w.upgrade()
+                        && with(|c| c.visible).unwrap_or(false)
+                    {
+                        load(&ui);
+                    }
+                })
+        });
+    }
 }
 
 fn show_rows() {
