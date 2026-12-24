@@ -35,9 +35,9 @@ pub struct StoredTake {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Enrollment {
-    /// Program folder (lower case) of the program that enrolled it; programs in the
-    /// same folder (the app and its background process) share their phrases.
-    pub folder: String,
+    /// The program that enrolled it (`name|folder`, lower case); the app and its
+    /// background process are one program and share their phrases.
+    pub program: String,
     /// Normalised phrase ([`emberwick_runtime_client::wakeword::normalize`]).
     pub phrase: String,
     /// As the user typed it.
@@ -108,7 +108,7 @@ impl Store {
             .flatten()
             .filter_map(|e| {
                 Some(Enrollment {
-                    folder: e["folder"].as_str()?.to_string(),
+                    program: e["program"].as_str()?.to_string(),
                     phrase: e["phrase"].as_str()?.to_string(),
                     display: e["display"].as_str().unwrap_or_default().to_string(),
                     created_ms: e["created_ms"].as_u64().unwrap_or(0),
@@ -133,7 +133,7 @@ impl Store {
         let doc = json!({
             "version": 1,
             "enrollments": all.iter().map(|e| json!({
-                "folder": e.folder,
+                "program": e.program,
                 "phrase": e.phrase,
                 "display": e.display,
                 "created_ms": e.created_ms,
@@ -174,9 +174,9 @@ impl Store {
         files::write(self.dir.join(TRIGGERS), text).map_err(|e| e.to_string())
     }
 
-    /// Detections per day (local calendar day) of the programs in `folder` over the
+    /// Detections per day (local calendar day) of `program` over the
     /// last `days` days, newest first, with how many were reported as false triggers.
-    pub fn stats(&self, folder: &str, days: u32) -> Value {
+    pub fn stats(&self, program: &str, days: u32) -> Value {
         let lines = self.log_lines();
         let false_ids: Vec<&str> = lines
             .iter()
@@ -187,7 +187,7 @@ impl Store {
         let mut per_day: std::collections::BTreeMap<String, (u32, u32, f64)> = Default::default();
         let (mut total, mut false_total) = (0u32, 0u32);
         for l in &lines {
-            if l["folder"].as_str() != Some(folder) || l.get("confidence").is_none() {
+            if l["program"].as_str() != Some(program) || l.get("confidence").is_none() {
                 continue;
             }
             let t = l["time_ms"].as_u64().unwrap_or(0);
@@ -256,7 +256,7 @@ mod tests {
         let mut v = [0f32; DIM];
         v[3] = -1.5;
         let e = Enrollment {
-            folder: r"c:\apps\demo".into(),
+            program: r"demo|c:\apps\demo".into(),
             phrase: "hey pille".into(),
             display: "Hey Pille".into(),
             created_ms: 42,
@@ -274,9 +274,9 @@ mod tests {
         let tmp = files::TestDir::new("wakeword-log");
         let store = Store::new(tmp.join("wakeword"));
         let now = now_ms();
-        for (id, folder) in [("a", "x"), ("b", "x"), ("c", "y")] {
+        for (id, program) in [("a", "x"), ("b", "x"), ("c", "y")] {
             store
-                .log(json!({"time_ms": now, "folder": folder, "detection": id, "confidence": 0.6}))
+                .log(json!({"time_ms": now, "program": program, "detection": id, "confidence": 0.6}))
                 .unwrap();
         }
         store
@@ -284,7 +284,7 @@ mod tests {
             .unwrap();
         // Too old for the log: dropped on the next write.
         store
-            .log(json!({"time_ms": 1000, "folder": "x", "detection": "z", "confidence": 0.9}))
+            .log(json!({"time_ms": 1000, "program": "x", "detection": "z", "confidence": 0.9}))
             .unwrap();
         let s = store.stats("x", 7);
         assert_eq!(s["detections"], 2);

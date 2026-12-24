@@ -292,7 +292,7 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
       `subscribe` (Empfindlichkeit 0,45/0,5/0,55, `only_on_ac`, Testmodus mit `wakeword.score`), `unsubscribe`,
       `pause`/`resume`, `take_audio`, `feedback`, `stats`; Notifications `detected`, `score`, `state`. Mikrofon nur
       mit Abo, nur entsperrt und mit Bildschirm an, Pause bei fremder Mikrofon-Nutzung (Datenschutz-Registry),
-      optional nur am Netzteil. Vorlagen als Merkmale je Programmordner, Auslöseprotokoll ohne Audio
+      optional nur am Netzteil. Vorlagen als Merkmale je Programm (Name und Ordner), Auslöseprotokoll ohne Audio
       (`docs/runtime-api.md`).
     - Mittelwert der Merkmale (Zentrieren vor dem Vergleich) neu berechnet auf 600 MLS-Dateien (117 155 Vektoren);
       die Hälfte, die die Fehlauslösungen misst, ist davon getrennt.

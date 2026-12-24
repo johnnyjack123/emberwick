@@ -1212,6 +1212,15 @@ fn wakeword_enrolls_detects_and_hands_over_the_audio() {
     let list = c.call("wakeword.enrollments", json!({})).unwrap();
     assert_eq!(list["enrollments"][0]["phrase"], "Hey Pilo", "{list}");
     assert_eq!(list["enrollments"][0]["takes"], 3);
+    // Another name from the same folder is another program: it sees nothing.
+    let mut other = app(&setup, "anderes-programm");
+    let list = other.call("wakeword.enrollments", json!({})).unwrap();
+    assert_eq!(list["enrollments"], json!([]), "{list}");
+    assert_eq!(
+        rpc_code(other.call("wakeword.subscribe", json!({ "phrase": "Hey Pilo" }))),
+        code::NOT_FOUND
+    );
+    drop(other);
 
     // A second connection subscribes, as the background process does.
     let mut sub = setup.connect();

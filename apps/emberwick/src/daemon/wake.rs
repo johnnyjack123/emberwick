@@ -150,7 +150,7 @@ fn subscribe(
         return Ok(());
     }
     client
-        .hello(emberwick_core::app::DISPLAY_NAME)
+        .hello(emberwick_core::app::RUNTIME_CLIENT_NAME)
         .map_err(io)?;
     let r = client.call(
         method::WAKEWORD_SUBSCRIBE,

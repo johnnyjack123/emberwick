@@ -310,7 +310,7 @@ fn with_runtime<T: Send + 'static>(
         .name("wakeword-page".into())
         .spawn(move || {
             let result = Client::connect().and_then(|mut c| {
-                c.hello(emberwick_core::app::DISPLAY_NAME)?;
+                c.hello(emberwick_core::app::RUNTIME_CLIENT_NAME)?;
                 f(&mut c)
             });
             let _ = weak.upgrade_in_event_loop(move |ui| done(&ui, result));
@@ -841,7 +841,7 @@ fn set_test(ui: &AppWindow, on: bool) {
         .spawn(move || {
             let run = || -> Result<(), RtError> {
                 let mut c = Client::connect()?;
-                c.hello(emberwick_core::app::DISPLAY_NAME)?;
+                c.hello(emberwick_core::app::RUNTIME_CLIENT_NAME)?;
                 let r = c.call(
                     method::WAKEWORD_SUBSCRIBE,
                     json!({ "phrase": test_phrase, "sensitivity": sensitivity, "test": true }),

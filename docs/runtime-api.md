@@ -503,9 +503,10 @@ Dynamic Time Warping), aber erst, wenn Silero VAD Sprache hört. Das Modul brauc
 Merkmale (96 Zahlen je 80 ms), keine Tonaufnahme. Danach abonniert das Programm mit `wakeword.subscribe`; solange
 mindestens ein Abo besteht, hört die Laufzeit zu und meldet `wakeword.detected`, etwa 0,1–0,3 s nach dem Wortende.
 
-**Wem was gehört:** Aufnahmen, Abos und Statistik gehören dem **Programmordner** des Clients (der Ordner seiner
-`.exe`). `emberwick.exe` und `emberwick-app.exe` teilen sich deshalb die Aufnahmen; ein anderes Programm sieht sie
-nicht und kann sie nicht nutzen. Phrasen werden verglichen ohne Groß- und Kleinschreibung und überzählige
+**Wem was gehört:** Aufnahmen, Abos und Statistik gehören dem **Programm**, wie bei den Freigaben: dem Namen aus
+`runtime.hello` zusammen mit dem Ordner der Programmdatei (siehe „Freigaben und Zustimmung“). `emberwick.exe` und
+`emberwick-app.exe` (beide `Emberwick`, ein Ordner) teilen sich deshalb die Aufnahmen; ein anderes Programm, auch
+ein Skript hinter demselben Interpreter, sieht sie nicht und kann sie nicht nutzen. Phrasen werden verglichen ohne Groß- und Kleinschreibung und überzählige
 Leerzeichen.
 
 **Wann zugehört wird:** nur, solange ein Abo besteht, und nur, wenn
@@ -525,7 +526,7 @@ Laufzeit am Leben (kein Beenden nach 10 s), die Modelle bleiben geladen.
 **Datenschutz:** Audio verlässt die Laufzeit nur über `wakeword.take_audio`, und nur für eine eigene Erkennung,
 einmal, innerhalb von 10 s und höchstens 3 s vor bis 10 s nach dem Wortende. Gespeichert werden die Merkmale der
 Aufnahmen (`modules\wakeword\enrollments.json`) und ein Protokoll der Auslösungen ohne Audio
-(`modules\wakeword\triggers.jsonl`: Zeit, Programmordner, Phrase, Sicherheit; 90 Tage, höchstens 5000 Zeilen).
+(`modules\wakeword\triggers.jsonl`: Zeit, Programm, Phrase, Sicherheit; 90 Tage, höchstens 5000 Zeilen).
 Abschalten behält beides; Deinstallieren löscht Modelle, Aufnahmen und Protokoll. Die Phrase sollte nicht zu kurz
 sein: Unter 8 Lauten löst sie öfter versehentlich aus, unter 6 sehr oft (`wakeword.check`).
 

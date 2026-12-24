@@ -77,7 +77,7 @@ pub fn start(config: &Config, via: &str) {
                     return;
                 }
             };
-            let _ = client.hello(emberwick_core::app::DISPLAY_NAME);
+            let _ = client.hello(emberwick_core::app::RUNTIME_CLIENT_NAME);
             let mut detection = None;
             if let Some((tx, mic_ready)) = link {
                 // Taken once the microphone runs, so the two overlap.

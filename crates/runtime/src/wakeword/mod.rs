@@ -3,7 +3,7 @@
 //!
 //! - **Enrollment**: `wakeword.add_samples` turns 3 recordings into templates
 //!   (embeddings of openWakeWord's feature front end, no audio) stored per program
-//!   folder and phrase ([`store`]).
+//!   (name and folder) and phrase ([`store`]).
 //! - **Listening**: while at least one connection is subscribed, a thread records from
 //!   the default microphone (only in the unlocked session with the screen on, while no
 //!   other program records, and if asked only on mains power; [`sensors`]). Silero VAD
@@ -78,7 +78,7 @@ pub fn threshold(s: WakeSensitivity) -> f32 {
 struct Sub {
     id: u32,
     conn: Arc<Conn>,
-    folder: String,
+    program: String,
     app: String,
     /// Normalized, for matching recordings.
     phrase: String,
@@ -97,7 +97,7 @@ struct Pause {
 
 struct Detection {
     token: String,
-    folder: String,
+    program: String,
     at: Instant,
     word_start: u64,
     word_end: u64,
@@ -106,7 +106,7 @@ struct Detection {
 
 struct Recent {
     token: String,
-    folder: String,
+    program: String,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -172,12 +172,13 @@ fn unix_ms(t: SystemTime) -> u64 {
         .unwrap_or(0)
 }
 
-/// Program folder of a client (lower case): what enrollments and detections belong to.
-fn folder_of(conn: &Conn) -> String {
-    Path::new(&conn.exe)
-        .parent()
-        .map(|p| p.display().to_string().to_lowercase())
-        .unwrap_or_default()
+/// The program a client is, as for folder approvals: its name from `runtime.hello`
+/// plus the folder of its executable, as `name|folder` in lower case (a folder holds
+/// no `|`). Enrollments, detections and statistics belong to it, so Emberwick's app and
+/// background process share a phrase, and two scripts behind one interpreter do not.
+fn program_of(conn: &Conn) -> String {
+    let app = conn.app();
+    format!("{}|{}", app.name, app.dir()).to_lowercase()
 }
 
 impl WakeWord {
@@ -492,12 +493,12 @@ pub fn add_samples(
         ))
         .with_data(result));
     }
-    let folder = folder_of(conn);
+    let program = program_of(conn);
     let _guard = lock(&state.wakeword.enrollments);
     let mut all = state.wakeword.store.load();
     let existing = all
         .iter()
-        .position(|e| e.folder == folder && e.phrase == norm);
+        .position(|e| e.program == program && e.phrase == norm);
     let total = match existing {
         Some(i) if !replace => {
             let e = &mut all[i];
@@ -515,7 +516,7 @@ pub fn add_samples(
             }
             let n = ok.len();
             all.push(Enrollment {
-                folder: folder.clone(),
+                program: program.clone(),
                 phrase: norm.clone(),
                 display: text.clone(),
                 created_ms: store::now_ms(),
@@ -531,19 +532,19 @@ pub fn add_samples(
             e = e
         ))
     })?;
-    info!("Weckwort „{text}“ für {folder} angelernt ({total} Aufnahmen)");
+    info!("Weckwort „{text}“ für {program} angelernt ({total} Aufnahmen)");
     result["stored"] = json!(total);
     // Subscriptions of this phrase pick up the new templates.
-    state.wakeword.reload_templates(&folder, &norm);
+    state.wakeword.reload_templates(&program, &norm);
     Ok(result)
 }
 
 impl WakeWord {
-    fn templates(&self, folder: &str, norm: &str) -> Option<(String, Vec<Template>)> {
+    fn templates(&self, program: &str, norm: &str) -> Option<(String, Vec<Template>)> {
         self.store
             .load()
             .into_iter()
-            .find(|e| e.folder == folder && e.phrase == norm)
+            .find(|e| e.program == program && e.phrase == norm)
             .map(|e| {
                 (
                     e.display,
@@ -555,13 +556,13 @@ impl WakeWord {
             })
     }
 
-    fn reload_templates(&self, folder: &str, norm: &str) {
-        let templates = self.templates(folder, norm).map(|(_, t)| t);
+    fn reload_templates(&self, program: &str, norm: &str) {
+        let templates = self.templates(program, norm).map(|(_, t)| t);
         let mut inner = lock(&self.inner);
         for s in inner
             .subs
             .iter_mut()
-            .filter(|s| s.folder == folder && s.phrase == norm)
+            .filter(|s| s.program == program && s.phrase == norm)
         {
             match &templates {
                 Some(t) => s.templates = t.clone(),
@@ -573,15 +574,15 @@ impl WakeWord {
     }
 }
 
-/// `wakeword.enrollments`: the phrases this program (folder) has recorded.
+/// `wakeword.enrollments`: the phrases this program has recorded.
 pub fn enrollments(conn: &Conn, state: &State) -> Result<Value, RpcError> {
-    let folder = folder_of(conn);
+    let program = program_of(conn);
     let list: Vec<Value> = state
         .wakeword
         .store
         .load()
         .into_iter()
-        .filter(|e| e.folder == folder)
+        .filter(|e| e.program == program)
         .map(|e| {
             json!({
                 "phrase": e.display,
@@ -602,13 +603,13 @@ pub fn delete(conn: &Conn, state: &State, params: &Map<String, Value>) -> Result
         Some(_) => Some(phrase_param(&p)?.1),
         None => None,
     };
-    let folder = folder_of(conn);
+    let program = program_of(conn);
     let _guard = lock(&state.wakeword.enrollments);
     let mut all = state.wakeword.store.load();
     let before = all.len();
     let mut removed = Vec::new();
     all.retain(|e| {
-        let gone = e.folder == folder && only.as_ref().is_none_or(|o| *o == e.phrase);
+        let gone = e.program == program && only.as_ref().is_none_or(|o| *o == e.phrase);
         if gone {
             removed.push(e.phrase.clone());
         }
@@ -618,10 +619,10 @@ pub fn delete(conn: &Conn, state: &State, params: &Map<String, Value>) -> Result
         state.wakeword.store.save(&all).map_err(RpcError::failed)?;
     }
     for norm in &removed {
-        state.wakeword.reload_templates(&folder, norm);
+        state.wakeword.reload_templates(&program, norm);
     }
     info!(
-        "Weckwort: {} Aufnahmen-Sätze von {folder} gelöscht",
+        "Weckwort: {} Aufnahmen-Sätze von {program} gelöscht",
         removed.len()
     );
     Ok(json!({ "deleted": removed.len() }))
@@ -640,8 +641,8 @@ pub fn subscribe(
     let test = p.bool("test")?.unwrap_or(false);
     let cfg = state.reload_config();
     modules::check(state.wakeword.service.module, &cfg)?;
-    let folder = folder_of(conn);
-    let Some((display, templates)) = state.wakeword.templates(&folder, &norm) else {
+    let program = program_of(conn);
+    let Some((display, templates)) = state.wakeword.templates(&program, &norm) else {
         return Err(RpcError::new(
             code::NOT_FOUND,
             tr!(
@@ -660,7 +661,7 @@ pub fn subscribe(
     inner.subs.push(Sub {
         id,
         conn: conn.clone(),
-        folder: folder.clone(),
+        program: program.clone(),
         app,
         phrase: norm,
         display: display.clone(),
@@ -687,7 +688,7 @@ pub fn subscribe(
     }
     info!(
         "Weckwort „{display}“ abonniert von {} (Schwelle {threshold}{}{})",
-        folder,
+        program,
         if only_on_ac { ", nur am Netzteil" } else { "" },
         if test { ", Test" } else { "" }
     );
@@ -760,13 +761,13 @@ pub fn take_audio(
     let token = p.str("detection")?.map(str::to_string);
     let pre_ms = p.u32("pre_ms", 0..=MAX_PRE_MS)?.unwrap_or(1_000);
     let max_ms = p.u32("max_ms", 100..=MAX_TAKE_MS)?.unwrap_or(MAX_TAKE_MS);
-    let folder = folder_of(conn);
+    let program = program_of(conn);
     let ww = &state.wakeword;
     let (token, word_start, word_end) = {
         let mut inner = lock(&ww.inner);
         inner.detections.retain(|d| d.at.elapsed() < TAKE_WINDOW);
         let found = inner.detections.iter_mut().rev().find(|d| {
-            d.folder == folder && !d.taken && token.as_ref().is_none_or(|t| *t == d.token)
+            d.program == program && !d.taken && token.as_ref().is_none_or(|t| *t == d.token)
         });
         let Some(d) = found else {
             return Err(RpcError::new(
@@ -817,11 +818,11 @@ pub fn feedback(
     let p = Params::new(params);
     let token = p.str("detection")?.unwrap_or("").to_string();
     let false_trigger = p.bool("false_trigger")?.unwrap_or(true);
-    let folder = folder_of(conn);
+    let program = program_of(conn);
     let known = lock(&state.wakeword.inner)
         .recent
         .iter()
-        .any(|r| r.token == token && r.folder == folder);
+        .any(|r| r.token == token && r.program == program);
     if !known {
         return Err(RpcError::new(
             code::NOT_FOUND,
@@ -838,7 +839,7 @@ pub fn feedback(
         .log(json!({ "time_ms": store::now_ms(), "detection": token, "false_trigger": false_trigger }))
         .map_err(RpcError::failed)?;
     if false_trigger {
-        info!("Weckwort: Erkennung {token} war laut {folder} wohl eine Fehlauslösung");
+        info!("Weckwort: Erkennung {token} war laut {program} wohl eine Fehlauslösung");
     }
     Ok(json!({ "recorded": true }))
 }
@@ -847,7 +848,7 @@ pub fn feedback(
 /// reported as false triggers.
 pub fn stats(conn: &Conn, state: &State, params: &Map<String, Value>) -> Result<Value, RpcError> {
     let days = Params::new(params).u32("days", 1..=90)?.unwrap_or(7);
-    Ok(state.wakeword.store.stats(&folder_of(conn), days))
+    Ok(state.wakeword.store.stats(&program_of(conn), days))
 }
 
 /// Tells every subscriber how listening goes.
@@ -1139,9 +1140,9 @@ fn handle_events(state: &Arc<State>, events: &[Event], chunk: &[f32], gate: bool
                 if testing && !s.test {
                     continue;
                 }
-                let (conn, folder, app, phrase, test) = (
+                let (conn, program, app, phrase, test) = (
                     s.conn.clone(),
-                    s.folder.clone(),
+                    s.program.clone(),
                     s.app.clone(),
                     s.display.clone(),
                     s.test,
@@ -1157,7 +1158,7 @@ fn handle_events(state: &Arc<State>, events: &[Event], chunk: &[f32], gate: bool
                 let latency = store::now_ms().saturating_sub(word_end_ms);
                 inner.detections.push_back(Detection {
                     token: token.clone(),
-                    folder: folder.clone(),
+                    program: program.clone(),
                     at: Instant::now(),
                     word_start,
                     word_end,
@@ -1166,7 +1167,7 @@ fn handle_events(state: &Arc<State>, events: &[Event], chunk: &[f32], gate: bool
                 if !test {
                     inner.recent.push_back(Recent {
                         token: token.clone(),
-                        folder: folder.clone(),
+                        program: program.clone(),
                     });
                     while inner.recent.len() > RECENT {
                         inner.recent.pop_front();
@@ -1194,7 +1195,7 @@ fn handle_events(state: &Arc<State>, events: &[Event], chunk: &[f32], gate: bool
                 if !test
                     && let Err(err) = ww.store.log(json!({
                         "time_ms": word_end_ms,
-                        "folder": folder,
+                        "program": program,
                         "app": app,
                         "phrase": phrase,
                         "confidence": round3(confidence),
