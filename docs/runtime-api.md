@@ -652,12 +652,14 @@ Ohne `index` und `folder` durchsucht die Laufzeit alle Ordner des Programms.
 
 ## Freigaben und Zustimmung
 
-Ein Programm (das Paar aus **Programmdatei** und dem **Namen** aus `runtime.hello`) bekommt einen Ordner nur, wenn
-der Nutzer zustimmt. Die Laufzeit liest den Pfad der Programmdatei selbst aus der Pipe
+Ein Programm (das Paar aus dem **Namen** aus `runtime.hello` und dem **Ordner seiner Programmdatei**) bekommt einen
+Ordner nur, wenn der Nutzer zustimmt. Die Laufzeit liest den Pfad der Programmdatei selbst aus der Pipe
 (`GetNamedPipeClientProcessId`, `QueryFullProcessImageNameW`); der Name trennt Skripte, die sich einen Interpreter
-teilen. Ein anderes Programm kann eine Freigabe also nicht mit dem gleichen Namen erben. Das schützt vor Programmen,
-die mehr verlangen, als sie sollen, nicht vor Schadsoftware unter demselben Konto (die könnte die Dateien ohnehin
-lesen).
+teilen. Programme mit demselben Namen im selben Ordner gelten als ein Programm: So teilen sich die Client-App und der
+Launcher von Emberwick (`emberwick-app.exe` und `emberwick.exe`, beide mit dem Namen `Emberwick`) eine Freigabe, die
+der Nutzer einmal erteilt hat. Ein Programm in einem anderen Ordner kann eine Freigabe nicht mit dem gleichen Namen
+erben. Das schützt vor Programmen, die mehr verlangen, als sie sollen, nicht vor Schadsoftware unter demselben Konto
+(die könnte die Dateien ohnehin lesen oder eine Programmdatei in den Ordner legen).
 
 Die Laufzeit hat keine Oberfläche. Zustimmung holt die **Laufzeit-Verwaltung** (eigene App „Emberwick Runtime“) ein:
 
@@ -667,7 +669,7 @@ Die Laufzeit hat keine Oberfläche. Zustimmung holt die **Laufzeit-Verwaltung** 
    (REG_SZ, vollständiger Pfad, vom Installer eingetragen; für Entwicklung `EMBERWICK_RUNTIME_MANAGER`). Fehlt er
    oder startet er nicht: sofort `-32012`.
 3. Die Verwaltung verbindet sich und liest die Anfrage mit `runtime.consent.get {"id": …}`:
-   `{"id":"…","kind":"index.folder","app":{"name":"obsidian-semantic-search","exe":"C:\\…\\Obsidian.exe"},
+   `{"id":"…","kind":"index.folder","app":{"name":"obsidian-semantic-search","exe":"C:\\…\\Obsidian.exe","dir":"C:\\…"},
    "folder":"C:\\Users\\me\\Documents\\Tresor","expires_in_ms":118500,"answered":false}`.
    Läuft sie schon, findet sie alle offenen Anfragen mit `runtime.consent.list` (`{"requests":[…]}`).
 4. Sie zeigt Programm (Name und vollständiger Pfad der Programmdatei) und Ordner und antwortet mit
@@ -685,15 +687,16 @@ eingetragene Verwaltung ist; allen anderen mit `-32013`. Eine unbekannte oder ab
 ### `runtime.approvals.list`
 
 Alle indexierten Ordner (wie `index.list`, also auch mit `db_bytes`) mit `apps`:
-`[{"name":…,"exe":…,"approved_ms":…,"via":"consent"}]` (`via` ist `dev-auto-approve`, wenn die Entwickler-Freigabe
-sie erteilt hat).
+`[{"name":…,"exe":…,"dir":…,"approved_ms":…,"via":"consent"}]` (`via` ist `dev-auto-approve`, wenn die
+Entwickler-Freigabe sie erteilt hat). `exe` ist die Programmdatei, die die Freigabe bekommen hat, `dir` ihr Ordner;
+die Freigabe gilt für alle Programme mit `name` in `dir`.
 
 ### `runtime.approvals.revoke`
 
 | Feld | Typ | |
 |---|---|---|
 | `index` | Text | der Ordner |
-| `app` | Objekt, optional | `{"name":…,"exe":…}` wie in `approvals.list`; ohne: alle Programme |
+| `app` | Objekt, optional | das Programm genau wie in `approvals.list` (`{"name":…,"exe":…,"dir":…}`); es zählen `name` (ohne Groß- und Kleinschreibung) und der Ordner von `exe`, `dir` darf fehlen. Ohne: alle Programme |
 
 Antwort `{"index":…,"revoked":1,"index_deleted":true}`. Ohne Programm wird der Index gelöscht.
 
@@ -916,9 +919,9 @@ emberwick-runtime.exe --index-sync
 - Exit-Code: 0 Ergebnis, 1 JSON-RPC-Fehler (ausgegeben als `{"error":{…}}`), 2 falscher Aufruf, 3 Laufzeit nicht
   erreichbar.
 - Beide Programme sind Fensterprogramme; PowerShell wartet nur mit `| Out-String` (oder einer Umleitung) auf das Ende.
-- `--rpc` stellt sich als `emberwick.exe --rpc` vor; zusammen mit der aufgerufenen Programmdatei ist das das
-  Programm, für das `index.add_folder` einen Ordner freigibt. Freigaben über `emberwick-runtime.exe --rpc` gelten also
-  nur für weitere Aufrufe derselben Datei.
+- `--rpc` stellt sich als `emberwick.exe --rpc` vor; zusammen mit dem Ordner der aufgerufenen Programmdatei ist das
+  das Programm, für das `index.add_folder` einen Ordner freigibt. Freigaben über `emberwick-runtime.exe --rpc` gelten
+  also für weitere `--rpc`-Aufrufe aus demselben Ordner, nicht für die App oder den Launcher (anderer Name).
 - `--index-sync` (so ruft die geplante Aufgabe auf) bittet die Laufzeit, alle Ordner abzugleichen, und endet sofort;
   die Laufzeit gleicht ab und beendet sich danach. Exit-Code 0 angestoßen, 1 Fehler, 3 Laufzeit nicht erreichbar.
 

@@ -1031,6 +1031,7 @@ pub fn approvals_list(state: &State, conn: &Conn) -> Result<Value, RpcError> {
             v["apps"] = json!(f.apps.iter().map(|a| json!({
                 "name": a.app.name,
                 "exe": a.app.exe,
+                "dir": a.app.dir(),
                 "approved_ms": a.approved_ms,
                 "via": a.via,
             })).collect::<Vec<_>>());

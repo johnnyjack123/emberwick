@@ -813,6 +813,8 @@ fn folders_need_consent_and_stay_with_their_program() {
     assert_eq!(folder["index"], id.as_str());
     assert_eq!(folder["apps"].as_array().unwrap().len(), 1);
     assert_eq!(folder["apps"][0]["via"], "consent");
+    let own_dir = std::env::current_exe().unwrap().parent().unwrap().display().to_string();
+    assert_eq!(folder["apps"][0]["dir"].as_str().unwrap().to_lowercase(), own_dir.to_lowercase());
     let db = setup.dir.join("data").join("index").join(format!("{id}.db"));
     assert!(files::is_file(&db));
     let revoked = manager

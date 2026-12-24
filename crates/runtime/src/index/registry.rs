@@ -2,9 +2,11 @@
 //! `index\folders.json` of the runtime's data folder.
 //!
 //! A folder is indexed once, however many programs use it; each program sees only
-//! the folders approved for it. A program is its executable plus the name it gives
-//! in `runtime.hello`: scripts share an interpreter, so the name tells them apart,
-//! and a program cannot claim another's approval by borrowing its name.
+//! the folders approved for it. A program is the name it gives in `runtime.hello`
+//! plus the folder of its executable: scripts share an interpreter, so the name tells
+//! them apart, and a program elsewhere cannot claim another's approval by borrowing its
+//! name. The folder rather than the executable lets one product with several programs
+//! (Emberwick's app and its launcher) share what the user approved once.
 
 use std::path::{Path, PathBuf};
 
@@ -18,19 +20,30 @@ use emberwick_core::files;
 pub struct App {
     /// From `runtime.hello` (`client`), without the version; may be empty.
     pub name: String,
-    /// Full path of the client's executable, from the pipe.
+    /// Full path of the client's executable, from the pipe. Kept for display; the
+    /// identity is its folder ([`App::dir`]).
     pub exe: String,
 }
 
 impl App {
+    /// The same program: the same name, and an executable in the same folder.
     pub fn same(&self, other: &App) -> bool {
-        self.name.eq_ignore_ascii_case(&other.name) && same_path(&self.exe, &other.exe)
+        self.name.eq_ignore_ascii_case(&other.name) && same_path(&self.dir(), &other.dir())
+    }
+
+    /// Folder of the executable; empty if the executable is unknown.
+    pub fn dir(&self) -> String {
+        Path::new(&self.exe)
+            .parent()
+            .map(|d| d.display().to_string())
+            .unwrap_or_default()
     }
 
     pub fn to_json(&self) -> Value {
-        json!({ "name": self.name, "exe": self.exe })
+        json!({ "name": self.name, "exe": self.exe, "dir": self.dir() })
     }
 
+    /// `dir` is derived from `exe`, never taken from outside.
     pub fn from_json(v: &Value) -> Option<App> {
         Some(App {
             name: v.get("name")?.as_str()?.to_string(),
@@ -272,7 +285,7 @@ mod tests {
         let f = r.by_id(&f.id).unwrap().clone();
         assert!(f.approved_for(&obsidian) && f.approved_for(&script));
         assert_eq!(f.apps[1].via, VIA_DEV);
-        // The name alone does not make another program the same one.
+        // The name alone does not make a program elsewhere the same one.
         assert!(!f.approved_for(&app("Obsidian", r"C:\Temp\fake.exe")));
         assert!(!f.approved_for(&app("anderes-skript", r"C:\Python\python.exe")));
         assert!(f.approved_for(&app("obsidian", r"c:\programme\obsidian\OBSIDIAN.EXE")));
@@ -285,6 +298,38 @@ mod tests {
         assert!(rev.folder_removed, "no program left");
         assert!(r.folders.is_empty());
         assert!(r.revoke(&f.id, None).is_none());
+    }
+
+    #[test]
+    fn programs_in_one_folder_with_one_name_share_approvals() {
+        let dir = TestDir::new("registry-identity");
+        let vault = dir.join("Notizen");
+        files::create_dirs(&vault).unwrap();
+        let client = app("Emberwick", r"C:\Programme\Emberwick\emberwick-app.exe");
+        let mut r = Registry::load(dir.path());
+        r.approve(&vault, &client, VIA_CONSENT, 1);
+        let f = r.by_path(&vault).unwrap().clone();
+        // The launcher next to the app sends the same name: the same program.
+        let launcher = app("emberwick", r"c:\programme\emberwick\EMBERWICK.EXE");
+        assert!(f.approved_for(&launcher));
+        assert_eq!(r.for_app(&launcher).len(), 1);
+        // Approving it again adds nothing; the stored exe stays the first one's.
+        let (g, created) = r.approve(&vault, &launcher, VIA_CONSENT, 2);
+        assert!(!created);
+        assert_eq!(g.apps.len(), 1);
+        assert_eq!(g.apps[0].app.exe, client.exe);
+        // Another folder or another name is another program.
+        assert!(!f.approved_for(&app("Emberwick", r"C:\Kopie\Emberwick\emberwick.exe")));
+        assert!(!f.approved_for(&app("Emberwick", r"C:\Programme\emberwick.exe")));
+        assert!(!f.approved_for(&app("anderes-programm", r"C:\Programme\Emberwick\emberwick.exe")));
+        // The JSON names exe and folder; a folder from outside is ignored.
+        let v = client.to_json();
+        assert_eq!(v["dir"], r"C:\Programme\Emberwick");
+        let spoofed = json!({ "name": "Emberwick", "exe": r"C:\Temp\x.exe", "dir": r"C:\Programme\Emberwick" });
+        assert!(!App::from_json(&spoofed).unwrap().same(&client));
+        // Revoking through the other program's identity takes the shared approval back.
+        let rev = r.revoke(&f.id, Some(&launcher)).unwrap();
+        assert_eq!(rev, Revoked { approvals: 1, folder_removed: true });
     }
 
     #[test]
