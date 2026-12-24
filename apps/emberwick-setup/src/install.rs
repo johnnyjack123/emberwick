@@ -625,18 +625,17 @@ fn set_autostart(env: &Env, on: bool) -> Result<(), String> {
     }
 }
 
-/// Tells clients of the local AI runtime how to start it (they read this value;
-/// `emberwick.exe --runtime` until the runtime ships as its own exe) and where
-/// to connect: the pipe name holds the user's SID, which not every language can
-/// look up easily.
+/// Tells clients of the local AI runtime how to start it: the program in `Path`
+/// (`emberwick.exe --runtime` until the runtime ships as its own exe). `Pipe` says
+/// where to connect, for clients that would rather read the name than compute it.
 fn register_runtime(env: &Env) -> Result<(), String> {
     let exe = env.layout.daemon_exe().display().to_string();
     env.change(
         &format!("KI-Laufzeit: HKCU\\{RUNTIME_REG_KEY} {RUNTIME_REG_PATH} = {exe}"),
         || system::set_reg_string(RUNTIME_REG_KEY, RUNTIME_REG_PATH, &exe),
     )?;
-    let sid = emberwick_core::user::current_sid().ok();
-    let pipe = emberwick_core::paths::user_runtime_pipe(sid.as_deref());
+    let account = emberwick_core::paths::runtime_account();
+    let pipe = emberwick_core::paths::user_runtime_pipe(account.as_deref());
     env.change(
         &format!("KI-Laufzeit: HKCU\\{RUNTIME_REG_KEY} {RUNTIME_REG_PIPE} = {pipe}"),
         || system::set_reg_string(RUNTIME_REG_KEY, RUNTIME_REG_PIPE, &pipe),

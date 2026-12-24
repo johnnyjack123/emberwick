@@ -1438,6 +1438,7 @@ version = "0.1.0"
 dependencies = [
  "fsguard",
  "serde",
+ "sha2",
  "toml",
  "windows 0.101.0",
 ]

@@ -13,6 +13,7 @@
 
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
+use std::sync::OnceLock;
 
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::UI::Shell::{
@@ -38,25 +39,81 @@ pub const ENV_RUNTIME_EXE: &str = "EMBERWICK_RUNTIME_EXE";
 
 const PIPE_PREFIX: &str = r"\\.\pipe\";
 
-/// `\\.\pipe\Emberwick.Runtime.<SID>`, or what `EMBERWICK_RUNTIME_PIPE` says.
+/// The runtime pipe of the user this process runs as ([`user_runtime_pipe`] of
+/// [`runtime_account`]), or what `EMBERWICK_RUNTIME_PIPE` says.
 pub fn runtime_pipe() -> String {
     match std::env::var(ENV_RUNTIME_PIPE) {
         Ok(v) if !v.trim().is_empty() => pipe_path(v.trim()),
-        _ => user_runtime_pipe(crate::user::current_sid().ok().as_deref()),
+        _ => own_runtime_pipe().clone(),
     }
 }
 
-/// The runtime pipe of the user with `sid`. Pipe names are machine-wide; with the
-/// SID in it, a second signed-in user starts their own runtime instead of finding
-/// the first user's pipe and being refused. Without a SID (never seen) the bare
-/// name still works for a single user.
-pub fn user_runtime_pipe(sid: Option<&str>) -> String {
-    match sid {
-        Some(sid) if !sid.is_empty() => {
-            pipe_path(&format!("{}.{sid}", crate::app::RUNTIME_PIPE_NAME))
-        }
+/// Looked up once: the account of a process does not change, and a lookup may ask
+/// the domain.
+fn own_runtime_pipe() -> &'static String {
+    static PIPE: OnceLock<String> = OnceLock::new();
+    PIPE.get_or_init(|| user_runtime_pipe(runtime_account().as_deref()))
+}
+
+/// Whose runtime this process uses: the account of its token (`DOMAIN\name`,
+/// [`crate::user::current_account`]); if Windows cannot name it, `USERDOMAIN\USERNAME`
+/// from the environment; without those (some service contexts) the SID.
+///
+/// The token comes first because every process inherits its environment from whoever
+/// started it: with the variables, a client could start a second runtime of the same
+/// user under another name, working on the same data. Clients that cannot ask Windows
+/// (an Obsidian plugin without `child_process`) take the variables, which Windows sets
+/// at sign-in from the same account; the name ignores the case of A–Z, in which they
+/// may differ (see `docs/runtime-api.md`, "Pipe-Name").
+pub fn runtime_account() -> Option<String> {
+    crate::user::current_account()
+        .ok()
+        .or_else(|| {
+            env_account(
+                std::env::var("USERDOMAIN").ok().as_deref(),
+                std::env::var("USERNAME").ok().as_deref(),
+            )
+        })
+        .or_else(|| crate::user::current_sid().ok())
+}
+
+/// `DOMAIN\name` from the variables, if both are set.
+fn env_account(domain: Option<&str>, name: Option<&str>) -> Option<String> {
+    match (domain, name) {
+        (Some(d), Some(n)) if !d.is_empty() && !n.is_empty() => Some(format!("{d}\\{n}")),
+        _ => None,
+    }
+}
+
+/// The runtime pipe of `account` (`DOMAIN\name`): `\\.\pipe\Emberwick.Runtime.` and
+/// [`account_hash`]. Pipe names are machine-wide; with the account in it, a second
+/// signed-in user starts their own runtime instead of finding the first user's pipe
+/// and being refused. The name is no protection: the access list and
+/// `FILE_FLAG_FIRST_PIPE_INSTANCE` are. Without an account (never seen) the bare name
+/// still works for a single user.
+pub fn user_runtime_pipe(account: Option<&str>) -> String {
+    match account {
+        Some(a) if !a.is_empty() => pipe_path(&format!(
+            "{}.{}",
+            crate::app::RUNTIME_PIPE_NAME,
+            account_hash(a)
+        )),
         _ => pipe_path(crate::app::RUNTIME_PIPE_NAME),
     }
+}
+
+/// The first 16 hex digits (lowercase) of SHA-256 over the UTF-8 bytes of `account`
+/// with A–Z turned into a–z and every other character kept. Only ASCII, so every
+/// language computes the same: full Unicode lowercasing differs between libraries and
+/// versions. A hash keeps the name short, free of `\` and spaces, and does not show
+/// the user name in the machine's list of pipes.
+pub fn account_hash(account: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(account.to_ascii_lowercase().as_bytes())
+        .iter()
+        .take(8)
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// A full pipe path from a bare name; full paths pass through.
@@ -321,17 +378,48 @@ mod tests {
         assert_eq!(pipe_path("Überall"), r"\\.\pipe\Überall");
     }
 
+    /// The test vectors of `docs/runtime-api.md` ("Pipe-Name"); other languages
+    /// reimplement the name from them.
     #[test]
-    fn the_runtime_pipe_belongs_to_the_user() {
-        assert_eq!(
-            user_runtime_pipe(Some("S-1-5-21-1-2-3-1001")),
-            r"\\.\pipe\Emberwick.Runtime.S-1-5-21-1-2-3-1001"
+    fn the_runtime_pipe_belongs_to_the_account() {
+        let vectors = [
+            (r"DESKTOP-ABC123\Jonas", r"\\.\pipe\Emberwick.Runtime.754cd07360a89ac4"),
+            (r"desktop-abc123\JONAS", r"\\.\pipe\Emberwick.Runtime.754cd07360a89ac4"),
+            // Only A–Z change case: Ö stays as it is.
+            (r"AzureAD\JörgÖlmann", r"\\.\pipe\Emberwick.Runtime.11130cd084906963"),
+            (r"CONTOSO\j.doe", r"\\.\pipe\Emberwick.Runtime.a71cbf2098e9dbb7"),
+        ];
+        for (account, pipe) in vectors {
+            assert_eq!(user_runtime_pipe(Some(account)), pipe, "{account}");
+        }
+        assert_ne!(
+            user_runtime_pipe(Some(r"AzureAD\JörgÖlmann")),
+            user_runtime_pipe(Some(r"AzureAD\JörgöLmann"))
         );
         assert_eq!(user_runtime_pipe(None), r"\\.\pipe\Emberwick.Runtime");
+        assert_eq!(user_runtime_pipe(Some("")), r"\\.\pipe\Emberwick.Runtime");
         if std::env::var_os(ENV_RUNTIME_PIPE).is_none() {
-            let sid = crate::user::current_sid().unwrap();
-            assert_eq!(runtime_pipe(), user_runtime_pipe(Some(&sid)));
+            let account = crate::user::current_account().unwrap();
+            assert_eq!(runtime_pipe(), user_runtime_pipe(Some(&account)));
+            // What a client computes from its environment, as the docs describe it.
+            if let Some(env) = env_account(
+                std::env::var("USERDOMAIN").ok().as_deref(),
+                std::env::var("USERNAME").ok().as_deref(),
+            ) {
+                assert_eq!(user_runtime_pipe(Some(&env)), runtime_pipe());
+            }
         }
+    }
+
+    #[test]
+    fn the_environment_names_an_account_only_with_both_variables() {
+        assert_eq!(
+            env_account(Some("PC"), Some("jonas")).as_deref(),
+            Some(r"PC\jonas")
+        );
+        assert_eq!(env_account(None, Some("jonas")), None);
+        assert_eq!(env_account(Some("PC"), Some("")), None);
+        assert_eq!(env_account(Some(""), None), None);
     }
 
     #[test]

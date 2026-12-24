@@ -524,8 +524,8 @@ mod tests {
     #[test]
     fn the_mutex_follows_the_pipe_name() {
         assert_eq!(
-            mutex_name(r"\\.\pipe\Emberwick.Runtime.S-1-5-21-1-2-3-1001"),
-            r"Local\Emberwick.Runtime.S-1-5-21-1-2-3-1001"
+            mutex_name(r"\\.\pipe\Emberwick.Runtime.754cd07360a89ac4"),
+            r"Local\Emberwick.Runtime.754cd07360a89ac4"
         );
         assert_eq!(mutex_name(r"\\.\pipe\Test.1"), r"Local\Test.1");
     }

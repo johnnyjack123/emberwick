@@ -138,9 +138,10 @@ pub const RUNTIME_CLIENT_NAME: &str = "Emberwick";
 /// is the user's own window onto the runtime: it needs no consent to the user's wake words.
 pub const RUNTIME_MANAGER_CLIENT_NAME: &str = "emberwick-runtime-manager";
 
-/// Named pipe of the local AI runtime: `\\.\pipe\` + this name + `.` + the user's SID
-/// ([`crate::paths::runtime_pipe`]), so every signed-in user has their own runtime.
-/// Other programs connect to it, so a rename breaks them; see `docs/runtime-api.md`.
+/// Named pipe of the local AI runtime: `\\.\pipe\` + this name + `.` + a hash of the
+/// user's account ([`crate::paths::runtime_pipe`]), so every signed-in user has their own
+/// runtime. Other programs compute it themselves, so a rename breaks them; see
+/// `docs/runtime-api.md`.
 pub const RUNTIME_PIPE_NAME: &str = "Emberwick.Runtime";
 
 /// Prefix of the runtime's single-instance mutex; the pipe name follows, so a test
@@ -158,7 +159,7 @@ pub const MANAGER_EXE_NAME: &str = "emberwick-runtime-manager.exe";
 /// runtime: value [`RUNTIME_REG_PATH`] is the executable, started with [`ARG_RUNTIME`].
 pub const RUNTIME_REG_KEY: &str = "Software\\Emberwick\\Runtime";
 pub const RUNTIME_REG_PATH: &str = "Path";
-/// Value with the full pipe path, for clients that cannot look up the SID.
+/// Value with the full pipe path, for clients that would rather read it than compute it.
 pub const RUNTIME_REG_PIPE: &str = "Pipe";
 /// Value with the executable of the runtime manager, the only client that may answer
 /// consent requests and change approvals.
