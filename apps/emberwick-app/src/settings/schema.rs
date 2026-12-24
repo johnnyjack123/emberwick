@@ -423,7 +423,12 @@ mod tests {
             config::WakeSensitivity::ALL,
             config::WakeSensitivity::as_str,
         );
-        assert_eq!(CHOICES.len(), 15, "a new choice needs a check here");
+        check(
+            "IndexSpeed",
+            config::IndexSpeed::ALL,
+            config::IndexSpeed::as_str,
+        );
+        assert_eq!(CHOICES.len(), 16, "a new choice needs a check here");
     }
 
     #[test]

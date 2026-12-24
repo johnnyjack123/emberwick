@@ -509,7 +509,7 @@ fn embed_texts(state: &State, params: &Map<String, Value>) -> Result<Value, RpcE
     let cfg = state.reload_config();
     modules::check(state.embed.module, &cfg)?;
     let started = Instant::now();
-    let run = state.embed.run(&embed::key(&cfg), || embed::load(&cfg), |e| embed::texts(e, &req))?;
+    let run = state.embed.run(&embed::service_key(&cfg), || embed::load(&cfg), |e| embed::texts(e, &req))?;
     state.changed();
     let mut result = run.value;
     result["timing_ms"] = json!({

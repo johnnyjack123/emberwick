@@ -768,6 +768,11 @@ pub struct RuntimeIndex {
     /// Die Suchdaten werden nach so vielen Sekunden ohne Anfrage aus dem Arbeitsspeicher entfernt.
     /// en: The search data is removed from memory after this many seconds without a request.
     pub idle_s: u32,
+    /// Einlesen neuer Notizen und Fotos. Sparsam rechnet mit zwei Threads im Energiesparmodus von
+    /// Windows, der Rechner bleibt kühl und leise; schnell nutzt alle Leistungskerne. Beides nur am Netzteil.
+    /// en: Reading new notes and photos. Economical computes on two threads in Windows' efficiency
+    /// mode and keeps the computer cool and quiet; fast uses all performance cores. Both only while plugged in.
+    pub speed: IndexSpeed,
 }
 
 impl Default for RuntimeEmbed {
@@ -787,6 +792,7 @@ impl Default for RuntimeIndex {
         Self {
             enabled: true,
             idle_s: 300,
+            speed: IndexSpeed::Eco,
         }
     }
 }
@@ -894,6 +900,7 @@ pub fn choice_options(name: &str) -> Option<&'static [(&'static str, Text)]> {
         "UiLanguage" => UiLanguage::OPTIONS,
         "ReadAloud" => ReadAloud::OPTIONS,
         "WakeSensitivity" => WakeSensitivity::OPTIONS,
+        "IndexSpeed" => IndexSpeed::OPTIONS,
         _ => return None,
     })
 }
@@ -990,6 +997,14 @@ choice!(
     EmbedModelKind {
         Gemma = "gemma" / Text::new("EmbeddingGemma 300M (genauer)", "EmbeddingGemma 300M (more accurate)"),
         E5 = "e5" / Text::new("multilingual-e5-small (schneller)", "multilingual-e5-small (faster)"),
+    }
+);
+
+choice!(
+    /// How fast the runtime reads new notes and photos into its indexes.
+    IndexSpeed {
+        Eco = "eco" / Text::new("Sparsam (Standard)", "Economical (default)"),
+        Fast = "fast" / Text::new("Schnell", "Fast"),
     }
 );
 
@@ -1340,6 +1355,7 @@ mod tests {
     fn missing_keys_and_sections_get_defaults() {
         let (c, problems) = Config::from_toml("[speech]\nsilence_ms = 800\n");
         assert!(problems.is_empty());
+        assert_eq!(c.runtime.index.speed, IndexSpeed::Eco);
         assert_eq!(c.speech.silence_ms, 800);
         assert_eq!(c.speech.send_after_ms, 1200);
         assert_eq!(c.assistant, Assistant::default());
@@ -1546,6 +1562,7 @@ mod tests {
             "EmbedModelKind",
             "ReadAloud",
             "WakeSensitivity",
+            "IndexSpeed",
         ];
         let src = include_str!("config.rs");
         assert_eq!(

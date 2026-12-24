@@ -31,8 +31,6 @@ const TEXT: &str = "text_model_q4g8.onnx";
 const TOKENIZER: &str = "tokenizer.json";
 pub const DIM: usize = 768;
 const TEXT_LEN: usize = 64;
-/// Intra-op threads, as for the notes: indexing runs in the background.
-pub const THREADS: usize = 2;
 /// Texts per run of the text tower when many are embedded (the tag vocabulary). One at
 /// a time is faster here: the 484 vocabulary texts took 65 s one by one and 89 s in
 /// runs of 16 (2 threads).
@@ -199,12 +197,14 @@ impl Text {
     }
 }
 
-pub fn load_vision(_cfg: &Config) -> Result<Vision, RpcError> {
-    Vision::load(&emberwick_core::paths::models_dir(), &emberwick_core::paths::ort_dll(), THREADS)
+pub fn load_vision(cfg: &Config) -> Result<Vision, RpcError> {
+    let threads = crate::power::index_threads(cfg);
+    Vision::load(&emberwick_core::paths::models_dir(), &emberwick_core::paths::ort_dll(), threads)
 }
 
-pub fn load_text(_cfg: &Config) -> Result<Text, RpcError> {
-    Text::load(&emberwick_core::paths::models_dir(), &emberwick_core::paths::ort_dll(), THREADS)
+pub fn load_text(cfg: &Config) -> Result<Text, RpcError> {
+    let threads = crate::power::index_threads(cfg);
+    Text::load(&emberwick_core::paths::models_dir(), &emberwick_core::paths::ort_dll(), threads)
 }
 
 #[cfg(test)]
@@ -227,12 +227,12 @@ pub(crate) mod tests {
     }
 
     pub fn vision() -> Vision {
-        Vision::load(&emberwick_core::paths::models_dir(), &emberwick_core::paths::ort_dll(), THREADS)
+        Vision::load(&emberwick_core::paths::models_dir(), &emberwick_core::paths::ort_dll(), crate::power::ECO_THREADS)
             .unwrap_or_else(|e| panic!("{}", e.message))
     }
 
     pub fn text() -> Text {
-        Text::load(&emberwick_core::paths::models_dir(), &emberwick_core::paths::ort_dll(), THREADS)
+        Text::load(&emberwick_core::paths::models_dir(), &emberwick_core::paths::ort_dll(), crate::power::ECO_THREADS)
             .unwrap_or_else(|e| panic!("{}", e.message))
     }
 

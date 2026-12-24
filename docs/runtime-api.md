@@ -136,9 +136,13 @@ Ein Modul ist ein Dienst mit eigenem Lebenszyklus:
   braucht `stt`, eine semantische Suche `embed` und `index`, eine Fotosuche `photos` und `index`, der Assistent
   optional `wakeword`).
 - Die Einstellungen (`%APPDATA%\Emberwick\config.toml`, Abschnitte `[runtime.ocr]`, `[runtime.stt]`,
-  `[runtime.embed]` (dazu `model = "gemma"` oder `"e5"`), `[runtime.index]`, `[runtime.photos]`, `[runtime.tts]` und
-  `[runtime.wakeword]`, jeweils mit `enabled` und `idle_s`) liest die Laufzeit bei jeder Modell-Anfrage und jedem
-  `runtime.status` neu; Änderungen wirken ohne Neustart. Ein abgeschaltetes Modul gibt sein Modell dann sofort frei.
+  `[runtime.embed]` (dazu `model = "gemma"` oder `"e5"`), `[runtime.index]` (dazu `speed = "eco"` oder `"fast"`),
+  `[runtime.photos]`, `[runtime.tts]` und `[runtime.wakeword]`, jeweils mit `enabled` und `idle_s`) liest die
+  Laufzeit bei jeder Modell-Anfrage und jedem `runtime.status` neu; Änderungen wirken ohne Neustart. Ein
+  abgeschaltetes Modul gibt sein Modell dann sofort frei.
+- `speed` bestimmt, wie neue Notizen und Fotos eingelesen werden (immer nur am Netzteil): `eco` (Standard) rechnet
+  mit zwei Threads im EcoQoS-Modus von Windows, `fast` ohne EcoQoS mit so vielen Threads, wie der Prozessor
+  Leistungskerne hat. Die Modelle für Notizen und Fotos laden beim Wechsel neu, die Vektoren bleiben.
 - Die Schalter gelten für Programme, die die Laufzeit nutzen. Bildschirmsuche und Assistent laden dieselben
   Modelle heute noch selbst.
 

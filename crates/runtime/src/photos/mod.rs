@@ -35,8 +35,10 @@ use crate::server::Conn;
 use crate::service::Service;
 use crate::{State, modules};
 
-/// Key of the loaded towers (one model, no settings that change it).
-const KEY: &str = "siglip2";
+/// Key of the loaded towers: one model, loaded again only for another number of threads.
+fn key(cfg: &Config) -> String {
+    format!("siglip2#{}", crate::power::index_threads(cfg))
+}
 
 pub struct Photos {
     pub vision: Service<clip::Vision>,
@@ -86,7 +88,7 @@ impl Photos {
         let loaded_before = self.text.snapshot().state == crate::service::State::Loaded;
         let table = self
             .text
-            .run(KEY, || clip::load_text(cfg), |t| tags::Table::compute(t).map_err(RpcError::failed))
+            .run(&key(cfg), || clip::load_text(cfg), |t| tags::Table::compute(t).map_err(RpcError::failed))
             .map(|r| r.value)
             .map_err(|e| e.message)?;
         if !loaded_before {
@@ -109,7 +111,7 @@ impl Photos {
     pub fn embed_query(&self, cfg: &Config, query: &str) -> Result<Vec<f32>, RpcError> {
         Ok(self
             .text
-            .run(KEY, || clip::load_text(cfg), |t| t.embed_one(query).map_err(RpcError::failed))?
+            .run(&key(cfg), || clip::load_text(cfg), |t| t.embed_one(query).map_err(RpcError::failed))?
             .value)
     }
 }
@@ -134,7 +136,7 @@ impl sync::Model for VisionModel<'_> {
         self.state
             .photos
             .vision
-            .run(KEY, || clip::load_vision(cfg), |v| v.embed(chw).map_err(RpcError::failed))
+            .run(&key(cfg), || clip::load_vision(cfg), |v| v.embed(chw).map_err(RpcError::failed))
             .map(|r| r.value)
             .map_err(|e| e.message)
     }

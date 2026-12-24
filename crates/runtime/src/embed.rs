@@ -3,9 +3,10 @@
 //!
 //! Clients say what a text is (`query` or `document`); the runtime adds the
 //! prefixes the model was trained with, so a client never depends on the model.
-//! One text per run (batch 1) on two threads: the prototype found batching saves
-//! little on this CPU, and two threads leave the machine responsive while the
-//! index is built in the background.
+//! One text per run (batch 1): the prototype found batching saves little on this CPU.
+//! Two threads by default, which leave the machine responsive while the index is
+//! built in the background; every performance core with fast indexing
+//! ([`crate::power::index_threads`]).
 
 use std::path::{Path, PathBuf};
 
@@ -22,8 +23,6 @@ use tokenizers::{EncodeOptions, Override, TruncationParams};
 use super::rpc::{Params, RpcError};
 use super::vector;
 
-/// Intra-op threads of the session, for queries and indexing alike.
-pub const THREADS: usize = 2;
 /// Texts per `embed.texts` call.
 pub const MAX_TEXTS: usize = 256;
 /// Longer texts are cut before tokenizing; the model sees at most `max_len` tokens anyway.
@@ -310,13 +309,19 @@ pub fn load(cfg: &Config) -> Result<Embedder, RpcError> {
         spec(cfg.runtime.embed.model),
         &emberwick_core::paths::models_dir(),
         &emberwick_core::paths::ort_dll(),
-        THREADS,
+        crate::power::index_threads(cfg),
     )
 }
 
-/// Settings the loaded model depends on: another model means loading again.
+/// The model the settings name; vectors of another one are made again.
 pub fn key(cfg: &Config) -> String {
     spec(cfg.runtime.embed.model).model_id()
+}
+
+/// Settings the loaded session depends on: another model or another number of threads
+/// means loading again, the vectors stay.
+pub fn service_key(cfg: &Config) -> String {
+    format!("{}#{}", key(cfg), crate::power::index_threads(cfg))
 }
 
 /// `embed.texts`, validated.
@@ -458,7 +463,8 @@ pub(crate) mod tests {
         ]) {
             return None;
         }
-        Some(Embedder::load(spec, &models, &ort, THREADS).unwrap_or_else(|e| panic!("{}", e.message)))
+        let threads = crate::power::ECO_THREADS;
+        Some(Embedder::load(spec, &models, &ort, threads).unwrap_or_else(|e| panic!("{}", e.message)))
     }
 
     #[test]

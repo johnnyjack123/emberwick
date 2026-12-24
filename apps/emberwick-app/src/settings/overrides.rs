@@ -797,6 +797,19 @@ pub fn field(path: &str) -> FieldOverride {
             }),
             ..o()
         },
+        "runtime.index.speed" => FieldOverride {
+            label: Some(t("Einlesen", "Reading in")),
+            help: Some(t(
+                "Sparsam rechnet mit zwei Threads im Energiesparmodus von Windows: Der Rechner bleibt \
+                 kühl und leise, große Ordner brauchen aber Stunden. Schnell nutzt alle \
+                 Leistungskerne. Beides nur am Netzteil; gilt für Notizen und Fotos.",
+                "Economical computes on two threads in Windows' efficiency mode: the computer stays \
+                 cool and quiet, but large folders take hours. Fast uses all performance cores. \
+                 Both only while plugged in; applies to notes and photos.",
+            )),
+            glyph: SPEED,
+            ..o()
+        },
         "runtime.photos.enabled" => FieldOverride {
             label: Some(SHARE_WITH_PROGRAMS),
             glyph: PHOTO,

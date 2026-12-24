@@ -746,7 +746,7 @@ impl sync::Model for ServiceModel<'_> {
         let cfg = &self.cfg;
         self.state
             .embed
-            .run(&embed::key(cfg), || embed::load(cfg), |e| {
+            .run(&embed::service_key(cfg), || embed::load(cfg), |e| {
                 Ok(chunk::chunk_note(file_title, text, markdown, &chunk::PARAMS, &e.tok))
             })
             .map(|r| r.value)
@@ -761,7 +761,7 @@ impl sync::Model for ServiceModel<'_> {
         let cfg = &self.cfg;
         self.state
             .embed
-            .run(&embed::key(cfg), || embed::load(cfg), |e| e.embed(doc_text).map(|(v, _)| v))
+            .run(&embed::service_key(cfg), || embed::load(cfg), |e| e.embed(doc_text).map(|(v, _)| v))
             .map(|r| r.value)
             .map_err(|e| e.message)
     }
@@ -815,8 +815,12 @@ fn sync_one(state: &Arc<State>, id: &str) {
     let model_ready = notes && cfg.runtime.embed.enabled && modules::check(state.embed.module, &cfg).is_ok();
     let photo_model_ready = with_photos && photos::model_ready(state, &cfg);
     let mut model = ServiceModel { state, cfg: cfg.clone() };
-    // Efficiency mode only while there is work for a model.
-    let _eco = ((model_ready || photo_model_ready) && state.index.power.on_ac()).then(|| state.index.eco.background());
+    // Efficiency mode only while there is work for a model, and only if the user did
+    // not ask for fast indexing; then this thread runs at normal priority as well, or
+    // the model's other threads would wait for it.
+    let working = (model_ready || photo_model_ready) && state.index.power.on_ac();
+    let _eco = (working && crate::power::index_eco(&cfg)).then(|| state.index.eco.background());
+    let _foreground = (working && !crate::power::index_eco(&cfg)).then(crate::power::ForegroundThread::begin);
     let mut last_note = Instant::now() - PROGRESS_EVERY;
     let mut last_phase = None;
     let mut progress = |phase: sync::Phase, done: usize, total: usize| {
@@ -1086,7 +1090,7 @@ pub fn search_request(state: &State, conn: &Conn, params: &Map<String, Value>) -
             ));
         }
         modules::check(state.embed.module, &cfg)?;
-        let run = state.embed.run(&embed::key(&cfg), || embed::load(&cfg), |e| {
+        let run = state.embed.run(&embed::service_key(&cfg), || embed::load(&cfg), |e| {
             e.embed(&spec.query_text(&query)).map(|(v, _)| v)
         })?;
         embed_ms = started.elapsed().as_millis() as u64;
