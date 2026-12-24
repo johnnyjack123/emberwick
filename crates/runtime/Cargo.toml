@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish = false
-description = "Local AI runtime: OCR, speech recognition and semantic search for other programs over a named pipe"
+description = "Local AI runtime: OCR, speech recognition, semantic search and speech output for other programs over a named pipe"
 
 # The library is what `emberwick.exe --runtime` runs; the binary is the same runtime as a
 # small program of its own, for installations without the apps.
@@ -20,6 +20,7 @@ emberwick-ocr = { path = "../ocr" }
 emberwick-ort = { path = "../ort" }
 emberwick-runtime-client = { path = "../runtime-client" }
 emberwick-speech = { path = "../speech" }
+emberwick-tts = { path = "../tts" }
 # Same as crates/store: SQLite compiled with MSVC's cl.exe, FTS5 included.
 rusqlite = { version = "0.40", default-features = false, features = ["bundled"] }
 serde_json = "1"

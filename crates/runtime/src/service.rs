@@ -42,6 +42,9 @@ pub struct Snapshot {
 #[derive(Debug)]
 struct Info {
     users: usize,
+    /// Working in the background after its request returned (speech output
+    /// reading aloud): not idle.
+    busy: bool,
     loading: bool,
     loaded: bool,
     last_used: Instant,
@@ -92,6 +95,7 @@ impl<E> Service<E> {
             engine: Mutex::new(None),
             info: Mutex::new(Info {
                 users: 0,
+                busy: false,
                 loading: false,
                 loaded: false,
                 last_used: Instant::now(),
@@ -150,6 +154,16 @@ impl<E> Service<E> {
         })
     }
 
+    /// Marks background work after the request (reading aloud); the idle period
+    /// starts when it ends.
+    pub fn set_busy(&self, busy: bool) {
+        let mut info = lock(&self.info);
+        if info.busy && !busy {
+            info.last_used = Instant::now();
+        }
+        info.busy = busy;
+    }
+
     /// Drops the model if nobody used it for the idle period and returns the
     /// memory to Windows. Returns whether it did.
     pub fn unload_if_idle(&self, now: Instant) -> bool {
@@ -164,7 +178,7 @@ impl<E> Service<E> {
 
     fn unload(&self, due: impl FnOnce(&Info) -> bool) -> bool {
         let info = lock(&self.info);
-        if !info.loaded || info.users > 0 || !due(&info) {
+        if !info.loaded || info.users > 0 || info.busy || !due(&info) {
             return false;
         }
         // A request that just took the model holds this lock; try again later.
@@ -186,13 +200,13 @@ impl<E> Service<E> {
     /// loaded or in use.
     pub fn deadline(&self) -> Option<Instant> {
         let info = lock(&self.info);
-        (info.loaded && info.users == 0).then(|| info.last_used + info.idle_unload)
+        (info.loaded && info.users == 0 && !info.busy).then(|| info.last_used + info.idle_unload)
     }
 
     /// Loaded or in use: the process must not exit.
     pub fn active(&self) -> bool {
         let info = lock(&self.info);
-        info.loaded || info.loading || info.users > 0
+        info.loaded || info.loading || info.users > 0 || info.busy
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -254,6 +268,22 @@ mod tests {
         let run = s.run("b", load, |e| Ok(*e)).unwrap();
         assert!(run.load_ms.is_some(), "other settings, new model");
         assert_eq!(loads.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn stays_while_busy_and_idles_from_its_end() {
+        let s: Service<u32> = Service::new(module(), Duration::from_millis(50));
+        s.run("a", || Ok(1), |e| Ok(*e)).unwrap();
+        s.set_busy(true);
+        assert_eq!(s.deadline(), None);
+        assert!(!s.unload_if_idle(Instant::now() + Duration::from_secs(3600)));
+        s.set_busy(false);
+        let deadline = s.deadline().unwrap();
+        assert!(
+            deadline > Instant::now() + Duration::from_millis(30),
+            "counts from the end"
+        );
+        assert!(s.unload_if_idle(deadline));
     }
 
     #[test]

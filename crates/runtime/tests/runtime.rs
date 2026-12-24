@@ -109,7 +109,9 @@ impl Setup {
             .env("EMBERWICK_CONFIG_DIR", self.dir.join("config"))
             .env("EMBERWICK_DATA_DIR", self.dir.join("data"))
             .env("EMBERWICK_MODELS_DIR", models_dir())
-            .env("EMBERWICK_RUNTIME_GRACE_MS", self.grace_ms.to_string());
+            .env("EMBERWICK_RUNTIME_GRACE_MS", self.grace_ms.to_string())
+            // Speech output plays into nothing: tests never make a sound.
+            .env("EMBERWICK_TTS_SINK", "null");
         if let Some(dll) = ort_dll() {
             cmd.env("EMBERWICK_ORT_DLL", dll);
         }
@@ -518,7 +520,7 @@ fn modules_follow_their_switches() {
         .iter()
         .map(|m| m["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, ["ocr", "stt", "embed", "index"]);
+    assert_eq!(ids, ["ocr", "stt", "embed", "index", "tts"]);
     let stt = &list["modules"][1];
     assert_eq!(stt["name"]["de"], "Spracherkennung");
     assert!(
@@ -883,4 +885,134 @@ fn consent_times_out_and_folders_are_checked() {
     let removed = a.call("index.remove", json!({ "index": id })).unwrap();
     assert_eq!(removed["index_deleted"], true);
     assert_eq!(rpc_code(a.call("index.remove", json!({ "index": id }))), code::NOT_APPROVED);
+}
+
+// ---------------------------------------------------------------------------
+// Speech output
+// ---------------------------------------------------------------------------
+
+/// Calls `runtime.status` until a `tts.done` for `utterance` arrived; all
+/// notifications seen until then.
+fn until_done(c: &mut Client, utterance: &str) -> Vec<emberwick_runtime_client::Notification> {
+    let until = Instant::now() + Duration::from_secs(30);
+    let mut seen = Vec::new();
+    while Instant::now() < until {
+        c.call("runtime.status", json!({})).unwrap();
+        seen.extend(c.take_notifications());
+        if seen
+            .iter()
+            .any(|n| n.method == "tts.done" && n.params["utterance"] == utterance)
+        {
+            return seen;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    panic!("kein tts.done für {utterance}: {seen:?}");
+}
+
+fn done_reason(seen: &[emberwick_runtime_client::Notification], utterance: &str) -> String {
+    seen.iter()
+        .find(|n| n.method == "tts.done" && n.params["utterance"] == utterance)
+        .map(|n| n.params["reason"].as_str().unwrap_or_default().to_string())
+        .unwrap_or_default()
+}
+
+#[test]
+fn speech_output_streams_queues_stops_and_writes_files() {
+    let setup = Setup::new("");
+    let mut c = setup.connect();
+    let hello = c.call("runtime.hello", json!({})).unwrap();
+    assert_eq!(hello["modules"]["tts"]["state"], "idle");
+    let voices = c.call("tts.voices", json!({ "lang": "de" })).unwrap();
+    let german = voices["defaults"]["de"].as_str().map(str::to_string);
+    if !test_assets::present(
+        test_assets::ONECORE_DE,
+        "deutsche Windows-Stimme",
+        german.is_some(),
+    ) {
+        return;
+    }
+    assert!(
+        voices["voices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|v| v["language"].as_str().unwrap().starts_with("de"))
+    );
+
+    // Streamed: the first part, then the rest.
+    let t = Instant::now();
+    let r = c
+        .call(
+            "tts.speak",
+            json!({ "text": "# Titel\n\nErster Satz. Zweiter Satz mit 3 °C.", "final": false }),
+        )
+        .unwrap();
+    let u = r["utterance"].as_str().unwrap().to_string();
+    c.call(
+        "tts.append",
+        json!({ "utterance": u, "text": "\n\n- Punkt eins\n", "final": true }),
+    )
+    .unwrap();
+    let seen = until_done(&mut c, &u);
+    println!("tts.speak bis tts.done: {} ms", t.elapsed().as_millis());
+    let texts: Vec<&str> = seen
+        .iter()
+        .filter(|n| n.method == "tts.segment" && n.params["utterance"] == u.as_str())
+        .map(|n| n.params["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            "Titel.",
+            "Erster Satz.",
+            "Zweiter Satz mit drei Grad Celsius.",
+            "Punkt eins."
+        ]
+    );
+    assert_eq!(done_reason(&seen, &u), "end");
+    let segment = seen.iter().find(|n| n.method == "tts.segment").unwrap();
+    assert_eq!(segment.params["voice"].as_str(), german.as_deref());
+    assert_eq!(segment.params["lang"], "de");
+    let status = c.call("runtime.status", json!({})).unwrap();
+    assert_eq!(status["modules"]["tts"]["state"], "loaded");
+    assert_eq!(
+        rpc_code(c.call("tts.append", json!({ "utterance": u, "text": "zu spät" }))),
+        code::INVALID_INPUT
+    );
+
+    // A new utterance replaces the running one unless it queues.
+    let long = "Ein langer Satz, der eine ganze Weile dauert. ".repeat(30);
+    let first = c.call("tts.speak", json!({ "text": long })).unwrap()["utterance"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let second = c.call("tts.speak", json!({ "text": long })).unwrap()["utterance"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let seen = until_done(&mut c, &first);
+    assert_eq!(done_reason(&seen, &first), "replaced");
+    let stopped = c.call("tts.stop", json!({})).unwrap();
+    assert_eq!(stopped["stopped"], 1);
+    let seen = until_done(&mut c, &second);
+    assert_eq!(done_reason(&seen, &second), "stopped");
+    assert_eq!(
+        rpc_code(c.call("tts.pause", json!({}))),
+        code::INVALID_INPUT,
+        "nothing to pause"
+    );
+
+    // Into a file.
+    let wav = setup.dir.join("data").join("vorlesen.wav");
+    let r = c
+        .call(
+            "tts.speak",
+            json!({ "text": "Das steht in der Datei.", "output": { "path": wav } }),
+        )
+        .unwrap();
+    assert!(r["duration_ms"].as_u64().unwrap() > 300, "{r}");
+    assert_eq!(r["segments"][0]["text"], "Das steht in der Datei.");
+    let bytes = files::read(&wav).unwrap();
+    assert_eq!(&bytes[..4], b"RIFF");
 }

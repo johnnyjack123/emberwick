@@ -112,6 +112,29 @@ pub static MODULES: &[Module] = &[
         idle_s: |c| c.runtime.index.idle_s,
         default_idle_s: 300,
     },
+    Module {
+        id: "tts",
+        name_de: "Sprachausgabe",
+        name_en: "Speech output",
+        description_de: "Liest Text und Markdown vor, mit den Stimmen von Windows, auch während der Text noch entsteht.",
+        description_en: "Reads text and Markdown aloud with the Windows voices, even while the text is still being written.",
+        methods: &[
+            "tts.voices",
+            "tts.speak",
+            "tts.append",
+            "tts.stop",
+            "tts.pause",
+            "tts.resume",
+        ],
+        notifications: &["tts.segment", "tts.done"],
+        // Windows brings the voices; nothing to download.
+        packages: &[],
+        required: |_| Vec::new(),
+        data: &[],
+        enabled: |c| c.runtime.tts.enabled,
+        idle_s: |c| c.runtime.tts.idle_s,
+        default_idle_s: 30,
+    },
 ];
 
 /// Shortest idle time before a model is dropped; shorter values would reload
@@ -239,7 +262,7 @@ mod tests {
         let dir = tmp.join("models");
         let cfg = Config::default();
         for m in MODULES {
-            // A module without models (the index) is always installed.
+            // A module without models (the index, speech output) is always installed.
             assert_eq!(m.installed(&cfg, &dir), (m.required)(&cfg).is_empty(), "{}", m.id);
             assert_eq!(m.missing(&cfg, &dir).len(), (m.required)(&cfg).len());
         }

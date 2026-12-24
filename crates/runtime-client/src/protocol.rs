@@ -73,6 +73,16 @@ pub mod method {
     /// For the runtime manager only: folders and the programs they are approved for.
     pub const APPROVALS_LIST: &str = "runtime.approvals.list";
     pub const APPROVALS_REVOKE: &str = "runtime.approvals.revoke";
+    pub const TTS_VOICES: &str = "tts.voices";
+    pub const TTS_SPEAK: &str = "tts.speak";
+    pub const TTS_APPEND: &str = "tts.append";
+    pub const TTS_STOP: &str = "tts.stop";
+    pub const TTS_PAUSE: &str = "tts.pause";
+    pub const TTS_RESUME: &str = "tts.resume";
+    /// Notification: a piece of a `tts.speak` utterance starts playing.
+    pub const TTS_SEGMENT: &str = "tts.segment";
+    /// Notification: an utterance ended (`reason`: end, stopped, replaced, error).
+    pub const TTS_DONE: &str = "tts.done";
 }
 
 /// What [`LineBuffer::push`] found.

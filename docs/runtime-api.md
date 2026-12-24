@@ -1,9 +1,9 @@
 # Emberwick Runtime: lokale KI-Laufzeit (Runtime-API)
 
 Andere Programme des Nutzers (eigene Skripte, Apps, später ein Obsidian-Plugin) können lokale Texterkennung
-(PaddleOCR), Spracherkennung (Parakeet bzw. Whisper), Einbettungen (EmbeddingGemma 300M bzw. multilingual-e5-small)
-und eine semantische Suche in Notizordnern über eine gemeinsame Laufzeit nutzen, statt sie selbst einzubauen. Alles
-läuft auf dem Gerät, nichts geht ins Netz.
+(PaddleOCR), Spracherkennung (Parakeet bzw. Whisper), Einbettungen (EmbeddingGemma 300M bzw. multilingual-e5-small),
+eine semantische Suche in Notizordnern und Sprachausgabe (Stimmen von Windows) über eine gemeinsame Laufzeit nutzen,
+statt sie selbst einzubauen. Alles läuft auf dem Gerät, nichts geht ins Netz.
 
 Protokollversion: **1**. Alle Namen unten (Pipe, Registry-Schlüssel, Programme) kommen aus Konstanten in
 `emberwick-core` (`crates/core/src/app.rs`).
@@ -15,7 +15,8 @@ Client ──(Named Pipe \\.\pipe\Emberwick.Runtime.<SID>, JSON-RPC 2.0, eine Ze
    │                                                                                              ├─ Modul ocr
    └─ startet die Laufzeit, wenn die Pipe fehlt                                                    ├─ Modul stt
                                                                                                   ├─ Modul embed
-                                                                                                  └─ Modul index
+                                                                                                  ├─ Modul index
+                                                                                                  └─ Modul tts
 ```
 
 - Die Laufzeit ist ein eigenes Produkt und braucht die Apps von Emberwick (Bildschirmsuche, Assistent) nicht. Sie läuft als
@@ -26,9 +27,9 @@ Client ──(Named Pipe \\.\pipe\Emberwick.Runtime.<SID>, JSON-RPC 2.0, eine Ze
   kostet sie also keinen Arbeitsspeicher.
 - **Eine Instanz:** Eine Sperre (Mutex `Local\Emberwick.Runtime.<SID>`) sorgt für genau eine Laufzeit pro Benutzer.
   Starten mehrere Clients gleichzeitig eine, beenden sich alle bis auf die erste.
-- Die Laufzeit besteht aus **Modulen** (`ocr`, `stt`, `embed`, `index`; geplant `wakeword`). Jedes lädt sein
+- Die Laufzeit besteht aus **Modulen** (`ocr`, `stt`, `embed`, `index`, `tts`; geplant `wakeword`). Jedes lädt sein
   Modell beim ersten Aufruf und gibt es nach einer eigenen Leerlaufzeit wieder frei (Standard: OCR 60 s,
-  Spracherkennung 120 s, Einbettungen 180 s, Suchvektoren 300 s).
+  Spracherkennung 120 s, Einbettungen 180 s, Suchvektoren 300 s, Sprachausgabe 30 s nach dem Ende des Vorlesens).
 - **Hintergrundarbeit:** Solange ein Ordner für die semantische Suche freigegeben ist, startet eine geplante Aufgabe
   die Laufzeit alle 15 Minuten (nur am Netzteil), damit sie die Indizes abgleicht; danach beendet sie sich wieder
   ([Semantische Suche](#semantische-suche-index)).
@@ -130,9 +131,9 @@ Ein Modul ist ein Dienst mit eigenem Lebenszyklus:
 - Programme prüfen damit, ob die Module, die sie brauchen, installiert und eingeschaltet sind (ein Diktat-Plugin
   braucht `stt`, eine semantische Suche `embed` und `index`, der Assistent optional `wakeword`).
 - Die Einstellungen (`%APPDATA%\Emberwick\config.toml`, Abschnitte `[runtime.ocr]`, `[runtime.stt]`,
-  `[runtime.embed]` (dazu `model = "gemma"` oder `"e5"`) und `[runtime.index]`, jeweils mit `enabled` und `idle_s`)
-  liest die Laufzeit bei jeder Modell-Anfrage und jedem `runtime.status` neu; Änderungen wirken ohne Neustart. Ein
-  abgeschaltetes Modul gibt sein Modell dann sofort frei.
+  `[runtime.embed]` (dazu `model = "gemma"` oder `"e5"`), `[runtime.index]` und `[runtime.tts]`, jeweils mit `enabled`
+  und `idle_s`) liest die Laufzeit bei jeder Modell-Anfrage und jedem `runtime.status` neu; Änderungen wirken ohne
+  Neustart. Ein abgeschaltetes Modul gibt sein Modell dann sofort frei.
 - Die Schalter gelten für Programme, die die Laufzeit nutzen. Bildschirmsuche und Assistent laden dieselben
   Modelle heute noch selbst.
 
@@ -176,7 +177,8 @@ Stellt den Client vor (für das Log) und prüft die Protokollversion. Optional, 
   "runtime":"Emberwick Runtime","version":"0.1.0","protocol":1,
   "modules":{
     "ocr":{"state":"idle","methods":["ocr.recognize"],"notifications":[]},
-    "stt":{"state":"loaded","methods":["stt.transcribe"],"notifications":["stt.segment"]}
+    "stt":{"state":"loaded","methods":["stt.transcribe"],"notifications":["stt.segment"]},
+    "tts":{"state":"idle","methods":["tts.voices","tts.speak", …],"notifications":["tts.segment","tts.done"]}
   },
   "limits":{"max_message_bytes":67108864,"max_image_pixels":40000000,"max_audio_ms":3600000}
 }}
@@ -403,6 +405,86 @@ multilingual-e5-small, 384 Dimensionen, schneller). Die Präfixe, die das Modell
 - `truncated`: Der Text war länger, als das Modell liest (Gemma 2048, e5 512 Token), und wurde abgeschnitten.
 - Vektoren verschiedener Modelle sind nicht vergleichbar; `model` sagt, welches gerechnet hat.
 
+## Sprachausgabe (`tts`)
+
+Liest Markdown oder Text mit den Stimmen von Windows vor (OneCore: z. B. Katja, Hedda, Stefan, Zira, David), über
+den Standard-Lautsprecher oder in eine WAV-Datei. Nichts wird heruntergeladen; das Modul braucht keine
+Modellpakete und ist immer installiert. Die Laufzeit zerlegt den Text in Sätze, Listenpunkte und Tabellenzeilen,
+macht Zahlen, Daten, Einheiten, Abkürzungen und Adressen sprechbar („am 3. Oktober“, „21,5 °C“, „z. B.“,
+`https://example.com/x` → „example punkt com“), lässt Emoji weg und sagt statt eines Codeblocks „Das Codebeispiel
+steht im Text.“ Von Tabellen liest sie die ersten fünf Zeilen.
+
+Es spricht immer nur eine Stimme: Ausgaben aller Clients stellen sich hintereinander an. Eine Ausgabe
+(„Utterance“, Id `u<Zahl>`) gehört der Verbindung, die sie gestartet hat. Nur diese bekommt ihre Notifications und
+darf sie ergänzen oder stoppen; schließt die Verbindung, endet die Ausgabe.
+
+### `tts.voices`
+
+| Feld | Typ | |
+|---|---|---|
+| `lang` | `"de"`/`"en"`, optional | nur Stimmen dieser Sprache |
+
+```json
+{"jsonrpc":"2.0","id":5,"result":{
+  "voices":[{"id":"onecore:de-DE:Katja","name":"Katja","language":"de-DE","gender":"female","engine":"onecore"}, …],
+  "defaults":{"de":"onecore:de-DE:Katja","en":"onecore:en-US:Zira"}
+}}
+```
+
+`defaults` ist die Stimme, die ohne `voice` spricht: die in den Einstellungen gewählte (`[tts] voice_de`,
+`voice_en`), sonst die Standardstimme von Windows für diese Sprache, sonst eine bevorzugte (Katja, Zira). `null`,
+wenn für die Sprache keine Stimme installiert ist (Windows-Einstellungen › Zeit und Sprache › Sprache: Sprachpaket
+mit „Sprachausgabe“).
+
+### `tts.speak`
+
+| Feld | Typ | |
+|---|---|---|
+| `text` | Text | Markdown (Standard) oder Text; darf leer sein, wenn mit `tts.append` mehr folgt |
+| `format` | `"markdown"`/`"text"`, optional | `text`: keine Markdown-Auszeichnung, nur Absätze und Sätze |
+| `lang` | `"auto"`/`"de"`/`"en"`, optional | Standard `auto`: am Text erkannt, sonst die Sprache der App |
+| `voice` | Text, optional | Stimmen-Id aus `tts.voices`; legt auch die Sprache fest |
+| `rate` | Zahl 0,5–2, optional | Sprechtempo; Standard aus den Einstellungen (`[tts] rate`, Prozent) |
+| `volume` | Zahl 0–1, optional | Standard 1 (die Systemlautstärke gilt zusätzlich) |
+| `final` | true/false, optional | Standard `true`. `false`: weiterer Text folgt mit `tts.append` |
+| `queue` | true/false, optional | Standard `false`: ersetzt laufende Ausgaben dieser Verbindung (sie enden mit `replaced`). `true`: stellt sich an |
+| `output` | `"play"` oder `{"path": …}`, optional | Standard `play`. Mit absolutem Pfad auf `.wav`: schreibt eine WAV-Datei (16 Bit mono), spielt nichts; braucht `final: true` |
+
+Abspielen antwortet sofort mit der Id; das Vorlesen läuft danach und meldet sich mit Notifications:
+
+```json
+{"jsonrpc":"2.0","id":6,"method":"tts.speak","params":{"text":"## Wetter\n\nMorgen wird es 9 °C. ","final":false}}
+{"jsonrpc":"2.0","id":6,"result":{"utterance":"u3","load_ms":2}}
+{"jsonrpc":"2.0","method":"tts.segment","params":{"utterance":"u3","index":0,"text":"Wetter.","lang":"de",
+ "voice":"onecore:de-DE:Katja","start_ms":0,"duration_ms":810}}
+{"jsonrpc":"2.0","method":"tts.done","params":{"utterance":"u3","reason":"end"}}
+```
+
+- `tts.segment` kommt, wenn ein Abschnitt zu klingen beginnt. `text` ist, was gesprochen wird (nach der
+  Aufbereitung), `start_ms` die Position in der Ausgabe, `duration_ms` seine Länge samt Pause danach. Wer
+  mitliest, kann damit den Satz hervorheben.
+- `tts.done` kommt genau einmal je Ausgabe. `reason`: `end` (fertig), `stopped` (`tts.stop` oder Verbindung zu),
+  `replaced` (eine neue Ausgabe ohne `queue`), `error` (dann mit `error`, z. B. keine Stimme für die Sprache).
+- Gestreamt (`final: false`) beginnt das Vorlesen mit dem ersten vollständigen Satz, während der Rest noch
+  entsteht. Die Sprache wird beim ersten Satz festgelegt.
+- In eine Datei antwortet `tts.speak` erst, wenn sie geschrieben ist:
+
+```json
+{"jsonrpc":"2.0","id":7,"result":{"path":"C:\\Users\\me\\antwort.wav","duration_ms":4210,"sample_rate":22050,
+ "lang":"de","voice":"onecore:de-DE:Katja","segments":[{"text":"…","start_ms":0,"duration_ms":1830}, …]}}
+```
+
+### `tts.append`, `tts.stop`, `tts.pause`, `tts.resume`
+
+| Methode | Felder | Ergebnis |
+|---|---|---|
+| `tts.append` | `utterance`, `text`, `final` (Standard `false`) | `{"utterance":"u3"}`; `-32003`, wenn die Ausgabe schon zu Ende ist oder nicht dieser Verbindung gehört |
+| `tts.stop` | `utterance`, optional; ohne: alle Ausgaben dieser Verbindung | `{"stopped":1}` |
+| `tts.pause` / `tts.resume` | – | `{"paused":true}` bzw. `false`; hält die Stimme an (nur, wenn diese Verbindung etwas vorliest) |
+
+Stoppen und Anhalten blenden in 15 ms aus statt hart abzuschneiden. SSML und gestreamtes Audio zum Client
+(`tts.chunk`) gibt es noch nicht.
+
 ## Semantische Suche (`index`)
 
 Die Laufzeit hält für Ordner mit Notizen (z. B. einen Obsidian-Tresor) einen Suchindex und findet Notizen nach
@@ -616,7 +698,7 @@ Rückfrage frei (mit Warnung im Log und `via: "dev-auto-approve"`). Nichts setzt
 | -32603 | Internal error | Fehler in der Laufzeit |
 | -32001 | Model missing | Modelle des Moduls fehlen. `data`: `{"module":"stt","missing":[{"package":"parakeet","name":"…","problems":["…"]}]}`. Abhilfe: in der App unter „Modelle“ installieren |
 | -32002 | Service unavailable | Modul kann nicht laden (z. B. ONNX Runtime fehlt oder ist beschädigt). `data`: `{"module":"ocr"}` |
-| -32003 | Invalid input | Datei fehlt oder ist nicht lesbar, Bild/Audio nicht dekodierbar, zu groß oder zu lang |
+| -32003 | Invalid input | Datei fehlt oder ist nicht lesbar, Bild/Audio nicht dekodierbar, zu groß oder zu lang; `tts.*` mit einer Ausgabe, die nicht (mehr) läuft |
 | -32004 | Message too large | Zeile über 64 MiB; sie wird verworfen (`id` ist `null`), die Verbindung bleibt offen |
 | -32005 | Busy | mehr als 8 offene Modell-Anfragen auf dieser Verbindung |
 | -32006 | Processing failed | Erkennung ist fehlgeschlagen |
@@ -820,4 +902,6 @@ emberwick-runtime.exe --index-sync
   als liefe der Rechner am Netzteil bzw. auf Akku. `EMBERWICK_CONSENT_TIMEOUT_MS`: kürzere Frist für Zustimmungen.
   `EMBERWICK_RUNTIME_MANAGER`: Programmdatei der Verwaltung statt des Registry-Werts. `EMBERWICK_DEV_AUTO_APPROVE=1`:
   Ordner ohne Rückfrage freigeben (siehe oben).
+- `EMBERWICK_TTS_SINK=null`: die Sprachausgabe spielt ins Leere (in Echtzeit), nichts ist zu hören. Die
+  Integrationstests setzen es immer.
 - Integrationstests: `crates/runtime/tests/runtime.rs` (starten `emberwick-runtime.exe` auf eigenen Pipes).

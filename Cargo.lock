@@ -1495,6 +1495,7 @@ dependencies = [
  "emberwick-ort",
  "emberwick-runtime-client",
  "emberwick-speech",
+ "emberwick-tts",
  "rusqlite",
  "serde_json",
  "sha2",

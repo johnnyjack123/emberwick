@@ -1,6 +1,7 @@
-//! The local AI runtime: OCR, speech recognition, embeddings and semantic search
-//! for other programs, over JSON-RPC on a named pipe (`docs/runtime-api.md`). A
-//! product of its own: it does not need the apps or their resident process.
+//! The local AI runtime: OCR, speech recognition, embeddings, semantic search and
+//! speech output for other programs, over JSON-RPC on a named pipe
+//! (`docs/runtime-api.md`). A product of its own: it does not need the apps or
+//! their resident process.
 //!
 //! - Clients start it on demand (`emberwick_runtime_client`) and it exits when it has
 //!   neither clients nor loaded models, so an idle installation costs no memory.
@@ -33,6 +34,7 @@ mod rpc;
 mod server;
 mod service;
 mod stt;
+mod tts;
 mod vector;
 
 use std::path::{Path, PathBuf};
@@ -75,6 +77,7 @@ pub struct State {
     pub stt: Service<stt::Models>,
     pub embed: Service<embed::Embedder>,
     pub index: index::Index,
+    pub tts: tts::Tts,
     clients: AtomicUsize,
     /// Open connections, for notifications that are not replies (`index.progress`).
     connections: Mutex<Vec<Weak<server::Conn>>>,
@@ -101,7 +104,7 @@ impl State {
         // SAFETY: anonymous auto-reset event.
         let changed = OwnedHandle(unsafe { CreateEventW(None, false, false, None)? });
         let (ocr, stt, embed) = (module("ocr"), module("stt"), module("embed"));
-        let index = module("index");
+        let (index, speech_out) = (module("index"), module("tts"));
         Ok(Self {
             started: Instant::now(),
             ocr: Service::new(ocr, idle_unload(ocr, &config)),
@@ -113,6 +116,7 @@ impl State {
                 power::from_env(),
                 index::task_from_env(),
             ),
+            tts: tts::Tts::new(Service::new(speech_out, idle_unload(speech_out, &config))),
             config: Mutex::new(config),
             clients: AtomicUsize::new(0),
             connections: Mutex::new(Vec::new()),
@@ -144,6 +148,9 @@ impl State {
         self.index
             .vectors
             .set_idle_unload(idle_unload(self.index.vectors.module, &config));
+        self.tts
+            .service
+            .set_idle_unload(idle_unload(self.tts.service.module, &config));
         *self.config.lock().unwrap_or_else(PoisonError::into_inner) = config.clone();
         // Idle deadlines may have moved (a module switched off unloads now).
         self.changed();
@@ -174,6 +181,7 @@ impl State {
             || self.embed.active()
             || self.index.vectors.active()
             || self.index.busy()
+            || self.tts.service.active()
     }
 }
 
@@ -313,6 +321,7 @@ fn serve(pipe: &str, state: &Arc<State>) -> i32 {
             state.stt.deadline(),
             state.embed.deadline(),
             state.index.vectors.deadline(),
+            state.tts.service.deadline(),
         ]
         .into_iter()
             .flatten()
@@ -369,6 +378,7 @@ fn serve(pipe: &str, state: &Arc<State>) -> i32 {
             &state.stt,
             &state.embed,
             &state.index.vectors,
+            &state.tts.service,
         ] {
             if service.unload_if_idle(now) {
                 info!(
@@ -409,7 +419,7 @@ fn serve(pipe: &str, state: &Arc<State>) -> i32 {
     0
 }
 
-/// Lets the main loop unload both services through one list.
+/// Lets the main loop unload all services through one list.
 trait Unload {
     fn name(&self) -> &'static str;
     fn unload_if_idle(&self, now: Instant) -> bool;

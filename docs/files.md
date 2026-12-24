@@ -37,7 +37,7 @@ Für alle Wurzeln gelten die Sperrmuster `.git`, `.env`, `.env.*`, `*.key`, `*.p
 ## Dateien des Nutzers
 
 Was der Nutzer angibt (`--image`, `--wav`, `--screen-image`, `@datei` bei `--rpc`, Bild- und Tonpfade an die
-Runtime, Exporte, Snapshots, Kommandozeile der Werkzeuge), bekommt eine Freigabe nur für diese eine Datei
+Runtime, WAV-Dateien von `tts.speak`, Exporte, Snapshots, Kommandozeile der Werkzeuge), bekommt eine Freigabe nur für diese eine Datei
 (`files::grant_read`, `write_user_file`, `grant_output_dir`), die nach der Nutzung wieder verfällt.
 
 Ordner für die semantische Suche bekommt die Runtime mit `files::grant_index_folder` (nur lesen), und nur, solange

@@ -58,7 +58,8 @@ pub fn check(module: &Module, cfg: &Config) -> Result<(), RpcError> {
         })));
     }
     let ort = emberwick_core::paths::ort_dll();
-    if !emberwick_core::files::is_file(&ort) {
+    // Modules without model packages (speech output) do not use ONNX Runtime.
+    if !module.packages.is_empty() && !emberwick_core::files::is_file(&ort) {
         return Err(RpcError::unavailable(tr!(
             "ONNX Runtime fehlt ({path}). Bitte die App neu installieren.",
             "ONNX Runtime is missing ({path}). Please reinstall the app.",

@@ -14,7 +14,7 @@ use emberwick_runtime_client::protocol::{
 };
 
 use super::rpc::{self, Params, Request, RpcError};
-use super::{State, embed, index, modules, ocr, pipe, stt};
+use super::{State, embed, index, modules, ocr, pipe, stt, tts};
 use crate::handle::OwnedHandle;
 use crate::index::registry::App;
 
@@ -161,6 +161,7 @@ pub fn serve(conn: Arc<Conn>, state: Arc<State>) {
         }
     });
     conn.closed.store(true, Ordering::Relaxed);
+    state.tts.disconnected(conn.id);
     info!("Client {} getrennt", conn.label());
 }
 
@@ -190,6 +191,15 @@ fn handle_line(conn: &Arc<Conn>, state: &Arc<State>, line: &[u8]) {
         | method::CONSENT_ANSWER
         | method::APPROVALS_LIST
         | method::APPROVALS_REVOKE => spawn_model_request(conn, state, req),
+        // Writing a file takes as long as the synthesis; playing returns at once
+        // and must keep its order with tts.stop and tts.append.
+        method::TTS_SPEAK if tts::wants_file(&req.params) => spawn_model_request(conn, state, req),
+        method::TTS_SPEAK => conn.reply(&req.id, tts::speak(conn, state, &req.params)),
+        method::TTS_VOICES => conn.reply(&req.id, tts::voices(state, &req.params)),
+        method::TTS_APPEND => conn.reply(&req.id, tts::append(conn, state, &req.params)),
+        method::TTS_STOP => conn.reply(&req.id, tts::stop(conn, state, &req.params)),
+        method::TTS_PAUSE => conn.reply(&req.id, tts::pause(conn, state, true)),
+        method::TTS_RESUME => conn.reply(&req.id, tts::pause(conn, state, false)),
         other => conn.reply(
             &req.id,
             Err(RpcError::new(
@@ -243,6 +253,7 @@ fn spawn_model_request(conn: &Arc<Conn>, state: &Arc<State>, req: Request) {
                 method::CONSENT_ANSWER => index::consent_answer(&state, &conn, p),
                 method::APPROVALS_LIST => index::approvals_list(&state, &conn),
                 method::APPROVALS_REVOKE => index::approvals_revoke(&state, &conn, p),
+                method::TTS_SPEAK => tts::speak(&conn, &state, p),
                 _ => stt_transcribe(&conn, &state, &req),
             };
             match &outcome {
@@ -318,6 +329,7 @@ fn hello(conn: &Conn, state: &State, params: &Map<String, Value>) -> Result<Valu
             "stt": modules::summary(&state.stt, &cfg),
             "embed": modules::summary(&state.embed, &cfg),
             "index": modules::summary(&state.index.vectors, &cfg),
+            "tts": modules::summary(&state.tts.service, &cfg),
         },
         "limits": {
             "max_message_bytes": MAX_MESSAGE_BYTES,
@@ -346,6 +358,7 @@ pub fn status(state: &State) -> Value {
             "stt": modules::status(&state.stt, &cfg, stt::engine_kind(&cfg).id()),
             "embed": modules::status(&state.embed, &cfg, embed::spec(cfg.runtime.embed.model).name),
             "index": modules::status(&state.index.vectors, &cfg, "sqlite"),
+            "tts": modules::status(&state.tts.service, &cfg, "onecore"),
         },
     })
 }
