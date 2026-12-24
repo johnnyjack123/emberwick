@@ -16,7 +16,7 @@ use emberwick_core::{app, error, files, info, tr, warn};
 use emberwick_fluent::rows;
 use emberwick_fluent::{instance, win};
 use emberwick_models::modules::{MODULES, Module};
-use emberwick_models::{PACKAGES, Package, State, human_size};
+use emberwick_models::{Languages, PACKAGES, Package, State, human_size, language_name};
 use emberwick_runtime_client::Error;
 use emberwick_runtime_client::protocol::{code, method};
 use serde_json::{Value, json};
@@ -24,8 +24,8 @@ use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, SharedString,
 
 use crate::rpc::{Live, Rpc, Worker};
 use crate::{
-    AppRow, ApprovalsState, FolderRow, IndexRow, IndexState, ManagerState, ManagerWindow,
-    ModelsState, ModuleRow, ModulesState, Options, PackageRow, WakeWordRow, WakeWordsState, format,
+    AppRow, ApprovalsState, FolderRow, IndexRow, IndexState, LanguageRow, ManagerState,
+    ManagerWindow, ModelsState, ModuleRow, ModulesState, Options, PackageRow, WakeWordRow, WakeWordsState, format,
 };
 
 mod wake;
@@ -240,6 +240,12 @@ fn wire(ui: &ManagerWindow) {
     });
 
     let models = ui.global::<ModelsState>();
+    let w = ui.as_weak();
+    models.on_set_language(move |code, on| {
+        if let Some(ui) = w.upgrade() {
+            set_language(&ui, &code, on);
+        }
+    });
     let w = ui.as_weak();
     models.on_choose_embed_model(move |i| {
         if let Some(ui) = w.upgrade() {
@@ -550,6 +556,16 @@ fn show_local(ui: &ManagerWindow) {
             })
             .collect();
         rows::update_eq(&c.packages, package_rows);
+        let languages: Vec<LanguageRow> = emberwick_models::TTS_LANGUAGES
+            .iter()
+            .map(|code| LanguageRow {
+                code: (*code).into(),
+                name: language_name(code).into(),
+                selected: c.config.runtime.speaks(code),
+            })
+            .collect();
+        models.set_languages(ModelRc::new(VecModel::from(languages)));
+        models.set_languages_note(languages_note(&c.config).into());
     });
     models.set_switch_note(
         tr!(
@@ -558,6 +574,77 @@ fn show_local(ui: &ManagerWindow) {
         )
         .into(),
     );
+}
+
+/// What each module covers of the chosen languages.
+fn languages_note(config: &Config) -> String {
+    let chosen: Vec<&str> = emberwick_models::TTS_LANGUAGES
+        .iter()
+        .copied()
+        .filter(|l| config.runtime.speaks(l))
+        .collect();
+    if chosen.is_empty() {
+        return tr!(
+            "Keine Sprache gewählt: Vorgelesen wird mit den Stimmen von Windows.",
+            "No language chosen: text is read aloud with the Windows voices."
+        )
+        .into();
+    }
+    let names = |list: &[&str]| list.iter().map(|l| language_name(l)).collect::<Vec<_>>().join(", ");
+    let stt = Package::by_id(match config.speech.engine {
+        emberwick_core::config::SpeechEngineKind::Parakeet => "parakeet",
+        emberwick_core::config::SpeechEngineKind::Whisper => "whisper",
+    });
+    let mut parts = vec![tr!(
+        "Vorlesen: eigene Stimmen für {langs}",
+        "Read aloud: own voices for {langs}",
+        langs = names(&chosen)
+    )];
+    if let Some(stt) = stt {
+        let covered: Vec<&str> = chosen.iter().copied().filter(|l| stt.languages.covers(l)).collect();
+        parts.push(tr!(
+            "Spracherkennung: versteht {langs} ({all})",
+            "Speech recognition: understands {langs} ({all})",
+            langs = names(&covered),
+            all = stt.languages.describe()
+        ));
+    }
+    parts.push(tr!(
+        "Texterkennung: {what}",
+        "Text recognition: {what}",
+        what = Languages::Latin.describe()
+    ));
+    parts.join(" · ")
+}
+
+fn set_language(ui: &ManagerWindow, code: &str, on: bool) {
+    if demo_only(ui) {
+        show_local(ui);
+        return;
+    }
+    let code = code.to_string();
+    let changed = change_config(|c| {
+        c.runtime.languages.retain(|l| !l.trim().eq_ignore_ascii_case(&code));
+        if on {
+            c.runtime.languages.push(code.clone());
+        }
+        // Keep the order of the list the manager offers.
+        c.runtime.languages.sort_by_key(|l| {
+            emberwick_models::TTS_LANGUAGES
+                .iter()
+                .position(|x| x.eq_ignore_ascii_case(l))
+                .unwrap_or(usize::MAX)
+        });
+    });
+    match changed {
+        Ok(config) => {
+            info!("Sprachen: {:?}", config.runtime.languages);
+            with(|c| c.config = config);
+            show_local(ui);
+            show_remote(ui);
+        }
+        Err(e) => toast(ui, &e, CRITICAL),
+    }
 }
 
 fn package_row(
@@ -584,6 +671,14 @@ fn package_row(
                 size = human_size(scan.present)
             ),
         ),
+        (State::Missing, _) if !p.published => (
+            MISSING,
+            tr!(
+                "Nicht vorhanden. Das Paket wird erst nach der Prüfung der Lizenz veröffentlicht.",
+                "Not installed. The package is published once its licence has been reviewed."
+            )
+            .to_string(),
+        ),
         (State::Missing, _) => (MISSING, tr!("Nicht vorhanden", "Not installed").to_string()),
         (State::Incomplete, _) => (
             INCOMPLETE,
@@ -607,9 +702,23 @@ fn package_row(
             .map(|t| t.note.get())
             .unwrap_or_default()
             .into(),
+        credit: credit(p).into(),
+        published: p.published,
         progress: 0.0,
         in_use: (p.in_use)(config),
     }
+}
+
+/// Where a model comes from and under which licence: open licences such as CC BY 4.0
+/// require the attribution wherever the model is offered.
+fn credit(p: &Package) -> String {
+    tr!(
+        "Quelle: {source} · Lizenz: {license} · Sprachen: {languages}",
+        "Source: {source} · Licence: {license} · Languages: {languages}",
+        source = p.source.get(),
+        license = p.license,
+        languages = p.languages.describe()
+    )
 }
 
 /// What the runtime reported: modules, approvals, indexes.
@@ -752,9 +861,28 @@ fn module_row(
     if m.id == "index" && !folders.is_empty() {
         details.push(tr!("{n} Ordner", "{n} folders", n = folders.len()));
     }
-    // Nothing to download or delete: say why there is no size and no install button.
+    // Nothing is required: say which voices speak and where the local ones come from.
     if m.id == "tts" {
-        details.push(tr!("Nutzt die Stimmen von Windows", "Uses the Windows voices").to_string());
+        let local: Vec<String> = emberwick_models::TTS_LANGUAGES
+            .iter()
+            .filter(|l| {
+                emberwick_models::tts_package(l).is_some_and(|p| p.scan(dir).state == State::Complete)
+            })
+            .map(|l| language_name(l))
+            .collect();
+        let mimi = Package::by_id("tts-pocket-mimi").is_some_and(|p| p.scan(dir).state == State::Complete);
+        if local.is_empty() || !mimi {
+            details.push(tr!(
+                "Nutzt die Stimmen von Windows; eigene Stimmen je Sprache unter „Modelle“",
+                "Uses the Windows voices; own voices per language on the Models page"
+            ).to_string());
+        } else {
+            details.push(tr!(
+                "Eigene Stimmen (Pocket TTS): {langs}; sonst die Stimmen von Windows",
+                "Own voices (Pocket TTS): {langs}; otherwise the Windows voices",
+                langs = local.join(", ")
+            ));
+        }
     }
     if m.id == "wakeword" {
         details.push(tr!("Nutzt Silero VAD aus der Spracherkennung", "Uses Silero VAD from speech recognition").to_string());
@@ -1480,7 +1608,11 @@ fn ask_uninstall(ui: &ManagerWindow, id: &str) {
             "The wake word models, all stored recording features and the trigger log are deleted. Silero VAD stays; it belongs to speech recognition."
         )
         .to_string(),
-        // Modules without models or data of their own (speech output) have nothing to remove.
+        "tts" => tr!(
+            "Die eigenen Stimmen (Pocket TTS) werden gelöscht. Vorgelesen wird danach mit den Stimmen von Windows.",
+            "The own voices (Pocket TTS) are deleted. Text is then read aloud with the Windows voices."
+        )
+        .to_string(),
         _ => return,
     };
     confirm(

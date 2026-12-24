@@ -179,3 +179,12 @@ msgstr "listening now"
 
 msgid "Ton entziehen"
 msgstr "Take back audio"
+
+msgid "noch nicht veröffentlicht"
+msgstr "not published yet"
+
+msgid "Sprachen"
+msgstr "Languages"
+
+msgid "Die Sprachen, in denen die Modelle sprechen und verstehen sollen. Zum Vorlesen gibt es je Sprache eigene Stimmen; wechselt eine Antwort die Sprache, liest jede Stimme ihre Sätze."
+msgstr "The languages the models should speak and understand. Reading aloud has its own voices per language; when an answer switches language, each voice reads its sentences."

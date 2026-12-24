@@ -1,6 +1,6 @@
 // Main window of the runtime manager: modules, models, approvals, wake words and the index.
 
-import { Palette, ScrollView, Button, Switch, ProgressIndicator, ComboBox } from "std-widgets.slint";
+import { Palette, ScrollView, Button, Switch, ProgressIndicator, ComboBox, CheckBox } from "std-widgets.slint";
 import { Theme, Glyph } from "@fluent/theme.slint";
 import { Icon, IconButton, Card, Badge, InfoBar, NavItem, PageTitle, SectionTitle, ConfirmDialog, Toast } from "@fluent/widgets.slint";
 
@@ -36,8 +36,18 @@ export struct PackageRow {
     state: int,
     status: string,
     terms: string,
+    // "Quelle: … · Lizenz: … · Sprachen: …"
+    credit: string,
+    // Not online yet: no download button.
+    published: bool,
     progress: float,
     in-use: bool,
+}
+
+export struct LanguageRow {
+    code: string,
+    name: string,
+    selected: bool,
 }
 
 export struct FolderRow {
@@ -132,6 +142,10 @@ export global ModelsState {
     in property <string> switch-note;
     in property <string> models-dir;
     in property <[PackageRow]> packages;
+    // The languages the models should speak and understand, and what each module covers.
+    in property <[LanguageRow]> languages;
+    in property <string> languages-note;
+    callback set-language(string, bool);
     callback choose-embed-model(int);
     callback download(string);
     callback cancel(string);
@@ -381,6 +395,9 @@ component PackageCard inherits Card {
                     if pkg.in-use: Badge {
                         text: @tr("verwendet");
                     }
+                    if !pkg.published && pkg.state != 0: Badge {
+                        text: @tr("noch nicht veröffentlicht");
+                    }
                 }
                 Text {
                     text: pkg.purpose;
@@ -394,12 +411,18 @@ component PackageCard inherits Card {
                     color: pkg.state == 5 ? Theme.critical : pkg.state == 0 ? Theme.success : Theme.text-secondary;
                     wrap: word-wrap;
                 }
+                Text {
+                    text: pkg.credit;
+                    font-size: 12px;
+                    color: Theme.text-secondary;
+                    wrap: word-wrap;
+                }
             }
             HorizontalLayout {
                 spacing: 6px;
                 alignment: end;
                 horizontal-stretch: 0;
-                if !busy && pkg.state != 0: VerticalLayout {
+                if !busy && pkg.state != 0 && pkg.published: VerticalLayout {
                     alignment: center;
                     Button {
                         text: pkg.state == 1 ? @tr("Herunterladen ({})", pkg.size) : @tr("Ergänzen");
@@ -458,6 +481,30 @@ component ModelsPage inherits ScrollView {
         PageIntro {
             title: @tr("Modelle");
             text: @tr("Die Modelle laufen auf diesem Gerät. Downloads werden vor der Verwendung mit SHA-256 geprüft.");
+        }
+        SectionTitle {
+            text: @tr("Sprachen");
+        }
+        Text {
+            text: @tr("Die Sprachen, in denen die Modelle sprechen und verstehen sollen. Zum Vorlesen gibt es je Sprache eigene Stimmen; wechselt eine Antwort die Sprache, liest jede Stimme ihre Sätze.");
+            font-size: 12px;
+            color: Theme.text-secondary;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 24px;
+            alignment: start;
+            for l in ModelsState.languages: CheckBox {
+                text: l.name;
+                checked: l.selected;
+                toggled => { ModelsState.set-language(l.code, self.checked); }
+            }
+        }
+        Text {
+            text: ModelsState.languages-note;
+            font-size: 12px;
+            color: Theme.text-secondary;
+            wrap: word-wrap;
         }
         SectionTitle {
             text: @tr("Modell der semantischen Suche");
