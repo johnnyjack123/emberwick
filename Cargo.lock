@@ -1439,6 +1439,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "emberwick-fluent"
+version = "0.1.0"
+dependencies = [
+ "emberwick-core",
+ "emberwick-ui",
+ "raw-window-handle",
+ "slint",
+ "windows 0.101.0",
+]
+
+[[package]]
 name = "emberwick-markdown"
 version = "0.1.0"
 dependencies = [

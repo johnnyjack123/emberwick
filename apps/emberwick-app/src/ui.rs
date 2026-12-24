@@ -95,8 +95,10 @@ mod tests {
         use emberwick_core::files;
         files::init_for_tests();
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui");
+        // The shared widgets' texts are translated in this app's .po file as well.
+        let shared = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/fluent/ui");
         let mut out = Vec::new();
-        for entry in files::list_dir(dir).unwrap() {
+        for entry in files::list_dir(dir).unwrap().into_iter().chain(files::list_dir(shared).unwrap()) {
             let src = files::read_to_string(entry.path).unwrap();
             for part in src.split("@tr(\"").skip(1) {
                 let end = part.find('"').expect("closing quote");

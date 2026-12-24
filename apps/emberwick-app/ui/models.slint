@@ -1,8 +1,8 @@
 // Modelle: which OCR, speech and embedding models are present, and downloads.
 
 import { ScrollView, Button, ProgressIndicator } from "std-widgets.slint";
-import { Theme, Glyph } from "theme.slint";
-import { Icon, IconButton, InfoBar, PageTitle, Card, Badge } from "widgets.slint";
+import { Theme, Glyph } from "@fluent/theme.slint";
+import { Icon, IconButton, InfoBar, PageTitle, Card, Badge } from "@fluent/widgets.slint";
 
 // state: 0 complete, 1 missing, 2 incomplete, 3 downloading, 4 verifying, 5 failed.
 export struct ModelPackage {

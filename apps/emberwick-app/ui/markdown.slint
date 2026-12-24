@@ -1,8 +1,8 @@
 // Markdown as Slint elements. Rust flattens the block tree of emberwick-markdown into a
 // list (Slint has no recursive components); nesting survives as `indent` and `quote`.
 
-import { Theme, Glyph } from "theme.slint";
-import { Icon, IconButton } from "widgets.slint";
+import { Theme, Glyph } from "@fluent/theme.slint";
+import { Icon, IconButton } from "@fluent/widgets.slint";
 
 export struct MdRow {
     cells: [styled-text],
