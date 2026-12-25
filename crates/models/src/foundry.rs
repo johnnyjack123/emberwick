@@ -1,0 +1,557 @@
+//! Foundry Local, Microsoft's local model server, through its command line: installing it
+//! through winget, setting its port and idle time, and downloading a model into its cache.
+//! The user sees the model on the page Models; that it runs through Foundry is a detail.
+//! Starting Foundry and loading the model when the assistant asks stays with the
+//! assistant (`emberwick_net::foundry::ensure`).
+//!
+//! [`setup`] runs the same commands a user would type, with fixed arguments and no shell,
+//! skipping what is already done. Everything goes through [`Cli`], so the flows are
+//! tested without Foundry or winget.
+
+use std::fmt;
+use std::io::Read;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use emberwick_core::tr;
+use serde::Deserialize;
+
+/// Minutes without requests until Foundry stops; [`setup`] writes the same
+/// into Foundry's own settings.
+pub const IDLE_MINUTES: u32 = 10;
+
+/// Foundry Local's command.
+pub const FOUNDRY: &str = "foundry";
+/// Windows' package manager, which installs Foundry Local.
+pub const WINGET: &str = "winget";
+/// Where App Installer (with winget) comes from when it is missing.
+pub const APP_INSTALLER_URL: &str = "https://apps.microsoft.com/detail/9nblggh4nns1";
+/// Foundry Local's license terms, as winget lists them.
+pub const LICENSE_URL: &str = "https://github.com/microsoft/Foundry-Local/blob/main/LICENSE";
+
+/// What went wrong with Foundry Local or winget.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Error {
+    /// A command is missing, failed or took too long; the text is for the user.
+    Failed(String),
+    /// The user stopped a command before it finished.
+    Cancelled,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Failed(text) => f.write_str(text),
+            Error::Cancelled => f.write_str(tr!("Abgebrochen.", "Cancelled.")),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// The commands, behind a trait so the flows can be tested without Foundry
+/// or winget.
+pub trait Cli {
+    /// Runs `program` (one of [`FOUNDRY`] and [`WINGET`]) with `args` and
+    /// returns its standard output.
+    fn run(&self, program: &str, args: &[&str], timeout: Duration, cancel: &dyn Fn() -> bool) -> Result<String, Error>;
+}
+
+/// The installed commands.
+pub struct FoundryCli;
+
+impl Cli for FoundryCli {
+    fn run(&self, program: &str, args: &[&str], timeout: Duration, cancel: &dyn Fn() -> bool) -> Result<String, Error> {
+        use std::os::windows::process::CommandExt;
+        // The pill has no console; without this every call flashes one.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut child = Command::new(program)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| {
+                emberwick_core::warn!("{program} nicht startbar: {e}");
+                Error::Failed(missing(program))
+            })?;
+        // Read on threads: a full pipe would stall the child.
+        let reader = |pipe: Option<Box<dyn Read + Send>>| {
+            std::thread::spawn(move || {
+                let mut s = String::new();
+                if let Some(mut p) = pipe {
+                    let _ = p.read_to_string(&mut s);
+                }
+                s
+            })
+        };
+        let out = reader(child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
+        let err = reader(child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
+        let deadline = Instant::now() + timeout;
+        let status = loop {
+            if let Some(status) = child.try_wait().map_err(|e| Error::Failed(e.to_string()))? {
+                break status;
+            }
+            if cancel() {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(Error::Cancelled);
+            }
+            if Instant::now() > deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(Error::Failed(tr!(
+                    "{program} antwortet nicht rechtzeitig.",
+                    "{program} didn't answer in time.",
+                    program = display(program)
+                )));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        let out = out.join().unwrap_or_default();
+        let err = err.join().unwrap_or_default();
+        if !status.success() {
+            let detail = strip_ansi(if err.trim().is_empty() { out.trim() } else { err.trim() });
+            // winget prints progress bars; the last lines carry the reason.
+            let lines: Vec<&str> = detail.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+            let detail = lines[lines.len().saturating_sub(3)..].join(" ");
+            emberwick_core::warn!("{program} {} fehlgeschlagen ({status}): {detail}", args.join(" "));
+            return Err(Error::Failed(tr!(
+                "{program} meldet einen Fehler ({code}): {detail}",
+                "{program} reports an error ({code}): {detail}",
+                program = display(program),
+                code = status.code().map_or_else(|| "?".to_string(), |c| format!("{:#x}", c as u32)),
+                detail = detail.chars().take(300).collect::<String>()
+            )));
+        }
+        Ok(out)
+    }
+}
+
+fn display(program: &str) -> &str {
+    if program == FOUNDRY { "Foundry Local" } else { program }
+}
+
+/// Why `program` cannot be started.
+fn missing(program: &str) -> String {
+    if program == WINGET {
+        tr!(
+            "winget fehlt. Es kommt mit dem App-Installer aus dem Microsoft Store: {url}",
+            "winget is missing. It comes with App Installer from the Microsoft Store: {url}",
+            url = APP_INSTALLER_URL
+        )
+    } else {
+        tr!(
+            "Foundry Local ist nicht installiert. Im Tab „Assistent“ richtet „Foundry Local einrichten“ es ein.",
+            "Foundry Local isn't installed. \"Set up Foundry Local\" on the Assistant tab sets it up."
+        )
+        .into()
+    }
+}
+
+fn strip_ansi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            for c in chars.by_ref() {
+                if c.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+#[derive(Deserialize)]
+struct Models {
+    #[serde(default)]
+    models: Vec<Model>,
+}
+
+#[derive(Deserialize)]
+struct Model {
+    #[serde(default)]
+    alias: String,
+    #[serde(default)]
+    id: String,
+}
+
+/// The id of `model` (alias or id) in a model list as `foundry model list --loaded` and
+/// `foundry cache list` print it with `-o json`.
+pub fn find_model(json: &str, model: &str) -> Option<String> {
+    let l: Models = serde_json::from_str(json.trim()).ok()?;
+    l.models
+        .into_iter()
+        .find(|m| m.alias.eq_ignore_ascii_case(model) || m.id.eq_ignore_ascii_case(model))
+        .map(|m| m.id)
+}
+
+/// Whether Foundry Local can be called.
+pub fn installed(cli: &dyn Cli, cancel: &dyn Fn() -> bool) -> bool {
+    cli.run(FOUNDRY, &["--version"], Duration::from_secs(60), cancel).is_ok()
+}
+
+/// Whether `model` (alias or id) is in Foundry's cache. Listing the cache starts Foundry's
+/// service if it is not running; [`setup`] stops it again.
+pub fn cached(cli: &dyn Cli, model: &str, cancel: &dyn Fn() -> bool) -> Result<bool, Error> {
+    let list = cli.run(FOUNDRY, &["cache", "list", "-o", "json"], Duration::from_secs(120), cancel)?;
+    Ok(find_model(&list, model).is_some())
+}
+
+/// What [`setup`] is doing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetupStep {
+    Check,
+    Install,
+    Configure,
+    Download,
+}
+
+impl SetupStep {
+    pub fn label(self) -> &'static str {
+        match self {
+            SetupStep::Check => tr!("Prüft, was schon da ist …", "Checking what's already there…"),
+            SetupStep::Install => tr!("Installiert Foundry Local über winget …", "Installing Foundry Local through winget…"),
+            SetupStep::Configure => tr!("Stellt Port und Leerlauf ein …", "Setting the port and idle time…"),
+            SetupStep::Download => tr!("Lädt das Modell herunter …", "Downloading the model…"),
+        }
+    }
+}
+
+/// What [`setup`] found already done.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SetupReport {
+    pub installed_before: bool,
+    pub configured_before: bool,
+    pub cached_before: bool,
+}
+
+#[derive(Deserialize)]
+struct Settings {
+    #[serde(default)]
+    settings: Vec<Setting>,
+}
+
+#[derive(Deserialize)]
+struct Setting {
+    key: String,
+    #[serde(default)]
+    value: String,
+}
+
+#[derive(Deserialize)]
+struct Status {
+    #[serde(default)]
+    running: bool,
+}
+
+/// winget's arguments: the package by its exact id from the official source,
+/// without questions. winget checks the package's signature and hash.
+const INSTALL: &[&str] = &[
+    "install",
+    "--id",
+    "Microsoft.FoundryLocal",
+    "--exact",
+    "--source",
+    "winget",
+    "--accept-package-agreements",
+    "--accept-source-agreements",
+    "--silent",
+    "--disable-interactivity",
+];
+
+/// Installs Foundry Local, gives it `port` and [`IDLE_MINUTES`], and downloads
+/// `model`; steps already done are skipped. `free_bytes` says how much room
+/// the model cache has (checked before a download, `None` = unknown). A
+/// Foundry service this started is stopped again at the end.
+pub fn setup(
+    cli: &dyn Cli,
+    port: u16,
+    model: &str,
+    free_bytes: &dyn Fn() -> Option<u64>,
+    step: &dyn Fn(SetupStep),
+    cancel: &dyn Fn() -> bool,
+) -> Result<SetupReport, Error> {
+    let quick = Duration::from_secs(60);
+    let mut report = SetupReport::default();
+    step(SetupStep::Check);
+    report.installed_before = installed(cli, cancel);
+    if !report.installed_before {
+        step(SetupStep::Install);
+        cli.run(WINGET, &["--version"], quick, cancel)?;
+        let started = Instant::now();
+        cli.run(WINGET, INSTALL, Duration::from_secs(30 * 60), cancel)?;
+        emberwick_core::info!("Foundry Local installiert in {} s", started.elapsed().as_secs());
+        cli.run(FOUNDRY, &["--version"], quick, cancel).map_err(|_| {
+            Error::Failed(
+                tr!(
+                    "Foundry Local ist installiert, aber noch nicht aufrufbar. Bitte die App neu starten und noch einmal einrichten.",
+                    "Foundry Local is installed but can't be called yet. Please restart the app and set it up again."
+                )
+                .into(),
+            )
+        })?;
+    }
+
+    // The settings first: a service started later then listens on the port.
+    let shown = cli.run(FOUNDRY, &["config", "show", "-o", "json"], quick, cancel)?;
+    let current: Vec<Setting> = serde_json::from_str::<Settings>(shown.trim()).map(|s| s.settings).unwrap_or_default();
+    let value = |key: &str| current.iter().find(|s| s.key == key).map(|s| s.value.trim().to_string());
+    let wanted = [("port", port.to_string()), ("idle-timeout-minutes", IDLE_MINUTES.to_string())];
+    let changes: Vec<&(&str, String)> = wanted.iter().filter(|(k, v)| value(k).as_deref() != Some(v.as_str())).collect();
+    report.configured_before = changes.is_empty();
+    if !changes.is_empty() {
+        step(SetupStep::Configure);
+        for (key, value) in changes {
+            cli.run(FOUNDRY, &["config", "set", key, value, "--force", "-o", "json"], quick, cancel)?;
+        }
+    }
+
+    // Listing the cache starts the service; it is stopped again unless it ran.
+    let was_running = cli
+        .run(FOUNDRY, &["server", "status", "-o", "json"], quick, cancel)
+        .ok()
+        .and_then(|s| serde_json::from_str::<Status>(s.trim()).ok())
+        .is_some_and(|s| s.running);
+    let result = download(cli, model, free_bytes, step, cancel, &mut report);
+    if !was_running {
+        let _ = cli.run(FOUNDRY, &["server", "stop"], quick, &|| false);
+    }
+    result.map(|_| report)
+}
+
+/// About what Phi-4-mini needs on disk, with room for Foundry's own files.
+pub const MODEL_SPACE: u64 = 4_500 * 1024 * 1024;
+
+fn download(
+    cli: &dyn Cli,
+    model: &str,
+    free_bytes: &dyn Fn() -> Option<u64>,
+    step: &dyn Fn(SetupStep),
+    cancel: &dyn Fn() -> bool,
+    report: &mut SetupReport,
+) -> Result<(), Error> {
+    report.cached_before = cached(cli, model, cancel)?;
+    if report.cached_before {
+        return Ok(());
+    }
+    if let Some(free) = free_bytes().filter(|&f| f < MODEL_SPACE) {
+        return Err(Error::Failed(tr!(
+            "Zu wenig freier Speicher für das Modell: {free} GB frei, nötig sind etwa {need} GB.",
+            "Not enough free disk space for the model: {free} GB free, about {need} GB needed.",
+            free = emberwick_core::i18n::fixed(free as f64 / 1e9, 1),
+            need = emberwick_core::i18n::fixed(MODEL_SPACE as f64 / 1e9, 1)
+        )));
+    }
+    step(SetupStep::Download);
+    let started = Instant::now();
+    cli.run(FOUNDRY, &["model", "download", model], Duration::from_secs(4 * 3600), cancel)?;
+    emberwick_core::info!("Foundry-Modell {model} heruntergeladen in {} s", started.elapsed().as_secs());
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    /// A machine as the setup finds it; records `program args`.
+    #[derive(Default)]
+    struct Machine {
+        calls: Mutex<Vec<String>>,
+        winget: bool,
+        installed: Mutex<bool>,
+        config: Mutex<(String, String)>,
+        cached: Mutex<bool>,
+        running: bool,
+    }
+
+    impl Cli for Machine {
+        fn run(&self, program: &str, args: &[&str], _: Duration, _: &dyn Fn() -> bool) -> Result<String, Error> {
+            self.calls.lock().unwrap().push(format!("{program} {}", args.join(" ")));
+            let fail = || Err(Error::Failed(missing(program)));
+            if program == WINGET {
+                if !self.winget {
+                    return fail();
+                }
+                if args.first() == Some(&"install") {
+                    *self.installed.lock().unwrap() = true;
+                }
+                return Ok("v1.30".into());
+            }
+            if !*self.installed.lock().unwrap() {
+                return fail();
+            }
+            Ok(match args {
+                ["--version"] => "0.14.0".into(),
+                ["config", "show", ..] => {
+                    let c = self.config.lock().unwrap();
+                    format!(
+                        r#"{{"settings":[{{"key":"port","value":"{}","userSet":false}},{{"key":"idle-timeout-minutes","value":"{}","userSet":false}}]}}"#,
+                        c.0, c.1
+                    )
+                }
+                ["config", "set", "port", v, ..] => {
+                    self.config.lock().unwrap().0 = v.to_string();
+                    String::new()
+                }
+                ["config", "set", "idle-timeout-minutes", v, ..] => {
+                    self.config.lock().unwrap().1 = v.to_string();
+                    String::new()
+                }
+                ["server", "status", ..] => format!(r#"{{"running":{}}}"#, self.running),
+                ["cache", "list", ..] if *self.cached.lock().unwrap() => {
+                    r#"{"models":[{"alias":"phi-4-mini","id":"Phi-4-mini-instruct-generic-gpu:5","cached":true}]}"#.into()
+                }
+                ["cache", "list", ..] => r#"{"models":[]}"#.into(),
+                ["model", "download", ..] => {
+                    *self.cached.lock().unwrap() = true;
+                    String::new()
+                }
+                _ => String::new(),
+            })
+        }
+    }
+
+    fn run_setup(m: &Machine, free: Option<u64>) -> (Result<SetupReport, Error>, Vec<SetupStep>) {
+        let steps = Mutex::new(Vec::new());
+        let r = setup(m, 5273, "phi-4-mini", &|| free, &|s| steps.lock().unwrap().push(s), &|| false);
+        (r, steps.into_inner().unwrap())
+    }
+
+    #[test]
+    fn a_fresh_machine_gets_everything_in_order() {
+        let m = Machine {
+            winget: true,
+            config: Mutex::new(("auto".into(), "disabled".into())),
+            ..Machine::default()
+        };
+        let (r, steps) = run_setup(&m, Some(100 << 30));
+        assert_eq!(r.unwrap(), SetupReport::default());
+        assert_eq!(steps, [SetupStep::Check, SetupStep::Install, SetupStep::Configure, SetupStep::Download]);
+        let calls = m.calls.lock().unwrap().clone();
+        assert_eq!(
+            calls,
+            [
+                "foundry --version",
+                "winget --version",
+                "winget install --id Microsoft.FoundryLocal --exact --source winget --accept-package-agreements --accept-source-agreements --silent --disable-interactivity",
+                "foundry --version",
+                "foundry config show -o json",
+                "foundry config set port 5273 --force -o json",
+                "foundry config set idle-timeout-minutes 10 --force -o json",
+                "foundry server status -o json",
+                "foundry cache list -o json",
+                "foundry model download phi-4-mini",
+                "foundry server stop",
+            ]
+        );
+    }
+
+    #[test]
+    fn what_is_done_is_skipped_and_a_running_service_keeps_running() {
+        let m = Machine {
+            installed: Mutex::new(true),
+            config: Mutex::new(("5273".into(), "10".into())),
+            cached: Mutex::new(true),
+            running: true,
+            ..Machine::default()
+        };
+        let (r, steps) = run_setup(&m, None);
+        assert_eq!(
+            r.unwrap(),
+            SetupReport {
+                installed_before: true,
+                configured_before: true,
+                cached_before: true
+            }
+        );
+        assert_eq!(steps, [SetupStep::Check]);
+        assert_eq!(
+            *m.calls.lock().unwrap(),
+            [
+                "foundry --version",
+                "foundry config show -o json",
+                "foundry server status -o json",
+                "foundry cache list -o json",
+            ]
+        );
+    }
+
+    #[test]
+    fn missing_winget_and_a_full_disk_are_explained() {
+        let m = Machine::default();
+        let e = run_setup(&m, None).0.unwrap_err().to_string();
+        assert!(e.contains(APP_INSTALLER_URL), "{e}");
+
+        let m = Machine {
+            installed: Mutex::new(true),
+            config: Mutex::new(("5273".into(), "10".into())),
+            ..Machine::default()
+        };
+        let e = run_setup(&m, Some(1 << 30)).0.unwrap_err().to_string();
+        assert!(e.contains("GB"), "{e}");
+        assert!(!m.calls.lock().unwrap().iter().any(|c| c.contains("download")));
+        assert_eq!(m.calls.lock().unwrap().last().map(String::as_str), Some("foundry server stop"));
+    }
+
+    #[test]
+    fn cli_output_loses_its_colours() {
+        assert_eq!(strip_ansi("\u{1b}[1msuccess:\u{1b}[0m fertig"), "success: fertig");
+    }
+
+    #[test]
+    fn models_are_found_by_alias_or_id() {
+        let list = r#"{"models":[{"alias":"phi-4-mini","id":"Phi-4-mini-instruct-generic-gpu:5","device":"Gpu"}]}"#;
+        assert_eq!(find_model(list, "Phi-4-Mini").as_deref(), Some("Phi-4-mini-instruct-generic-gpu:5"));
+        assert_eq!(find_model(list, "phi-4-mini-instruct-generic-gpu:5").as_deref(), Some("Phi-4-mini-instruct-generic-gpu:5"));
+        assert_eq!(find_model(list, "phi-4"), None);
+        assert_eq!(find_model("not json", "phi-4-mini"), None);
+        assert_eq!(find_model(r#"{"models":[]}"#, "phi-4-mini"), None);
+    }
+
+    #[test]
+    fn installed_and_cached_ask_the_cli() {
+        let m = Machine::default();
+        assert!(!installed(&m, &|| false));
+        assert!(cached(&m, "phi-4-mini", &|| false).is_err(), "no Foundry, no cache list");
+        let m = Machine {
+            installed: Mutex::new(true),
+            cached: Mutex::new(true),
+            ..Machine::default()
+        };
+        assert!(installed(&m, &|| false));
+        assert_eq!(cached(&m, "phi-4-mini", &|| false), Ok(true));
+        assert_eq!(cached(&m, "qwen2.5-0.5b", &|| false), Ok(false));
+    }
+
+    #[test]
+    fn a_cancelled_step_ends_the_setup_and_stops_the_service() {
+        /// Cancels as soon as the download starts, like the real command would.
+        struct Cancelling(Machine);
+        impl Cli for Cancelling {
+            fn run(&self, program: &str, args: &[&str], t: Duration, c: &dyn Fn() -> bool) -> Result<String, Error> {
+                if args.first() == Some(&"model") {
+                    self.0.calls.lock().unwrap().push(format!("{program} {}", args.join(" ")));
+                    return Err(Error::Cancelled);
+                }
+                self.0.run(program, args, t, c)
+            }
+        }
+        let m = Cancelling(Machine {
+            installed: Mutex::new(true),
+            config: Mutex::new(("5273".into(), "10".into())),
+            ..Machine::default()
+        });
+        let r = setup(&m, 5273, "phi-4-mini", &|| None, &|_| {}, &|| false);
+        assert_eq!(r, Err(Error::Cancelled));
+        let calls = m.0.calls.lock().unwrap();
+        assert_eq!(calls.last().map(String::as_str), Some("foundry server stop"));
+        assert_eq!(Error::Cancelled.to_string(), tr!("Abgebrochen.", "Cancelled."));
+    }
+}

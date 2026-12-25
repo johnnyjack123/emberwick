@@ -13,6 +13,7 @@ gzip = ["ureq/gzip"]
 
 [dependencies]
 emberwick-core = { path = "../core" }
+emberwick-models = { path = "../models" }
 # Blocking HTTP without an async runtime. TLS through SChannel with the
 # Windows certificate store: builds without clang (ureq's rustls backend
 # needs aws-lc-rs or ring, both clang on ARM64), no embedded root list, and

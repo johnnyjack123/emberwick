@@ -1466,6 +1466,8 @@ name = "emberwick-models"
 version = "0.1.1"
 dependencies = [
  "emberwick-core",
+ "serde",
+ "serde_json",
  "sha2",
  "ureq",
  "windows 0.101.0",
@@ -1476,6 +1478,7 @@ name = "emberwick-net"
 version = "0.1.1"
 dependencies = [
  "emberwick-core",
+ "emberwick-models",
  "serde",
  "serde_json",
  "ureq",

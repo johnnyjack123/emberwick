@@ -930,7 +930,7 @@ zum Download auf.
   - Beim ersten Mal wird Foundry Local von Microsoft installiert (winget, Link „Lizenz lesen“, `LICENSE_URL`).
   - Danach wird das Modell geladen (ca. 3,8 GB; Platzprüfung wie `MODEL_SPACE`).
   - Foundry ist danach unter 127.0.0.1:5273 erreichbar und beendet sich nach 10 Minuten ohne Anfrage.
-- **Fortschritt:** Die Schritte aus `SetupStep` (`crates/net/src/foundry.rs:261-278`) erscheinen als Zustandszeile.
+- **Fortschritt:** Die Schritte aus `SetupStep` (`emberwick_models::foundry`) erscheinen als Zustandszeile.
   Wenn möglich kommen Prozente aus der Ausgabe von `foundry model download` dazu.
 - **Zustände:**
   - Nicht installiert

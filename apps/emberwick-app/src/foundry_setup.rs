@@ -1,6 +1,6 @@
 //! "Set up Foundry Local" on the assistant tab: after the user confirmed what
 //! will happen, installs Foundry Local through winget, sets its port and idle
-//! time and downloads the model ([`emberwick_net::foundry::setup`]), then fills
+//! time and downloads the model ([`emberwick_models::foundry::setup`]), then fills
 //! in the provider entry. Runs on a thread of this app; the background process
 //! is not involved. Nothing is downloaded and run as a script: winget installs
 //! the signed package by its exact id.
@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use emberwick_core::config::{FOUNDRY_MODEL, FOUNDRY_PORT};
 use emberwick_core::tr;
-use emberwick_net::foundry::{self, FoundryCli, SetupStep};
+use emberwick_models::foundry::{self, FoundryCli, SetupStep};
 use slint::ComponentHandle;
 
 use crate::AppWindow;
@@ -141,11 +141,11 @@ pub fn confirmed(ui: &AppWindow) {
             let _ = weak.upgrade_in_event_loop(move |ui| finished(&ui, result));
         });
     if let Err(e) = spawned {
-        finished(ui, Err(emberwick_net::Error::LocalServer(e.to_string())));
+        finished(ui, Err(foundry::Error::Failed(e.to_string())));
     }
 }
 
-fn finished(ui: &AppWindow, result: Result<foundry::SetupReport, emberwick_net::Error>) {
+fn finished(ui: &AppWindow, result: Result<foundry::SetupReport, foundry::Error>) {
     let provider = STATE.with(|s| {
         let mut s = s.borrow_mut();
         s.running = None;
@@ -174,7 +174,7 @@ fn finished(ui: &AppWindow, result: Result<foundry::SetupReport, emberwick_net::
             };
             (text.to_string(), 1)
         }
-        Err(emberwick_net::Error::Cancelled) => (tr!("Abgebrochen.", "Cancelled.").to_string(), 0),
+        Err(foundry::Error::Cancelled) => (tr!("Abgebrochen.", "Cancelled.").to_string(), 0),
         Err(e) => {
             emberwick_core::warn!("Foundry Local nicht eingerichtet: {e}");
             (e.to_string(), 2)

@@ -202,6 +202,15 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+impl From<emberwick_models::foundry::Error> for Error {
+    fn from(e: emberwick_models::foundry::Error) -> Self {
+        match e {
+            emberwick_models::foundry::Error::Failed(text) => Error::LocalServer(text),
+            emberwick_models::foundry::Error::Cancelled => Error::Cancelled,
+        }
+    }
+}
+
 impl From<std::io::Error> for Error {
     fn from(e: std::io::Error) -> Self {
         Error::Io(e)

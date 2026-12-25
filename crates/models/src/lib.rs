@@ -13,6 +13,7 @@
 //! locally and checked against the same table, but never downloaded.
 
 pub mod download;
+pub mod foundry;
 pub mod http;
 pub mod modules;
 pub mod remove;
