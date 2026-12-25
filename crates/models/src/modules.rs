@@ -38,6 +38,10 @@ pub struct Module {
     pub optional: fn(&Config) -> Vec<&'static str>,
     /// Folders below the app data folder that belong to it (removed on uninstall).
     pub data: &'static [&'static str],
+    /// The own apps load its models in their own process (screen search, the assistant's
+    /// dictation), so its switch only stops other programs and its models stay needed
+    /// while those apps use them.
+    pub in_process: bool,
     enabled: fn(&Config) -> bool,
     idle_s: fn(&Config) -> u32,
     pub default_idle_s: u32,
@@ -57,6 +61,7 @@ pub static MODULES: &[Module] = &[
         required: |_| vec!["ocr"],
         optional: |_| Vec::new(),
         data: &["modules/ocr"],
+        in_process: true,
         enabled: |c| c.runtime.ocr.enabled,
         idle_s: |c| c.runtime.ocr.idle_s,
         default_idle_s: 60,
@@ -77,6 +82,7 @@ pub static MODULES: &[Module] = &[
         },
         optional: |_| Vec::new(),
         data: &["modules/stt"],
+        in_process: true,
         enabled: |c| c.runtime.stt.enabled,
         idle_s: |c| c.runtime.stt.idle_s,
         default_idle_s: 120,
@@ -97,6 +103,7 @@ pub static MODULES: &[Module] = &[
         },
         optional: |_| Vec::new(),
         data: &["modules/embed"],
+        in_process: false,
         enabled: |c| c.runtime.embed.enabled,
         idle_s: |c| c.runtime.embed.idle_s,
         default_idle_s: 180,
@@ -123,6 +130,7 @@ pub static MODULES: &[Module] = &[
         required: |_| Vec::new(),
         optional: |_| Vec::new(),
         data: &["index"],
+        in_process: false,
         enabled: |c| c.runtime.index.enabled,
         idle_s: |c| c.runtime.index.idle_s,
         default_idle_s: 300,
@@ -143,6 +151,7 @@ pub static MODULES: &[Module] = &[
         required: |_| vec!["photos"],
         optional: |_| Vec::new(),
         data: &["modules/photos"],
+        in_process: false,
         enabled: |c| c.runtime.photos.enabled,
         idle_s: |c| c.runtime.photos.idle_s,
         default_idle_s: 180,
@@ -180,6 +189,7 @@ pub static MODULES: &[Module] = &[
             ids
         },
         data: &[],
+        in_process: false,
         enabled: |c| c.runtime.tts.enabled,
         idle_s: |c| c.runtime.tts.idle_s,
         default_idle_s: 30,
@@ -213,6 +223,7 @@ pub static MODULES: &[Module] = &[
         required: |_| vec!["wakeword", "vad"],
         optional: |_| Vec::new(),
         data: &["modules/wakeword"],
+        in_process: false,
         enabled: |c| c.runtime.wakeword.enabled,
         idle_s: |c| c.runtime.wakeword.idle_s,
         default_idle_s: 30,

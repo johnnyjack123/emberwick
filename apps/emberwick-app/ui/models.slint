@@ -26,9 +26,14 @@ export struct ModelPackage {
     // Terms beyond an open licence (Gemma); shown next to the download button.
     terms: string,
     progress: float,
+    // The settings pick this one among its variants.
     in-use: bool,
     // One of several variants for the same task, picked with "Verwenden".
     choosable: bool,
+    // Whether it is needed and whether it is there: "In Verwendung", "Gebraucht für …".
+    standing: string,
+    // 0 neutral, 1 success, 2 caution, 3 critical, 4 info.
+    standing-tone: int,
 }
 
 // The models of one feature; the packages of a group are alternatives where
@@ -88,8 +93,9 @@ component PackageCard inherits Card {
                         color: Theme.text;
                         vertical-alignment: center;
                     }
-                    if pkg.in-use: Badge {
-                        text: @tr("verwendet");
+                    if pkg.standing != "": Badge {
+                        text: pkg.standing;
+                        tint: pkg.standing-tone == 1 ? Theme.success : pkg.standing-tone == 2 ? Theme.caution : pkg.standing-tone == 3 ? Theme.critical : pkg.standing-tone == 4 ? Theme.accent : Theme.text-secondary;
                     }
                     if !pkg.published && pkg.state != 0: Badge {
                         text: @tr("noch nicht veröffentlicht");
@@ -108,7 +114,7 @@ component PackageCard inherits Card {
                     color: Theme.text-secondary;
                     wrap: word-wrap;
                 }
-                HorizontalLayout {
+                if pkg.status != "": HorizontalLayout {
                     spacing: 6px;
                     alignment: start;
                     Icon {

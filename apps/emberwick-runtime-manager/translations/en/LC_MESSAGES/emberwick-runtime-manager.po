@@ -55,8 +55,6 @@ msgstr "Modules"
 msgid "Was die Laufzeit anderen Programmen anbietet. Ausgeschaltete Module behalten ihre Modelle; beim Deinstallieren werden Modelle und Daten gelöscht."
 msgstr "What the runtime offers other programs. Modules that are off keep their models; uninstalling deletes models and data."
 
-msgid "verwendet"
-msgstr "in use"
 
 msgid "Herunterladen ({})"
 msgstr "Download ({})"

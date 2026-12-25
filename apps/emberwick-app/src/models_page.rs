@@ -13,6 +13,7 @@ use emberwick_core::i18n::Text;
 use emberwick_core::tr;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
+use crate::models::need::{self, Tone};
 use crate::models::{self, Package, State, human_size};
 use crate::ui::{self, Severity};
 use crate::{AppWindow, ModelGroup, ModelPackage, ModelsState};
@@ -322,15 +323,16 @@ fn status_row(
             )
             .to_string(),
         ),
-        (State::Missing, _) => (MISSING, tr!("Nicht vorhanden", "Not installed").to_string()),
-        (State::Incomplete, _) => (
-            INCOMPLETE,
-            tr!(
-                "Unvollständig: {problems}",
-                "Incomplete: {problems}",
-                problems = scan.problems.join(", ")
-            ),
-        ),
+        // The badge says it is missing and whether that matters.
+        (State::Missing, _) => (MISSING, String::new()),
+        // The badge says "Unvollständig"; the line says what is wrong.
+        (State::Incomplete, _) => (INCOMPLETE, scan.problems.join(", ")),
+    };
+    let (badge, tone) = if state == FAILED {
+        (tr!("Beschädigt", "Damaged").to_string(), Tone::Critical)
+    } else {
+        let (s, label) = need::standing(p, config, scan.state);
+        (label, s.tone())
     };
     // The group says what it is for: "Spracherkennung: Silero VAD" is "Silero VAD".
     let name = p.name.get();
@@ -357,7 +359,30 @@ fn status_row(
         progress: 0.0,
         in_use: (p.in_use)(config),
         choosable: variant(p.id).is_some(),
+        standing: badge.into(),
+        standing_tone: tone_index(tone),
     }
+}
+
+/// `ModelPackage.standing-tone` in ui/models.slint.
+fn tone_index(tone: Tone) -> i32 {
+    match tone {
+        Tone::Neutral => 0,
+        Tone::Success => 1,
+        Tone::Caution => 2,
+        Tone::Critical => 3,
+        Tone::Info => 4,
+    }
+}
+
+/// The badge of a running job.
+fn busy_badge(row: &mut ModelPackage, state: i32) {
+    row.standing = match state {
+        DOWNLOADING => tr!("Wird heruntergeladen …", "Downloading…"),
+        _ => tr!("Wird geprüft …", "Verifying…"),
+    }
+    .into();
+    row.standing_tone = tone_index(Tone::Info);
 }
 
 fn row_of(rows: &VecModel<ModelPackage>, id: &str) -> Option<ModelPackage> {
@@ -380,7 +405,7 @@ fn set_row(id: &str, update: impl Fn(&mut ModelPackage)) {
     });
 }
 
-/// The settings changed, saved or not: mark the variants in use.
+/// The settings changed, saved or not: mark the variants in use and what is needed.
 pub fn settings_changed() {
     let config = current_config();
     with(|c| {
@@ -389,9 +414,24 @@ pub fn settings_changed() {
                 let Some(mut row) = rows.row_data(i) else {
                     continue;
                 };
-                let in_use = Package::by_id(&row.id).is_some_and(|p| (p.in_use)(&config));
-                if row.in_use != in_use {
-                    row.in_use = in_use;
+                let Some(p) = Package::by_id(&row.id) else {
+                    continue;
+                };
+                let before = row.clone();
+                row.in_use = (p.in_use)(&config);
+                // Running jobs and damaged files keep their badge.
+                let state = match row.state {
+                    COMPLETE => Some(State::Complete),
+                    MISSING => Some(State::Missing),
+                    INCOMPLETE => Some(State::Incomplete),
+                    _ => None,
+                };
+                if let Some(state) = state {
+                    let (s, label) = need::standing(p, &config, state);
+                    row.standing = label.into();
+                    row.standing_tone = tone_index(s.tone());
+                }
+                if row != before {
                     rows.set_row_data(i, row);
                 }
             }
@@ -447,6 +487,7 @@ fn download(ui: &AppWindow, id: &str) {
         r.state = DOWNLOADING;
         r.progress = 0.0;
         r.status = tr!("Verbindung wird aufgebaut …", "Connecting…").into();
+        busy_badge(r, DOWNLOADING);
     });
     emberwick_core::info!("Download gestartet: {}", pkg.id);
     let weak = ui.as_weak();
@@ -502,6 +543,8 @@ fn download(ui: &AppWindow, id: &str) {
                     set_row(pkg.id, |r| {
                         r.state = FAILED;
                         r.status = e.as_str().into();
+                        r.standing = tr!("Download fehlgeschlagen", "Download failed").into();
+                        r.standing_tone = tone_index(Tone::Critical);
                     });
                 }
             }
@@ -520,6 +563,7 @@ fn verify(ui: &AppWindow, id: &str) {
         r.state = VERIFYING;
         r.progress = 0.0;
         r.status = tr!("Prüfsummen werden berechnet …", "Calculating checksums…").into();
+        busy_badge(r, VERIFYING);
     });
     let weak = ui.as_weak();
     std::thread::spawn(move || {

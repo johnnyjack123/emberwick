@@ -41,7 +41,9 @@ export struct PackageRow {
     // Not online yet: no download button.
     published: bool,
     progress: float,
-    in-use: bool,
+    // Whether it is needed and whether it is there: "In Verwendung", "Gebraucht für …".
+    standing: string,
+    standing-tone: int,
 }
 
 export struct LanguageRow {
@@ -392,8 +394,9 @@ component PackageCard inherits Card {
                         vertical-alignment: center;
                         wrap: word-wrap;
                     }
-                    if pkg.in-use: Badge {
-                        text: @tr("verwendet");
+                    if pkg.standing != "": Tone {
+                        text: pkg.standing;
+                        tone: pkg.standing-tone;
                     }
                     if !pkg.published && pkg.state != 0: Badge {
                         text: @tr("noch nicht veröffentlicht");
@@ -405,10 +408,10 @@ component PackageCard inherits Card {
                     color: Theme.text-secondary;
                     wrap: word-wrap;
                 }
-                Text {
+                if pkg.status != "": Text {
                     text: pkg.status;
                     font-size: 12px;
-                    color: pkg.state == 5 ? Theme.critical : pkg.state == 0 ? Theme.success : Theme.text-secondary;
+                    color: pkg.state == 5 ? Theme.critical : Theme.text-secondary;
                     wrap: word-wrap;
                 }
                 Text {

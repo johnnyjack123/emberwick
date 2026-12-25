@@ -16,6 +16,7 @@ use emberwick_core::{app, error, files, info, tr, warn};
 use emberwick_fluent::rows;
 use emberwick_fluent::{instance, win};
 use emberwick_models::modules::{MODULES, Module};
+use emberwick_models::need::{self, Tone};
 use emberwick_models::{Languages, PACKAGES, Package, State, human_size, language_name};
 use emberwick_runtime_client::Error;
 use emberwick_runtime_client::protocol::{code, method};
@@ -679,15 +680,16 @@ fn package_row(
             )
             .to_string(),
         ),
-        (State::Missing, _) => (MISSING, tr!("Nicht vorhanden", "Not installed").to_string()),
-        (State::Incomplete, _) => (
-            INCOMPLETE,
-            tr!(
-                "Unvollständig: {problems}",
-                "Incomplete: {problems}",
-                problems = scan.problems.join(", ")
-            ),
-        ),
+        // The badge says it is missing and whether that matters.
+        (State::Missing, _) => (MISSING, String::new()),
+        // The badge says "Unvollständig"; the line says what is wrong.
+        (State::Incomplete, _) => (INCOMPLETE, scan.problems.join(", ")),
+    };
+    let (standing, tone) = if state == FAILED {
+        (tr!("Beschädigt", "Damaged").to_string(), CRITICAL)
+    } else {
+        let (s, label) = need::standing(p, config, scan.state);
+        (label, tone_of(s.tone()))
     };
     PackageRow {
         id: p.id.into(),
@@ -705,7 +707,19 @@ fn package_row(
         credit: credit(p).into(),
         published: p.published,
         progress: 0.0,
-        in_use: (p.in_use)(config),
+        standing: standing.into(),
+        standing_tone: tone,
+    }
+}
+
+/// A tone of the models crate as the badge tones of ui/manager.slint.
+fn tone_of(tone: Tone) -> i32 {
+    match tone {
+        Tone::Neutral => NEUTRAL,
+        Tone::Success => GOOD,
+        Tone::Caution => CAUTION,
+        Tone::Critical => CRITICAL,
+        Tone::Info => ACCENT,
     }
 }
 
@@ -1410,6 +1424,8 @@ fn download(ui: &ManagerWindow, packages: &[&'static Package], module: Option<&'
             r.state = DOWNLOADING;
             r.progress = 0.0;
             r.status = tr!("Verbindung wird aufgebaut …", "Connecting…").into();
+            r.standing = tr!("Wird heruntergeladen …", "Downloading…").into();
+            r.standing_tone = ACCENT;
         });
     }
     if let Some(m) = module {
@@ -1503,6 +1519,8 @@ fn download(ui: &ManagerWindow, packages: &[&'static Package], module: Option<&'
                     set_package_row(p.id, |r| {
                         r.state = FAILED;
                         r.status = e.clone().into();
+                        r.standing = tr!("Download fehlgeschlagen", "Download failed").into();
+                        r.standing_tone = CRITICAL;
                     });
                     toast(&ui, &e, CRITICAL);
                 }
@@ -1523,6 +1541,8 @@ fn verify(ui: &ManagerWindow, id: &str) {
         r.state = VERIFYING;
         r.progress = 0.0;
         r.status = tr!("Prüfsummen werden berechnet …", "Calculating checksums…").into();
+        r.standing = tr!("Wird geprüft …", "Verifying…").into();
+        r.standing_tone = ACCENT;
     });
     let weak = ui.as_weak();
     std::thread::spawn(move || {

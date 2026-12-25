@@ -101,8 +101,6 @@ msgstr "Use"
 msgid "Alle Modelle laufen auf diesem Gerät. Sie sind nach Funktion sortiert; wo eine Funktion mehrere hat, sind es Varianten für dieselbe Aufgabe, und verwendet wird eine davon."
 msgstr "All models run on this device. They are sorted by feature; where a feature has several, they are variants for the same task, and one of them is used."
 
-msgid "verwendet"
-msgstr "in use"
 
 msgid "Herunterladen ({})"
 msgstr "Download ({})"

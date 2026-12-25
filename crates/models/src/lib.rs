@@ -16,6 +16,7 @@ pub mod download;
 pub mod foundry;
 pub mod http;
 pub mod modules;
+pub mod need;
 pub mod remove;
 
 use std::path::{Path, PathBuf};
