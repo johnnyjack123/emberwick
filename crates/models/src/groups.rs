@@ -125,18 +125,28 @@ pub struct Row {
 }
 
 impl Row {
-    /// "155 MB inkl. Audio-Decoder (Pocket TTS)".
+    /// "155 MB inkl. Audio-Decoder (Pocket TTS)"; for an incomplete package what is still
+    /// missing, because its size alone would read as the size of the whole package.
     pub fn size_text(&self) -> String {
-        if self.with.is_empty() {
-            return human_size(self.size);
-        }
+        let size = human_size(self.size);
         let names: Vec<&str> = self.with.iter().map(|p| short_name(p)).collect();
-        tr!(
-            "{size} inkl. {names}",
-            "{size} incl. {names}",
-            size = human_size(self.size),
-            names = names.join(", ")
-        )
+        let names = names.join(", ");
+        match (self.state == State::Incomplete, names.is_empty()) {
+            (false, true) => size,
+            (false, false) => tr!(
+                "{size} inkl. {names}",
+                "{size} incl. {names}",
+                size = size,
+                names = names
+            ),
+            (true, true) => tr!("Es fehlen {size}", "{size} missing", size = size),
+            (true, false) => tr!(
+                "Es fehlen {size}, darunter {names}",
+                "{size} missing, including {names}",
+                size = size,
+                names = names
+            ),
+        }
     }
 
     /// Whether "Entfernen" belongs in the row: nothing needs it, or it is one of the
@@ -144,8 +154,10 @@ impl Row {
     pub fn removable_in_row(&self) -> bool {
         !self.removal.is_empty()
             && self.dependents.is_empty()
-            && (!matches!(self.standing, Standing::InUse | Standing::Incomplete { needed: true })
-                || self.package.id.starts_with("tts-"))
+            && (!matches!(
+                self.standing,
+                Standing::InUse | Standing::Incomplete { needed: true }
+            ) || self.package.id.starts_with("tts-"))
     }
 }
 
@@ -187,14 +199,19 @@ pub fn row(p: &'static Package, cfg: &Config, disk: &dyn Disk) -> Row {
         .filter(|d| disk.on_disk(d))
         .collect();
     let (size, with) = if scan.state == State::Complete {
-        let with: Vec<&'static Package> = removal.iter().copied().filter(|q| q.id != p.id).collect();
+        let with: Vec<&'static Package> =
+            removal.iter().copied().filter(|q| q.id != p.id).collect();
         (
             p.total_size() + with.iter().map(|q| q.total_size()).sum::<u64>(),
             with,
         )
     } else {
         let own = disk.scan(p);
-        let own_missing = if own.state == State::Missing { p.total_size() } else { own.missing };
+        let own_missing = if own.state == State::Missing {
+            p.total_size()
+        } else {
+            own.missing
+        };
         let with: Vec<&'static Package> = p
             .requirements()
             .into_iter()
@@ -220,13 +237,19 @@ pub fn row(p: &'static Package, cfg: &Config, disk: &dyn Disk) -> Row {
 
 /// The rows of `m`'s group: its packages that this build offers (`offered`), without those
 /// that only serve others of the group unless one is left on the disk alone.
-pub fn rows(m: &Module, cfg: &Config, disk: &dyn Disk, offered: &dyn Fn(&Package) -> bool) -> Vec<Row> {
+pub fn rows(
+    m: &Module,
+    cfg: &Config,
+    disk: &dyn Disk,
+    offered: &dyn Fn(&Package) -> bool,
+) -> Vec<Row> {
     m.packages
         .iter()
         .filter_map(|id| Package::by_id(id))
         .filter(|p| offered(p))
         .filter(|p| {
-            !part_of_others(p) || (disk.on_disk(p) && !p.required_by().iter().any(|d| disk.on_disk(d)))
+            !part_of_others(p)
+                || (disk.on_disk(p) && !p.required_by().iter().any(|d| disk.on_disk(d)))
         })
         .map(|p| row(p, cfg, disk))
         .collect()
@@ -237,7 +260,12 @@ pub fn rows(m: &Module, cfg: &Config, disk: &dyn Disk, offered: &dyn Fn(&Package
 pub fn summary(m: &Module, rows: &[Row]) -> (String, Tone) {
     let lacking: Vec<&Row> = rows
         .iter()
-        .filter(|r| matches!(r.standing, Standing::Needed | Standing::Incomplete { needed: true }))
+        .filter(|r| {
+            matches!(
+                r.standing,
+                Standing::Needed | Standing::Incomplete { needed: true }
+            )
+        })
         .collect();
     if !lacking.is_empty() {
         if m.id == "tts" {
@@ -262,7 +290,9 @@ pub fn summary(m: &Module, rows: &[Row]) -> (String, Tone) {
             }
         }
         let text = if lacking.iter().all(|r| r.standing == Standing::Needed)
-            && !rows.iter().any(|r| r.state == State::Complete && need_counts(r))
+            && !rows
+                .iter()
+                .any(|r| r.state == State::Complete && need_counts(r))
         {
             tr!("Nicht installiert", "Not installed")
         } else {
@@ -273,7 +303,10 @@ pub fn summary(m: &Module, rows: &[Row]) -> (String, Tone) {
     if rows.iter().any(|r| r.state == State::Complete) {
         (tr!("Installiert", "Installed").into(), Tone::Success)
     } else {
-        (tr!("Nicht installiert", "Not installed").into(), Tone::Neutral)
+        (
+            tr!("Nicht installiert", "Not installed").into(),
+            Tone::Neutral,
+        )
     }
 }
 
@@ -308,7 +341,11 @@ pub fn plan_size(plan: &[&'static Package], disk: &dyn Disk) -> u64 {
     plan.iter()
         .map(|p| {
             let s = disk.scan(p);
-            if s.state == State::Missing { p.total_size() } else { s.missing }
+            if s.state == State::Missing {
+                p.total_size()
+            } else {
+                s.missing
+            }
         })
         .sum()
 }
@@ -341,7 +378,11 @@ mod tests {
                 state,
                 present,
                 missing,
-                problems: if state == State::Complete { Vec::new() } else { vec![format!("{} fehlt", p.id)] },
+                problems: if state == State::Complete {
+                    Vec::new()
+                } else {
+                    vec![format!("{} fehlt", p.id)]
+                },
             }
         }
     }
@@ -395,7 +436,11 @@ mod tests {
         names.dedup();
         assert_eq!(names.len(), count, "short names repeat");
         // Every module with a model has a group, in the order of the sidebar.
-        let with_models: Vec<&str> = MODULES.iter().filter(|m| !m.packages.is_empty()).map(|m| m.id).collect();
+        let with_models: Vec<&str> = MODULES
+            .iter()
+            .filter(|m| !m.packages.is_empty())
+            .map(|m| m.id)
+            .collect();
         assert_eq!(ORDER.len(), with_models.len());
     }
 
@@ -405,9 +450,18 @@ mod tests {
         let empty = Table::new(&[]);
         assert!(part_of_others(pkg("tts-pocket-mimi")));
         assert!(!part_of_others(pkg("vad")), "the wake word needs it too");
-        assert_eq!(row_ids(&rows(module("tts"), &cfg, &empty, &all)), ["tts-pocket-de", "tts-pocket-en"]);
-        assert_eq!(row_ids(&rows(module("stt"), &cfg, &empty, &all)), ["vad", "parakeet", "whisper"]);
-        assert_eq!(row_ids(&rows(module("wakeword"), &cfg, &empty, &all)), ["wakeword"]);
+        assert_eq!(
+            row_ids(&rows(module("tts"), &cfg, &empty, &all)),
+            ["tts-pocket-de", "tts-pocket-en"]
+        );
+        assert_eq!(
+            row_ids(&rows(module("stt"), &cfg, &empty, &all)),
+            ["vad", "parakeet", "whisper"]
+        );
+        assert_eq!(
+            row_ids(&rows(module("wakeword"), &cfg, &empty, &all)),
+            ["wakeword"]
+        );
         assert_eq!(ids(&borrowed(module("wakeword"))), ["vad"]);
         assert!(borrowed(module("tts")).is_empty());
         assert!(borrowed(module("stt")).is_empty());
@@ -416,14 +470,26 @@ mod tests {
         assert!(also_for(pkg("tts-pocket-mimi")).is_empty());
         // Builds without Whisper leave it out.
         let no_whisper = |p: &Package| p.id != "whisper";
-        assert_eq!(row_ids(&rows(module("stt"), &cfg, &empty, &no_whisper)), ["vad", "parakeet"]);
+        assert_eq!(
+            row_ids(&rows(module("stt"), &cfg, &empty, &no_whisper)),
+            ["vad", "parakeet"]
+        );
 
         // A decoder left alone on the disk shows, so it can be removed.
         let orphan = Table::new(&[("tts-pocket-mimi", State::Complete)]);
         let r = rows(module("tts"), &cfg, &orphan, &all);
-        assert_eq!(row_ids(&r), ["tts-pocket-mimi", "tts-pocket-de", "tts-pocket-en"]);
-        let with_voice = Table::new(&[("tts-pocket-mimi", State::Complete), ("tts-pocket-de", State::Complete)]);
-        assert_eq!(row_ids(&rows(module("tts"), &cfg, &with_voice, &all)), ["tts-pocket-de", "tts-pocket-en"]);
+        assert_eq!(
+            row_ids(&r),
+            ["tts-pocket-mimi", "tts-pocket-de", "tts-pocket-en"]
+        );
+        let with_voice = Table::new(&[
+            ("tts-pocket-mimi", State::Complete),
+            ("tts-pocket-de", State::Complete),
+        ]);
+        assert_eq!(
+            row_ids(&rows(module("tts"), &cfg, &with_voice, &all)),
+            ["tts-pocket-de", "tts-pocket-en"]
+        );
     }
 
     #[test]
@@ -437,11 +503,17 @@ mod tests {
         // Nothing there: the first voice brings the decoder.
         let r = row(pkg("tts-pocket-de"), &cfg, &Table::new(&[]));
         assert_eq!((r.size, ids(&r.with)), (de + mimi, vec!["tts-pocket-mimi"]));
-        assert_eq!(r.size_text(), format!("{} inkl. Audio-Decoder (Pocket TTS)", human_size(de + mimi)));
+        assert_eq!(
+            r.size_text(),
+            format!("{} inkl. Audio-Decoder (Pocket TTS)", human_size(de + mimi))
+        );
         assert_eq!(r.standing, Standing::Needed);
 
         // German there: English comes alone, German counts the decoder it would take along.
-        let disk = Table::new(&[("tts-pocket-mimi", State::Complete), ("tts-pocket-de", State::Complete)]);
+        let disk = Table::new(&[
+            ("tts-pocket-mimi", State::Complete),
+            ("tts-pocket-de", State::Complete),
+        ]);
         let r = row(pkg("tts-pocket-en"), &cfg, &disk);
         assert_eq!((r.size, r.with.len()), (en, 0));
         assert_eq!(r.size_text(), human_size(en));
@@ -463,9 +535,22 @@ mod tests {
         let r = row(pkg("wakeword"), &cfg, &disk);
         assert_eq!(r.state, State::Incomplete);
         assert_eq!(r.standing, Standing::Incomplete { needed: true });
-        assert_eq!((r.size, ids(&r.with)), (pkg("vad").total_size(), vec!["vad"]));
-        assert!(r.problems.iter().any(|p| p.contains("vad")), "{:?}", r.problems);
-        assert_eq!(r.size_text(), format!("{} inkl. Sprachpausen (Silero VAD)", human_size(pkg("vad").total_size())));
+        assert_eq!(
+            (r.size, ids(&r.with)),
+            (pkg("vad").total_size(), vec!["vad"])
+        );
+        assert!(
+            r.problems.iter().any(|p| p.contains("vad")),
+            "{:?}",
+            r.problems
+        );
+        assert_eq!(
+            r.size_text(),
+            format!(
+                "Es fehlen {}, darunter Sprachpausen (Silero VAD)",
+                human_size(pkg("vad").total_size())
+            )
+        );
     }
 
     #[test]
@@ -483,30 +568,59 @@ mod tests {
         let group = |id: &str, cfg: &Config| {
             let m = module(id);
             let r = rows(m, cfg, &disk, &all);
-            let standings: Vec<(&str, Standing)> = r.iter().map(|r| (r.package.id, r.standing)).collect();
+            let standings: Vec<(&str, Standing)> =
+                r.iter().map(|r| (r.package.id, r.standing)).collect();
             (summary(m, &r), standings)
         };
 
         let (head, rows) = group("tts", &cfg);
         assert_eq!(head, ("Englisch fehlt".to_string(), Tone::Caution));
-        assert_eq!(rows, [("tts-pocket-de", Standing::InUse), ("tts-pocket-en", Standing::Needed)]);
+        assert_eq!(
+            rows,
+            [
+                ("tts-pocket-de", Standing::InUse),
+                ("tts-pocket-en", Standing::Needed)
+            ]
+        );
 
         let (head, rows) = group("stt", &cfg);
         assert_eq!(head.1, Tone::Success);
-        assert_eq!(rows, [("vad", Standing::InUse), ("parakeet", Standing::InUse), ("whisper", Standing::NotInstalled)]);
+        assert_eq!(
+            rows,
+            [
+                ("vad", Standing::InUse),
+                ("parakeet", Standing::InUse),
+                ("whisper", Standing::NotInstalled)
+            ]
+        );
 
         // The embedding variant not chosen is installed, not in use; the chosen one is missing.
         let (head, rows) = group("embed", &cfg);
         assert_eq!(head, ("Nicht installiert".to_string(), Tone::Caution));
-        assert_eq!(rows, [("embed-gemma", Standing::Needed), ("embed-e5", Standing::Unused)]);
+        assert_eq!(
+            rows,
+            [
+                ("embed-gemma", Standing::Needed),
+                ("embed-e5", Standing::Unused)
+            ]
+        );
 
         // A module that is off asks for nothing.
         cfg.runtime.tts.enabled = false;
         let (head, rows) = group("tts", &cfg);
         assert_eq!(head, ("Installiert".to_string(), Tone::Success));
-        assert_eq!(rows, [("tts-pocket-de", Standing::Unused), ("tts-pocket-en", Standing::NotInstalled)]);
+        assert_eq!(
+            rows,
+            [
+                ("tts-pocket-de", Standing::Unused),
+                ("tts-pocket-en", Standing::NotInstalled)
+            ]
+        );
         cfg.runtime.photos.enabled = false;
-        assert_eq!(group("photos", &cfg).0, ("Nicht installiert".to_string(), Tone::Neutral));
+        assert_eq!(
+            group("photos", &cfg).0,
+            ("Nicht installiert".to_string(), Tone::Neutral)
+        );
 
         // Deselecting a language deletes nothing: the package is installed, not in use.
         let mut cfg = config();
@@ -541,42 +655,77 @@ mod tests {
         assert_eq!(ww.size, pkg("wakeword").total_size());
 
         // A voice in use still offers "Entfernen": voices are optional.
-        let voices = Table::new(&[("tts-pocket-mimi", State::Complete), ("tts-pocket-de", State::Complete)]);
+        let voices = Table::new(&[
+            ("tts-pocket-mimi", State::Complete),
+            ("tts-pocket-de", State::Complete),
+        ]);
         assert!(row(pkg("tts-pocket-de"), &cfg, &voices).removable_in_row());
         // A needed model keeps it in its details only; one not needed offers it in the row.
-        let disk = Table::new(&[("embed-gemma", State::Complete), ("embed-e5", State::Complete)]);
+        let disk = Table::new(&[
+            ("embed-gemma", State::Complete),
+            ("embed-e5", State::Complete),
+        ]);
         assert!(!row(pkg("embed-gemma"), &cfg, &disk).removable_in_row());
         assert!(row(pkg("embed-e5"), &cfg, &disk).removable_in_row());
         // Nothing there, nothing to remove.
-        assert!(row(pkg("photos"), &cfg, &Table::new(&[])).removal.is_empty());
+        assert!(
+            row(pkg("photos"), &cfg, &Table::new(&[]))
+                .removal
+                .is_empty()
+        );
     }
 
     #[test]
     fn installing_a_module_fetches_requirements_first_and_skips_what_is_there() {
         let cfg = config();
         let empty = Table::new(&[]);
-        assert_eq!(ids(&install_plan(module("wakeword"), &cfg, &empty)), ["vad", "wakeword"]);
-        assert_eq!(ids(&install_plan(module("stt"), &cfg, &empty)), ["vad", "parakeet"]);
+        assert_eq!(
+            ids(&install_plan(module("wakeword"), &cfg, &empty)),
+            ["vad", "wakeword"]
+        );
+        assert_eq!(
+            ids(&install_plan(module("stt"), &cfg, &empty)),
+            ["vad", "parakeet"]
+        );
         assert_eq!(
             ids(&install_plan(module("tts"), &cfg, &empty)),
             ["tts-pocket-mimi", "tts-pocket-de", "tts-pocket-en"]
         );
-        let disk = Table::new(&[("vad", State::Complete), ("tts-pocket-mimi", State::Complete), ("tts-pocket-de", State::Complete)]);
-        assert_eq!(ids(&install_plan(module("wakeword"), &cfg, &disk)), ["wakeword"]);
-        assert_eq!(ids(&install_plan(module("tts"), &cfg, &disk)), ["tts-pocket-en"]);
+        let disk = Table::new(&[
+            ("vad", State::Complete),
+            ("tts-pocket-mimi", State::Complete),
+            ("tts-pocket-de", State::Complete),
+        ]);
+        assert_eq!(
+            ids(&install_plan(module("wakeword"), &cfg, &disk)),
+            ["wakeword"]
+        );
+        assert_eq!(
+            ids(&install_plan(module("tts"), &cfg, &disk)),
+            ["tts-pocket-en"]
+        );
         // Without chosen languages speech output needs nothing of its own.
         let mut quiet = config();
         quiet.runtime.languages.clear();
         assert!(install_plan(module("tts"), &quiet, &empty).is_empty());
 
         // One package: its missing requirements come first.
-        assert_eq!(ids(&package_plan(pkg("tts-pocket-en"), &empty)), ["tts-pocket-mimi", "tts-pocket-en"]);
+        assert_eq!(
+            ids(&package_plan(pkg("tts-pocket-en"), &empty)),
+            ["tts-pocket-mimi", "tts-pocket-en"]
+        );
         assert_eq!(ids(&package_plan(pkg("vad"), &empty)), ["vad"]);
         let plan = package_plan(pkg("wakeword"), &empty);
-        assert_eq!(plan_size(&plan, &empty), pkg("vad").total_size() + pkg("wakeword").total_size());
+        assert_eq!(
+            plan_size(&plan, &empty),
+            pkg("vad").total_size() + pkg("wakeword").total_size()
+        );
         let half = Table::new(&[("wakeword", State::Incomplete)]);
         let plan = package_plan(pkg("wakeword"), &half);
-        assert_eq!(plan_size(&plan, &half), pkg("vad").total_size() + pkg("wakeword").files[0].size);
+        assert_eq!(
+            plan_size(&plan, &half),
+            pkg("vad").total_size() + pkg("wakeword").files[0].size
+        );
     }
 
     #[test]
