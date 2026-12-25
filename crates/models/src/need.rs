@@ -1,8 +1,8 @@
 //! What a package row says: whether the settings need the package, crossed with what is
 //! on the disk (`docs/ui-plan.md`, 7.2). The app and the runtime manager both show it, so
-//! "needed" means the same in both: an enabled module asks for the package, or the own
-//! apps load it themselves ([`Module::in_process`]). A module that is off needs nothing,
-//! so it never asks for a download.
+//! "needed" means the same in both: an enabled module asks for the package. A module that
+//! is off needs nothing, the own apps included (they follow the switch, B9), so it never
+//! asks for a download.
 
 use emberwick_core::config::Config;
 use emberwick_core::tr;
@@ -74,15 +74,15 @@ impl Standing {
     }
 }
 
-/// The modules that need `p` with these settings: they ask for it and are on, or the own
-/// apps load it themselves. Pass the settings as this build follows them (Whisper falls
-/// back to Parakeet when it is not compiled in).
+/// The modules that need `p` with these settings: they ask for it and are on. Pass the
+/// settings as this build follows them (Whisper falls back to Parakeet when it is not
+/// compiled in).
 pub fn needed_by(p: &Package, cfg: &Config) -> Vec<&'static Module> {
     MODULES
         .iter()
         .filter(|m| {
             let asks = (m.required)(cfg).contains(&p.id) || (m.optional)(cfg).contains(&p.id);
-            asks && (m.enabled(cfg) || (m.in_process && (p.in_use)(cfg)))
+            asks && m.enabled(cfg)
         })
         .collect()
 }
@@ -113,7 +113,7 @@ pub fn standing(p: &Package, cfg: &Config, state: State) -> (Standing, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use emberwick_core::config::{EmbedModelKind, OcrEngineKind, SpeechEngineKind};
+    use emberwick_core::config::{EmbedModelKind, SpeechEngineKind};
 
     fn pkg(id: &str) -> &'static Package {
         Package::by_id(id).unwrap()
@@ -233,20 +233,21 @@ mod tests {
     }
 
     #[test]
-    fn the_own_apps_keep_their_models_needed() {
+    fn the_own_apps_need_no_module_that_is_off() {
         let mut cfg = Config::default();
         cfg.runtime.ocr.enabled = false;
         cfg.runtime.stt.enabled = false;
         cfg.runtime.wakeword.enabled = false;
-        // Screen search and dictation load these themselves.
+        // Screen search and dictation follow the switch like every program (B9).
         for p in ["ocr", "vad", "parakeet"] {
-            assert!(needed(pkg(p), &cfg), "{p}");
+            assert!(!needed(pkg(p), &cfg), "{p}");
         }
-        // Unless the screen search reads with Windows' own text recognition.
-        cfg.ocr.engine = OcrEngineKind::Windows;
-        assert!(!needed(pkg("ocr"), &cfg));
+        // The wake word still needs the voice activity detector of speech recognition.
+        cfg.runtime.wakeword.enabled = true;
+        assert!(needed(pkg("vad"), &cfg) && !needed(pkg("parakeet"), &cfg));
         cfg.runtime.ocr.enabled = true;
-        assert!(needed(pkg("ocr"), &cfg), "other programs use the module");
+        assert!(needed(pkg("ocr"), &cfg));
+        cfg.runtime.stt.enabled = true;
         cfg.speech.engine = SpeechEngineKind::Whisper;
         assert!(needed(pkg("whisper"), &cfg) && !needed(pkg("parakeet"), &cfg));
     }

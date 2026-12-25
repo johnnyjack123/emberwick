@@ -215,28 +215,13 @@ fn state(m: &'static Module, cfg: &Config, disk: &dyn Disk, status: Option<&Valu
         .and_then(|s| s["enabled"].as_bool())
         .unwrap_or_else(|| m.enabled(cfg));
     if !enabled {
-        // Text recognition and speech recognition run in the own apps' processes: turned
-        // off, they only stop other programs, so there's nothing to turn on for this app.
-        let (help, action) = if m.in_process {
-            (
-                tr!(
-                    "Andere Programme können es nicht nutzen; {app} ist nicht betroffen.",
-                    "Other programs can't use it; {app} isn't affected.",
-                    app = app::DISPLAY_NAME
-                ),
-                Action::None,
-            )
-        } else {
-            (
-                tr!(
-                    "Kein Programm kann es nutzen, auch {app} nicht.",
-                    "No program can use it, {app} included.",
-                    app = app::DISPLAY_NAME
-                ),
-                Action::TurnOn,
-            )
-        };
-        return (tr!("Ausgeschaltet", "Turned off").into(), NEUTRAL, help, action);
+        // Off for every program, the own apps included (B9).
+        let help = tr!(
+            "Kein Programm kann es nutzen, auch {app} nicht.",
+            "No program can use it, {app} included.",
+            app = app::DISPLAY_NAME
+        );
+        return (tr!("Ausgeschaltet", "Turned off").into(), NEUTRAL, help, Action::TurnOn);
     }
     let s = status;
     if m.id == "wakeword"
@@ -388,14 +373,14 @@ mod tests {
     }
 
     #[test]
-    fn modules_the_own_apps_load_themselves_need_no_switching_on() {
+    fn modules_the_own_apps_load_themselves_turn_on_in_the_runtime_too() {
         let _l = scoped(Lang::De);
         let cfg = Config::default();
         let ocr = table(&[("ocr", State::Complete)]);
         let off = json!({ "enabled": false });
         let (text, _, help, action) = at("ocr", &cfg, &ocr, Some(off));
-        assert_eq!((text.as_str(), action), ("Ausgeschaltet", Action::None));
-        assert!(help.contains("nicht betroffen"), "{help}");
+        assert_eq!((text.as_str(), action), ("Ausgeschaltet", Action::TurnOn));
+        assert!(help.contains(app::DISPLAY_NAME), "{help}");
     }
 
     #[test]

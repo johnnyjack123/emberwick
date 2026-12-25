@@ -39,10 +39,6 @@ pub struct Module {
     pub optional: fn(&Config) -> Vec<&'static str>,
     /// Folders below the app data folder that belong to it (removed on uninstall).
     pub data: &'static [&'static str],
-    /// The own apps load its models in their own process (screen search, the assistant's
-    /// dictation), so its switch only stops other programs and its models stay needed
-    /// while those apps use them.
-    pub in_process: bool,
     /// Who may use it: every program, or only those the user approved (folders, wake words).
     pub access: Access,
     enabled: fn(&Config) -> bool,
@@ -112,7 +108,6 @@ pub static MODULES: &[Module] = &[
         required: |_| vec!["ocr"],
         optional: |_| Vec::new(),
         data: &["modules/ocr"],
-        in_process: true,
         access: Access::Open,
         enabled: |c| c.runtime.ocr.enabled,
         idle_s: |c| c.runtime.ocr.idle_s,
@@ -134,7 +129,6 @@ pub static MODULES: &[Module] = &[
         },
         optional: |_| Vec::new(),
         data: &["modules/stt"],
-        in_process: true,
         access: Access::Open,
         enabled: |c| c.runtime.stt.enabled,
         idle_s: |c| c.runtime.stt.idle_s,
@@ -156,7 +150,6 @@ pub static MODULES: &[Module] = &[
         },
         optional: |_| Vec::new(),
         data: &["modules/embed"],
-        in_process: false,
         access: Access::Open,
         enabled: |c| c.runtime.embed.enabled,
         idle_s: |c| c.runtime.embed.idle_s,
@@ -184,7 +177,6 @@ pub static MODULES: &[Module] = &[
         required: |_| Vec::new(),
         optional: |_| Vec::new(),
         data: &["index"],
-        in_process: false,
         access: Access::Consent,
         enabled: |c| c.runtime.index.enabled,
         idle_s: |c| c.runtime.index.idle_s,
@@ -206,7 +198,6 @@ pub static MODULES: &[Module] = &[
         required: |_| vec!["photos"],
         optional: |_| Vec::new(),
         data: &["modules/photos"],
-        in_process: false,
         access: Access::Consent,
         enabled: |c| c.runtime.photos.enabled,
         idle_s: |c| c.runtime.photos.idle_s,
@@ -245,7 +236,6 @@ pub static MODULES: &[Module] = &[
             ids
         },
         data: &[],
-        in_process: false,
         access: Access::Open,
         enabled: |c| c.runtime.tts.enabled,
         idle_s: |c| c.runtime.tts.idle_s,
@@ -280,7 +270,6 @@ pub static MODULES: &[Module] = &[
         required: |_| vec!["wakeword", "vad"],
         optional: |_| Vec::new(),
         data: &["modules/wakeword"],
-        in_process: false,
         access: Access::Consent,
         enabled: |c| c.runtime.wakeword.enabled,
         idle_s: |c| c.runtime.wakeword.idle_s,
@@ -312,30 +301,17 @@ impl Module {
         tr!("Modul eingeschaltet", "Module on")
     }
 
-    /// What turning the module off means, under its switch.
+    /// What turning the module off means, under its switch. The same for every program:
+    /// the own apps follow the switch too, also where they load the models themselves (B9).
     pub fn switch_help(&self) -> String {
         let app = emberwick_core::app::DISPLAY_NAME;
-        let assistant = emberwick_core::app::ASSISTANT.get();
         match self.id {
-            // The own apps load these models in their own process and don't follow the
-            // switch (yet); saying otherwise would be wrong.
-            "ocr" => tr!(
-                "Aus: Andere Programme können das Modul nicht nutzen. {screen} und {assistant} nutzen die Modelle direkt und sind nicht betroffen.",
-                "Off: other programs can't use the module. {screen} and {assistant} use the models directly and aren't affected.",
-                screen = emberwick_core::app::SCREEN_SEARCH.get(),
-                assistant = assistant
-            ),
-            "stt" => tr!(
-                "Aus: Andere Programme können das Modul nicht nutzen. Der {assistant} nutzt die Modelle direkt und ist nicht betroffen.",
-                "Off: other programs can't use the module. The {assistant} uses the models directly and isn't affected.",
-                assistant = assistant
-            ),
             // The assistant falls back to the Windows voices in its own process.
             "tts" => tr!(
                 "Aus: Kein Programm kann das Modul nutzen, auch {app} nicht; der {assistant} liest dann mit den Stimmen von Windows vor. Modelle und Daten bleiben.",
                 "Off: no program can use the module, {app} included; the {assistant} then reads aloud with the Windows voices. Models and data stay.",
                 app = app,
-                assistant = assistant
+                assistant = emberwick_core::app::ASSISTANT.get()
             ),
             _ => tr!(
                 "Aus: Kein Programm kann das Modul nutzen, auch {app} nicht. Modelle und Daten bleiben.",
@@ -487,14 +463,32 @@ mod tests {
             assert!(!Module::switch_label().is_empty());
             for m in MODULES {
                 let help = m.switch_help();
-                // Only where the own apps really stop does it say so.
+                // Off is off for every program, the own apps included (Q4).
+                assert!(help.contains(emberwick_core::app::DISPLAY_NAME), "{}: {help}", m.id);
+                // Only speech output says what the assistant does without it.
                 assert_eq!(
-                    help.contains(emberwick_core::app::DISPLAY_NAME),
-                    !m.in_process,
+                    help.contains(emberwick_core::app::ASSISTANT.get()),
+                    m.id == "tts",
                     "{}: {help}",
                     m.id
                 );
-                assert!(help.contains(emberwick_core::app::ASSISTANT.get()) || !matches!(m.id, "ocr" | "stt" | "tts"));
+            }
+        }
+        // Text and speech recognition say the same as every other module.
+        let app = emberwick_core::app::DISPLAY_NAME;
+        for (lang, standard) in [
+            (
+                emberwick_core::i18n::Lang::De,
+                format!("Aus: Kein Programm kann das Modul nutzen, auch {app} nicht. Modelle und Daten bleiben."),
+            ),
+            (
+                emberwick_core::i18n::Lang::En,
+                format!("Off: no program can use the module, {app} included. Models and data stay."),
+            ),
+        ] {
+            let _l = emberwick_core::i18n::scoped(lang);
+            for id in ["ocr", "stt", "embed"] {
+                assert_eq!(Module::by_id(id).unwrap().switch_help(), standard, "{id}");
             }
         }
     }
