@@ -251,8 +251,11 @@ export component ConfirmDialog inherits Rectangle {
     in property <string> text;
     in property <string> confirm-text: "OK";
     in property <bool> danger;
+    // A link under the text ("Lizenz lesen"), shown when set; opening it keeps the dialog.
+    in property <string> link-text;
     callback confirmed();
     callback cancelled();
+    callback link-clicked();
 
     background: Theme.overlay;
     // Swallows clicks so nothing behind the dialog reacts.
@@ -297,6 +300,14 @@ export component ConfirmDialog inherits Rectangle {
                     text: root.text;
                     wrap: word-wrap;
                     color: Theme.text;
+                }
+                if root.link-text != "": HorizontalLayout {
+                    alignment: start;
+                    IconButton {
+                        glyph: Glyph.open;
+                        text: root.link-text;
+                        clicked => { root.link-clicked(); }
+                    }
                 }
             }
             Rectangle {

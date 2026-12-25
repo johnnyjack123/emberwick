@@ -89,33 +89,44 @@ pub fn find(property: &str) -> Option<HWND> {
     search.found
 }
 
-/// The page a second start asks for, left on the running window as page + 1 under
-/// `{property}.Page`.
-fn page_property(property: &str) -> HSTRING {
-    HSTRING::from(format!("{property}.Page"))
+/// What a second start asks for (`key`: "Page", "Install"), left on the running window as
+/// value + 1 under `{property}.{key}`.
+fn request_property(property: &str, key: &str) -> HSTRING {
+    HSTRING::from(format!("{property}.{key}"))
 }
 
 /// Leaves `page` on the window tagged with `property`; it takes it with
 /// [`take_requested_page`] when it gets the focus. False if there is no such window.
 pub fn request_page(property: &str, page: i32) -> bool {
-    let Some(hwnd) = find(property) else {
-        return false;
-    };
-    set_page(hwnd, property, page);
-    true
-}
-
-fn set_page(hwnd: HWND, property: &str, page: i32) {
-    // SAFETY: a window of the running instance; the value is a number, not a handle.
-    unsafe {
-        let value = HANDLE(std::ptr::without_provenance_mut(page.max(0) as usize + 1));
-        let _ = SetPropW(hwnd, &page_property(property), Some(value));
-    }
+    request(property, "Page", page)
 }
 
 /// The page a second start asked for, once.
 pub fn take_requested_page(hwnd: HWND, property: &str) -> Option<i32> {
-    let name = page_property(property);
+    take_request(hwnd, property, "Page")
+}
+
+/// Leaves `value` (0 or more) under `key` on the window tagged with `property`; it takes it
+/// with [`take_request`] when it gets the focus. False if there is no such window.
+pub fn request(property: &str, key: &str, value: i32) -> bool {
+    let Some(hwnd) = find(property) else {
+        return false;
+    };
+    set_request(hwnd, property, key, value);
+    true
+}
+
+fn set_request(hwnd: HWND, property: &str, key: &str, value: i32) {
+    // SAFETY: a window of the running instance; the value is a number, not a handle.
+    unsafe {
+        let value = HANDLE(std::ptr::without_provenance_mut(value.max(0) as usize + 1));
+        let _ = SetPropW(hwnd, &request_property(property, key), Some(value));
+    }
+}
+
+/// What a second start left under `key`, once.
+pub fn take_request(hwnd: HWND, property: &str, key: &str) -> Option<i32> {
+    let name = request_property(property, key);
     // SAFETY: our own window; the property is a number, not a handle.
     unsafe {
         let value = GetPropW(hwnd, &name);
@@ -188,11 +199,17 @@ mod tests {
         .unwrap();
         let property = "Emberwick.Test.Pages";
         assert_eq!(take_requested_page(hwnd, property), None);
-        set_page(hwnd, property, 6);
+        set_request(hwnd, property, "Page", 6);
         assert_eq!(take_requested_page(hwnd, property), Some(6));
         assert_eq!(take_requested_page(hwnd, property), None);
-        set_page(hwnd, property, 0);
+        set_request(hwnd, property, "Page", 0);
         assert_eq!(take_requested_page(hwnd, property), Some(0));
+        // Another request travels beside the page and is taken on its own.
+        set_request(hwnd, property, "Page", 8);
+        set_request(hwnd, property, "Install", 3);
+        assert_eq!(take_request(hwnd, property, "Install"), Some(3));
+        assert_eq!(take_request(hwnd, property, "Install"), None);
+        assert_eq!(take_requested_page(hwnd, property), Some(8));
         // SAFETY: our window.
         unsafe {
             let _ = DestroyWindow(hwnd);
