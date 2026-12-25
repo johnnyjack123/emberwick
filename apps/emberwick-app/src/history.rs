@@ -196,6 +196,11 @@ fn copy(ui: &AppWindow, text: &str, done: &str) {
     }
 }
 
+/// After the settings were saved: whether new conversations are kept.
+pub fn set_enabled(ui: &AppWindow, enabled: bool) {
+    ui.global::<HistoryState>().set_disabled(!enabled);
+}
+
 /// Follows the saved setting; the open conversation is shown again with it.
 pub fn set_extended(ui: &AppWindow, extended: bool) {
     let reselect = with(|c| {

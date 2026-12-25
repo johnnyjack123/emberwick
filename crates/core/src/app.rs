@@ -29,6 +29,9 @@ pub const RUNTIME_DISPLAY_NAME: &str = "Emberwick Runtime";
 /// search must not borrow the name of Google's feature.
 pub const SCREEN_SEARCH: Text = Text::new("Bildschirmsuche", "Screen search");
 pub const ASSISTANT: Text = Text::new("Assistent", "Assistant");
+/// The search window on the launcher hotkey (`--launcher`). "Launcher" is jargon in
+/// German, and "Suche" alone is mistaken for Windows Search; the config keeps `[launcher]`.
+pub const LAUNCHER: Text = Text::new("Schnellsuche", "Quick search");
 
 /// Folder name under %APPDATA% / %LOCALAPPDATA%, credential prefix, autostart value name.
 pub const APP_ID: &str = "Emberwick";

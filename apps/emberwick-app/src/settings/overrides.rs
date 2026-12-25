@@ -104,20 +104,10 @@ const MILLISECONDS: Text = t("ms", "ms");
 /// Title and help of a section (or sub-section, by dotted path).
 pub fn section(path: &str) -> Option<(Text, Text)> {
     Some(match path {
-        "hotkeys" => (
-            t("Tastenkürzel", "Keyboard shortcuts"),
-            t(
-                "Womit Assistent und Bildschirmsuche starten.",
-                "What starts the assistant and screen search.",
-            ),
-        ),
-        "launcher" => (
-            t("Launcher", "Launcher"),
-            t(
-                "Ein Suchfenster für Apps, Dateien und Notizen.",
-                "A search window for apps, files and notes.",
-            ),
-        ),
+        // The pages bring their own headings (`layout`); these titles are what the items
+        // carry.
+        "hotkeys" => (t("Tastenkürzel", "Keyboard shortcuts"), NO_TEXT),
+        "launcher" => (app::LAUNCHER, NO_TEXT),
         "assistant" => (
             ASSISTANT,
             t(
@@ -137,94 +127,9 @@ pub fn section(path: &str) -> Option<(Text, Text)> {
         "assistant.providers.#.prices" => (t("Eigene Preisangaben", "Your own prices"), NO_TEXT),
         "speech" => (t("Spracherkennung", "Speech recognition"), RUNS_LOCALLY),
         "ocr" => (t("Texterkennung", "Text recognition"), RUNS_LOCALLY),
-        // On the screen search's own tab, under the text recognition.
+        // On the screen search's page, under the text recognition.
         "circle" => (t("Suche mit Google Lens", "Searching with Google Lens"), NO_TEXT),
         "history" => (t("Verlauf", "History"), NO_TEXT),
-        "runtime" => (
-            t(app::RUNTIME_DISPLAY_NAME, app::RUNTIME_DISPLAY_NAME),
-            t(
-                "Andere Programme, etwa eigene Skripte oder ein Obsidian-Plugin, können die \
-                 Module dieser App mitbenutzen. Nur dein Benutzerkonto hat Zugriff, und alles \
-                 läuft auf diesem Gerät.",
-                "Other programs, such as your own scripts or an Obsidian plugin, can use this \
-                 app's modules too. Only your user account has access, and everything runs on \
-                 this device.",
-            ),
-        ),
-        "runtime.ocr" => (
-            t("Modul Texterkennung", "Text recognition module"),
-            t(
-                "Abschalten behält die Modelle; sie bleiben für die Bildschirmsuche installiert.",
-                "Turning it off keeps the models; they stay installed for screen search.",
-            ),
-        ),
-        "runtime.stt" => (
-            t("Modul Spracherkennung", "Speech recognition module"),
-            t(
-                "Abschalten behält die Modelle; sie bleiben für den Assistenten installiert.",
-                "Turning it off keeps the models; they stay installed for the assistant.",
-            ),
-        ),
-        "runtime.embed" => (
-            t("Modul Einbettungen", "Embeddings module"),
-            t(
-                "Wandelt Texte in Vektoren um; die Notizsuche und andere Programme \
-                 nutzen es.",
-                "Turns texts into vectors; note search and other programs use it.",
-            ),
-        ),
-        "runtime.index" => (
-            t("Modul Notizsuche", "Note search module"),
-            t(
-                "Ein Programm sieht nur die Ordner, die du ihm freigegeben hast. Der Index \
-                 wird alle 15 Minuten aktualisiert, neue Notizen nur am Netzteil.",
-                "A program only sees the folders you shared with it. The index is updated \
-                 every 15 minutes, new notes only while plugged in.",
-            ),
-        ),
-        "runtime.photos" => (
-            t("Modul Fotosuche", "Photo search module"),
-            t(
-                "Findet Fotos in freigegebenen Ordnern nach ihrem Inhalt und vergibt Schlagwörter. \
-                 Neue Fotos werden nur am Netzteil eingelesen.",
-                "Finds photos in shared folders by what they show and tags them. New photos are \
-                 read only while plugged in.",
-            ),
-        ),
-        "runtime.tts" => (
-            t("Modul Sprachausgabe", "Speech output module"),
-            t(
-                "Liest Texte mit den eigenen Stimmen vor, Satz für Satz in ihrer Sprache, sonst mit \
-                 den Stimmen von Windows. Die Stimmen je Sprache stehen unter „Sprachausgabe“.",
-                "Reads text aloud with the own voices, sentence by sentence in its language, \
-                 otherwise with the Windows voices. The voices per language are on the Speech \
-                 output page.",
-            ),
-        ),
-        "runtime.wakeword" => (
-            t("Modul Weckwort", "Wake word module"),
-            t(
-                "Hört auf deine Weckwörter, lokal auf diesem Gerät, für die Programme, denen du sie \
-                 freigegeben hast; das Mikrofon ist nur offen, solange eines zuhört. Aufgenommen \
-                 und getestet werden sie im Fenster der Laufzeit, über „Neues aufnehmen“ oben.",
-                "Listens for your wake words, locally on this device, for the programs you shared \
-                 them with; the microphone is only open while one listens. You record and test \
-                 them in the runtime's window, through \"Record a new one\" above.",
-            ),
-        ),
-        "tts" => (
-            t("Sprachausgabe", "Speech output"),
-            t(
-                "Der Assistent liest Antworten lokal auf diesem Gerät vor: mit den eigenen Stimmen \
-                 (Pocket TTS), sobald sie geladen sind, sonst mit denen von Windows. Weitere \
-                 Windows-Stimmen kommen mit den Sprachpaketen von Windows (Einstellungen › Zeit \
-                 und Sprache › Sprache).",
-                "The assistant reads answers aloud locally on this device: with the own voices \
-                 (Pocket TTS) once they are downloaded, otherwise with the Windows ones. More \
-                 Windows voices come with the Windows language packs (Settings › Time & \
-                 language › Language).",
-            ),
-        ),
         "ui" => (t("Darstellung", "Appearance"), NO_TEXT),
         "general" => (t("Sprache und Start", "Language and startup"), NO_TEXT),
         _ => return None,
@@ -311,7 +216,7 @@ pub fn field(path: &str) -> FieldOverride {
             ..o()
         },
         "launcher.enabled" => FieldOverride {
-            label: Some(t("Launcher verwenden", "Use the launcher")),
+            label: Some(app::LAUNCHER),
             help: Some(t(
                 "Ein Suchfenster in der Bildschirmmitte: tippen, mit den Pfeiltasten wählen, mit \
                  der Eingabetaste öffnen. Strg+Eingabe öffnet den Ordner, Esc schließt.",
@@ -322,11 +227,11 @@ pub fn field(path: &str) -> FieldOverride {
             ..o()
         },
         "launcher.hotkey" => FieldOverride {
-            label: Some(t("Tastenkürzel des Launchers", "Launcher shortcut")),
+            label: Some(t("Tastenkürzel der Schnellsuche", "Quick search shortcut")),
             help: Some(t(
-                "Öffnet den Launcher; ein zweiter Druck schließt ihn. Auf „Aufnehmen“ klicken und \
-                 die Tasten drücken, z. B. Alt+Leertaste.",
-                "Opens the launcher; pressing it again closes it. Select \"Record\" and press the \
+                "Öffnet die Schnellsuche; ein zweiter Druck schließt sie. Auf „Aufnehmen“ klicken \
+                 und die Tasten drücken, z. B. Alt+Leertaste.",
+                "Opens quick search; pressing it again closes it. Select \"Record\" and press the \
                  keys, for example Alt+Space.",
             )),
             glyph: KEYBOARD,
@@ -354,8 +259,8 @@ pub fn field(path: &str) -> FieldOverride {
         "launcher.notes" => FieldOverride {
             label: Some(t("Notizen", "Notes")),
             help: Some(t(
-                "Notizen nach ihrer Bedeutung, in den Ordnern oben.",
-                "Notes by their meaning, in the folders above.",
+                "Notizen nach ihrer Bedeutung, in den Notizordnern unten.",
+                "Notes by their meaning, in the note folders below.",
             )),
             glyph: NOTE,
             ..o()
@@ -363,8 +268,8 @@ pub fn field(path: &str) -> FieldOverride {
         "launcher.photos" => FieldOverride {
             label: Some(t("Fotos", "Photos")),
             help: Some(t(
-                "Fotos nach ihrem Inhalt, in den Ordnern auf der Seite „Fotos“; als Vorschaubilder.",
-                "Photos by what they show, in the folders on the Photos page; as thumbnails.",
+                "Fotos nach ihrem Inhalt, in den Fotoordnern unten; als Vorschaubilder.",
+                "Photos by what they show, in the photo folders below; as thumbnails.",
             )),
             glyph: PHOTO,
             ..o()
@@ -631,7 +536,11 @@ pub fn field(path: &str) -> FieldOverride {
         },
         "assistant.voice_de" => FieldOverride {
             label: Some(t("Stimme für Deutsch", "Voice for German")),
-            help: Some(NO_TEXT),
+            // Q1: the same automatic choice the runtime makes for every program.
+            help: Some(t(
+                "Automatisch: die erste eigene Stimme der Sprache, sonst die Standardstimme von Windows.",
+                "Automatic: the first own voice of the language, otherwise Windows' default voice.",
+            )),
             glyph: SPEAKER,
             control: Some(Control::Voice(Lang::De)),
             ..o()
@@ -713,10 +622,12 @@ pub fn field(path: &str) -> FieldOverride {
         "ocr.engine" => FieldOverride {
             label: Some(t("Verfahren", "Engine")),
             help: Some(t(
-                "PaddleOCR braucht das Modul Texterkennung (unter „Benötigte Module“); die \
-                 Windows-Texterkennung ist in Windows enthalten.",
-                "PaddleOCR needs the text recognition module (under \"Required modules\"); \
-                 Windows text recognition comes with Windows.",
+                "Gilt auch, wenn der Assistent den Bildschirm liest. PaddleOCR braucht das Modul \
+                 Texterkennung (oben unter „Benötigte Module“); die Windows-Texterkennung ist in \
+                 Windows enthalten.",
+                "Also applies when the assistant reads the screen. PaddleOCR needs the text \
+                 recognition module (above, under \"Required modules\"); Windows text recognition \
+                 comes with Windows.",
             )),
             glyph: TEXT,
             ..o()

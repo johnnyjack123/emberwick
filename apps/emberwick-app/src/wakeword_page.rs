@@ -1,7 +1,6 @@
 //! The assistant's wake word: the Weckwort page (which of the user's wake words opens the
 //! assistant, the switch that asks for consent, only on mains power, the state with the
-//! microphone, and what the assistant may do) and its summary on the Assistent page
-//! (`docs/ui-plan.md`, 4.3.1).
+//! microphone, and what the assistant may do) (`docs/ui-plan.md`, 4.3.1).
 //!
 //! The phrases live in the runtime and belong to the user, not to this app. Recording,
 //! testing, the statistics and revoking are in the runtime's window, which this page
@@ -342,15 +341,6 @@ fn consents_text(p: Option<&Phrase>) -> String {
     )
 }
 
-/// The Assistent page's line: the state with the phrase, or that there is none yet.
-fn summary(v: &View, p: Option<&Phrase>, any: bool) -> String {
-    match p {
-        Some(p) if v.switch => format!("{} · „{}“", v.state, p.name),
-        _ if !any => tr!("Noch kein Weckwort", "No wake word yet").into(),
-        _ => v.state.clone(),
-    }
-}
-
 /// The microphone as the runtime reports it for the wake word, else as this program
 /// reads the switches of the background process (the runtime runs as `emberwick.exe`).
 fn microphone_of(status: Option<&Value>, demo: bool) -> Option<MicAccess> {
@@ -428,12 +418,6 @@ pub fn init(ui: &AppWindow, config: &Config, demo: bool) {
     let w = ui.as_weak();
     state.on_open_programs(move || open_manager(&w.unwrap(), MANAGER_PROGRAMS));
     let w = ui.as_weak();
-    state.on_open_wake_page(move || {
-        let ui = w.unwrap();
-        ui.global::<crate::AppState>().set_page(crate::page::WAKEWORD);
-        crate::page_changed(&ui, crate::page::WAKEWORD);
-    });
-    let w = ui.as_weak();
     state.on_dismiss_status(move || status(&w.unwrap(), "", Severity::Info));
 }
 
@@ -472,7 +456,6 @@ fn show(ui: &AppWindow) {
         state.set_mic_help(help.into());
         state.set_mic_blocked(blocked);
         state.set_consents(consents_text(chosen).into());
-        state.set_summary(summary(&v, chosen, !p.phrases.is_empty()).into());
     });
 }
 
@@ -482,8 +465,7 @@ fn status(ui: &AppWindow, text: &str, severity: Severity) {
     state.set_status_severity(severity as i32);
 }
 
-/// The Weckwort page or the Assistent page is shown, or the window got the focus back
-/// on one of them (perhaps after recording in the runtime's window): read again.
+/// The Weckwort page is shown: read again.
 pub fn page_shown(ui: &AppWindow) {
     refresh(ui);
 }
@@ -491,7 +473,7 @@ pub fn page_shown(ui: &AppWindow) {
 /// The window got the focus back: the user may have recorded or revoked in the runtime's
 /// window.
 pub fn refocused(ui: &AppWindow, page: i32) {
-    if matches!(page, crate::page::WAKEWORD | crate::page::ASSISTANT) {
+    if page == crate::page::WAKEWORD {
         refresh(ui);
     }
 }
@@ -1010,7 +992,6 @@ mod tests {
         f.listening = Some(&listening);
         let v = view(&f);
         assert_eq!((v.switch, v.choice, v.state.as_str(), v.tone), (true, Some(0), "Hört zu", GOOD));
-        assert_eq!(summary(&v, Some(&list[0]), true), "Hört zu · „Hey Pilo“");
 
         // Before the background process subscribed.
         f.listening = None;
@@ -1101,7 +1082,6 @@ mod tests {
         assert!(v.help.contains("warte dann kurz"), "no audio: {}", v.help);
         assert_eq!(consents_text(Some(&list[0])), "Erfährt vom Weckwort ✓ · Hört danach zu ✗");
         assert_eq!(consents_text(None), "");
-        assert_eq!(summary(&view(&facts(&[], &wake(false, "", ""))), None, false), "Noch kein Weckwort");
     }
 
     #[test]

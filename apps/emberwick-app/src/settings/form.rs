@@ -42,31 +42,73 @@ impl ModelInfo for NoCatalog {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Voices {
     pub list: Vec<emberwick_tts::Voice>,
-    /// Name of the voice that speaks a language when none is chosen.
-    pub default_de: Option<String>,
-    pub default_en: Option<String>,
+    /// The voice that speaks a language when none is chosen (Q1: the first own voice of
+    /// the language, else Windows' default).
+    pub default_de: Option<emberwick_tts::Voice>,
+    pub default_en: Option<emberwick_tts::Voice>,
 }
 
 impl Voices {
-    /// The local voices (Pocket TTS, listed from their packages) and Windows' voices;
-    /// empty if Windows fails.
+    /// The local voices (Pocket TTS, listed from their packages) and Windows' voices, as
+    /// this program sees them; empty if Windows fails.
     pub fn installed() -> Voices {
-        let name = |lang| emberwick_tts::default_voice(lang).ok().flatten().map(|v| v.name);
+        let default = |lang| emberwick_tts::default_voice(lang).ok().flatten();
         Voices {
             list: emberwick_tts::voices().unwrap_or_default(),
-            default_de: name(Lang::De),
-            default_en: name(Lang::En),
+            default_de: default(Lang::De),
+            default_en: default(Lang::En),
         }
     }
 
-    /// `(id, label)` of each option of a voice field: the default first (empty id).
+    /// The answer of the runtime's `tts.voices`: the voices every program can choose
+    /// and the automatic choice per language. `None` if it doesn't read as one.
+    pub fn from_runtime(answer: &serde_json::Value) -> Option<Voices> {
+        let list: Vec<emberwick_tts::Voice> = answer["voices"]
+            .as_array()?
+            .iter()
+            .filter_map(|v| {
+                // Engines this build doesn't know can't be previewed or named.
+                let engine = match v["engine"].as_str()? {
+                    e if e == emberwick_tts::pocket::ENGINE => emberwick_tts::pocket::ENGINE,
+                    e if e == emberwick_tts::onecore::ENGINE => emberwick_tts::onecore::ENGINE,
+                    _ => return None,
+                };
+                Some(emberwick_tts::Voice {
+                    id: v["id"].as_str()?.to_string(),
+                    engine,
+                    language: v["language"].as_str()?.to_string(),
+                    name: v["name"].as_str()?.to_string(),
+                    gender: match v["gender"].as_str() {
+                        Some("female") => emberwick_tts::Gender::Female,
+                        Some("male") => emberwick_tts::Gender::Male,
+                        _ => emberwick_tts::Gender::Unknown,
+                    },
+                })
+            })
+            .collect();
+        let default = |lang: Lang| {
+            let id = answer["defaults"][lang.code()].as_str()?;
+            list.iter().find(|v| v.id == id).cloned()
+        };
+        Some(Voices {
+            default_de: default(Lang::De),
+            default_en: default(Lang::En),
+            list,
+        })
+    }
+
+    /// `(id, label)` of each option of a voice field: the automatic choice first (empty
+    /// id), then the own voices, then Windows' own.
     pub fn options(&self, lang: Lang) -> Vec<(String, String)> {
         let default = match lang {
             Lang::De => &self.default_de,
             Lang::En => &self.default_en,
         };
         let first = match default {
-            Some(name) => tr!("Standard ({name})", "Default ({name})", name = name),
+            Some(v) if v.engine == emberwick_tts::pocket::ENGINE => {
+                tr!("Automatisch ({name})", "Automatic ({name})", name = v.name)
+            }
+            Some(v) => tr!("Automatisch (Windows: {name})", "Automatic (Windows: {name})", name = v.name),
             None => tr!("Keine Stimme installiert", "No voice installed").to_string(),
         };
         let mut voices: Vec<&emberwick_tts::Voice> = self
@@ -353,25 +395,6 @@ impl Form {
         self.editing = self.active_index().unwrap_or(0);
     }
 
-    /// After Foundry Local was set up: entry `id` (or a new one, if it was
-    /// removed meanwhile) points at it and answers.
-    pub fn foundry_ready(&mut self, id: &str) {
-        let index = match self.providers().iter().position(|p| p.id == id) {
-            Some(i) => i,
-            None => {
-                self.add_provider(NewProvider::Preset(Preset::FoundryLocal));
-                self.providers().len() - 1
-            }
-        };
-        let preset = Provider::from_preset(Preset::FoundryLocal, id);
-        let at = |field: &str| format!("assistant.providers.{index}.{field}");
-        set(&mut self.work, &at("base_url"), toml::Value::String(preset.base_url));
-        set(&mut self.work, &at("model"), toml::Value::String(preset.model));
-        set(&mut self.work, &at("local_server"), toml::Value::String(LocalServer::Foundry.as_str().into()));
-        self.raw.retain(|path, _| !path.starts_with(&at("")));
-        self.activate(index);
-    }
-
     /// Ids of saved providers the working copy no longer has: their keys go
     /// with them when the change is saved.
     pub fn removed_providers(&self) -> Vec<String> {
@@ -510,7 +533,7 @@ impl Form {
     pub fn is_shown(&self, item: &Item) -> bool {
         let key = match item {
             Item::Section { .. } | Item::Providers => return true,
-            Item::FoundrySetup => {
+            Item::LocalModel => {
                 return self
                     .editing_provider()
                     .is_some_and(|p| p.local_server() == LocalServer::Foundry);
@@ -620,10 +643,10 @@ impl Form {
                 }
                 if options.len() == 1 {
                     row.note = tr!(
-                        "Stimmen kommen mit dem Sprachpaket in den Windows-Einstellungen (Zeit und Sprache › Sprache).",
-                        "Voices come with the language pack in the Windows settings (Time & language › Language)."
-                    )
-                    .to_string();
+                        "Stimmen kommen mit dem Sprachpaket in den Windows-Einstellungen (Zeit und Sprache › Sprache). Eigene Stimmen lädst du in {runtime}, über die Zeile „Sprachausgabe“ oben.",
+                        "Voices come with the language pack in the Windows settings (Time & language › Language). You get own voices in {runtime}, through the Speech output line above.",
+                        runtime = emberwick_core::app::RUNTIME_DISPLAY_NAME
+                    );
                     row.note_kind = 2;
                 }
                 return row;
@@ -770,13 +793,25 @@ impl Form {
             return (String::new(), 0);
         }
         match emberwick_net::foundry::loopback_port(&p.base_url) {
-            Some(port) => (
+            // {Runtime} sets this port when it installs the model (7.5).
+            Some(port) if port == emberwick_core::config::FOUNDRY_PORT => (
                 tr!(
-                    "Foundry Local muss auf Port {port} eingestellt sein; „Foundry Local einrichten“ erledigt das.",
-                    "Foundry Local must be set to port {port}; \"Set up Foundry Local\" does that.",
-                    port = port
+                    "Foundry Local muss auf Port {port} eingestellt sein; das erledigt {runtime}, wenn es das Modell lädt.",
+                    "Foundry Local must be set to port {port}; {runtime} does that when it gets the model.",
+                    port = port,
+                    runtime = emberwick_core::app::RUNTIME_DISPLAY_NAME
                 ),
                 0,
+            ),
+            Some(port) => (
+                tr!(
+                    "{runtime} stellt Foundry Local auf Port {default} ein. Für Port {port} stellst du Foundry Local selbst um: foundry config set port {port}",
+                    "{runtime} sets Foundry Local to port {default}. For port {port}, change Foundry Local yourself: foundry config set port {port}",
+                    runtime = emberwick_core::app::RUNTIME_DISPLAY_NAME,
+                    default = emberwick_core::config::FOUNDRY_PORT,
+                    port = port
+                ),
+                2,
             ),
             None => (
                 tr!(
@@ -1001,7 +1036,7 @@ mod tests {
                 voice("de-AT", "Michael"),
                 voice("de-DE", "Hedda"),
             ],
-            default_de: Some("Katja".into()),
+            default_de: Some(voice("de-DE", "Katja")),
             default_en: None,
         };
         let labels: Vec<String> = form
@@ -1012,7 +1047,7 @@ mod tests {
             .collect();
         assert_eq!(
             labels,
-            ["Standard (Katja)", "Hedda", "Katja", "Michael (de-AT)"]
+            ["Automatisch (Windows: Katja)", "Hedda", "Katja", "Michael (de-AT)"]
         );
         assert_eq!(form.row("assistant.voice_de", &NoCatalog).choice, 0);
         form.set_choice("assistant.voice_de", 1);
@@ -1038,9 +1073,31 @@ mod tests {
         let mut george = voice("de-DE", "George");
         george.engine = emberwick_tts::pocket::ENGINE;
         george.id = "pocket:de-DE:george".into();
-        form.voices.list = vec![voice("de-DE", "Hedda"), george];
+        form.voices.list = vec![voice("de-DE", "Hedda"), george.clone()];
+        form.voices.default_de = Some(george);
         let labels: Vec<String> = form.voices.options(Lang::De).into_iter().map(|(_, l)| l).collect();
-        assert_eq!(labels[1..], ["George", "Hedda · Windows"]);
+        assert_eq!(labels, ["Automatisch (George)", "George", "Hedda · Windows"]);
+    }
+
+    #[test]
+    fn the_voices_come_from_the_runtime() {
+        let answer = serde_json::json!({
+            "voices": [
+                {"id": "pocket:de-DE:george", "name": "George", "language": "de-DE", "gender": "male", "engine": "pocket"},
+                {"id": "onecore:en-US:Aria", "name": "Aria", "language": "en-US", "gender": "female", "engine": "onecore"},
+                {"id": "x:de-DE:Neu", "name": "Neu", "language": "de-DE", "gender": "unknown", "engine": "kommt-noch"}
+            ],
+            "defaults": {"de": "pocket:de-DE:george", "en": "onecore:en-US:Aria"}
+        });
+        let v = Voices::from_runtime(&answer).unwrap();
+        assert_eq!(v.list.len(), 2, "an unknown engine is left out");
+        assert_eq!(v.default_de.as_ref().map(|v| v.name.as_str()), Some("George"));
+        let _de = emberwick_core::i18n::scoped(Lang::De);
+        assert_eq!(v.options(Lang::De)[0].1, "Automatisch (George)");
+        assert_eq!(v.options(Lang::En)[0].1, "Automatisch (Windows: Aria)");
+        assert_eq!(Voices::from_runtime(&serde_json::json!({"x": 1})), None);
+        let none = Voices::from_runtime(&serde_json::json!({"voices": [], "defaults": {"de": null}})).unwrap();
+        assert_eq!(none.options(Lang::De)[0].1, "Keine Stimme installiert");
     }
 
     struct Fake;
@@ -1143,24 +1200,22 @@ mod tests {
     }
 
     #[test]
-    fn launcher_settings_go_to_the_search_page() {
+    fn launcher_settings_go_to_quick_search_and_its_shortcut_to_general() {
         use crate::settings::layout::{Block, blocks};
-        let is_launcher = |i: &Item| blocks(i).contains(&Block::Launcher);
         let form = Form::new(&Config::default());
-        let on_search: Vec<&str> = form
-            .items
-            .iter()
-            .filter(|i| is_launcher(i))
-            .filter_map(|i| match i {
-                Item::Field(f) => Some(f.path.as_str()),
-                _ => None,
-            })
-            .collect();
+        let in_block = |block: Block| -> Vec<&str> {
+            form.items
+                .iter()
+                .filter(|i| blocks(i) == [block])
+                .filter_map(|i| match i {
+                    Item::Field(f) if f.path.starts_with("launcher.") => Some(f.path.as_str()),
+                    _ => None,
+                })
+                .collect()
+        };
         assert_eq!(
-            on_search,
+            in_block(Block::Sources),
             [
-                "launcher.enabled",
-                "launcher.hotkey",
                 "launcher.apps",
                 "launcher.files",
                 "launcher.notes",
@@ -1169,14 +1224,7 @@ mod tests {
                 "launcher.web_search"
             ]
         );
-        assert!(form.items.iter().any(|i| matches!(i, Item::Section { key, .. } if key == "launcher")));
-        assert!(
-            !form
-                .items
-                .iter()
-                .filter(|i| !is_launcher(i))
-                .any(|i| matches!(i, Item::Field(f) if f.path.starts_with("launcher")))
-        );
+        assert_eq!(in_block(Block::Shortcuts), ["launcher.enabled", "launcher.hotkey"]);
     }
 
     #[test]
@@ -1272,27 +1320,23 @@ mod tests {
     }
 
     #[test]
-    fn foundry_setup_fills_in_its_entry() {
+    fn the_local_model_shows_under_a_foundry_entry() {
         let mut form = Form::new(&Config::default());
-        assert!(!form.is_shown(&Item::FoundrySetup), "OpenRouter has no local server");
+        assert!(!form.is_shown(&Item::LocalModel), "OpenRouter has no local server");
         form.add_provider(NewProvider::Preset(Preset::FoundryLocal));
-        assert!(form.is_shown(&Item::FoundrySetup));
+        assert!(form.is_shown(&Item::LocalModel));
         assert!(!form.is_shown(&Item::ApiKey(KeyCard::Provider)), "nothing to sign in to");
+        let entry = form.editing_provider().unwrap();
+        assert_eq!(
+            (entry.base_url.as_str(), entry.model.as_str()),
+            ("http://127.0.0.1:5273/v1", "phi-4-mini"),
+            "the preset is complete without a setup"
+        );
+        let note = form.row("assistant.providers.1.base_url", &NoCatalog).note;
+        assert!(note.contains(emberwick_core::app::RUNTIME_DISPLAY_NAME), "{note}");
         form.set_text("assistant.providers.1.base_url", "http://127.0.0.1:9999/v1");
-        form.set_text("assistant.providers.1.model", "");
-        form.foundry_ready("openai");
-        let p = form.config().unwrap().assistant;
-        assert_eq!(p.active, "openai");
-        let entry = p.active_provider().unwrap();
-        assert_eq!((entry.base_url.as_str(), entry.model.as_str()), ("http://127.0.0.1:5273/v1", "phi-4-mini"));
-        assert!(!form.has_errors(&NoCatalog), "the typed empty model is gone");
-
-        // Removed meanwhile: a new entry takes its place.
-        form.remove_provider(1);
-        form.foundry_ready("openai");
-        assert_eq!(form.providers().len(), 2);
-        assert_eq!(form.active_index(), Some(1));
-        assert_eq!(form.providers()[1].local_server, LocalServer::Foundry);
+        let row = form.row("assistant.providers.1.base_url", &NoCatalog);
+        assert!(row.note.contains("9999") && row.note_kind == 2, "{row:?}");
     }
 
     #[test]

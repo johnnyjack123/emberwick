@@ -10,23 +10,11 @@ msgstr ""
 msgid "Verlauf"
 msgstr "History"
 
-msgid "Spracherkennung"
-msgstr "Speech recognition"
-
-msgid "Sprachausgabe"
-msgstr "Speech output"
-
-msgid "Fotos"
-msgstr "Photos"
-
 msgid "Allgemein"
 msgstr "General"
 
 msgid "Info"
 msgstr "About"
-
-msgid "Suche"
-msgstr "Search"
 
 # history.slint
 msgid "Nachricht kopieren"
@@ -66,20 +54,8 @@ msgstr "{} in the background"
 msgid "Starten"
 msgstr "Start"
 
-msgid "Antworten kommen von einem Sprachmodell: über OpenRouter, direkt bei Anthropic oder von einem Dienst mit OpenAI-kompatibler Schnittstelle, auch lokal auf diesem Gerät. Auf Wunsch recherchiert der Assistent im Web. Spracheingabe, Vorlesen und das Weckwort haben eigene Seiten."
-msgstr "Answers come from a language model: through OpenRouter, directly from Anthropic, or from a service with an OpenAI-compatible API, also locally on this device. If you like, the assistant researches on the web. Voice input, reading aloud and the wake word have their own pages."
-
 msgid "Markiere etwas auf dem Bildschirm, um seinen Text zu übernehmen oder danach zu suchen. Der Text wird auf diesem Gerät erkannt."
 msgstr "Select something on the screen to take its text or search for it. The text is recognized on this device."
-
-msgid "Die Spracheingabe des Assistenten. Erkannt wird auf diesem Gerät; deine Stimme verlässt es nicht."
-msgstr "Voice input for the assistant. Recognition runs on this device; your voice never leaves it."
-
-msgid "Der Assistent liest Antworten vor, lokal auf diesem Gerät."
-msgstr "The assistant reads answers aloud, locally on this device."
-
-msgid "Diese App ist für deine eigenen Funktionen. Welche anderen Programme die {} nutzen und welche Ordner sie sehen dürfen, verwaltest du in der App „{}“."
-msgstr "This app is for your own features. Which other programs use the {} and which folders they may see, you manage in the {} app."
 
 msgid "Version {}"
 msgstr "Version {}"
@@ -97,7 +73,6 @@ msgstr "Open"
 msgid "Kopieren"
 msgstr "Copy"
 
-
 msgid "Abbrechen"
 msgstr "Cancel"
 
@@ -107,9 +82,6 @@ msgstr "Check"
 # settings.slint
 msgid "Hinzufügen …"
 msgstr "Add…"
-
-msgid "Einrichten …"
-msgstr "Set up…"
 
 msgid "Noch kein Anbieter. Ohne Anbieter kann der Assistent nicht antworten."
 msgstr "No provider yet. Without one, the assistant can't answer."
@@ -227,17 +199,8 @@ msgstr "Open in File Explorer"
 msgid "Aus der Notizsuche entfernen"
 msgstr "Remove from the notes search"
 
-msgid "Der Launcher findet Apps, Dateien, Notizen und Fotos von überall: Tastenkürzel drücken, tippen, mit der Eingabetaste öffnen."
-msgstr "The launcher finds apps, files, notes and photos from anywhere: press the shortcut, type, open with Enter."
-
 msgid "Tastenkürzel belegt"
 msgstr "Shortcut taken"
-
-msgid "Ordner für die Notizsuche"
-msgstr "Folders for the notes search"
-
-msgid "Notizen in diesen Ordnern findet der Launcher nach ihrer Bedeutung, nicht nur nach Wörtern. Sie werden auf diesem Gerät indexiert und alle 15 Minuten abgeglichen; neue Notizen nur am Netzteil."
-msgstr "The launcher finds notes in these folders by their meaning, not just by their words. They're indexed on this device and synced every 15 minutes; new notes only while plugged in."
 
 msgid "Beim Einbetten zählt der Fortschritt Textabschnitte, nicht Notizen: Jede Notiz wird in Abschnitte geteilt, und jeder bekommt einen eigenen Vektor. Darum sind es mehr Abschnitte als Notizen."
 msgstr "While embedding, the progress counts text sections, not notes: each note is split into sections, and each gets a vector of its own. That's why there are more sections than notes."
@@ -260,9 +223,6 @@ msgstr "Sync all"
 msgid "Neu laden"
 msgstr "Reload"
 
-msgid "Der Launcher findet Fotos nach dem, was sie zeigen, und nach Schlagwörtern. Alles läuft auf diesem Gerät; deine Fotos verlassen es nie."
-msgstr "The launcher finds photos by what they show and by tags. Everything runs on this device; your photos never leave it."
-
 # wakeword.slint
 msgid "Weckwort"
 msgstr "Wake word"
@@ -276,12 +236,6 @@ msgstr "On battery the assistant doesn't listen for the wake word."
 msgid "Aus der Fotosuche entfernen"
 msgstr "Remove from the photo search"
 
-msgid "Ordner für die Fotosuche"
-msgstr "Folders for the photo search"
-
-msgid "Fotos in diesen Ordnern findet der Launcher nach dem, was sie zeigen („Hund am Strand“), und nach Schlagwörtern. Die Fotos werden nur gelesen, nie verändert; neue werden am Netzteil eingelesen, die neuesten zuerst."
-msgstr "The launcher finds photos in these folders by what they show (\"dog on the beach\") and by tags. The photos are only read, never changed; new ones are read while plugged in, newest first."
-
 msgid "Noch keine Fotoordner. Füge zum Beispiel deinen Bilder-Ordner hinzu."
 msgstr "No photo folders yet. Add your Pictures folder, for example."
 
@@ -290,9 +244,6 @@ msgstr "Waiting for your permission… A window of {} asks whether the photos in
 
 msgid "Fotoordner hinzufügen …"
 msgstr "Add photo folder…"
-
-msgid "Modelle und Lizenzen"
-msgstr "Models and licences"
 
 msgid "Benötigte Module"
 msgstr "Required modules"
@@ -345,8 +296,68 @@ msgstr "While the assistant listens for the wake word, the microphone is open an
 msgid "Mikrofon"
 msgstr "Microphone"
 
-msgid "Welches deiner Weckwörter den Assistenten öffnet, ob er darauf hört und was er dabei darf."
-msgstr "Which of your wake words opens the assistant, whether it listens for it, and what it may do."
-
 msgid "Für die Spracheingabe öffnet der Assistent das Mikrofon, solange du sprichst; Windows zeigt dann sein Symbol in der Taskleiste."
 msgstr "For voice input the assistant opens the microphone while you speak; Windows then shows its icon in the taskbar."
+
+msgid "Antworten"
+msgstr "Answers"
+
+msgid "Sprache"
+msgstr "Speech"
+
+msgid "Ändern"
+msgstr "Change"
+
+msgid "Der Assistent beantwortet Fragen, auf Wunsch zu dem, was auf dem Bildschirm ist. Die Antworten kommen von einem Sprachmodell: über OpenRouter, direkt bei Anthropic, von einem Dienst mit OpenAI-kompatibler Schnittstelle oder auf diesem Gerät."
+msgstr "The assistant answers questions, if you like about what's on the screen. The answers come from a language model: through OpenRouter, directly from Anthropic, from a service with an OpenAI-compatible API, or on this device."
+
+msgid "Was der Assistent hört und wie er dir antwortet. Erkannt und vorgelesen wird auf diesem Gerät; deine Stimme verlässt es nicht."
+msgstr "What the assistant hears and how it answers you. Speech is recognized and read aloud on this device; your voice never leaves it."
+
+msgid "Spracheingabe"
+msgstr "Voice input"
+
+msgid "Vorlesen"
+msgstr "Reading aloud"
+
+msgid "Was für alle Apps von {} gilt."
+msgstr "What applies to all apps of {}."
+
+msgid "Tastenkürzel"
+msgstr "Keyboard shortcuts"
+
+msgid "Womit du {}, {} und {} öffnest. Jede dieser Seiten zeigt unter „Öffnen mit“, was hier eingestellt ist."
+msgstr "What opens {}, {} and {}. Each of these pages shows what's set here under \"Open with\"."
+
+msgid "Darstellung"
+msgstr "Appearance"
+
+msgid "Die lokale KI, die {} nutzt, ist ein eigenes Programm. Dort lädst du Modelle, schaltest Module ein und aus und siehst, welche Programme was dürfen."
+msgstr "The local AI that {} uses is a program of its own. There you get models, turn modules on and off, and see which programs may do what."
+
+msgid "Details kopieren"
+msgstr "Copy details"
+
+msgid "Einstellungen"
+msgstr "Settings"
+
+msgid "Findet Apps, Dateien, Notizen und Fotos von überall: Tastenkürzel drücken, tippen, mit der Eingabetaste öffnen."
+msgstr "Finds apps, files, notes and photos from anywhere: press the shortcut, type, open with Enter."
+
+msgid "Im Explorer: Rechtsklick auf einen Ordner › „{}“"
+msgstr "In File Explorer: right-click a folder › \"{}\""
+
+msgid "Was gefunden wird"
+msgstr "What it finds"
+
+msgid "Notizordner"
+msgstr "Note folders"
+
+msgid "Notizen in diesen Ordnern findet die Schnellsuche nach ihrer Bedeutung, nicht nur nach Wörtern. Beim Hinzufügen fragt {}, ob {} den Ordner lesen darf. Gelesen wird nur, nie verändert; abgeglichen wird alle 15 Minuten, neue Notizen werden am Netzteil eingelesen."
+msgstr "Quick search finds notes in these folders by their meaning, not just by words. When you add one, {} asks whether {} may read the folder. It's only read, never changed; it's synced every 15 minutes, and new notes are read while plugged in."
+
+msgid "Fotoordner"
+msgstr "Photo folders"
+
+msgid "Fotos in diesen Ordnern findet die Schnellsuche nach dem, was sie zeigen („Hund am Strand“), und nach Schlagwörtern. Die Fotos werden nur gelesen, nie verändert, und verlassen dieses Gerät nie; neue werden am Netzteil eingelesen, die neuesten zuerst."
+msgstr "Quick search finds photos in these folders by what they show (\"dog on the beach\") and by tags. The photos are only read, never changed, and never leave this device; new ones are read while plugged in, the newest first."

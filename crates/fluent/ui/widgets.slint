@@ -171,10 +171,16 @@ export component InfoBar inherits Rectangle {
 }
 
 // Entry of the navigation pane, with the accent pill of the selected item.
+// An entry of a navigation pane. A sub-page entry is indented; an entry with sub-pages
+// shows whether they are open (`expander`: 0 none, 1 closed, 2 open); `trailing-glyph`
+// marks an entry that opens another window.
 export component NavItem inherits Rectangle {
     in property <string> glyph;
     in property <string> text;
     in property <bool> selected;
+    in property <length> indent: 0px;
+    in property <int> expander: 0;
+    in property <string> trailing-glyph;
     callback clicked();
 
     height: 40px;
@@ -218,7 +224,8 @@ export component NavItem inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: 16px;
+        padding-left: 16px + root.indent;
+        padding-right: 12px;
         spacing: 14px;
         Icon {
             glyph: root.glyph;
@@ -228,6 +235,15 @@ export component NavItem inherits Rectangle {
             text: root.text;
             vertical-alignment: center;
             color: Theme.text;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        if root.expander != 0 || root.trailing-glyph != "": Icon {
+            glyph: root.expander == 1 ? Glyph.chevron-down : root.expander == 2 ? Glyph.chevron-up : root.trailing-glyph;
+            font-size: 12px;
+            color: Theme.text-secondary;
+            width: 16px;
+            horizontal-stretch: 0;
         }
     }
 }

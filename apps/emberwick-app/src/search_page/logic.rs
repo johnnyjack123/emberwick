@@ -512,13 +512,13 @@ pub fn message(f: &Failure, op: Op) -> String {
             app = DISPLAY_NAME
         ),
         code::MODULE_DISABLED if op == Op::AddPhotos => tr!(
-            "Die Fotosuche ist abgeschaltet (unten auf dieser Seite, unter {runtime}).",
-            "Photo search is turned off (at the bottom of this page, under {runtime}).",
+            "Die Fotosuche ist ausgeschaltet. Eingeschaltet wird sie in {runtime}: oben unter „Benötigte Module“.",
+            "Photo search is turned off. You turn it on in {runtime}: above, under Required modules.",
             runtime = RUNTIME_DISPLAY_NAME
         ),
         code::MODULE_DISABLED => tr!(
-            "Die Notizsuche ist abgeschaltet (unten auf der Seite „Suche“, unter {runtime}).",
-            "Note search is turned off (at the bottom of the Search page, under {runtime}).",
+            "Die Notizsuche ist ausgeschaltet. Eingeschaltet wird sie in {runtime}: oben unter „Benötigte Module“.",
+            "Note search is turned off. You turn it on in {runtime}: above, under Required modules.",
             runtime = RUNTIME_DISPLAY_NAME
         ),
         code::METHOD_NOT_FOUND => tr!(
@@ -546,7 +546,7 @@ pub fn message(f: &Failure, op: Op) -> String {
 pub struct ModelState {
     pub name: String,
     pub text: String,
-    /// 0 ready, 1 missing or incomplete (downloaded further down the tab), 2 switched off.
+    /// 0 ready, 1 missing or incomplete (installed in {Runtime}), 2 switched off.
     pub state: i32,
 }
 
@@ -560,8 +560,8 @@ pub fn model_state(config: &Config, models_dir: &Path) -> ModelState {
         return ModelState {
             name,
             text: tr!(
-                "Die Notizsuche ist abgeschaltet (unten auf dieser Seite, unter {runtime}). Der Launcher findet Notizen dann nicht.",
-                "Note search is turned off (at the bottom of this page, under {runtime}). The launcher won't find notes then.",
+                "Die Notizsuche ist ausgeschaltet, deshalb findet die Schnellsuche keine Notizen. Eingeschaltet wird sie in {runtime}: oben unter „Benötigte Module“.",
+                "Note search is turned off, so quick search finds no notes. You turn it on in {runtime}: above, under Required modules.",
                 runtime = RUNTIME_DISPLAY_NAME
             ),
             state: 2,
@@ -587,8 +587,8 @@ pub fn model_state(config: &Config, models_dir: &Path) -> ModelState {
         State::Missing => ModelState {
             name,
             text: tr!(
-                "Nicht installiert. Bis dahin werden keine neuen Notizen eingelesen; schon eingelesene findet der Launcher nur nach ihren Wörtern.",
-                "Not installed. Until then no new notes are read; the launcher finds notes it already read by their words only."
+                "Nicht installiert. Bis dahin werden keine neuen Notizen eingelesen; schon eingelesene findet die Schnellsuche nur nach ihren Wörtern.",
+                "Not installed. Until then no new notes are read; quick search finds notes it already read by their words only."
             )
             .into(),
             state: 1,
@@ -614,8 +614,8 @@ pub fn photo_model_state(config: &Config, models_dir: &Path) -> ModelState {
         return ModelState {
             name,
             text: tr!(
-                "Die Fotosuche ist abgeschaltet (unten auf dieser Seite, unter {runtime}). Der Launcher findet dann keine Fotos.",
-                "Photo search is turned off (at the bottom of this page, under {runtime}). The launcher won't find photos then.",
+                "Die Fotosuche ist ausgeschaltet, deshalb findet die Schnellsuche keine Fotos. Eingeschaltet wird sie in {runtime}: oben unter „Benötigte Module“.",
+                "Photo search is turned off, so quick search finds no photos. You turn it on in {runtime}: above, under Required modules.",
                 runtime = RUNTIME_DISPLAY_NAME
             ),
             state: 2,
@@ -638,8 +638,8 @@ pub fn photo_model_state(config: &Config, models_dir: &Path) -> ModelState {
         ),
         State::Missing => (
             tr!(
-                "Nicht installiert. Bis dahin findet der Launcher keine Fotos.",
-                "Not installed. Until then the launcher finds no photos."
+                "Nicht installiert. Bis dahin findet die Schnellsuche keine Fotos.",
+                "Not installed. Until then quick search finds no photos."
             ),
             1,
         ),
@@ -1005,8 +1005,8 @@ mod tests {
         assert_eq!(rt.calls[0].1["kind"], "photos");
         assert!(add(&mut rt, dir.path(), Kind::Photos).unwrap().contains("Fotosuche"));
         let e = add(&mut rt, dir.path(), Kind::Photos).unwrap_err();
-        assert!(message(&e, Op::AddPhotos).starts_with("Die Fotosuche ist abgeschaltet"));
-        assert!(message(&e, Op::Add).starts_with("Die Notizsuche ist abgeschaltet"));
+        assert!(message(&e, Op::AddPhotos).starts_with("Die Fotosuche ist ausgeschaltet"));
+        assert!(message(&e, Op::Add).starts_with("Die Notizsuche ist ausgeschaltet"));
         remove(&mut rt, "1", Some(Kind::Photos)).unwrap();
         assert_eq!(rt.calls[3].1, json!({"index":"1","kind":"photos"}));
         // Notes stay the default: nothing new for an old runtime.

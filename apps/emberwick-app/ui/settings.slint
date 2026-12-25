@@ -5,11 +5,12 @@
 import { ListView, LineEdit, Button, Switch, ComboBox, TextEdit, Spinner } from "std-widgets.slint";
 import { Theme, Glyph } from "@fluent/theme.slint";
 import { Icon, IconButton, Card, Badge } from "@fluent/widgets.slint";
+import { NeedsState, ModuleLineView } from "needs.slint";
 
 // kind: 0 section, 1 switch, 2 choice, 3 text, 4 multi-line text, 5 number,
 // 6 hotkey, 7 model, 8 sub-section, 9 API key card, 10 price, 11 voice (a choice
-// with a button to hear it), 12 provider list, 13 Foundry Local setup (key = the
-// provider's id, busy = running, note = step or outcome).
+// with a button to hear it), 12 provider list, 13 the local language model's state line
+// (`NeedsState.llm`, the provider "Auf diesem Gerät").
 // A key card uses key = whose key, checked = key stored, text = masked key,
 // help = status line, note = result of the last action, unit = "no-check" for
 // keys without a free check.
@@ -54,22 +55,16 @@ export struct ModelRow {
 }
 
 export global SettingsState {
-    // One list per block of src/settings/layout.rs; a *-share list is the runtime
-    // module of its feature.
-    in property <[SettingRow]> general-rows;
-    in property <[SettingRow]> assistant-rows;
+    // One list per block of src/settings/layout.rs.
+    in property <[SettingRow]> history-rows;
+    in property <[SettingRow]> answers-rows;
+    in property <[SettingRow]> dictation-rows;
+    in property <[SettingRow]> read-aloud-rows;
     in property <[SettingRow]> screen-rows;
-    in property <[SettingRow]> screen-share-rows;
-    in property <[SettingRow]> speech-rows;
-    in property <[SettingRow]> speech-share-rows;
-    in property <[SettingRow]> tts-rows;
-    in property <[SettingRow]> tts-share-rows;
-    in property <[SettingRow]> wake-share-rows;
-    in property <[SettingRow]> launcher-rows;
-    in property <[SettingRow]> search-rows;
-    in property <[SettingRow]> search-share-rows;
-    in property <[SettingRow]> photos-rows;
-    in property <[SettingRow]> photos-share-rows;
+    in property <[SettingRow]> sources-rows;
+    in property <[SettingRow]> background-rows;
+    in property <[SettingRow]> shortcuts-rows;
+    in property <[SettingRow]> look-rows;
     in property <bool> dirty;
     in property <bool> has-errors;
     in property <string> problems;
@@ -104,9 +99,6 @@ export global SettingsState {
     callback provider-remove(int);
     // Index into the list card's choices.
     callback provider-add(int);
-    // Asks before setting up Foundry Local for the provider with this id, or
-    // cancels a running setup.
-    callback foundry-setup(string);
 }
 
 component HotkeyField inherits HorizontalLayout {
@@ -451,67 +443,6 @@ component AddProviderMenu inherits PopupWindow {
                     color: Theme.text;
                     vertical-alignment: center;
                 }
-            }
-        }
-    }
-}
-
-component SetupCard inherits Card {
-    in property <SettingRow> entry;
-
-    VerticalLayout {
-        padding: 16px;
-        spacing: 10px;
-        HorizontalLayout {
-            spacing: 16px;
-            Icon {
-                glyph: Glyph.download;
-                width: 20px;
-            }
-            VerticalLayout {
-                spacing: 2px;
-                alignment: center;
-                Text {
-                    text: entry.label;
-                    color: Theme.text;
-                }
-                Text {
-                    text: entry.help;
-                    font-size: 12px;
-                    color: Theme.text-secondary;
-                    wrap: word-wrap;
-                }
-            }
-            VerticalLayout {
-                alignment: center;
-                horizontal-stretch: 0;
-                Button {
-                    text: entry.busy ? @tr("Abbrechen") : @tr("Einrichten …");
-                    primary: !entry.busy;
-                    clicked => { SettingsState.foundry-setup(entry.key); }
-                }
-            }
-        }
-        if entry.note != "" || entry.busy: HorizontalLayout {
-            padding-left: 36px;
-            spacing: 8px;
-            if entry.busy: Spinner {
-                width: 16px;
-                height: 16px;
-                indeterminate: true;
-            }
-            if !entry.busy: Icon {
-                glyph: entry.note-kind == 1 ? Glyph.check : entry.note-kind == 2 ? Glyph.error : Glyph.info;
-                color: entry.note-kind == 1 ? Theme.success : entry.note-kind == 2 ? Theme.critical : Theme.text-secondary;
-                font-size: 14px;
-                width: 16px;
-            }
-            Text {
-                text: entry.note;
-                color: Theme.text;
-                wrap: word-wrap;
-                vertical-alignment: center;
-                accessible-role: text;
             }
         }
     }
@@ -921,8 +852,10 @@ export component SettingsList inherits VerticalLayout {
         if entry.kind == 12: ProviderList {
             entry: entry;
         }
-        if entry.kind == 13: SetupCard {
-            entry: entry;
+        if entry.kind == 13: Card {
+            ModuleLineView {
+                line: NeedsState.llm;
+            }
         }
         if entry.kind != 0 && entry.kind != 8 && entry.kind != 9 && entry.kind != 12 && entry.kind != 13: SettingCard {
             entry: entry;

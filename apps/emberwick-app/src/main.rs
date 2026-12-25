@@ -1,6 +1,6 @@
-//! Client app: chat history and one tab per feature with its settings and the runtime
-//! modules it needs, plus the general settings. Models are downloaded in {Runtime}:
-//! `--page modelle` opens them there.
+//! Client app: the assistant (history, answers, speech, wake word), screen search and
+//! quick search, each with its settings and the runtime modules it needs, plus the
+//! general settings. Models are downloaded in {Runtime}: `--page modelle` opens them there.
 //!
 //! Started by the background process (or from the Start menu) and closed by the
 //! user; it is not resident, so it may use more memory than the daemon.
@@ -10,12 +10,13 @@
 mod apikey;
 mod catalog;
 mod daemon;
-mod foundry_setup;
 mod history;
 mod info;
 mod instance;
+mod local_model;
 mod markdown;
 mod needs;
+mod open_with;
 mod script;
 mod search_page;
 mod settings;
@@ -25,36 +26,109 @@ mod win;
 
 slint::include_modules!();
 
-/// Tabs of `ui/app.slint`, in the order of the navigation pane.
+/// Pages of `ui/app.slint`. The numbers of pages that stayed are the old ones, so a
+/// number given to `--page` still means the same.
 pub mod page {
+    /// Assistent › Verlauf, where the app starts.
     pub const HISTORY: i32 = 0;
-    pub const ASSISTANT: i32 = 1;
+    /// Assistent › Antworten.
+    pub const ANSWERS: i32 = 1;
     pub const SCREEN: i32 = 2;
+    /// Assistent › Sprache: dictation and reading aloud.
     pub const SPEECH: i32 = 3;
-    pub const TTS: i32 = 4;
+    /// Assistent › Weckwort.
     pub const WAKEWORD: i32 = 5;
+    /// Schnellsuche: what the launcher finds, notes and photo folders.
     pub const SEARCH: i32 = 6;
-    pub const PHOTOS: i32 = 7;
-    /// No tab any more: the models are in {Runtime}, which `--page modelle` opens.
-    pub const MODELS: i32 = 8;
     pub const GENERAL: i32 = 9;
+    pub const ALL: [i32; 7] = [HISTORY, ANSWERS, SCREEN, SPEECH, WAKEWORD, SEARCH, GENERAL];
 
-    /// A tab by the name `--page` takes (German or English) or its number. The names
-    /// of the tabs before there was one per feature still work.
-    pub fn parse(name: &str) -> Option<i32> {
-        Some(match name {
+    /// What `--page` asks for: a page here, or one of {Runtime}'s (its arguments).
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub enum Request {
+        Page(i32),
+        Runtime(&'static str),
+    }
+
+    /// A page by the name `--page` takes, German or English, with or without umlauts, or
+    /// its number. The names of pages that moved still work: the pill asks for
+    /// `assistent`, the launcher for `suche`.
+    pub fn parse(name: &str) -> Option<Request> {
+        let key = normalize(name);
+        let runtime = normalize(emberwick_core::app::RUNTIME_DISPLAY_NAME);
+        Some(Request::Page(match key.as_str() {
             "verlauf" | "history" => HISTORY,
-            "assistent" | "assistant" => ASSISTANT,
-            "bildschirmsuche" | "screen" => SCREEN,
-            "spracherkennung" | "speech" => SPEECH,
-            "sprachausgabe" | "tts" => TTS,
-            "weckwort" | "wakeword" => WAKEWORD,
-            "suche" | "search" => SEARCH,
-            "fotos" | "photos" => PHOTOS,
-            "modelle" | "models" => MODELS,
+            "assistent" | "assistant" | "antworten" | "answers" => ANSWERS,
+            "sprache" | "speech" | "spracherkennung" | "speech-recognition" | "stt"
+            | "sprachausgabe" | "speech-output" | "tts" | "vorlesen" | "read-aloud" => SPEECH,
+            "weckwort" | "wakeword" | "wake-word" => WAKEWORD,
+            "bildschirmsuche" | "screen" | "screen-search" | "circle" => SCREEN,
+            "schnellsuche" | "quick-search" | "suche" | "search" | "launcher" | "fotos"
+            | "photos" => SEARCH,
             "allgemein" | "general" | "einstellungen" | "settings" | "info" => GENERAL,
-            n => return n.parse().ok().filter(|p| (HISTORY..=GENERAL).contains(p)),
-        })
+            // The models are only in {Runtime} (7.6).
+            "modelle" | "models" | "8" => return Some(Request::Runtime("--page modelle")),
+            "laufzeit" | "runtime" => return Some(Request::Runtime("")),
+            k if k == runtime => return Some(Request::Runtime("")),
+            // Sprachausgabe and Fotos had pages of their own.
+            "4" => SPEECH,
+            "7" => SEARCH,
+            n => return n.parse().ok().filter(|p| ALL.contains(p)).map(Request::Page),
+        }))
+    }
+
+    fn normalize(name: &str) -> String {
+        name.trim()
+            .to_lowercase()
+            .replace('ä', "ae")
+            .replace('ö', "oe")
+            .replace('ü', "ue")
+            .replace('ß', "ss")
+            .replace([' ', '_'], "-")
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn every_old_and_new_page_name_lands_somewhere() {
+            let page = |n: &str| parse(n);
+            for (names, want) in [
+                (&["verlauf", "history", "0"][..], HISTORY),
+                (&["assistent", "Assistant", "antworten", "answers", "1"], ANSWERS),
+                (&["bildschirmsuche", "screen", "screen-search", "2"], SCREEN),
+                (
+                    &["sprache", "speech", "spracherkennung", "sprachausgabe", "tts", "Vorlesen", "3", "4"],
+                    SPEECH,
+                ),
+                (&["weckwort", "wakeword", "wake word", "5"], WAKEWORD),
+                (
+                    &["schnellsuche", "Quick search", "quick_search", "suche", "search", "launcher", "fotos", "photos", "6", "7"],
+                    SEARCH,
+                ),
+                (&["allgemein", "general", "einstellungen", "settings", "info", "9"], GENERAL),
+            ] {
+                for name in names {
+                    assert_eq!(page(name), Some(Request::Page(want)), "{name}");
+                }
+            }
+            for name in ["modelle", "models", "8"] {
+                assert_eq!(page(name), Some(Request::Runtime("--page modelle")), "{name}");
+            }
+            assert_eq!(page("laufzeit"), Some(Request::Runtime("")));
+            assert_eq!(page(emberwick_core::app::RUNTIME_DISPLAY_NAME), Some(Request::Runtime("")));
+            for name in ["", "10", "-1", "unbekannt", "modules"] {
+                assert_eq!(page(name), None, "{name}");
+            }
+        }
+
+        #[test]
+        fn the_names_other_programs_use_still_work() {
+            // The pill opens the providers, the launcher its own settings.
+            assert_eq!(parse("assistent"), Some(Request::Page(ANSWERS)));
+            assert_eq!(parse("suche"), Some(Request::Page(SEARCH)));
+        }
     }
 }
 
@@ -87,7 +161,7 @@ const OFFSCREEN: i32 = -20000;
 struct Options {
     /// Quit after this many seconds; a watchdog ends the process if the UI hangs.
     run_for: Option<f64>,
-    page: Option<i32>,
+    page: Option<page::Request>,
     theme: Option<Theme>,
     /// Opens this conversation on the history page.
     select: Option<i32>,
@@ -102,6 +176,8 @@ struct Options {
     search_demo: bool,
     /// The wake word cards show synthetic phrases, never ask the runtime and save nothing.
     wake_demo: bool,
+    /// The local language model's line shows this state and never runs Foundry's CLI.
+    llm_demo: Option<local_model::Look>,
 }
 
 impl Options {
@@ -113,6 +189,7 @@ impl Options {
             || !self.script.is_empty()
             || self.search_demo
             || self.wake_demo
+            || self.llm_demo.is_some()
     }
 }
 
@@ -147,6 +224,7 @@ fn parse_options() -> Options {
             "--offscreen" => o.offscreen = true,
             "--search-demo" => o.search_demo = true,
             "--wake-demo" => o.wake_demo = true,
+            "--llm-demo" => o.llm_demo = args.next().and_then(|v| local_model::Look::parse(&v)),
             // Read by `emberwick_core::i18n::init`.
             emberwick_core::i18n::ARG_LANG => {
                 args.next();
@@ -166,16 +244,24 @@ fn main() {
     let options = parse_options();
     emberwick_core::files::init(emberwick_core::files::Role::App);
 
-    if options.page == Some(page::MODELS) && !options.development() {
-        // The models moved to {Runtime}; old links still land there.
-        if let Err(e) = info::spawn_runtime_manager("--page modelle") {
-            emberwick_core::warn!("Laufzeit-Verwaltung nicht gestartet: {e}");
+    let shown_page = match &options.page {
+        Some(page::Request::Page(p)) => Some(*p),
+        // Pages that moved to {Runtime}, such as the models; development runs leave the
+        // user's {Runtime} alone.
+        Some(page::Request::Runtime(args)) => {
+            if !options.development() {
+                if let Err(e) = info::spawn_runtime_manager(args) {
+                    emberwick_core::warn!("Laufzeit-Verwaltung nicht gestartet: {e}");
+                }
+                return;
+            }
+            None
         }
-        return;
-    }
+        None => None,
+    };
     let Some(_instance) = instance::acquire() else {
         let to_front = !options.offscreen;
-        if instance::activate_existing(to_front, options.page) {
+        if instance::activate_existing(to_front, shown_page) {
             emberwick_core::info!(
                 "Zweite Instanz: laufendes Fenster gefunden{}",
                 if to_front {
@@ -229,7 +315,7 @@ fn main() {
     apply_theme(&ui, options.theme.unwrap_or(config.ui.theme));
     ui::apply_language(&ui);
 
-    settings::init(&ui, &loaded);
+    settings::init(&ui, &loaded, !options.development());
     history::init(
         &ui,
         config.history.enabled,
@@ -239,9 +325,11 @@ fn main() {
     search_page::init(&ui, options.search_demo);
     info::init(&ui, &renderer);
     wakeword_page::init(&ui, &config, options.wake_demo);
+    local_model::init(&ui, options.llm_demo, !options.development());
+    open_with::init(&ui);
     wire_app_state(&ui);
 
-    if let Some(page) = options.page.filter(|p| *p != page::MODELS) {
+    if let Some(page) = shown_page {
         ui.global::<AppState>().set_page(page);
         page_changed(&ui, page);
     }
@@ -320,7 +408,6 @@ fn wire_app_state(ui: &AppWindow) {
             "delete-conversation" => history::delete_confirmed(&ui),
             "clear-history" => history::clear_confirmed(&ui),
             "reset-settings" => settings::reset_to_defaults(&ui),
-            foundry_setup::ACTION => foundry_setup::confirmed(&ui),
             a if a.starts_with("remove-key:") => {
                 apikey::remove_confirmed(&ui, &a["remove-key:".len()..])
             }
@@ -337,52 +424,60 @@ fn wire_app_state(ui: &AppWindow) {
     let w = ui.as_weak();
     ui.window().on_close_requested(move || {
         let ui = w.unwrap();
-        let dirty = settings::is_dirty();
-        let busy = foundry_setup::busy();
-        if !dirty && !busy {
+        // Downloads run in {Runtime} (7.6), so only unsaved settings can be lost here.
+        if !settings::is_dirty() {
             let _ = slint::quit_event_loop();
             return CloseRequestResponse::HideWindow;
         }
-        let text = match (dirty, busy) {
-            (true, true) => tr!(
-                "Es gibt ungespeicherte Einstellungen, und ein Download läuft noch. Beim Beenden gehen die Änderungen verloren und der Download wird abgebrochen.",
-                "You have unsaved settings, and a download is still running. If you quit, the changes are lost and the download is cancelled."
-            ),
-            (true, false) => tr!(
-                "Es gibt ungespeicherte Einstellungen. Beim Beenden gehen sie verloren.",
-                "You have unsaved settings. If you quit, they're lost."
-            ),
-            _ => tr!(
-                "Ein Download läuft noch. Beim Beenden wird er abgebrochen und muss später neu beginnen.",
-                "A download is still running. If you quit, it's cancelled and has to start over later."
-            ),
-        };
+        let text = tr!(
+            "Es gibt ungespeicherte Einstellungen. Beim Beenden gehen sie verloren.",
+            "You have unsaved settings. If you quit, they're lost."
+        );
         ui::confirm(&ui, tr!("Trotzdem beenden?", "Quit anyway?"), text, tr!("Beenden", "Quit"), "close");
         CloseRequestResponse::KeepWindowShown
     });
 }
 
 pub(crate) fn page_changed(ui: &AppWindow, shown: i32) {
-    if !matches!(shown, page::SEARCH | page::PHOTOS) {
+    if shown != page::SEARCH {
         search_page::page_hidden();
     }
-    // Tabs with module lines show whether the models are there and what the runtime says.
-    if matches!(
-        shown,
-        page::SCREEN | page::SPEECH | page::TTS | page::WAKEWORD | page::SEARCH | page::PHOTOS
-    ) {
+    // Pages with module lines show whether the models are there and what the runtime says.
+    if shown != page::HISTORY && shown != page::GENERAL {
         needs::refresh(ui);
     }
     match shown {
-        page::ASSISTANT => {
+        page::ANSWERS => {
             settings::page_shown(ui);
-            wakeword_page::page_shown(ui);
+            local_model::refresh(ui);
         }
-        page::SPEECH => wakeword_page::microphone_shown(ui),
-        page::GENERAL => info::refresh(ui),
-        page::TTS => settings::reread_voices(ui),
-        page::SEARCH | page::PHOTOS => search_page::page_shown(ui),
+        page::SPEECH => {
+            wakeword_page::microphone_shown(ui);
+            settings::reread_voices(ui);
+        }
+        page::GENERAL => {
+            info::refresh(ui);
+            search_page::hotkey_shown(ui);
+        }
+        page::SEARCH => search_page::page_shown(ui),
         page::WAKEWORD => wakeword_page::page_shown(ui),
+        _ => {}
+    }
+}
+
+/// The window got the focus back without a page request: the user may come back from
+/// {Runtime} with a new model, voice or wake word, so the page reads again.
+fn page_refocused(ui: &AppWindow, shown: i32) {
+    if shown != page::HISTORY && shown != page::GENERAL {
+        needs::refresh(ui);
+    }
+    match shown {
+        page::ANSWERS => local_model::refresh(ui),
+        page::SPEECH => {
+            wakeword_page::microphone_shown(ui);
+            settings::reread_voices(ui);
+        }
+        page::WAKEWORD => wakeword_page::refocused(ui, shown),
         _ => {}
     }
 }
@@ -413,9 +508,9 @@ fn style_title_bar(ui: &AppWindow) {
     }
 }
 
-/// A second start with `--page` (the launcher opening the Suche page) leaves the page
-/// on our window; it is taken when the window gets the focus. Without one, the wake word
-/// pages read again: the user may come back from recording in the runtime's window.
+/// A second start with `--page` (the launcher opening Schnellsuche) leaves the page on
+/// our window; it is taken when the window gets the focus. Without one, the page shown
+/// reads again: the user may come back from {Runtime}.
 fn follow_page_requests(ui: &AppWindow) {
     use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
     let weak = ui.as_weak();
@@ -424,11 +519,11 @@ fn follow_page_requests(ui: &AppWindow) {
             && let Some(ui) = weak.upgrade()
         {
             match win::hwnd(ui.window()).and_then(instance::take_requested_page) {
-                Some(page) if (page::HISTORY..=page::GENERAL).contains(&page) && page != page::MODELS => {
+                Some(page) if page::ALL.contains(&page) => {
                     ui.global::<AppState>().set_page(page);
                     page_changed(&ui, page);
                 }
-                _ => wakeword_page::refocused(&ui, ui.global::<AppState>().get_page()),
+                _ => page_refocused(&ui, ui.global::<AppState>().get_page()),
             }
         }
         EventResult::Propagate

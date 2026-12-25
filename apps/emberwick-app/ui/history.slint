@@ -1,9 +1,12 @@
-// Verlauf: conversation list with search, and the selected conversation.
+// Assistent › Verlauf: conversation list with search, the selected conversation, and the
+// history's settings in a collapsed section above both, next to the data.
 
 import { ListView, LineEdit, Button } from "std-widgets.slint";
 import { Theme, Glyph } from "@fluent/theme.slint";
-import { Icon, IconButton, InfoBar, PageTitle } from "@fluent/widgets.slint";
+import { Icon, IconButton, InfoBar } from "@fluent/widgets.slint";
 import { MarkdownView, MdBlock } from "markdown.slint";
+import { SettingsState, SettingsList, SaveBar } from "settings.slint";
+import { Names, PageHeading } from "features.slint";
 
 // kind: 0 date header, 1 conversation, 2 "load more".
 export struct ConvRow {
@@ -46,6 +49,8 @@ export global HistoryState {
     in property <bool> busy;
     in property <int> total;
     in property <string> error;
+    // The section "Einstellungen" above the panes is open.
+    in-out property <bool> settings-open;
 
     callback search(string);
     callback select(int);
@@ -191,75 +196,212 @@ component MessageView inherits VerticalLayout {
     }
 }
 
-export component HistoryPage inherits HorizontalLayout {
-    // List pane.
-    Rectangle {
-        width: 340px;
+export component HistoryPage inherits VerticalLayout {
+    // Header over both panes: title, the settings section and "Verlauf leeren".
+    HorizontalLayout {
+        padding-left: 24px;
+        padding-right: 24px;
+        padding-top: 24px;
+        padding-bottom: 4px;
+        spacing: 8px;
+        PageHeading {
+            horizontal-stretch: 1;
+            parent: Names.assistant;
+            title: @tr("Verlauf");
+        }
         VerticalLayout {
-            padding: 16px;
-            padding-top: 24px;
-            spacing: 12px;
-            HorizontalLayout {
-                padding-left: 8px;
-                PageTitle {
-                    text: @tr("Verlauf");
+            alignment: center;
+            IconButton {
+                glyph: HistoryState.settings-open ? Glyph.chevron-up : Glyph.chevron-down;
+                text: @tr("Einstellungen");
+                height: 36px;
+                clicked => { HistoryState.settings-open = !HistoryState.settings-open; }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                glyph: Glyph.delete;
+                tooltip: @tr("Verlauf leeren");
+                enabled: HistoryState.total > 0;
+                width: 36px;
+                height: 36px;
+                clicked => { HistoryState.clear-all(); }
+            }
+        }
+    }
+    if HistoryState.settings-open: VerticalLayout {
+        padding-left: 24px;
+        padding-right: 24px;
+        padding-bottom: 12px;
+        SettingsList {
+            rows: SettingsState.history-rows;
+        }
+    }
+    HorizontalLayout {
+        vertical-stretch: 1;
+        // List pane.
+        Rectangle {
+            width: 340px;
+            VerticalLayout {
+                padding: 16px;
+                padding-top: 8px;
+                spacing: 12px;
+                // The Fluent LineEdit brings its own clear button, which reports edited("").
+                search := LineEdit {
+                    placeholder-text: @tr("Verlauf durchsuchen");
+                    text <=> HistoryState.query;
+                    edited(text) => { HistoryState.search(text); }
+                    accessible-label: @tr("Verlauf durchsuchen");
                 }
-                IconButton {
-                    glyph: Glyph.delete;
-                    tooltip: @tr("Verlauf leeren");
-                    enabled: HistoryState.total > 0;
-                    width: 36px;
-                    height: 36px;
-                    clicked => { HistoryState.clear-all(); }
+                if HistoryState.disabled: InfoBar {
+                    severity: 2;
+                    message: @tr("Der Verlauf ist ausgeschaltet. Neue Unterhaltungen werden nicht gespeichert.");
+                }
+                if HistoryState.error != "": InfoBar {
+                    severity: 3;
+                    message: HistoryState.error;
+                }
+                if HistoryState.rows.length == 0: Text {
+                    text: HistoryState.empty-text;
+                    wrap: word-wrap;
+                    color: Theme.text-secondary;
+                    horizontal-alignment: center;
+                    vertical-stretch: 1;
+                    vertical-alignment: top;
+                }
+                if HistoryState.rows.length > 0: ListView {
+                    vertical-stretch: 1;
+                    for entry in HistoryState.rows: VerticalLayout {
+                        if entry.kind == 0: Text {
+                            height: 36px;
+                            text: entry.title;
+                            font-size: 12px;
+                            font-weight: 600;
+                            color: Theme.text-secondary;
+                            vertical-alignment: bottom;
+                            accessible-role: text;
+                        }
+                        if entry.kind == 1: ConvItem {
+                            entry: entry;
+                            selected: entry.id == HistoryState.selected-id;
+                            clicked => { HistoryState.select(entry.id); }
+                        }
+                        if entry.kind == 2: HorizontalLayout {
+                            padding: 8px;
+                            alignment: center;
+                            Button {
+                                text: @tr("Weitere laden");
+                                enabled: !HistoryState.busy;
+                                clicked => { HistoryState.load-more(); }
+                            }
+                        }
+                    }
                 }
             }
-            // The Fluent LineEdit brings its own clear button, which reports edited("").
-            search := LineEdit {
-                placeholder-text: @tr("Verlauf durchsuchen");
-                text <=> HistoryState.query;
-                edited(text) => { HistoryState.search(text); }
-                accessible-label: @tr("Verlauf durchsuchen");
+        }
+
+        Rectangle {
+            width: 1px;
+            background: Theme.divider;
+        }
+
+        // Conversation pane.
+        Rectangle {
+            horizontal-stretch: 1;
+            if HistoryState.selected-id < 0: VerticalLayout {
+                alignment: center;
+                spacing: 8px;
+                Icon {
+                    glyph: Glyph.history;
+                    font-size: 40px;
+                    color: Theme.text-tertiary;
+                }
+                Text {
+                    text: @tr("Wähle links eine Unterhaltung aus.");
+                    horizontal-alignment: center;
+                    color: Theme.text-secondary;
+                }
             }
-            if HistoryState.disabled: InfoBar {
-                severity: 2;
-                message: @tr("Der Verlauf ist ausgeschaltet. Neue Unterhaltungen werden nicht gespeichert.");
-            }
-            if HistoryState.error != "": InfoBar {
-                severity: 3;
-                message: HistoryState.error;
-            }
-            if HistoryState.rows.length == 0: Text {
-                text: HistoryState.empty-text;
-                wrap: word-wrap;
-                color: Theme.text-secondary;
-                horizontal-alignment: center;
-                vertical-stretch: 1;
-                vertical-alignment: top;
-            }
-            if HistoryState.rows.length > 0: ListView {
-                vertical-stretch: 1;
-                for entry in HistoryState.rows: VerticalLayout {
-                    if entry.kind == 0: Text {
-                        height: 36px;
-                        text: entry.title;
-                        font-size: 12px;
-                        font-weight: 600;
-                        color: Theme.text-secondary;
-                        vertical-alignment: bottom;
-                        accessible-role: text;
+            if HistoryState.selected-id >= 0: VerticalLayout {
+                padding-top: 8px;
+                HorizontalLayout {
+                    padding-left: 32px;
+                    padding-right: 24px;
+                    padding-bottom: 12px;
+                    spacing: 8px;
+                    VerticalLayout {
+                        spacing: 4px;
+                        Text {
+                            text: HistoryState.title;
+                            font-size: 20px;
+                            font-weight: 600;
+                            color: Theme.text;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: HistoryState.meta;
+                            font-size: 12px;
+                            color: Theme.text-secondary;
+                            wrap: word-wrap;
+                        }
                     }
-                    if entry.kind == 1: ConvItem {
-                        entry: entry;
-                        selected: entry.id == HistoryState.selected-id;
-                        clicked => { HistoryState.select(entry.id); }
+                    // Icon-only: with labels the header no longer fits next to the list
+                    // at the default window width.
+                    IconButton {
+                        glyph: Glyph.save;
+                        tooltip: @tr("Als Markdown exportieren");
+                        width: 32px;
+                        height: 32px;
+                        clicked => { HistoryState.export-current(); }
                     }
-                    if entry.kind == 2: HorizontalLayout {
-                        padding: 8px;
-                        alignment: center;
-                        Button {
-                            text: @tr("Weitere laden");
-                            enabled: !HistoryState.busy;
-                            clicked => { HistoryState.load-more(); }
+                    IconButton {
+                        glyph: Glyph.delete;
+                        tooltip: @tr("Unterhaltung löschen");
+                        danger: true;
+                        width: 32px;
+                        height: 32px;
+                        clicked => { HistoryState.delete-current(); }
+                    }
+                }
+                Rectangle {
+                    height: 1px;
+                    background: Theme.divider;
+                }
+                list := ListView {
+                    vertical-stretch: 1;
+                    for m in HistoryState.messages: HorizontalLayout {
+                        padding-left: 32px;
+                        padding-right: 32px;
+                        padding-top: 12px;
+                        MessageView {
+                            msg: m;
+                            available-width: list.visible-width - 64px;
+                        }
+                    }
+                }
+                if HistoryState.attachments.length > 0: VerticalLayout {
+                    Rectangle {
+                        height: 1px;
+                        background: Theme.divider;
+                    }
+                    HorizontalLayout {
+                        padding-left: 28px;
+                        padding-right: 24px;
+                        padding-top: 6px;
+                        padding-bottom: 6px;
+                        spacing: 4px;
+                        alignment: start;
+                        Text {
+                            text: @tr("Anhänge:");
+                            color: Theme.text-secondary;
+                            vertical-alignment: center;
+                        }
+                        for a in HistoryState.attachments: IconButton {
+                            glyph: a.image ? Glyph.photo : Glyph.document;
+                            text: a.label;
+                            height: 32px;
+                            clicked => { HistoryState.open-attachment(a.id); }
                         }
                     }
                 }
@@ -267,110 +409,5 @@ export component HistoryPage inherits HorizontalLayout {
         }
     }
 
-    Rectangle {
-        width: 1px;
-        background: Theme.divider;
-    }
-
-    // Conversation pane.
-    Rectangle {
-        horizontal-stretch: 1;
-        if HistoryState.selected-id < 0: VerticalLayout {
-            alignment: center;
-            spacing: 8px;
-            Icon {
-                glyph: Glyph.history;
-                font-size: 40px;
-                color: Theme.text-tertiary;
-            }
-            Text {
-                text: @tr("Wähle links eine Unterhaltung aus.");
-                horizontal-alignment: center;
-                color: Theme.text-secondary;
-            }
-        }
-        if HistoryState.selected-id >= 0: VerticalLayout {
-            padding-top: 24px;
-            HorizontalLayout {
-                padding-left: 32px;
-                padding-right: 24px;
-                padding-bottom: 12px;
-                spacing: 8px;
-                VerticalLayout {
-                    spacing: 4px;
-                    Text {
-                        text: HistoryState.title;
-                        font-size: 20px;
-                        font-weight: 600;
-                        color: Theme.text;
-                        wrap: word-wrap;
-                    }
-                    Text {
-                        text: HistoryState.meta;
-                        font-size: 12px;
-                        color: Theme.text-secondary;
-                        wrap: word-wrap;
-                    }
-                }
-                // Icon-only: with labels the header no longer fits next to the list
-                // at the default window width.
-                IconButton {
-                    glyph: Glyph.save;
-                    tooltip: @tr("Als Markdown exportieren");
-                    width: 32px;
-                    height: 32px;
-                    clicked => { HistoryState.export-current(); }
-                }
-                IconButton {
-                    glyph: Glyph.delete;
-                    tooltip: @tr("Unterhaltung löschen");
-                    danger: true;
-                    width: 32px;
-                    height: 32px;
-                    clicked => { HistoryState.delete-current(); }
-                }
-            }
-            Rectangle {
-                height: 1px;
-                background: Theme.divider;
-            }
-            list := ListView {
-                vertical-stretch: 1;
-                for m in HistoryState.messages: HorizontalLayout {
-                    padding-left: 32px;
-                    padding-right: 32px;
-                    padding-top: 12px;
-                    MessageView {
-                        msg: m;
-                        available-width: list.visible-width - 64px;
-                    }
-                }
-            }
-            if HistoryState.attachments.length > 0: VerticalLayout {
-                Rectangle {
-                    height: 1px;
-                    background: Theme.divider;
-                }
-                HorizontalLayout {
-                    padding-left: 28px;
-                    padding-right: 24px;
-                    padding-top: 6px;
-                    padding-bottom: 6px;
-                    spacing: 4px;
-                    alignment: start;
-                    Text {
-                        text: @tr("Anhänge:");
-                        color: Theme.text-secondary;
-                        vertical-alignment: center;
-                    }
-                    for a in HistoryState.attachments: IconButton {
-                        glyph: a.image ? Glyph.photo : Glyph.document;
-                        text: a.label;
-                        height: 32px;
-                        clicked => { HistoryState.open-attachment(a.id); }
-                    }
-                }
-            }
-        }
-    }
+    if SettingsState.dirty || SettingsState.save-error != "": SaveBar { }
 }

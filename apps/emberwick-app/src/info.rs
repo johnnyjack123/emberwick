@@ -1,5 +1,5 @@
-//! Info on the Allgemein tab: version, the app's folders and the way to the runtime
-//! manager.
+//! Info on the Allgemein page: version, the app's folders and the way to the runtime
+//! manager. The models, their folder and their licences are in {Runtime} (Modelle, Info).
 
 use emberwick_core::tr;
 use slint::{ComponentHandle, ModelRc, VecModel};
@@ -24,7 +24,6 @@ fn folders() -> Vec<(&'static str, &'static str, std::path::PathBuf)> {
             tr!("Einstellungsdatei", "Settings file"),
             paths::config_dir(),
         ),
-        ("models", tr!("Modelle", "Models"), paths::models_dir()),
     ]
 }
 
@@ -41,6 +40,8 @@ pub fn init(ui: &AppWindow, renderer: &str) {
     state.on_open_runtime_manager(move || open_runtime_manager(&w.unwrap(), ""));
     let w = ui.as_weak();
     state.on_start_background(move || start_background(&w.unwrap()));
+    let w = ui.as_weak();
+    state.on_copy_details(move || copy_details(&w.unwrap()));
     let w = ui.as_weak();
     state.on_open_path(move |id| {
         let Some((_, _, path)) = folders().into_iter().find(|(i, _, _)| *i == id.as_str()) else {
@@ -204,20 +205,6 @@ pub fn refresh(ui: &AppWindow) {
         )
         .into(),
     );
-    let licenses: Vec<String> = emberwick_models::PACKAGES
-        .iter()
-        .map(|p| {
-            tr!(
-                "{name}: {source}, Lizenz {license}",
-                "{name}: {source}, licence {license}",
-                name = p.name.get(),
-                source = p.source.get(),
-                license = p.license
-            )
-        })
-        .collect();
-    ui.global::<InfoState>()
-        .set_licenses(licenses.join("\n").into());
     let rows: Vec<InfoPath> = folders()
         .into_iter()
         .map(|(id, label, path)| InfoPath {
@@ -230,6 +217,24 @@ pub fn refresh(ui: &AppWindow) {
         .collect();
     ui.global::<InfoState>()
         .set_paths(ModelRc::new(VecModel::from(rows)));
+}
+
+/// Version and details for a bug report.
+fn copy_details(ui: &AppWindow) {
+    let state = ui.global::<InfoState>();
+    let text = format!(
+        "{} {}\n{}",
+        emberwick_core::app::DISPLAY_NAME,
+        state.get_version(),
+        state.get_details()
+    );
+    match emberwick_ui::clipboard::set_text(&text) {
+        Ok(()) => ui::toast(ui, tr!("Kopiert.", "Copied."), Severity::Success),
+        Err(e) => {
+            emberwick_core::warn!("Zwischenablage: {e}");
+            ui::toast(ui, tr!("Kopieren ging nicht.", "Couldn't copy."), Severity::Warning);
+        }
+    }
 }
 
 #[cfg(test)]

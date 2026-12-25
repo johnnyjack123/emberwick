@@ -1,11 +1,10 @@
-// Weckwort: which of the user's wake words opens the assistant, whether it does, and
+// Assistent › Weckwort: which of the user's wake words opens the assistant, whether it does, and
 // what it may do (docs/ui-plan.md, 4.3.1). The wake words themselves are recorded,
 // tested and managed in the runtime's window; this page links there.
 
 import { Button, ComboBox, Switch } from "std-widgets.slint";
 import { Theme, Glyph } from "@fluent/theme.slint";
 import { Icon, InfoBar, Card } from "@fluent/widgets.slint";
-import { SettingsState, SettingsList } from "settings.slint";
 import { NeededModules } from "needs.slint";
 import { FeaturePage, Names } from "features.slint";
 import { WakeState, RuntimeLink, StateLine, MicrophoneLine } from "wake_state.slint";
@@ -47,6 +46,7 @@ component Divider inherits Rectangle {
 
 export component WakePage inherits VerticalLayout {
     FeaturePage {
+        parent: Names.assistant;
         title: @tr("Weckwort");
         intro: @tr("Der Assistent öffnet sich, wenn du dein Weckwort sagst. Erkannt wird auf diesem Gerät.");
         VerticalLayout {
@@ -185,9 +185,6 @@ export component WakePage inherits VerticalLayout {
         }
         NeededModules {
             modules: [3];
-        }
-        SettingsList {
-            rows: SettingsState.wake-share-rows;
         }
     }
 }

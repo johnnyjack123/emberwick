@@ -1,220 +1,248 @@
-//! Which page shows which setting: every feature has a tab with its own settings and,
-//! below them, the runtime module other programs can use.
-
-use emberwick_core::app::RUNTIME_DISPLAY_NAME;
-use emberwick_core::tr;
+//! Which page shows which setting (`docs/ui-plan.md`, 4.3 and 10.1). Every setting has
+//! exactly one home: a block of rows on one page of the app, a page of the app with its
+//! own controls, or a page of {Runtime}.
 
 use super::schema::Item;
+use crate::page;
 
 /// A list of settings rows on one page. The pages bind them in `ui/settings.slint`
-/// (`SettingsState.*-rows`).
+/// (`SettingsState.*-rows`); the headings between them are part of the page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Block {
-    /// Allgemein: shortcuts, appearance, language and start.
-    General,
-    Assistant,
+    /// Assistent › Verlauf: the collapsed section "Einstellungen".
+    History,
+    /// Assistent › Antworten: providers, web search, privacy, system prompt.
+    Answers,
+    /// Assistent › Sprache: "Spracheingabe", what dictation does with silence.
+    Dictation,
+    /// Assistent › Sprache: "Vorlesen", voices and rate.
+    ReadAloud,
+    /// Bildschirmsuche.
     Screen,
-    ScreenShare,
-    Speech,
-    SpeechShare,
-    Tts,
-    TtsShare,
-    WakeShare,
-    /// Suche: the launcher's settings.
-    Launcher,
-    /// Suche: how fast notes are read.
-    Search,
-    SearchShare,
-    /// Fotos: how fast photos are read.
-    Photos,
-    PhotosShare,
+    /// Schnellsuche: "Was gefunden wird".
+    Sources,
+    /// Allgemein: "Hintergrund".
+    Background,
+    /// Allgemein: "Tastenkürzel", for every app at once since conflicts only show there.
+    Shortcuts,
+    /// Allgemein: "Darstellung".
+    Look,
 }
 
 impl Block {
-    pub const ALL: [Block; 14] = [
-        Block::General,
-        Block::Assistant,
+    pub const ALL: [Block; 9] = [
+        Block::History,
+        Block::Answers,
+        Block::Dictation,
+        Block::ReadAloud,
         Block::Screen,
-        Block::ScreenShare,
-        Block::Speech,
-        Block::SpeechShare,
-        Block::Tts,
-        Block::TtsShare,
-        Block::WakeShare,
-        Block::Launcher,
-        Block::Search,
-        Block::SearchShare,
-        Block::Photos,
-        Block::PhotosShare,
+        Block::Sources,
+        Block::Background,
+        Block::Shortcuts,
+        Block::Look,
     ];
 
-    /// The runtime module of a feature: the block starts with a heading that says
-    /// what the switch below does.
-    pub fn is_share(self) -> bool {
-        matches!(
-            self,
-            Block::ScreenShare
-                | Block::SpeechShare
-                | Block::TtsShare
-                | Block::WakeShare
-                | Block::SearchShare
-                | Block::PhotosShare
-        )
-    }
-
-    /// Help under the runtime heading of a share block.
-    pub fn share_help(self) -> String {
-        let runtime = RUNTIME_DISPLAY_NAME;
+    /// The page (`page::*`) the block is on; the pages bind their blocks in Slint.
+    #[cfg(test)]
+    pub fn page(self) -> i32 {
         match self {
-            Block::ScreenShare => tr!(
-                "Die {runtime} stellt die Texterkennung auch anderen Programmen auf diesem Gerät bereit, etwa eigenen Skripten.",
-                "The {runtime} offers text recognition to other programs on this device too, such as your own scripts.",
-                runtime = runtime
-            ),
-            Block::SpeechShare => tr!(
-                "Die {runtime} stellt die Spracherkennung auch anderen Programmen auf diesem Gerät bereit.",
-                "The {runtime} offers speech recognition to other programs on this device too.",
-                runtime = runtime
-            ),
-            Block::TtsShare => tr!(
-                "Die {runtime} stellt die Sprachausgabe auch anderen Programmen auf diesem Gerät bereit. Die eigenen Stimmen laufen nur in ihr.",
-                "The {runtime} offers speech output to other programs on this device too. The own voices run only in it.",
-                runtime = runtime
-            ),
-            Block::WakeShare => tr!(
-                "Deine Weckwörter liegen in der {runtime}. Jedes Programm, auch der Assistent, braucht deine Zustimmung, um davon zu erfahren, und eine zweite für das, was du danach sagst; beides verwaltest du in {runtime} unter „Programme“. Das Mikrofon ist nur offen, solange ein Programm zuhört.",
-                "Your wake words live in the {runtime}. Every program, the assistant too, needs your consent to be told about one, and a second one for what you say after it; you manage both in {runtime} under Programs. The microphone is only open while a program listens.",
-                runtime = runtime
-            ),
-            Block::SearchShare => tr!(
-                "Die Notizsuche läuft in der {runtime}; andere Programme können sie mitbenutzen, sehen aber nur Ordner, die du ihnen freigibst. Sie braucht die Einbettungen, die Texte in Vektoren umwandeln.",
-                "The notes search runs in the {runtime}; other programs can use it too, but only see folders you share with them. It needs the embeddings, which turn texts into vectors.",
-                runtime = runtime
-            ),
-            Block::PhotosShare => tr!(
-                "Die Fotosuche läuft in der {runtime}; andere Programme können sie mitbenutzen, sehen aber nur Ordner, die du ihnen freigibst.",
-                "The photo search runs in the {runtime}; other programs can use it too, but only see folders you share with them.",
-                runtime = runtime
-            ),
-            _ => String::new(),
+            Block::History => page::HISTORY,
+            Block::Answers => page::ANSWERS,
+            Block::Dictation | Block::ReadAloud => page::SPEECH,
+            Block::Screen => page::SCREEN,
+            Block::Sources => page::SEARCH,
+            Block::Background | Block::Shortcuts | Block::Look => page::GENERAL,
         }
     }
 }
 
-/// Settings only {Runtime} shows: the embedding model is chosen on its page Models, next
-/// to the models themselves (`docs/ui-plan.md`, 10.1).
-pub const IN_RUNTIME: &[&str] = &["runtime.embed.model"];
+/// Where a setting lives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Home {
+    /// Rows of a block.
+    Block(Block),
+    /// A page of the app with controls of its own (the wake word page).
+    Page(i32),
+    /// A page of {Runtime} (its `--page` id): module switches and what the runtime uses
+    /// for every program.
+    Runtime(&'static str),
+    /// Set by the app, never typed: the schema version, and the ids the provider list
+    /// keeps.
+    Internal,
+    /// No home: a test fails.
+    None,
+}
 
-/// The blocks an item is shown in; none for headings a page replaces with its title and
-/// for settings of [`IN_RUNTIME`].
-pub fn blocks(item: &Item) -> &'static [Block] {
-    let key = match item {
-        Item::Section { key, .. } | Item::SubSection { key, .. } => key.as_str(),
-        Item::Field(f) => f.path.as_str(),
-        Item::ApiKey(_) | Item::Providers | Item::FoundrySetup => return &[Block::Assistant],
-    };
-    if IN_RUNTIME.contains(&key) {
-        return &[];
-    }
-    match key {
-        // When and how the assistant reads aloud: on the speech output page until the
-        // assistant gets its own speech page.
-        "assistant.read_aloud"
-        | "assistant.voice_de"
-        | "assistant.voice_en"
-        | "assistant.speech_rate" => return &[Block::Tts],
-        // One setting for notes and photos, shown on both tabs.
-        "runtime.index.speed" => return &[Block::Search, Block::Photos],
-        // The page title says it.
-        "assistant" | "speech" | "tts" | "runtime" => return &[],
+/// The home of the setting or sub-section at a dotted path (`assistant.providers.#.model`).
+pub fn home(path: &str) -> Home {
+    match path {
+        "schema_version" | "assistant.active" | "assistant.providers.#.id"
+        | "assistant.providers.#.kind" => return Home::Internal,
+        // What the assistant does with its voice: next to dictation, not between
+        // provider and system prompt.
+        "assistant.read_aloud" | "assistant.voice_de" | "assistant.voice_en"
+        | "assistant.speech_rate" => return Home::Block(Block::ReadAloud),
+        "speech.silence_ms" | "speech.send_after_ms" => return Home::Block(Block::Dictation),
+        // The runtime uses the character set for `ocr.recognize` too.
+        "ocr.charset" => return Home::Runtime("ocr"),
+        // Models and their variants are chosen in one place, next to the downloads.
+        "runtime.languages" | "runtime.embed.model" | "speech.engine" => {
+            return Home::Runtime("modelle");
+        }
+        // Whisper only, hidden until a build has it (Q2).
+        "speech.language" => return Home::Runtime("stt"),
+        "runtime.index.speed" => return Home::Runtime("index"),
+        "general.autostart" => return Home::Block(Block::Background),
+        "general.language" | "ui.theme" => return Home::Block(Block::Look),
+        "launcher.enabled" | "launcher.hotkey" => return Home::Block(Block::Shortcuts),
         _ => {}
     }
+    // Every module's switch and idle time: on its page in {Runtime}, one switch for all
+    // programs (5.3).
+    if let Some((module, field)) = path.strip_prefix("runtime.").and_then(|p| p.split_once('.'))
+        && let Some(m) = emberwick_models::modules::Module::by_id(module)
+        && matches!(field, "enabled" | "idle_s")
+    {
+        return Home::Runtime(m.id);
+    }
     let under = |prefix: &str| {
-        key == prefix
-            || key
+        path == prefix
+            || path
                 .strip_prefix(prefix)
                 .is_some_and(|rest| rest.starts_with('.'))
     };
-    const TABLE: &[(&str, Block)] = &[
-        ("hotkeys", Block::General),
-        ("ui", Block::General),
-        ("general", Block::General),
-        ("launcher", Block::Launcher),
-        ("assistant", Block::Assistant),
-        ("history", Block::Assistant),
-        ("speech", Block::Speech),
-        ("tts", Block::Tts),
-        ("ocr", Block::Screen),
-        ("circle", Block::Screen),
-        ("runtime.ocr", Block::ScreenShare),
-        ("runtime.stt", Block::SpeechShare),
-        ("runtime.tts", Block::TtsShare),
-        ("runtime.wakeword", Block::WakeShare),
-        ("runtime.embed", Block::SearchShare),
-        ("runtime.index", Block::SearchShare),
-        ("runtime.photos", Block::PhotosShare),
+    const TABLE: &[(&str, Home)] = &[
+        ("hotkeys", Home::Block(Block::Shortcuts)),
+        ("launcher", Home::Block(Block::Sources)),
+        ("assistant", Home::Block(Block::Answers)),
+        ("history", Home::Block(Block::History)),
+        ("ocr", Home::Block(Block::Screen)),
+        ("circle", Home::Block(Block::Screen)),
+        ("wakeword", Home::Page(page::WAKEWORD)),
     ];
     TABLE
         .iter()
         .find(|(prefix, _)| under(prefix))
-        .map_or(&[], |(_, block)| std::slice::from_ref(block))
+        .map_or(Home::None, |(_, home)| *home)
+}
+
+/// The blocks an item is shown in: one for a setting the app shows, none for the
+/// others and for the top-level headings, which the pages bring themselves.
+pub fn blocks(item: &Item) -> &'static [Block] {
+    let key = match item {
+        Item::Section { .. } => return &[],
+        Item::SubSection { key, .. } => key.as_str(),
+        Item::Field(f) => f.path.as_str(),
+        Item::ApiKey(_) | Item::Providers | Item::LocalModel => return &[Block::Answers],
+    };
+    match home(key) {
+        Home::Block(block) => block_slice(block),
+        _ => &[],
+    }
+}
+
+fn block_slice(block: Block) -> &'static [Block] {
+    let i = Block::ALL.iter().position(|b| *b == block).unwrap_or(0);
+    std::slice::from_ref(&Block::ALL[i])
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::form::template;
     use crate::settings::schema;
+    use emberwick_core::config::{Config, Provider};
 
-    #[test]
-    fn every_setting_has_a_page() {
-        for item in schema::items() {
-            if let Item::Field(f) = &item {
-                let elsewhere = IN_RUNTIME.contains(&f.path.as_str());
-                assert_eq!(blocks(&item).is_empty(), elsewhere, "{}", f.path);
-            }
-        }
-        assert_eq!(
-            blocks(&Item::ApiKey(schema::KeyCard::Brave)),
-            [Block::Assistant]
-        );
-        assert_eq!(blocks(&Item::Providers), [Block::Assistant]);
-    }
-
-    #[test]
-    fn modules_land_on_their_feature_tab() {
-        let at = |path: &str| {
-            let item = schema::items()
-                .into_iter()
-                .find(|i| matches!(i, Item::Field(f) if f.path == path))
-                .unwrap_or_else(|| panic!("{path}"));
-            blocks(&item).to_vec()
-        };
-        assert_eq!(at("runtime.ocr.enabled"), [Block::ScreenShare]);
-        assert_eq!(at("runtime.stt.idle_s"), [Block::SpeechShare]);
-        assert_eq!(at("runtime.wakeword.enabled"), [Block::WakeShare]);
-        assert_eq!(at("runtime.embed.model"), []);
-        assert_eq!(at("runtime.index.speed"), [Block::Search, Block::Photos]);
-        assert_eq!(at("runtime.photos.enabled"), [Block::PhotosShare]);
-        assert_eq!(at("launcher.hotkey"), [Block::Launcher]);
-        assert_eq!(at("history.enabled"), [Block::Assistant]);
-        assert_eq!(at("general.language"), [Block::General]);
-        assert_eq!(at("assistant.speech_rate"), [Block::Tts]);
-        assert_eq!(at("assistant.voice_de"), [Block::Tts]);
-        assert_eq!(at("assistant.read_aloud"), [Block::Tts]);
-        assert_eq!(at("assistant.providers.#.model"), [Block::Assistant]);
-        assert_eq!(at("assistant.web.engine"), [Block::Assistant]);
-    }
-
-    #[test]
-    fn every_share_block_says_what_it_does() {
-        for lang in emberwick_core::i18n::Lang::ALL {
-            let _l = emberwick_core::i18n::scoped(lang);
-            for block in Block::ALL {
-                assert_eq!(block.is_share(), !block.share_help().is_empty(), "{block:?}");
-                if block.is_share() {
-                    assert!(block.share_help().contains(RUNTIME_DISPLAY_NAME));
+    /// Dotted paths of every value of a config, entries of lists as `#`.
+    fn leaves(value: &toml::Value, prefix: &str, out: &mut Vec<String>) {
+        match value {
+            toml::Value::Table(t) => {
+                for (k, v) in t {
+                    let path = if prefix.is_empty() { k.clone() } else { format!("{prefix}.{k}") };
+                    leaves(v, &path, out);
                 }
             }
+            toml::Value::Array(a) if a.iter().all(toml::Value::is_table) && !a.is_empty() => {
+                for v in a {
+                    leaves(v, &format!("{prefix}.#"), out);
+                }
+            }
+            _ => out.push(prefix.to_string()),
         }
+    }
+
+    fn every_setting() -> Vec<String> {
+        let mut config = Config::default();
+        config.assistant.providers.push(Provider::default());
+        let value = toml::Value::try_from(&config).unwrap();
+        let mut out = Vec::new();
+        leaves(&value, "", &mut out);
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// Every setting of config.rs has exactly one home; a setting {Runtime} shows is in no
+    /// block of the app, and one the app shows is in exactly one block, on one page.
+    #[test]
+    fn every_setting_maps_to_exactly_one_page() {
+        let settings = every_setting();
+        assert!(settings.len() > 60, "{}", settings.len());
+        let items = schema::items();
+        for path in &settings {
+            let home = home(&template(path));
+            assert_ne!(home, Home::None, "{path} has no page");
+            let shown_in: Vec<Block> = items
+                .iter()
+                .filter(|i| matches!(i, Item::Field(f) if f.path == template(path)))
+                .flat_map(|i| blocks(i).iter().copied())
+                .collect();
+            match home {
+                Home::Block(block) => assert_eq!(shown_in, [block], "{path}"),
+                Home::Runtime(page) => {
+                    assert!(!page.is_empty(), "{path}");
+                    assert!(shown_in.is_empty(), "{path} is in {{Runtime}} and in the app");
+                }
+                Home::Page(_) | Home::Internal => assert!(shown_in.is_empty(), "{path}"),
+                Home::None => unreachable!(),
+            }
+        }
+        // Every block has something to show.
+        for block in Block::ALL {
+            assert!(
+                items.iter().any(|i| matches!(i, Item::Field(_)) && blocks(i) == [block]),
+                "{block:?} is empty"
+            );
+        }
+    }
+
+    #[test]
+    fn settings_land_where_the_plan_puts_them() {
+        let at = |path: &str| home(path);
+        assert_eq!(at("history.enabled"), Home::Block(Block::History));
+        assert_eq!(at("assistant.providers.#.model"), Home::Block(Block::Answers));
+        assert_eq!(at("assistant.web.engine"), Home::Block(Block::Answers));
+        assert_eq!(at("assistant.read_aloud"), Home::Block(Block::ReadAloud));
+        assert_eq!(at("assistant.voice_de"), Home::Block(Block::ReadAloud));
+        assert_eq!(at("assistant.speech_rate"), Home::Block(Block::ReadAloud));
+        assert_eq!(at("speech.silence_ms"), Home::Block(Block::Dictation));
+        assert_eq!(at("ocr.engine"), Home::Block(Block::Screen));
+        assert_eq!(at("circle.lens_handoff"), Home::Block(Block::Screen));
+        assert_eq!(at("launcher.photos"), Home::Block(Block::Sources));
+        assert_eq!(at("launcher.hotkey"), Home::Block(Block::Shortcuts));
+        assert_eq!(at("hotkeys.extra_hotkey"), Home::Block(Block::Shortcuts));
+        assert_eq!(at("general.autostart"), Home::Block(Block::Background));
+        assert_eq!(at("ui.theme"), Home::Block(Block::Look));
+        assert_eq!(at("wakeword.only_on_ac"), Home::Page(page::WAKEWORD));
+        assert_eq!(at("ocr.charset"), Home::Runtime("ocr"));
+        assert_eq!(at("runtime.embed.model"), Home::Runtime("modelle"));
+        assert_eq!(at("runtime.index.speed"), Home::Runtime("index"));
+        assert_eq!(at("runtime.photos.enabled"), Home::Runtime("photos"));
+        assert_eq!(at("runtime.wakeword.idle_s"), Home::Runtime("wakeword"));
+        assert_eq!(at("runtime.stt.enabled"), Home::Runtime("stt"));
+        assert_eq!(blocks(&Item::Providers), [Block::Answers]);
+        assert_eq!(blocks(&Item::ApiKey(schema::KeyCard::Brave)), [Block::Answers]);
+        assert_eq!(blocks(&Item::LocalModel), [Block::Answers]);
+        assert_eq!(Block::ReadAloud.page(), page::SPEECH);
     }
 }

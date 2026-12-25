@@ -1,4 +1,4 @@
-// Info on the Allgemein tab: version and the folders the app uses.
+// Info on the Allgemein page: version and the folders the app uses.
 
 export struct InfoPath {
     id: string,
@@ -11,9 +11,9 @@ export global InfoState {
     in property <string> version;
     in property <string> details;
     in property <[InfoPath]> paths;
-    // One line per model package: name, source and licence (attribution of CC BY models).
-    in property <string> licenses;
     callback open-path(string);
+    // Version and details into the clipboard, for a bug report.
+    callback copy-details();
     // Starts the runtime manager, which decides what other programs may do.
     callback open-runtime-manager();
     // The background process (hotkeys, Copilot key, wake word): state line and "Starten".

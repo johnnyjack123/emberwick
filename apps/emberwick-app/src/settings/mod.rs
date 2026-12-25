@@ -1,5 +1,5 @@
-//! Settings: binds the [`form::Form`] to the rows on the feature tabs ([`layout`]),
-//! saves through emberwick-core and tells the running background process.
+//! Settings: binds the [`form::Form`] to the rows on the pages ([`layout`]), saves
+//! through emberwick-core and tells the running background process.
 
 pub mod form;
 pub mod layout;
@@ -33,6 +33,9 @@ struct Ctl {
     saved_theme: Theme,
     /// Query and kind of the model picker's list.
     picker: (String, bool),
+    /// Development runs leave the user's runtime alone.
+    ask_runtime: bool,
+    reading_voices: bool,
 }
 
 thread_local! {
@@ -50,9 +53,9 @@ fn with<R>(f: impl FnOnce(&mut Ctl) -> R) -> Option<R> {
     CTL.with(|c| c.borrow_mut().as_mut().map(f))
 }
 
-pub fn init(ui: &AppWindow, loaded: &emberwick_core::config::Loaded) {
-    let mut form = Form::new(&loaded.config);
-    form.voices = Voices::installed();
+/// `ask_runtime` is off in development runs: the voices are then listed by this program.
+pub fn init(ui: &AppWindow, loaded: &emberwick_core::config::Loaded, ask_runtime: bool) {
+    let form = Form::new(&loaded.config);
     let state = ui.global::<SettingsState>();
     let lists: Vec<(Block, Rc<VecModel<SettingRow>>)> = Block::ALL
         .into_iter()
@@ -81,9 +84,13 @@ pub fn init(ui: &AppWindow, loaded: &emberwick_core::config::Loaded) {
             lists,
             saved_theme: loaded.config.ui.theme,
             picker: (String::new(), false),
+            ask_runtime,
+            reading_voices: false,
         })
     });
     rebuild(ui);
+    // Off the UI thread: listing Windows' voices takes a moment the first frame needn't wait for.
+    reread_voices(ui);
 
     let w = ui.as_weak();
     state.on_toggled(move |key, on| {
@@ -131,8 +138,6 @@ pub fn init(ui: &AppWindow, loaded: &emberwick_core::config::Loaded) {
         rebuild(&w.unwrap());
     });
     let w = ui.as_weak();
-    state.on_foundry_setup(move |id| crate::foundry_setup::clicked(&w.unwrap(), &id));
-    let w = ui.as_weak();
     state.on_provider_remove(move |index| {
         with(|c| c.form.remove_provider(index.max(0) as usize));
         rebuild(&w.unwrap());
@@ -174,23 +179,18 @@ pub fn init(ui: &AppWindow, loaded: &emberwick_core::config::Loaded) {
     crate::apikey::init(ui);
 }
 
-/// Shows a block's rows on its tab.
+/// Shows a block's rows on its page.
 fn bind(state: &SettingsState, block: Block, rows: ModelRc<SettingRow>) {
     match block {
-        Block::General => state.set_general_rows(rows),
-        Block::Assistant => state.set_assistant_rows(rows),
+        Block::History => state.set_history_rows(rows),
+        Block::Answers => state.set_answers_rows(rows),
+        Block::Dictation => state.set_dictation_rows(rows),
+        Block::ReadAloud => state.set_read_aloud_rows(rows),
         Block::Screen => state.set_screen_rows(rows),
-        Block::ScreenShare => state.set_screen_share_rows(rows),
-        Block::Speech => state.set_speech_rows(rows),
-        Block::SpeechShare => state.set_speech_share_rows(rows),
-        Block::Tts => state.set_tts_rows(rows),
-        Block::TtsShare => state.set_tts_share_rows(rows),
-        Block::WakeShare => state.set_wake_share_rows(rows),
-        Block::Launcher => state.set_launcher_rows(rows),
-        Block::Search => state.set_search_rows(rows),
-        Block::SearchShare => state.set_search_share_rows(rows),
-        Block::Photos => state.set_photos_rows(rows),
-        Block::PhotosShare => state.set_photos_share_rows(rows),
+        Block::Sources => state.set_sources_rows(rows),
+        Block::Background => state.set_background_rows(rows),
+        Block::Shortcuts => state.set_shortcuts_rows(rows),
+        Block::Look => state.set_look_rows(rows),
     }
 }
 
@@ -201,8 +201,8 @@ pub fn reset_to_defaults(ui: &AppWindow) {
     rebuild(ui);
 }
 
-/// The assistant's tab became visible: fetch the model list once, for the notes
-/// under the model fields.
+/// Antworten became visible: fetch the model list once, for the notes under the model
+/// fields.
 pub fn page_shown(ui: &AppWindow) {
     let needed = with(|c| !c.catalog.is_loaded() && !c.catalog_busy).unwrap_or(false);
     if needed {
@@ -210,22 +210,63 @@ pub fn page_shown(ui: &AppWindow) {
     }
 }
 
-/// Reads the installed voices again, when the speech output tab becomes visible or a
-/// voice package arrives: the list from the start of the app may be out of date.
+/// Reads the voices again, at the start and whenever Sprache shows or the window comes
+/// back to it: a voice package may have arrived in {Runtime} meanwhile (F6). The list is
+/// the runtime's (`tts.voices`) if it runs, so the app offers what every program can
+/// choose; it is never started for this. Without it, this program lists them itself.
 pub fn reread_voices(ui: &AppWindow) {
-    let voices = Voices::installed();
-    let changed = with(|c| {
-        let changed = c.form.voices != voices;
-        if changed {
-            c.form.voices = voices;
-        }
-        changed
-    })
-    .unwrap_or(false);
-    if changed {
-        emberwick_core::info!("Stimmen neu gelesen");
-        rebuild(ui);
+    let Some(ask) = with(|c| (!std::mem::replace(&mut c.reading_voices, true)).then_some(c.ask_runtime)).flatten()
+    else {
+        return;
+    };
+    let weak = ui.as_weak();
+    let spawned = std::thread::Builder::new().name("voices".into()).spawn(move || {
+        let voices = ask.then(runtime_voices).flatten().unwrap_or_else(Voices::installed);
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            let changed = with(|c| {
+                c.reading_voices = false;
+                let changed = c.form.voices != voices;
+                if changed {
+                    c.form.voices = voices;
+                }
+                changed
+            })
+            .unwrap_or(false);
+            if changed {
+                emberwick_core::info!("Stimmen neu gelesen");
+                rebuild(&ui);
+            }
+        });
+    });
+    if spawned.is_err() {
+        with(|c| c.reading_voices = false);
     }
+}
+
+/// `tts.voices` of the running runtime; `None` if it doesn't run or the module is off.
+fn runtime_voices() -> Option<Voices> {
+    use emberwick_runtime_client::Client;
+    use emberwick_runtime_client::protocol::method;
+    let mut client =
+        Client::connect_to(&emberwick_core::paths::runtime_pipe(), std::time::Duration::from_millis(300)).ok()?;
+    client.hello(emberwick_core::app::RUNTIME_CLIENT_NAME).ok()?;
+    match client.call(method::TTS_VOICES, serde_json::json!({})) {
+        Ok(answer) => Voices::from_runtime(&answer),
+        Err(e) => {
+            emberwick_core::info!("Stimmen der Laufzeit nicht lesbar: {e}");
+            None
+        }
+    }
+}
+
+/// Whether the provider being edited runs on Foundry Local, saved or not.
+pub fn edits_foundry() -> bool {
+    with(|c| {
+        c.form
+            .editing_provider()
+            .is_some_and(|p| p.local_server() == emberwick_core::config::LocalServer::Foundry)
+    })
+    .unwrap_or(false)
 }
 
 /// Settings that show or hide others: the page is built anew.
@@ -234,42 +275,6 @@ fn reshapes(key: &str) -> bool {
         key,
         "assistant.web.enabled" | "assistant.web.engine" | "assistant.web.searxng_auth"
     ) || form::template(key) == "assistant.providers.#.local_server"
-}
-
-/// Updates the Foundry setup card in place.
-pub fn refresh_setup() {
-    with(|c| {
-        for (_, rows) in &c.lists {
-            for i in 0..rows.row_count() {
-                let Some(mut row) = rows.row_data(i) else {
-                    continue;
-                };
-                if row.kind != 13 {
-                    continue;
-                }
-                let before = row.clone();
-                crate::foundry_setup::fill_row(&mut row, &before.key);
-                if row != before {
-                    rows.set_row_data(i, row);
-                }
-            }
-        }
-    });
-}
-
-/// Foundry Local is set up: entry `id` uses it and answers (still unsaved).
-pub fn foundry_ready(ui: &AppWindow, id: &str) {
-    let changed = with(|c| {
-        let before = (c.form.providers(), c.form.active_index());
-        c.form.foundry_ready(id);
-        before != (c.form.providers(), c.form.active_index())
-    });
-    // Built anew only if the entry changed: that jumps back to the top.
-    if changed == Some(true) {
-        rebuild(ui);
-    } else {
-        refresh_setup();
-    }
 }
 
 /// The provider with `id` as currently edited, for its key card.
@@ -362,10 +367,8 @@ fn row_for(item: &Item, form: &Form, models: &dyn ModelInfo) -> SettingRow {
             }
         }
         Item::Providers => provider_rows(&mut row, form),
-        Item::FoundrySetup => {
-            let id = form.editing_provider().map(|p| p.id).unwrap_or_default();
-            crate::foundry_setup::fill_row(&mut row, &id);
-        }
+        // The line itself is `NeedsState.llm` (local_model.rs).
+        Item::LocalModel => row.kind = 13,
         Item::Field(field) => {
             let field = &form.field(&form.concrete(&field.path)).unwrap_or_else(|| field.clone());
             row.key = form.concrete(&field.path).into();
@@ -488,22 +491,11 @@ fn apply(row: &mut SettingRow, state: &form::RowState) {
 /// The rows of one block: its items in schema order. A share block starts with a
 /// heading that says what its switch does, instead of the module's sub-section.
 fn block_rows(block: Block, form: &Form, models: &dyn ModelInfo) -> Vec<SettingRow> {
-    let mut rows = Vec::new();
-    if block.is_share() {
-        rows.push(SettingRow {
-            kind: 0,
-            label: emberwick_core::app::RUNTIME_DISPLAY_NAME.into(),
-            help: block.share_help().into(),
-            ..SettingRow::default()
-        });
-    }
-    rows.extend(
-        form.items
-            .iter()
-            .filter(|item| form.is_shown(item) && layout::blocks(item).contains(&block))
-            .map(|item| row_for(item, form, models)),
-    );
-    rows
+    form.items
+        .iter()
+        .filter(|item| form.is_shown(item) && layout::blocks(item).contains(&block))
+        .map(|item| row_for(item, form, models))
+        .collect()
 }
 
 /// Replaces all rows; used when values change other than by typing, since a
@@ -548,6 +540,11 @@ fn update_flags(ui: &AppWindow) {
     let state = ui.global::<SettingsState>();
     state.set_dirty(dirty);
     state.set_has_errors(errors);
+    // "Öffnen mit" follows the form, unsaved edits included; with an invalid entry it
+    // keeps what it said.
+    if let Some(Ok(config)) = with(|c| c.form.config()) {
+        crate::open_with::show(ui, &config);
+    }
 }
 
 /// Reads a sample sentence with the voice and rate currently in the form.
@@ -746,6 +743,7 @@ fn save(ui: &AppWindow) {
                 crate::ui::set_language(ui, lang);
             }
             notify_daemon(ui);
+            crate::history::set_enabled(ui, config.history.enabled);
             crate::history::set_extended(ui, config.assistant.extended_metadata);
             crate::search_page::config_saved(ui);
         }

@@ -1,11 +1,13 @@
-// The feature tabs: each shows the feature's settings, the runtime modules it needs (their
-// models are in {Runtime}) and, at the end, the runtime module other programs can use. Allgemein holds what belongs to no feature.
+// The pages of the assistant (Antworten, Sprache), the screen search and Allgemein
+// (docs/ui-plan.md, 4.3). An app's page starts with title, intro, "Öffnen mit" and the
+// runtime modules it needs (their models are in {Runtime}); Allgemein holds what belongs
+// to every app.
 
-import { ScrollView, Button, Switch, ComboBox } from "std-widgets.slint";
+import { ScrollView, Button } from "std-widgets.slint";
 import { Theme, Glyph } from "@fluent/theme.slint";
 import { Icon, IconButton, InfoBar, PageTitle, Card } from "@fluent/widgets.slint";
 import { SettingsState, SettingsList, SaveBar } from "settings.slint";
-import { NeededModules } from "needs.slint";
+import { NeededModules, ModuleCard } from "needs.slint";
 import { InfoState } from "info.slint";
 import { WakeState, RuntimeLink, MicrophoneLine } from "wake_state.slint";
 
@@ -15,12 +17,103 @@ export global Names {
     in property <string> runtime;
     in property <string> assistant;
     in property <string> screen-search;
+    in property <string> launcher;
+    // "Mit {App} durchsuchen", the Explorer entry.
+    in property <string> explorer-command;
 }
 
-// Title, intro and save bar of a tab; the content goes in between.
+// "Öffnen mit: …" of each app (src/open_with.rs); the shortcuts themselves are on Allgemein.
+export global OpenWith {
+    in property <string> assistant;
+    in property <string> screen;
+    in property <string> launcher;
+    // The background process couldn't register the quick search's shortcut.
+    in property <string> launcher-warning;
+    // "Ändern": to Allgemein, where the shortcuts are.
+    callback change();
+}
+
+// A section of a page: title and an optional line under it.
+export component Heading inherits VerticalLayout {
+    in property <string> title;
+    in property <string> help;
+    padding-top: 24px;
+    padding-bottom: 6px;
+    spacing: 2px;
+    Text {
+        text: root.title;
+        font-size: 14px;
+        font-weight: 600;
+        color: Theme.text;
+        accessible-role: text;
+    }
+    if root.help != "": Text {
+        text: root.help;
+        font-size: 12px;
+        color: Theme.text-secondary;
+        wrap: word-wrap;
+    }
+}
+
+// The title of a page; a sub-page of the assistant shows its parent first, like the
+// breadcrumbs of the Windows settings.
+export component PageHeading inherits HorizontalLayout {
+    in property <string> parent;
+    in property <string> title;
+    spacing: 10px;
+    alignment: start;
+    if root.parent != "": Text {
+        text: root.parent;
+        font-size: 28px;
+        font-weight: 600;
+        color: Theme.text-secondary;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+    if root.parent != "": Icon {
+        glyph: Glyph.chevron-right;
+        font-size: 16px;
+        color: Theme.text-secondary;
+    }
+    PageTitle {
+        text: root.title;
+        accessible-label: root.parent != "" ? root.parent + ", " + root.title : root.title;
+    }
+}
+
+// "Öffnen mit: Copilot-Taste (kurz drücken)  ·  Ändern ›"
+component OpenWithLine inherits HorizontalLayout {
+    in property <string> text;
+    padding-top: 8px;
+    spacing: 8px;
+    Icon {
+        glyph: Glyph.keyboard;
+        width: 20px;
+        color: Theme.text-secondary;
+    }
+    Text {
+        text: root.text;
+        color: Theme.text;
+        wrap: word-wrap;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+    }
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 0;
+        RuntimeLink {
+            text: @tr("Ändern");
+            clicked => { OpenWith.change(); }
+        }
+    }
+}
+
+// Title, intro and save bar of a page; the content goes in between.
 export component FeaturePage inherits VerticalLayout {
+    in property <string> parent;
     in property <string> title;
     in property <string> intro;
+    in property <string> open-with;
     ScrollView {
         vertical-stretch: 1;
         VerticalLayout {
@@ -29,13 +122,17 @@ export component FeaturePage inherits VerticalLayout {
             padding-bottom: 24px;
             spacing: 4px;
             alignment: start;
-            PageTitle {
-                text: root.title;
+            PageHeading {
+                parent: root.parent;
+                title: root.title;
             }
             if root.intro != "": Text {
                 text: root.intro;
                 color: Theme.text-secondary;
                 wrap: word-wrap;
+            }
+            if root.open-with != "": OpenWithLine {
+                text: root.open-with;
             }
             if SettingsState.problems != "": VerticalLayout {
                 padding-top: 12px;
@@ -52,74 +149,61 @@ export component FeaturePage inherits VerticalLayout {
     if SettingsState.dirty || SettingsState.save-error != "": SaveBar { }
 }
 
-component WakeRow inherits HorizontalLayout {
-    in property <string> glyph;
-    in property <string> label;
-    in property <string> help;
-    padding: 16px;
-    spacing: 16px;
-    Icon {
-        glyph: root.glyph;
-        width: 20px;
-    }
-    VerticalLayout {
-        horizontal-stretch: 1;
-        alignment: center;
-        spacing: 2px;
-        Text {
-            text: root.label;
-            color: Theme.text;
-        }
-        if root.help != "": Text {
-            text: root.help;
-            font-size: 12px;
-            color: Theme.text-secondary;
-            wrap: word-wrap;
-        }
-    }
-    @children
-}
-
-// The assistant's wake word in one line: everything about it is on the Weckwort page.
-component AssistantWakeCard inherits VerticalLayout {
-    spacing: 4px;
-    VerticalLayout {
-        padding-top: 24px;
-        padding-bottom: 6px;
-        Text {
-            text: @tr("Weckwort");
-            font-size: 14px;
-            font-weight: 600;
-            color: Theme.text;
-            accessible-role: text;
-        }
-    }
-    Card {
-        WakeRow {
-            glyph: Glyph.ringer;
-            label: WakeState.summary;
-            help: @tr("Welches deiner Weckwörter den Assistenten öffnet, ob er darauf hört und was er dabei darf.");
-            VerticalLayout {
-                alignment: center;
-                RuntimeLink {
-                    text: @tr("Weckwort");
-                    clicked => { WakeState.open-wake-page(); }
-                }
-            }
-        }
+// The shortcut of the quick search is taken by another program: said on Schnellsuche and
+// next to the shortcuts.
+export component LauncherWarning inherits VerticalLayout {
+    padding-top: 12px;
+    InfoBar {
+        severity: 2;
+        title: @tr("Tastenkürzel belegt");
+        message: OpenWith.launcher-warning;
     }
 }
 
-export component AssistantPage inherits VerticalLayout {
+export component AnswersPage inherits VerticalLayout {
     FeaturePage {
-        title: Names.assistant;
-        intro: @tr("Antworten kommen von einem Sprachmodell: über OpenRouter, direkt bei Anthropic oder von einem Dienst mit OpenAI-kompatibler Schnittstelle, auch lokal auf diesem Gerät. Auf Wunsch recherchiert der Assistent im Web. Spracheingabe, Vorlesen und das Weckwort haben eigene Seiten.");
-        SettingsList {
-            // The first row is a setting, not a heading that would bring its own space.
-            padding-top: 16px;
-            rows: SettingsState.assistant-rows;
+        parent: Names.assistant;
+        title: @tr("Antworten");
+        intro: @tr("Der Assistent beantwortet Fragen, auf Wunsch zu dem, was auf dem Bildschirm ist. Die Antworten kommen von einem Sprachmodell: über OpenRouter, direkt bei Anthropic, von einem Dienst mit OpenAI-kompatibler Schnittstelle oder auf diesem Gerät.");
+        open-with: OpenWith.assistant;
+        NeededModules {
+            top: 16px;
+            modules: [1, 2, 3, 0];
         }
-        AssistantWakeCard { }
+        SettingsList {
+            padding-top: 20px;
+            rows: SettingsState.answers-rows;
+        }
+    }
+}
+
+export component SpeechPage inherits VerticalLayout {
+    FeaturePage {
+        parent: Names.assistant;
+        title: @tr("Sprache");
+        intro: @tr("Was der Assistent hört und wie er dir antwortet. Erkannt und vorgelesen wird auf diesem Gerät; deine Stimme verlässt es nicht.");
+        Heading {
+            title: @tr("Spracheingabe");
+        }
+        ModuleCard {
+            modules: [1];
+        }
+        // Said before the first dictation, not when it fails.
+        if WakeState.mic != "": MicrophoneLine {
+            allowed-help: @tr("Für die Spracheingabe öffnet der Assistent das Mikrofon, solange du sprichst; Windows zeigt dann sein Symbol in der Taskleiste.");
+        }
+        SettingsList {
+            rows: SettingsState.dictation-rows;
+        }
+        Heading {
+            title: @tr("Vorlesen");
+        }
+        ModuleCard {
+            modules: [2];
+        }
+        SettingsList {
+            rows: SettingsState.read-aloud-rows;
+        }
     }
 }
 
@@ -127,226 +211,161 @@ export component ScreenPage inherits VerticalLayout {
     FeaturePage {
         title: Names.screen-search;
         intro: @tr("Markiere etwas auf dem Bildschirm, um seinen Text zu übernehmen oder danach zu suchen. Der Text wird auf diesem Gerät erkannt.");
-        SettingsList {
-            rows: SettingsState.screen-rows;
-        }
+        open-with: OpenWith.screen;
         NeededModules {
+            top: 16px;
             modules: [0];
         }
         SettingsList {
-            rows: SettingsState.screen-share-rows;
+            padding-top: 20px;
+            rows: SettingsState.screen-rows;
         }
     }
 }
 
-export component SpeechPage inherits VerticalLayout {
-    FeaturePage {
-        title: @tr("Spracherkennung");
-        intro: @tr("Die Spracheingabe des Assistenten. Erkannt wird auf diesem Gerät; deine Stimme verlässt es nicht.");
-        SettingsList {
-            padding-top: 16px;
-            rows: SettingsState.speech-rows;
+component IconCard inherits Card {
+    in property <string> glyph;
+    HorizontalLayout {
+        padding: 16px;
+        spacing: 16px;
+        Icon {
+            glyph: root.glyph;
+            width: 20px;
         }
-        // Said before the first dictation, not when it fails.
-        if WakeState.mic != "": MicrophoneLine {
-            allowed-help: @tr("Für die Spracheingabe öffnet der Assistent das Mikrofon, solange du sprichst; Windows zeigt dann sein Symbol in der Taskleiste.");
-        }
-        NeededModules {
-            modules: [1];
-        }
-        SettingsList {
-            rows: SettingsState.speech-share-rows;
-        }
-    }
-}
-
-export component TtsPage inherits VerticalLayout {
-    FeaturePage {
-        title: @tr("Sprachausgabe");
-        intro: @tr("Der Assistent liest Antworten vor, lokal auf diesem Gerät.");
-        SettingsList {
-            padding-top: 16px;
-            rows: SettingsState.tts-rows;
-        }
-        NeededModules {
-            modules: [2];
-        }
-        SettingsList {
-            rows: SettingsState.tts-share-rows;
-        }
+        @children
     }
 }
 
 export component GeneralPage inherits VerticalLayout {
     FeaturePage {
         title: @tr("Allgemein");
+        intro: @tr("Was für alle Apps von {} gilt.", Names.app);
+
         // Hotkeys, the Copilot key and the wake word live in the background process; if
         // it is gone, this says so and starts it again.
-        VerticalLayout {
-            padding-top: 24px;
-            padding-bottom: 6px;
-            Text {
-                text: @tr("Hintergrund");
-                font-size: 14px;
-                font-weight: 600;
-                color: Theme.text;
-                accessible-role: text;
-            }
+        Heading {
+            title: @tr("Hintergrund");
         }
-        Card {
-            HorizontalLayout {
-                padding: 16px;
-                spacing: 16px;
-                Icon {
-                    glyph: Glyph.power;
-                    width: 20px;
+        IconCard {
+            glyph: Glyph.power;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 2px;
+                Text {
+                    text: @tr("{} im Hintergrund", Names.app);
+                    color: Theme.text;
                 }
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    alignment: center;
-                    spacing: 2px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    if !InfoState.background-starting: Icon {
+                        glyph: InfoState.background-running ? Glyph.check : Glyph.warning;
+                        color: InfoState.background-running ? Theme.success : Theme.caution;
+                        font-size: 12px;
+                        vertical-alignment: top;
+                    }
                     Text {
-                        text: @tr("{} im Hintergrund", Names.app);
-                        color: Theme.text;
-                    }
-                    HorizontalLayout {
-                        spacing: 6px;
-                        alignment: start;
-                        if !InfoState.background-starting: Icon {
-                            glyph: InfoState.background-running ? Glyph.check : Glyph.warning;
-                            color: InfoState.background-running ? Theme.success : Theme.caution;
-                            font-size: 12px;
-                            vertical-alignment: top;
-                        }
-                        Text {
-                            text: InfoState.background-state;
-                            font-size: 12px;
-                            color: Theme.text-secondary;
-                            wrap: word-wrap;
-                            horizontal-stretch: 1;
-                        }
+                        text: InfoState.background-state;
+                        font-size: 12px;
+                        color: Theme.text-secondary;
+                        wrap: word-wrap;
+                        horizontal-stretch: 1;
                     }
                 }
-                if !InfoState.background-running: VerticalLayout {
-                    alignment: center;
-                    horizontal-stretch: 0;
-                    Button {
-                        text: @tr("Starten");
-                        enabled: !InfoState.background-starting;
-                        clicked => { InfoState.start-background(); }
-                    }
+            }
+            if !InfoState.background-running: VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                Button {
+                    text: @tr("Starten");
+                    enabled: !InfoState.background-starting;
+                    clicked => { InfoState.start-background(); }
                 }
             }
         }
         SettingsList {
-            rows: SettingsState.general-rows;
-        }
-        HorizontalLayout {
-            padding-top: 24px;
-            alignment: start;
-            Button {
-                text: @tr("Alle Einstellungen zurücksetzen");
-                clicked => { SettingsState.reset-defaults(); }
-            }
+            rows: SettingsState.background-rows;
         }
 
-        VerticalLayout {
-            padding-top: 24px;
-            padding-bottom: 6px;
-            Text {
-                text: @tr("Info");
-                font-size: 14px;
-                font-weight: 600;
-                color: Theme.text;
-                accessible-role: text;
-            }
+        Heading {
+            title: @tr("Tastenkürzel");
+            help: @tr("Womit du {}, {} und {} öffnest. Jede dieser Seiten zeigt unter „Öffnen mit“, was hier eingestellt ist.", Names.assistant, Names.screen-search, Names.launcher);
         }
-        Card {
-            HorizontalLayout {
-                padding: 16px;
-                spacing: 16px;
-                Icon {
-                    glyph: Glyph.info;
-                    width: 20px;
-                }
-                VerticalLayout {
-                    spacing: 2px;
-                    Text {
-                        text: Names.app;
-                        font-weight: 600;
-                        color: Theme.text;
-                    }
-                    Text {
-                        text: @tr("Version {}", InfoState.version);
-                        color: Theme.text-secondary;
-                    }
-                    Text {
-                        text: InfoState.details;
-                        font-size: 12px;
-                        color: Theme.text-tertiary;
-                        wrap: word-wrap;
-                    }
-                }
-            }
-        }
-        Card {
-            HorizontalLayout {
-                padding: 16px;
-                spacing: 16px;
-                Icon {
-                    glyph: Glyph.shield;
-                    width: 20px;
-                }
-                Text {
-                    horizontal-stretch: 1;
-                    text: @tr("Diese App ist für deine eigenen Funktionen. Welche anderen Programme die {} nutzen und welche Ordner sie sehen dürfen, verwaltest du in der App „{}“.", Names.runtime, Names.runtime);
-                    color: Theme.text;
-                    wrap: word-wrap;
-                    vertical-alignment: center;
-                }
-                VerticalLayout {
-                    alignment: center;
-                    horizontal-stretch: 0;
-                    Button {
-                        text: @tr("Öffnen");
-                        clicked => { InfoState.open-runtime-manager(); }
-                    }
-                }
-            }
+        if OpenWith.launcher-warning != "": LauncherWarning { }
+        SettingsList {
+            rows: SettingsState.shortcuts-rows;
         }
 
-        VerticalLayout {
-            padding-top: 24px;
-            padding-bottom: 6px;
-            Text {
-                text: @tr("Modelle und Lizenzen");
-                font-size: 14px;
-                font-weight: 600;
-                color: Theme.text;
-                accessible-role: text;
-            }
+        Heading {
+            title: @tr("Darstellung");
         }
-        Card {
+        SettingsList {
+            rows: SettingsState.look-rows;
+        }
+
+        Heading {
+            title: Names.runtime;
+        }
+        IconCard {
+            glyph: Glyph.shield;
+            Text {
+                horizontal-stretch: 1;
+                text: @tr("Die lokale KI, die {} nutzt, ist ein eigenes Programm. Dort lädst du Modelle, schaltest Module ein und aus und siehst, welche Programme was dürfen.", Names.app);
+                color: Theme.text;
+                wrap: word-wrap;
+                vertical-alignment: center;
+            }
             VerticalLayout {
-                padding: 16px;
-                Text {
-                    text: InfoState.licenses;
-                    font-size: 12px;
-                    color: Theme.text-secondary;
-                    wrap: word-wrap;
+                alignment: center;
+                horizontal-stretch: 0;
+                IconButton {
+                    glyph: Glyph.open;
+                    text: @tr("Öffnen");
+                    height: 32px;
+                    clicked => { InfoState.open-runtime-manager(); }
                 }
             }
         }
-        VerticalLayout {
-            padding-top: 24px;
-            padding-bottom: 6px;
-            Text {
-                text: @tr("Ordner");
-                font-size: 14px;
-                font-weight: 600;
-                color: Theme.text;
-                accessible-role: text;
+
+        Heading {
+            title: @tr("Info");
+        }
+        IconCard {
+            glyph: Glyph.info;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                Text {
+                    text: Names.app;
+                    font-weight: 600;
+                    color: Theme.text;
+                }
+                Text {
+                    text: @tr("Version {}", InfoState.version);
+                    color: Theme.text-secondary;
+                }
+                Text {
+                    text: InfoState.details;
+                    font-size: 12px;
+                    color: Theme.text-tertiary;
+                    wrap: word-wrap;
+                }
             }
+            VerticalLayout {
+                alignment: start;
+                horizontal-stretch: 0;
+                IconButton {
+                    glyph: Glyph.copy;
+                    text: @tr("Details kopieren");
+                    height: 32px;
+                    clicked => { InfoState.copy-details(); }
+                }
+            }
+        }
+
+        Heading {
+            title: @tr("Ordner");
         }
         for p in InfoState.paths: Card {
             HorizontalLayout {
@@ -389,6 +408,15 @@ export component GeneralPage inherits VerticalLayout {
                     horizontal-stretch: 0;
                     clicked => { InfoState.open-path(p.id); }
                 }
+            }
+        }
+
+        HorizontalLayout {
+            padding-top: 24px;
+            alignment: start;
+            Button {
+                text: @tr("Alle Einstellungen zurücksetzen");
+                clicked => { SettingsState.reset-defaults(); }
             }
         }
     }

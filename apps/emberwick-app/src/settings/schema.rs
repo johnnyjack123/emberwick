@@ -77,8 +77,9 @@ pub enum Item {
     ApiKey(KeyCard),
     /// The AI providers: which one answers, add, edit, remove.
     Providers,
-    /// Installs and configures Foundry Local for the entry being edited.
-    FoundrySetup,
+    /// Where the local language model of the entry being edited stands (Foundry Local);
+    /// it is installed in {Runtime}.
+    LocalModel,
 }
 
 pub fn find_struct(name: &str) -> Option<&'static StructDef> {
@@ -205,7 +206,7 @@ fn push_fields(def: &StructDef, prefix: &str, out: &mut Vec<Item>) {
             "assistant.web.searxng_header" => &[KeyCard::Searxng],
             _ => &[],
         };
-        let setup = path == "assistant.providers.#.local_server";
+        let local = path == "assistant.providers.#.local_server";
         out.push(Item::Field(Field {
             path,
             label,
@@ -214,8 +215,8 @@ fn push_fields(def: &StructDef, prefix: &str, out: &mut Vec<Item>) {
             control,
         }));
         out.extend(cards.iter().map(|c| Item::ApiKey(*c)));
-        if setup {
-            out.push(Item::FoundrySetup);
+        if local {
+            out.push(Item::LocalModel);
         }
     }
 }
@@ -520,7 +521,7 @@ mod tests {
             Item::Section { title, help, .. } => (title.clone(), help.clone()),
             Item::SubSection { title, .. } => (title.clone(), String::new()),
             Item::Field(f) => (f.label.clone(), f.help.clone()),
-            Item::ApiKey(_) | Item::Providers | Item::FoundrySetup => (String::new(), String::new()),
+            Item::ApiKey(_) | Item::Providers | Item::LocalModel => (String::new(), String::new()),
         };
         let mut same = Vec::new();
         for (d, e) in de.iter().zip(&en) {
@@ -533,7 +534,7 @@ mod tests {
         }
         // Names that read the same in both languages.
         same.retain(|s| {
-            !["Anthropic", "OpenRouter", "Launcher", "Apps", "Name", emberwick_core::app::RUNTIME_DISPLAY_NAME]
+            !["Anthropic", "OpenRouter", "Apps", "Name", emberwick_core::app::RUNTIME_DISPLAY_NAME]
                 .contains(&s.as_str())
         });
         assert!(same.is_empty(), "untranslated: {same:?}");

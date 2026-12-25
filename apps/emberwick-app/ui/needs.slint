@@ -23,6 +23,8 @@ export global NeedsState {
     // Fixed order: 0 Texterkennung, 1 Spracherkennung, 2 Sprachausgabe, 3 Weckwort,
     // 4 Einbettungen, 5 Notizsuche, 6 Fotosuche (ORDER in src/needs.rs).
     in property <[ModuleLine]> modules;
+    // The local language model of the provider "Auf diesem Gerät" (src/local_model.rs).
+    in property <ModuleLine> llm;
     in property <string> runtime;
     // The line's action: install or turn on, in {Runtime}.
     callback act(string);
@@ -30,7 +32,7 @@ export global NeedsState {
     callback open(string);
 }
 
-component Line inherits Rectangle {
+export component ModuleLineView inherits Rectangle {
     in property <ModuleLine> line;
     accessible-role: button;
     accessible-label: line.name + ", " + line.status;
@@ -91,12 +93,30 @@ component Line inherits Rectangle {
     }
 }
 
+// The lines of `modules` (indexes into `NeedsState.modules`) in one card, without a heading:
+// the Sprache page puts each module under its own section.
+export component ModuleCard inherits Card {
+    in property <[int]> modules;
+    VerticalLayout {
+        for i[n] in root.modules: VerticalLayout {
+            if n > 0: Rectangle {
+                height: 1px;
+                background: Theme.divider;
+            }
+            ModuleLineView {
+                line: NeedsState.modules[i];
+            }
+        }
+    }
+}
+
 // The lines of `modules` (indexes into `NeedsState.modules`) under one heading.
 export component NeededModules inherits VerticalLayout {
     in property <[int]> modules;
+    in property <length> top: 24px;
     spacing: 4px;
     VerticalLayout {
-        padding-top: 24px;
+        padding-top: root.top;
         padding-bottom: 6px;
         spacing: 2px;
         Text {
@@ -113,17 +133,7 @@ export component NeededModules inherits VerticalLayout {
             wrap: word-wrap;
         }
     }
-    Card {
-        VerticalLayout {
-            for i[n] in root.modules: VerticalLayout {
-                if n > 0: Rectangle {
-                    height: 1px;
-                    background: Theme.divider;
-                }
-                Line {
-                    line: NeedsState.modules[i];
-                }
-            }
-        }
+    ModuleCard {
+        modules: root.modules;
     }
 }

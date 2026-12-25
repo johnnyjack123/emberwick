@@ -81,6 +81,11 @@ pub fn init(ui: &AppWindow, ask_runtime: bool) {
     let w = ui.as_weak();
     state.on_act(move |id| {
         let Some(ui) = w.upgrade() else { return };
+        // The local language model is installed with Foundry Local, on Modelle (7.5).
+        if id == crate::local_model::ID {
+            crate::info::open_runtime_manager(&ui, "--install llm");
+            return;
+        }
         let action = ORDER
             .iter()
             .position(|m| *m == id.as_str())
@@ -95,7 +100,8 @@ pub fn init(ui: &AppWindow, ask_runtime: bool) {
     let w = ui.as_weak();
     state.on_open(move |id| {
         if let Some(ui) = w.upgrade() {
-            crate::info::open_runtime_manager(&ui, &format!("--page {id}"));
+            let page = if id == crate::local_model::ID { "modelle" } else { id.as_str() };
+            crate::info::open_runtime_manager(&ui, &format!("--page {page}"));
         }
     });
     show();

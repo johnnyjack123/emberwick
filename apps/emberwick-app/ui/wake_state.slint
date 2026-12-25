@@ -35,8 +35,6 @@ export global WakeState {
     in property <bool> mic-blocked;
     // "Erfährt vom Weckwort ✓ · Hört danach zu ✓"
     in property <string> consents;
-    // The line on the Assistent page.
-    in property <string> summary;
     // The runtime can't be reached: severity 0 info, 1 success, 2 warning, 3 error.
     in property <string> status;
     in property <int> status-severity;
@@ -49,7 +47,6 @@ export global WakeState {
     // Into the runtime's window: the form for a new wake word; the programs.
     callback record-new();
     callback open-programs();
-    callback open-wake-page();
     callback dismiss-status();
 }
 

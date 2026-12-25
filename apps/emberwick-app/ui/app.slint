@@ -7,20 +7,22 @@ import { HistoryPage, HistoryState, ConvRow, ChatMsg, AttachmentRow } from "hist
 import { SettingsState, SettingRow, ModelRow, ListEntry } from "settings.slint";
 import { NeedsState, ModuleLine } from "needs.slint";
 import { InfoState, InfoPath } from "info.slint";
-import { SearchPage, PhotosPage, SearchState, FolderRow } from "search.slint";
+import { SearchPage, SearchState, FolderRow } from "search.slint";
 import { WakePage, WakeState } from "wakeword.slint";
-import { Names, AssistantPage, ScreenPage, SpeechPage, TtsPage, GeneralPage } from "features.slint";
+import { Names, OpenWith, AnswersPage, ScreenPage, SpeechPage, GeneralPage } from "features.slint";
 import { MdBlock, MdRow } from "markdown.slint";
 
-export { HistoryState, SettingsState, NeedsState, InfoState, SearchState, WakeState, Names }
+export { HistoryState, SettingsState, NeedsState, InfoState, SearchState, WakeState, Names, OpenWith }
 export { ConvRow, ChatMsg, AttachmentRow, SettingRow, ListEntry, ModelRow, ModuleLine, InfoPath, MdBlock, MdRow, FolderRow }
 
 export global AppState {
-    // One tab per feature; the numbers are `page::*` in src/main.rs.
-    // 0 Verlauf, 1 Assistent, 2 Bildschirmsuche, 3 Spracherkennung, 4 Sprachausgabe,
-    // 5 Weckwort, 6 Suche, 7 Fotos, 9 Allgemein. 8 was Modelle: the models are in
-    // {Runtime} now, and `--page modelle` opens them there.
+    // The numbers are `page::*` in src/main.rs: the assistant's 0 Verlauf, 1 Antworten,
+    // 3 Sprache, 5 Weckwort; 2 Bildschirmsuche, 6 Schnellsuche, 9 Allgemein. 4 (Sprachausgabe),
+    // 7 (Fotos) and 8 (Modelle) are gone: their pages became Sprache, Schnellsuche and
+    // {Runtime}'s Modelle.
     in-out property <int> page;
+    // The assistant's entry in the navigation shows its sub-pages.
+    in-out property <bool> assistant-open: true;
     in property <string> toast;
     in property <int> toast-severity;
     // A button in the toast: its label, and what `toast-action-clicked` gets back.
@@ -78,16 +80,43 @@ export component AppWindow inherits Window {
                 }
             }
             NavItem {
-                glyph: Glyph.history;
-                text: @tr("Verlauf");
-                selected: AppState.page == 0;
-                clicked => { go(0); }
-            }
-            NavItem {
                 glyph: Glyph.chat;
                 text: Names.assistant;
-                selected: AppState.page == 1;
-                clicked => { go(1); }
+                expander: AppState.assistant-open ? 2 : 1;
+                // Closed, it stands for the sub-page shown.
+                selected: !AppState.assistant-open && (AppState.page == 0 || AppState.page == 1 || AppState.page == 3 || AppState.page == 5);
+                clicked => { AppState.assistant-open = !AppState.assistant-open; }
+            }
+            if AppState.assistant-open: VerticalLayout {
+                spacing: 4px;
+                NavItem {
+                    indent: 24px;
+                    glyph: Glyph.history;
+                    text: @tr("Verlauf");
+                    selected: AppState.page == 0;
+                    clicked => { go(0); }
+                }
+                NavItem {
+                    indent: 24px;
+                    glyph: Glyph.robot;
+                    text: @tr("Antworten");
+                    selected: AppState.page == 1;
+                    clicked => { go(1); }
+                }
+                NavItem {
+                    indent: 24px;
+                    glyph: Glyph.mic;
+                    text: @tr("Sprache");
+                    selected: AppState.page == 3;
+                    clicked => { go(3); }
+                }
+                NavItem {
+                    indent: 24px;
+                    glyph: Glyph.ringer;
+                    text: @tr("Weckwort");
+                    selected: AppState.page == 5;
+                    clicked => { go(5); }
+                }
             }
             NavItem {
                 glyph: Glyph.crop;
@@ -96,34 +125,10 @@ export component AppWindow inherits Window {
                 clicked => { go(2); }
             }
             NavItem {
-                glyph: Glyph.mic;
-                text: @tr("Spracherkennung");
-                selected: AppState.page == 3;
-                clicked => { go(3); }
-            }
-            NavItem {
-                glyph: Glyph.speaker;
-                text: @tr("Sprachausgabe");
-                selected: AppState.page == 4;
-                clicked => { go(4); }
-            }
-            NavItem {
-                glyph: Glyph.ringer;
-                text: @tr("Weckwort");
-                selected: AppState.page == 5;
-                clicked => { go(5); }
-            }
-            NavItem {
                 glyph: Glyph.search;
-                text: @tr("Suche");
+                text: Names.launcher;
                 selected: AppState.page == 6;
                 clicked => { go(6); }
-            }
-            NavItem {
-                glyph: Glyph.photo;
-                text: @tr("Fotos");
-                selected: AppState.page == 7;
-                clicked => { go(7); }
             }
             Rectangle {
                 vertical-stretch: 1;
@@ -133,6 +138,13 @@ export component AppWindow inherits Window {
                 text: @tr("Allgemein");
                 selected: AppState.page == 9;
                 clicked => { go(9); }
+            }
+            // The other window: modules, models and what other programs may do.
+            NavItem {
+                glyph: Glyph.package;
+                text: Names.runtime;
+                trailing-glyph: Glyph.open;
+                clicked => { InfoState.open-runtime-manager(); }
             }
         }
 
@@ -146,13 +158,11 @@ export component AppWindow inherits Window {
             clip: true;
 
             if AppState.page == 0: HistoryPage { }
-            if AppState.page == 1: AssistantPage { }
+            if AppState.page == 1: AnswersPage { }
             if AppState.page == 2: ScreenPage { }
             if AppState.page == 3: SpeechPage { }
-            if AppState.page == 4: TtsPage { }
             if AppState.page == 5: WakePage { }
             if AppState.page == 6: SearchPage { }
-            if AppState.page == 7: PhotosPage { }
             if AppState.page == 9: GeneralPage { }
 
             if AppState.toast != "": Toast {

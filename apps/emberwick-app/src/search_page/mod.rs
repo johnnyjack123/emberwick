@@ -1,5 +1,6 @@
-//! Suche and Fotos tabs: the folders the notes and photo search may read. Their
-//! settings are rows of the settings form (`settings::layout`).
+//! Schnellsuche: the folders the notes and photo search may read, and whether the
+//! launcher's hotkey could be registered. What it finds are rows of the settings form
+//! (`settings::layout`).
 //!
 //! Every runtime call runs on a thread of its own with a fresh connection: adding a
 //! folder waits up to two minutes for the user's consent, and the list must keep
@@ -21,7 +22,7 @@ use emberwick_fluent::rows;
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, VecModel};
 
 use crate::ui::{self, Severity};
-use crate::{AppWindow, FolderRow, SearchState};
+use crate::{AppWindow, FolderRow, OpenWith, SearchState};
 use logic::{Failure, Folder, Kind, Op, Runtime};
 
 
@@ -101,8 +102,7 @@ pub fn init(ui: &AppWindow, demo: bool) {
     state.on_reload(move || load(&w.unwrap()));
 }
 
-/// The Suche or Fotos tab became visible: list the folders, check the models and the
-/// hotkey.
+/// Schnellsuche became visible: list the folders, check the models and the hotkey.
 pub fn page_shown(ui: &AppWindow) {
     with(|c| c.visible = true);
     show_model(ui);
@@ -110,7 +110,7 @@ pub fn page_shown(ui: &AppWindow) {
     load(ui);
 }
 
-/// Neither tab is showing: no more polling.
+/// Schnellsuche isn't showing: no more polling.
 pub fn page_hidden() {
     with(|c| {
         c.visible = false;
@@ -277,6 +277,11 @@ fn show_model(ui: &AppWindow) {
     state.set_photo_model_state(p.state);
 }
 
+/// Allgemein became visible: its shortcuts say whether the launcher's is taken.
+pub fn hotkey_shown(ui: &AppWindow) {
+    refresh_hotkey(ui, Duration::ZERO);
+}
+
 /// Asks the background process how it registered the launcher hotkey.
 fn refresh_hotkey(ui: &AppWindow, after: Duration) {
     let demo = with(|c| c.demo).unwrap_or(false);
@@ -294,7 +299,7 @@ fn refresh_hotkey(ui: &AppWindow, after: Duration) {
             // The saved settings: the daemon registers those, not unsaved edits.
             let launcher = Config::load().config.launcher;
             let text = logic::hotkey_warning(&launcher.hotkey, launcher.enabled, answer);
-            ui.global::<SearchState>().set_hotkey_warning(text.into());
+            ui.global::<OpenWith>().set_launcher_warning(text.into());
         });
     });
 }
@@ -371,8 +376,8 @@ fn ask_remove(ui: &AppWindow, index: &str, kind: Kind) {
                 name = name
             ),
             tr!(
-                "Der Launcher findet die Notizen darin dann nicht mehr. Die Notizen selbst bleiben unverändert; nutzt kein anderes Programm den Ordner, wird nur sein Suchindex gelöscht.",
-                "The launcher won't find its notes any more. The notes themselves stay as they are; if no other program uses the folder, only its search index is deleted."
+                "Die Schnellsuche findet die Notizen darin dann nicht mehr. Die Notizen selbst bleiben unverändert; nutzt kein anderes Programm den Ordner, wird nur sein Suchindex gelöscht.",
+                "Quick search won't find its notes any more. The notes themselves stay as they are; if no other program uses the folder, only its search index is deleted."
             ),
         ),
         Kind::Photos => (
@@ -382,8 +387,8 @@ fn ask_remove(ui: &AppWindow, index: &str, kind: Kind) {
                 name = name
             ),
             tr!(
-                "Der Launcher findet die Fotos darin dann nicht mehr. Die Fotos selbst bleiben unverändert; nutzt kein anderes Programm sie, werden nur ihre Vektoren und Schlagwörter gelöscht.",
-                "The launcher won't find its photos any more. The photos themselves stay as they are; if no other program uses them, only their vectors and tags are deleted."
+                "Die Schnellsuche findet die Fotos darin dann nicht mehr. Die Fotos selbst bleiben unverändert; nutzt kein anderes Programm sie, werden nur ihre Vektoren und Schlagwörter gelöscht.",
+                "Quick search won't find its photos any more. The photos themselves stay as they are; if no other program uses them, only their vectors and tags are deleted."
             ),
         ),
     };

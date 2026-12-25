@@ -1,12 +1,12 @@
-// Suche and Fotos: the folders the notes and photo search may read, their models, the
-// launcher's settings and the runtime modules.
+// Schnellsuche: what the search window on the launcher hotkey finds, the folders the notes
+// and photo search may read, their models and the runtime modules (docs/ui-plan.md, 4.3.3).
 
 import { Button, Spinner, ProgressIndicator } from "std-widgets.slint";
 import { Theme, Glyph } from "@fluent/theme.slint";
 import { Icon, IconButton, InfoBar, Card } from "@fluent/widgets.slint";
 import { SettingsState, SettingsList } from "settings.slint";
 import { NeededModules } from "needs.slint";
-import { FeaturePage, Names } from "features.slint";
+import { FeaturePage, Names, Heading, OpenWith, LauncherWarning } from "features.slint";
 
 // tone: 0 up to date, 1 sync queued or running, 2 waiting (power, model).
 export struct FolderRow {
@@ -35,7 +35,6 @@ export global SearchState {
     // Result of the last action or why the list is missing; 2 warning, 3 error.
     in property <string> status;
     in property <int> status-kind;
-    in property <string> hotkey-warning;
     // The embedding model in use and, unless it is ready, why the search waits.
     in property <string> model-name;
     in property <string> model-status;
@@ -82,7 +81,8 @@ component FolderCard inherits Card {
                     color: Theme.text;
                     overflow: elide;
                 }
-                // Paths have few spaces; see the models folder on the Modelle page.
+                // Paths have few spaces; wrapping only at words let a long one push the card
+                // wider than the page.
                 Text {
                     text: folder.path;
                     font-size: 12px;
@@ -168,50 +168,83 @@ component FolderCard inherits Card {
     }
 }
 
-component Heading inherits VerticalLayout {
-    in property <string> title;
-    in property <string> help;
-    padding-top: 24px;
-    padding-bottom: 6px;
-    spacing: 2px;
-    Text {
-        text: root.title;
-        font-size: 14px;
-        font-weight: 600;
-        color: Theme.text;
-        accessible-role: text;
+// The folder cards of one kind, a note while there are none, and a spinner while the user
+// is asked about a new one.
+component Folders inherits VerticalLayout {
+    in property <[FolderRow]> folders;
+    in property <bool> adding;
+    in property <string> waiting;
+    in property <string> empty;
+    in property <bool> show-empty;
+    spacing: 4px;
+    if root.show-empty: Card {
+        VerticalLayout {
+            padding: 16px;
+            Text {
+                text: root.empty;
+                color: Theme.text-secondary;
+                wrap: word-wrap;
+            }
+        }
     }
-    if root.help != "": VerticalLayout {
-        Text {
-            text: root.help;
-            font-size: 12px;
-            color: Theme.text-secondary;
-            wrap: word-wrap;
+    for f in root.folders: FolderCard {
+        folder: f;
+    }
+    if root.adding: Card {
+        HorizontalLayout {
+            padding: 16px;
+            spacing: 12px;
+            Spinner {
+                width: 20px;
+                height: 20px;
+                indeterminate: true;
+            }
+            Text {
+                text: root.waiting;
+                color: Theme.text;
+                wrap: word-wrap;
+                vertical-alignment: center;
+            }
         }
     }
 }
 
 export component SearchPage inherits VerticalLayout {
     FeaturePage {
-        title: @tr("Suche");
-        intro: @tr("Der Launcher findet Apps, Dateien, Notizen und Fotos von überall: Tastenkürzel drücken, tippen, mit der Eingabetaste öffnen.");
-        if SearchState.hotkey-warning != "": VerticalLayout {
-            padding-top: 12px;
-            InfoBar {
-                severity: 2;
-                title: @tr("Tastenkürzel belegt");
-                message: SearchState.hotkey-warning;
+        title: Names.launcher;
+        intro: @tr("Findet Apps, Dateien, Notizen und Fotos von überall: Tastenkürzel drücken, tippen, mit der Eingabetaste öffnen.");
+        open-with: OpenWith.launcher;
+        if OpenWith.launcher-warning != "": LauncherWarning { }
+        HorizontalLayout {
+            padding-top: 8px;
+            spacing: 8px;
+            Icon {
+                glyph: Glyph.folder;
+                width: 20px;
+                color: Theme.text-secondary;
+            }
+            Text {
+                text: @tr("Im Explorer: Rechtsklick auf einen Ordner › „{}“", Names.explorer-command);
+                color: Theme.text;
+                wrap: word-wrap;
+                horizontal-stretch: 1;
             }
         }
-        Heading {
-            title: @tr("Ordner für die Notizsuche");
-            help: @tr("Notizen in diesen Ordnern findet der Launcher nach ihrer Bedeutung, nicht nur nach Wörtern. Sie werden auf diesem Gerät indexiert und alle 15 Minuten abgeglichen; neue Notizen nur am Netzteil.");
+        NeededModules {
+            top: 16px;
+            modules: [4, 5, 6];
         }
-        Text {
-            text: @tr("Beim Einbetten zählt der Fortschritt Textabschnitte, nicht Notizen: Jede Notiz wird in Abschnitte geteilt, und jeder bekommt einen eigenen Vektor. Darum sind es mehr Abschnitte als Notizen.");
-            font-size: 12px;
-            color: Theme.text-tertiary;
-            wrap: word-wrap;
+
+        Heading {
+            title: @tr("Was gefunden wird");
+        }
+        SettingsList {
+            rows: SettingsState.sources-rows;
+        }
+
+        Heading {
+            title: @tr("Notizordner");
+            help: @tr("Notizen in diesen Ordnern findet die Schnellsuche nach ihrer Bedeutung, nicht nur nach Wörtern. Beim Hinzufügen fragt {}, ob {} den Ordner lesen darf. Gelesen wird nur, nie verändert; abgeglichen wird alle 15 Minuten, neue Notizen werden am Netzteil eingelesen.", Names.runtime, Names.app);
         }
         if SearchState.model-state != 0 && SearchState.model-status != "": VerticalLayout {
             padding-bottom: 4px;
@@ -244,41 +277,15 @@ export component SearchPage inherits VerticalLayout {
                 vertical-alignment: center;
             }
         }
-        if !SearchState.loading && SearchState.folders.length == 0 && SearchState.status == "": Card {
-            VerticalLayout {
-                padding: 16px;
-                Text {
-                    text: @tr("Noch keine Ordner. Füge zum Beispiel den Ordner deines Obsidian-Tresors hinzu.");
-                    color: Theme.text-secondary;
-                    wrap: word-wrap;
-                }
-            }
-        }
-        for f in SearchState.folders: VerticalLayout {
-            padding-bottom: 4px;
-            FolderCard {
-                folder: f;
-            }
-        }
-        if SearchState.adding: Card {
-            HorizontalLayout {
-                padding: 16px;
-                spacing: 12px;
-                Spinner {
-                    width: 20px;
-                    height: 20px;
-                    indeterminate: true;
-                }
-                Text {
-                    text: @tr("Warte auf deine Zustimmung … Ein Fenster von {} fragt, ob der Ordner durchsucht werden darf.", Names.runtime);
-                    color: Theme.text;
-                    wrap: word-wrap;
-                    vertical-alignment: center;
-                }
-            }
+        Folders {
+            folders: SearchState.folders;
+            adding: SearchState.adding;
+            waiting: @tr("Warte auf deine Zustimmung … Ein Fenster von {} fragt, ob der Ordner durchsucht werden darf.", Names.runtime);
+            empty: @tr("Noch keine Ordner. Füge zum Beispiel den Ordner deines Obsidian-Tresors hinzu.");
+            show-empty: !SearchState.loading && SearchState.folders.length == 0 && SearchState.status == "";
         }
         HorizontalLayout {
-            padding-top: 12px;
+            padding-top: 8px;
             spacing: 8px;
             alignment: start;
             Button {
@@ -298,29 +305,16 @@ export component SearchPage inherits VerticalLayout {
                 clicked => { SearchState.reload(); }
             }
         }
+        Text {
+            text: @tr("Beim Einbetten zählt der Fortschritt Textabschnitte, nicht Notizen: Jede Notiz wird in Abschnitte geteilt, und jeder bekommt einen eigenen Vektor. Darum sind es mehr Abschnitte als Notizen.");
+            font-size: 12px;
+            color: Theme.text-tertiary;
+            wrap: word-wrap;
+        }
 
-        NeededModules {
-            modules: [4, 5];
-        }
-        SettingsList {
-            rows: SettingsState.search-rows;
-        }
-        SettingsList {
-            rows: SettingsState.launcher-rows;
-        }
-        SettingsList {
-            rows: SettingsState.search-share-rows;
-        }
-    }
-}
-
-export component PhotosPage inherits VerticalLayout {
-    FeaturePage {
-        title: @tr("Fotos");
-        intro: @tr("Der Launcher findet Fotos nach dem, was sie zeigen, und nach Schlagwörtern. Alles läuft auf diesem Gerät; deine Fotos verlassen es nie.");
         Heading {
-            title: @tr("Ordner für die Fotosuche");
-            help: @tr("Fotos in diesen Ordnern findet der Launcher nach dem, was sie zeigen („Hund am Strand“), und nach Schlagwörtern. Die Fotos werden nur gelesen, nie verändert; neue werden am Netzteil eingelesen, die neuesten zuerst.");
+            title: @tr("Fotoordner");
+            help: @tr("Fotos in diesen Ordnern findet die Schnellsuche nach dem, was sie zeigen („Hund am Strand“), und nach Schlagwörtern. Die Fotos werden nur gelesen, nie verändert, und verlassen dieses Gerät nie; neue werden am Netzteil eingelesen, die neuesten zuerst.");
         }
         if SearchState.photo-model-state != 0 && SearchState.photo-model-status != "": VerticalLayout {
             padding-bottom: 4px;
@@ -338,41 +332,15 @@ export component PhotosPage inherits VerticalLayout {
                 message: SearchState.photo-status;
             }
         }
-        if !SearchState.loading && SearchState.photo-folders.length == 0 && SearchState.status == "": Card {
-            VerticalLayout {
-                padding: 16px;
-                Text {
-                    text: @tr("Noch keine Fotoordner. Füge zum Beispiel deinen Bilder-Ordner hinzu.");
-                    color: Theme.text-secondary;
-                    wrap: word-wrap;
-                }
-            }
-        }
-        for f in SearchState.photo-folders: VerticalLayout {
-            padding-bottom: 4px;
-            FolderCard {
-                folder: f;
-            }
-        }
-        if SearchState.adding-photos: Card {
-            HorizontalLayout {
-                padding: 16px;
-                spacing: 12px;
-                Spinner {
-                    width: 20px;
-                    height: 20px;
-                    indeterminate: true;
-                }
-                Text {
-                    text: @tr("Warte auf deine Zustimmung … Ein Fenster von {} fragt, ob die Fotos im Ordner durchsucht werden dürfen.", Names.runtime);
-                    color: Theme.text;
-                    wrap: word-wrap;
-                    vertical-alignment: center;
-                }
-            }
+        Folders {
+            folders: SearchState.photo-folders;
+            adding: SearchState.adding-photos;
+            waiting: @tr("Warte auf deine Zustimmung … Ein Fenster von {} fragt, ob die Fotos im Ordner durchsucht werden dürfen.", Names.runtime);
+            empty: @tr("Noch keine Fotoordner. Füge zum Beispiel deinen Bilder-Ordner hinzu.");
+            show-empty: !SearchState.loading && SearchState.photo-folders.length == 0 && SearchState.status == "";
         }
         HorizontalLayout {
-            padding-top: 12px;
+            padding-top: 8px;
             spacing: 8px;
             alignment: start;
             Button {
@@ -381,16 +349,6 @@ export component PhotosPage inherits VerticalLayout {
                 enabled: !SearchState.adding-photos;
                 clicked => { SearchState.add-photo-folder(); }
             }
-        }
-
-        NeededModules {
-            modules: [6];
-        }
-        SettingsList {
-            rows: SettingsState.photos-rows;
-        }
-        SettingsList {
-            rows: SettingsState.photos-share-rows;
         }
     }
 }

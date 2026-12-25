@@ -25,6 +25,8 @@ pub fn apply_language(ui: &AppWindow) {
     names.set_runtime(app::RUNTIME_DISPLAY_NAME.into());
     names.set_assistant(app::ASSISTANT.get().into());
     names.set_screen_search(app::SCREEN_SEARCH.get().into());
+    names.set_launcher(app::LAUNCHER.get().into());
+    names.set_explorer_command(app::explorer_command_title().into());
 }
 
 /// Switches the running app to `lang` after the setting was saved.
@@ -37,6 +39,7 @@ pub fn set_language(ui: &AppWindow, lang: Lang) {
     crate::needs::refresh(ui);
     crate::info::refresh(ui);
     crate::search_page::relabel(ui);
+    crate::local_model::relabel(ui);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
