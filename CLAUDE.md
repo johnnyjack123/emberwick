@@ -21,8 +21,11 @@ Plan, Entscheidungen und Messergebnisse stehen in `PLAN.md`; die Prototypen und 
 - `apps/emberwick`: ein Programm für Hintergrundprozess, `--circle`, `--assist` und `--launcher` (Suchfenster auf
   Alt+Leertaste); `--runtime` und `--rpc` reichen an `emberwick-runtime` weiter.
 - `apps/emberwick-app`: Client-App (Slint).
-- `apps/emberwick-runtime-manager`: Laufzeit-Verwaltung „Emberwick Runtime“ (Slint): Module, Modelle, Freigaben,
-  Index; mit `--consent <id>` der Zustimmungsdialog, den die Laufzeit startet. Ohne Laufzeit ansehen: `--demo`.
+- `apps/emberwick-runtime-manager`: Laufzeit-Verwaltung „Emberwick Runtime“ (Slint): Übersicht, eine Seite je Modul,
+  Modelle (der einzige Ort für Downloads, auch Foundry Local), Programme, Info; mit `--consent <id>` der
+  Zustimmungsdialog, den die Laufzeit startet. Die App verlinkt mit `--page <modul|seite>`, `--install <modul>` und
+  `--record` (Weckwort aufnehmen); ein zweiter Start reicht sie an das offene Fenster weiter. Ohne Laufzeit ansehen:
+  `--demo` (dazu `--demo-llm <zustand>`, `--demo-mic allowed|ask|blocked`).
 - `crates/fluent` (`emberwick-fluent`): was beide Slint-Apps teilen: `ui/theme.slint` und `ui/widgets.slint` (Import
   als `@fluent/…`), Fensterhelfer, Einzelinstanz, Schnappschüsse, Messung des ersten Bildes, Übersetzungstest,
   Listenmodelle an Ort und Stelle aktualisieren (`rows::update`; `set_vec` auf einem Timer lässt lange Seiten nicht
