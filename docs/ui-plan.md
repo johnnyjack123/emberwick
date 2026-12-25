@@ -799,17 +799,38 @@ erledigt ist (Q4).
   Aufnehmen in {Runtime}.
 - **Was Windows tut:** Desktop-Apps fragt Windows nicht. Der Zugriff ist erlaubt, solange die Schalter in Datenschutz
   → Mikrofon an sind. Deshalb muss die App den Zustand selbst zeigen.
-- **Erkennung (B5)**, eine Hilfsfunktion in `emberwick-core`, die liest:
-  - `HKCU\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone`, Wert `Value`
-    (`Allow`/`Deny`; der Schalter „Mikrofonzugriff“),
-  - dort den Unterschlüssel `NonPackaged`, Wert `Value` (der Schalter „Desktop-Apps den Zugriff erlauben“),
-  - und dasselbe unter HKLM (gerätweit).
+- **Erkennung (B5):** `emberwick_core::privacy::microphone()` (dieser Prozess) bzw.
+  `microphone_for(&Subject::emberwick())` (für `emberwick.exe`, aus jedem unserer Programme) ergibt `Allowed`, `Ask`
+  oder `Blocked(Blocker)`; `Blocker::message()` nennt den Schalter auf Deutsch oder Englisch,
+  `privacy::MICROPHONE_SETTINGS` öffnet die Seite. Gelesen wird nur, nie geschrieben, unter
+  `…\CapabilityAccessManager\ConsentStore\microphone`, jeweils Wert `Value` (`Allow`/`Deny`/`Prompt`):
+  - HKLM: „Zugriff auf das Mikrofon“ für das Gerät (`device`),
+  - HKCU: „Apps den Zugriff auf das Mikrofon erlauben“ (`apps`),
+  - HKCU `\<Paketfamilie>`: der Schalter einer App mit Paketidentität in der Liste (`app`),
+  - HKCU `\NonPackaged`: „Desktop-Apps den Zugriff erlauben“ (`desktop_apps`), darunter je Programm ein Schlüssel
+    (Pfad mit `#` statt `\`), in dem Windows die Nutzung festhält und neuere Builds einen eigenen Schalter führen,
+  - die Gruppenrichtlinie `HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy` `LetAppsAccessMicrophone`
+    (mit den Listen `…_ForceAllowTheseApps`, `…_ForceDenyTheseApps`, `…_UserInControlOfTheseApps`; `policy`).
 
-  Zu prüfen: Welcher Schlüssel gilt für `emberwick.exe` mit der Identität des Sparse-Pakets? Das Manifest deklariert
-  kein `microphone`. Ein Versuch klärt es: Schalter „Desktop-Apps“ aus, dann `IAudioClient::Initialize` in
-  `emberwick.exe` und `emberwick-runtime-manager.exe` aufrufen. Unabhängig davon bleibt die Erkennung im Fehlerfall
-  (`SpeechError::MicrophoneAccessDenied`). Die Laufzeit meldet sie beim Weckwort als `wakeword.state` `error` mit
-  `reason: "microphone_denied"`.
+  **Welcher Schlüssel für `emberwick.exe` gilt (geprüft am 25.12.2026, nur lesend, Build 26300):** Der Schlüssel der
+  Paketfamilie. Belegt: Unter HKCU gibt es `microphone\Emberwick.App_ka8g0gt6d0c2y` mit `Value=Allow`, angelegt am
+  24.12.2026 um 23:00 UTC, also beim ersten Öffnen des Mikrofons durch `emberwick.exe` mit der Identität des
+  Sparse-Pakets; unter `NonPackaged` steht kein Emberwick-Programm, wohl aber andere Desktop-Programme (OBS, Discord).
+  `PackageFamilyNameFromId` ergibt aus Name und Herausgeber dieselbe Familie (Test), `Get-AppxPackage` zeigt das Paket
+  als registriert. Microsoft schreibt dazu, Medium-IL-Apps bekämen über ihre Identität einen eigenen Schalter, und
+  empfiehlt, `microphone` zu deklarieren, damit die App gleich nach der Installation in der Liste steht statt erst nach
+  dem ersten Zugriff (learn.microsoft.com, „App capability declarations“). Angenommen, nicht geprüft (die Schalter
+  dürfen nicht umgestellt werden): dass für `emberwick.exe` der Schalter „Desktop-Apps“ nicht gilt und „Apps den
+  Zugriff erlauben“ schon; dass „Apps den Zugriff erlauben“ Programme ohne Identität nicht sperrt; welcher
+  Beschriftung HKLM und HKCU in Windows 11 genau entsprechen. Die Erkennung meldet deshalb eine Sperre nur, wo sie
+  sicher ist; für den Rest bleibt die Erkennung im Fehlerfall (`SpeechError::MicrophoneAccessDenied`). Der Versuch aus
+  dem ersten Entwurf (Schalter aus, dann `IAudioClient::Initialize`) steht noch aus und gehört auf einen Testrechner.
+  `emberwick-app.exe` und `emberwick-runtime-manager.exe` haben keine Identität; für sie gelten Gerät, „Desktop-Apps“
+  und ihr Schlüssel unter `NonPackaged`.
+
+  Die Laufzeit prüft vor dem Öffnen und meldet beim Weckwort `wakeword.state` `error` mit
+  `reason: "microphone_denied"` und `blocker`; `runtime.status` meldet unter `modules.wakeword.listening.microphone`
+  denselben Zustand auch ohne Abo (`docs/runtime-api.md`, „Windows-Mikrofon“).
 - **Wo es steht:**
   - Assistent → Sprache (Zeile Spracheingabe) und → Weckwort (Zustand);
   - Modulseite Weckwort (Zeile Mikrofon);

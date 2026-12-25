@@ -12,6 +12,7 @@ pub mod i18n;
 pub mod ipc;
 pub mod log;
 pub mod paths;
+pub mod privacy;
 pub mod sched;
 pub mod test_assets;
 pub mod time;
