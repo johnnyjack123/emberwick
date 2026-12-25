@@ -11,8 +11,9 @@
 //!   `emberwick_models::modules`) loads its model on first use and drops it after its
 //!   idle period ([`service`]).
 //! - One instance per pipe name, guarded by a mutex. To exit, the runtime first
-//!   stops accepting (the pipe name disappears), then releases the mutex: a client
-//!   that comes in between starts the next instance, which waits for the mutex.
+//!   stops accepting (the pipe name disappears, [`pipe::stop`]), then releases the
+//!   mutex: a client that comes in between starts the next instance, which waits for
+//!   the mutex.
 //! - The `index` module keeps search indexes of folders the user approved for a
 //!   program ([`index`], approvals in [`consent`]); a scheduled task wakes the runtime
 //!   to sync them, and it exits again when done.
@@ -462,10 +463,11 @@ fn serve(pipe: &str, state: &Arc<State>) -> i32 {
         if now < since + grace {
             continue;
         }
-        // Stop accepting first. A client that connected in the meantime is served
-        // and the runtime keeps going; otherwise the pipe name is gone now, and a
-        // client that arrives from here on starts the next instance.
-        let late: Vec<OwnedHandle> = listeners.drain(..).filter_map(Listener::stop).collect();
+        // Stop accepting first, without cutting off a client that connects right now
+        // (`pipe::stop`). One that connected in the meantime is served and the
+        // runtime keeps going; otherwise the pipe name is gone now, and a client that
+        // arrives from here on starts the next instance.
+        let late = pipe::stop(std::mem::take(&mut listeners));
         if late.is_empty() {
             break;
         }

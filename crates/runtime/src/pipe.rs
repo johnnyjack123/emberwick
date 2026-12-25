@@ -10,19 +10,24 @@ use std::io;
 
 use windows::Win32::Foundation::{
     ERROR_BROKEN_PIPE, ERROR_IO_INCOMPLETE, ERROR_IO_PENDING, ERROR_OPERATION_ABORTED,
-    ERROR_PIPE_CONNECTED, HANDLE, HLOCAL, INVALID_HANDLE_VALUE, LocalFree, WIN32_ERROR,
+    ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE, HANDLE, HLOCAL,
+    INVALID_HANDLE_VALUE, LocalFree, WIN32_ERROR,
 };
 use windows::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
 use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows::Win32::Storage::FileSystem::{
-    FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_DUPLEX, ReadFile, WriteFile,
+    CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, FILE_SHARE_NONE,
+    OPEN_EXISTING, PIPE_ACCESS_DUPLEX, ReadFile, SECURITY_ANONYMOUS, SECURITY_SQOS_PRESENT,
+    WriteFile,
 };
-use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
+use windows::Win32::System::IO::{
+    CancelIoEx, GetOverlappedResult, GetOverlappedResultEx, OVERLAPPED,
+};
 use windows::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
-    PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+    PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT, PeekNamedPipe,
 };
 use windows::Win32::System::Threading::{CreateEventW, ResetEvent, SetEvent};
 use windows::core::HSTRING;
@@ -241,22 +246,25 @@ impl Listener {
         let _ = unsafe { ResetEvent(self.event.0) };
     }
 
-    /// Stops listening. A client that connected in the meantime is returned
-    /// instead of being cut off.
-    pub fn stop(mut self) -> Option<OwnedHandle> {
+    /// The client on this instance once [`stop`] has taken every listening instance,
+    /// unless it is the runtime itself. `plugged`: no instance listens any more, so
+    /// the connect has completed or is about to.
+    fn finish(mut self, plugged: bool) -> Option<OwnedHandle> {
         let pipe = self.pipe.take()?;
-        if self.ready {
-            return Some(pipe);
-        }
         let mut n = 0u32;
-        // SAFETY: cancel the pending connect and wait until the kernel is done
-        // with `ov`; success means it completed (a client) before the cancel.
-        unsafe {
-            let _ = CancelIoEx(pipe.0, Some(&*self.ov));
-            GetOverlappedResult(pipe.0, &*self.ov, &mut n, true)
-                .is_ok()
-                .then_some(pipe)
-        }
+        // SAFETY: `ov` belongs to the connect on `pipe`. It completes in the
+        // connecting thread, possibly just after the instance stopped listening,
+        // hence the wait; a connect still pending after it is cancelled and awaited
+        // before the handle closes.
+        let connected = self.ready
+            || unsafe {
+                let wait = if plugged { SETTLE_MS } else { 0 };
+                GetOverlappedResultEx(pipe.0, &*self.ov, &mut n, wait, false).is_ok() || {
+                    let _ = CancelIoEx(pipe.0, Some(&*self.ov));
+                    GetOverlappedResult(pipe.0, &*self.ov, &mut n, true).is_ok()
+                }
+            };
+        (connected && !is_own(&pipe)).then_some(pipe)
     }
 
     fn close_pipe(&mut self) {
@@ -277,6 +285,115 @@ impl Drop for Listener {
     fn drop(&mut self) {
         self.close_pipe();
     }
+}
+
+/// How long [`Listener::finish`] waits for a connect that has taken its instance
+/// but not completed yet; normally a matter of microseconds.
+const SETTLE_MS: u32 = 2000;
+
+/// Written through the runtime's own connections while it stops, to tell them from
+/// clients: a client sends JSON, which never starts with a zero byte.
+const OWN_MARKER: &[u8] = b"\0\0runtime stops\0\0";
+
+/// Stops listening without losing a client; returns those that connected in the
+/// meantime. Cancelling a pending connect does not stop an instance from listening:
+/// a client could still connect until the handle closes and would then find the
+/// pipe closed before its first answer. So the runtime first connects to its own
+/// listening instances until none is left. A client that comes now gets
+/// `ERROR_PIPE_BUSY` and waits (`WaitNamedPipe`), which returns once the pipe is gone
+/// or listens again. Only then does it look at what each instance holds.
+pub fn stop(listeners: Vec<Listener>) -> Vec<OwnedHandle> {
+    let plugs = Plugs::take(&listeners);
+    plugs.finish(listeners)
+}
+
+/// The runtime's own connections to its listening instances while it stops.
+struct Plugs {
+    handles: Vec<OwnedHandle>,
+    /// No instance listens any more.
+    complete: bool,
+}
+
+impl Plugs {
+    fn take(listeners: &[Listener]) -> Plugs {
+        let listening = listeners.iter().filter(|l| l.listening()).count();
+        let mut plugs = Plugs {
+            handles: Vec::new(),
+            complete: false,
+        };
+        let Some(name) = listeners.iter().find(|l| l.listening()).map(|l| &l.name) else {
+            plugs.complete = true;
+            return plugs;
+        };
+        // One attempt more than there are instances: it has to find none left.
+        for _ in 0..=listening {
+            match connect_own(name) {
+                Ok(handle) => plugs.handles.push(handle),
+                Err(e) if win32_code(&e) == ERROR_PIPE_BUSY => {
+                    plugs.complete = true;
+                    return plugs;
+                }
+                Err(e) => {
+                    warn!("Laufzeit-Pipe: eigene Instanzen nicht belegt: {e}");
+                    return plugs;
+                }
+            }
+        }
+        warn!("Laufzeit-Pipe: mehr wartende Instanzen als erwartet");
+        plugs
+    }
+
+    /// Hands out the clients that connected, closes the rest and then the runtime's
+    /// own connections.
+    fn finish(self, listeners: Vec<Listener>) -> Vec<OwnedHandle> {
+        let late = listeners
+            .into_iter()
+            .filter_map(|l| l.finish(self.complete))
+            .collect();
+        drop(self.handles);
+        late
+    }
+}
+
+/// Connects to the runtime's own pipe and marks the connection as its own.
+fn connect_own(name: &HSTRING) -> windows::core::Result<OwnedHandle> {
+    // fsguard: allow(the runtime's own named pipe, not a file)
+    // SAFETY: valid name; the handle is owned from here on.
+    let handle = OwnedHandle(unsafe {
+        CreateFileW(
+            name,
+            (GENERIC_READ | GENERIC_WRITE).0,
+            FILE_SHARE_NONE,
+            None,
+            OPEN_EXISTING,
+            SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS,
+            None,
+        )?
+    });
+    let mut written = 0u32;
+    // A marker that does not arrive leaves the instance looking like a client that
+    // has said nothing yet: it is served and ends when the handle closes.
+    // SAFETY: synchronous handle; the pipe's buffer takes the few bytes at once.
+    let _ = unsafe { WriteFile(handle.0, Some(OWN_MARKER), Some(&mut written), None) };
+    Ok(handle)
+}
+
+/// Whether the client on this connected instance is the runtime itself.
+fn is_own(pipe: &OwnedHandle) -> bool {
+    let mut buf = [0u8; OWN_MARKER.len()];
+    let mut read = 0u32;
+    // SAFETY: the buffer outlives the call; peeking leaves the data in the pipe.
+    let peeked = unsafe {
+        PeekNamedPipe(
+            pipe.0,
+            Some(buf.as_mut_ptr().cast()),
+            buf.len() as u32,
+            Some(&mut read),
+            None,
+            None,
+        )
+    };
+    peeked.is_ok() && buf.get(..read as usize) == Some(OWN_MARKER)
 }
 
 /// One direction of overlapped I/O on a pipe handle: its own event, so a read
@@ -366,9 +483,109 @@ pub fn cancel_io(pipe: HANDLE) {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
+
+    use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_NO_DATA};
+    use windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES;
+    use windows::Win32::System::Pipes::WaitNamedPipeW;
 
     use super::*;
+
+    fn test_pipe(tag: &str) -> String {
+        format!(r"\\.\pipe\Emberwick.Test.{tag}.{}", std::process::id())
+    }
+
+    /// Opens the pipe as a simple client does: once, without retrying when busy.
+    fn open(name: &str) -> Result<OwnedHandle, WIN32_ERROR> {
+        // fsguard: allow(the test's named pipe, not a file)
+        // SAFETY: valid name; the handle is owned from here on.
+        unsafe {
+            CreateFileW(
+                &HSTRING::from(name),
+                (GENERIC_READ | GENERIC_WRITE).0,
+                FILE_SHARE_NONE,
+                None,
+                OPEN_EXISTING,
+                FILE_FLAGS_AND_ATTRIBUTES(0),
+                None,
+            )
+        }
+        .map(OwnedHandle)
+        .map_err(|e| win32_code(&e))
+    }
+
+    /// Writes from a client's (synchronous) end.
+    fn send(client: &OwnedHandle, data: &[u8]) -> Result<(), WIN32_ERROR> {
+        let mut n = 0u32;
+        // SAFETY: synchronous handle; `data` outlives the call.
+        unsafe { WriteFile(client.0, Some(data), Some(&mut n), None) }.map_err(|e| win32_code(&e))
+    }
+
+    #[test]
+    fn a_cancelled_connect_still_lets_a_client_in() {
+        // Why stopping does not just cancel and close: the instance keeps listening,
+        // and a client that comes in between finds the pipe closed before any answer
+        // (what clients saw when the runtime exited at that moment).
+        let name = test_pipe("Cancel");
+        let mut listener = Listener::new(&name, true).unwrap();
+        let pipe = listener.pipe.take().unwrap();
+        let mut n = 0u32;
+        // SAFETY: cancel the pending connect and wait until the kernel is done with `ov`.
+        unsafe {
+            CancelIoEx(pipe.0, Some(&*listener.ov)).unwrap();
+            assert!(GetOverlappedResult(pipe.0, &*listener.ov, &mut n, true).is_err());
+        }
+        let client = open(&name).expect("the instance still listens");
+        drop(pipe);
+        assert_eq!(send(&client, b"{}\n"), Err(ERROR_NO_DATA));
+    }
+
+    #[test]
+    fn stopping_hands_over_a_client_that_already_connected() {
+        let name = test_pipe("Stop.Early");
+        let listeners = vec![
+            Listener::new(&name, true).unwrap(),
+            Listener::new(&name, false).unwrap(),
+        ];
+        // Connected before the runtime decided to exit, not accepted yet.
+        let client = open(&name).unwrap();
+        let late = stop(listeners);
+        assert_eq!(late.len(), 1, "the client, not the runtime's own connections");
+        send(&client, b"{\"id\":1}\n").unwrap();
+        let (mut buf, mut io) = ([0u8; 64], Overlapped::new().unwrap());
+        let n = read(late[0].0, &mut buf, &mut io).unwrap();
+        assert_eq!(&buf[..n], b"{\"id\":1}\n");
+    }
+
+    #[test]
+    fn a_client_that_comes_while_the_runtime_stops_waits_and_finds_the_pipe_gone() {
+        let name = test_pipe("Stop.Late");
+        let listeners = vec![
+            Listener::new(&name, true).unwrap(),
+            Listener::new(&name, false).unwrap(),
+        ];
+        let plugs = Plugs::take(&listeners);
+        assert!(plugs.complete);
+        assert_eq!(open(&name).err(), Some(ERROR_PIPE_BUSY));
+        let waiting = {
+            let name = HSTRING::from(&name);
+            std::thread::spawn(move || {
+                let started = Instant::now();
+                // SAFETY: plain call with a valid string.
+                let free = unsafe { WaitNamedPipeW(&name, 10_000) }.as_bool();
+                (free, windows::core::Error::from_thread(), started.elapsed())
+            })
+        };
+        // Let the client wait before the pipe goes.
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(plugs.finish(listeners).is_empty());
+        let (free, error, waited) = waiting.join().unwrap();
+        assert!(!free);
+        assert_eq!(win32_code(&error), ERROR_FILE_NOT_FOUND);
+        assert!(waited < Duration::from_secs(5), "{waited:?}");
+        // From here on a client starts the next runtime.
+        assert_eq!(open(&name).err(), Some(ERROR_FILE_NOT_FOUND));
+    }
 
     #[test]
     fn the_descriptor_names_the_user_as_owner_and_only_grants_them() {

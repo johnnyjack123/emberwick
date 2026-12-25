@@ -65,9 +65,12 @@ Der Rust-Client sucht außerdem `EMBERWICK_RUNTIME_EXE` (Umgebungsvariable, für
   damit er andere Clients weiter bedienen kann, wenn der startende Client endet.
 - Ein doppelter Start schadet nicht: Die zweite Laufzeit wartet bis zu 3 s auf die Sperre und beendet sich, wenn die
   erste weiterläuft.
-- Beim Beenden nimmt die Laufzeit zuerst keine Verbindungen mehr an (die Pipe verschwindet), dann gibt sie die
-  Sperre frei. Ein Client, der genau dann kommt, startet die nächste Laufzeit; die wartet auf die Sperre. Es geht
-  also keine Verbindung verloren. Kam in letzter Sekunde doch noch ein Client an, bleibt die Laufzeit für ihn da.
+- Beim Beenden nimmt die Laufzeit zuerst keine Verbindungen mehr an, dann gibt sie die Sperre frei. Dazu belegt sie
+  ihre wartenden Instanzen kurz selbst; wer in diesem Moment kommt, bekommt `ERROR_PIPE_BUSY` und wartet wie unter
+  [Transport](#transport). Kam in letzter Sekunde doch noch ein Client an, bleibt die Laufzeit für ihn da. Sonst
+  schließt sie die Pipe (sie verschwindet), und ein Client, der jetzt kommt oder gewartet hat, startet die nächste
+  Laufzeit; die wartet auf die Sperre. Eine Verbindung, die zustande kommt, beantwortet die Laufzeit also immer; es
+  geht keine verloren.
 
 ### Pipe-Name
 
@@ -157,7 +160,8 @@ Laufzeit. In Electron `shell.openExternal("emberwick-runtime:")`; in Obsidian ö
 
 - Sind gerade alle wartenden Instanzen belegt, meldet Windows `ERROR_PIPE_BUSY`. Dann mit `WaitNamedPipe` warten
   und erneut verbinden. Node (`net.connect`) und der Rust-Client tun das selbst. Die Laufzeit hält zwei wartende
-  Instanzen offen, damit das selten vorkommt.
+  Instanzen offen, damit das selten vorkommt. Scheitert `WaitNamedPipe` mit `ERROR_FILE_NOT_FOUND` (Node meldet dann
+  `ENOENT`), hat sich die Laufzeit gerade beendet: weiter wie unter [Starten](#starten).
 - Innerhalb einer Verbindung dürfen mehrere Anfragen gleichzeitig unterwegs sein. Antworten kommen in der Reihenfolge,
   in der sie fertig werden; die `id` ordnet sie zu. `runtime.*` antwortet sofort, auch während eine Erkennung läuft.
   Pro Verbindung sind höchstens 8 Modell-Anfragen gleichzeitig offen.
