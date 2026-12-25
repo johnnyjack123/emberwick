@@ -15,7 +15,7 @@ den genannten Stand.
 Es bleibt bei zwei Fenstern, aber jedes bekommt genau eine Aufgabe.
 
 - **{App}** ist für die **Apps**, also das, was man benutzt: Assistent, Bildschirmsuche, Schnellsuche (bisher
-  „Launcher“/„Suche“), dazu Verlauf und Allgemeines. Hier steht nur das Verhalten der Apps: Anbieter, Stimme,
+  „Launcher“/„Suche“), dazu Allgemeines. Der Verlauf gehört zum Assistenten, weil nur er dorthin schreibt. Hier steht nur das Verhalten der Apps: Anbieter, Stimme,
   Diktat-Zeiten, Weckwort-Auswahl, Ordner, Tastenkürzel. Jede App-Seite zeigt oben in derselben Form, welche Module sie
   braucht und wie es ihnen geht. Ein Klick darauf öffnet {Runtime} an der richtigen Stelle.
 - **{Runtime}** ist für die **Module** (die „dummen“ Fähigkeiten), die **Modelle** und die **Programme**, die sie
@@ -31,8 +31,8 @@ des Foundry-Codes (Abschnitt 11).
 
 ```
 {App}                                   {Runtime}
-├── Verlauf                             ├── Übersicht
-├── Assistent                           ├── Module
+├── Assistent                           ├── Übersicht
+│   ├── Verlauf                         ├── Module
 │   ├── Antworten                       │   ├── Texterkennung
 │   ├── Sprache (Eingabe, Vorlesen)     │   ├── Spracherkennung
 │   └── Weckwort                        │   ├── Sprachausgabe
@@ -337,8 +337,9 @@ unverändert.
 
 ```
 {App}
-├── Verlauf             Daten des Assistenten; die Verlaufs-Einstellungen stehen hier, neben den Daten.
-├── Assistent           Eine App mit drei Abschnitten (SelectorBar):
+├── Assistent           Eine App mit vier Unterseiten in der Seitenleiste (aufklappbarer Eintrag):
+│   ├── Verlauf         Daten des Assistenten (nur er schreibt dorthin); die Verlaufs-Einstellungen stehen hier,
+│   │                   neben den Daten. Startseite der App.
 │   ├── Antworten       Anbieter, Modell, Websuche, Datenschutz beim Anbieter.
 │   ├── Sprache         Diktat-Zeiten und Vorlesen (Stimme, Tempo): was der Assistent von STT und TTS will.
 │   └── Weckwort        Welches Weckwort, ob er darauf hört, nur am Netzteil, Zustand der Freigabe.
@@ -371,6 +372,9 @@ Begründung der einzelnen Schnitte:
   ihnen will, steht im Assistenten; alles andere steht auf der Modulseite.
 - **„Suche“ und „Fotos“ werden zu einer Seite „Schnellsuche“.** Beide beschreiben dieselbe App, und dieselbe
   Einstellung `runtime.index.speed` stand bisher doppelt.
+- **Der Verlauf wird Unterseite des Assistenten** (Entscheidung des Nutzers, 25.12.): Nur der Assistent schreibt in
+  den Verlauf, die Bildschirmsuche nicht. Unterseiten in der Seitenleiste statt einer SelectorBar, weil der Verlauf
+  eine volle Listenseite ist und die App dort startet.
 - **Die Verlaufs-Einstellungen ziehen auf die Seite Verlauf.** Wer den Verlauf ausschalten oder kürzen will, sucht
   dort und nicht zwischen Anbieter und Systemprompt.
 - **Die Tastenkürzel bleiben zentral in „Allgemein“.** Die Copilot-Taste und das zusätzliche Tastenkürzel verteilen
@@ -382,7 +386,8 @@ Begründung der einzelnen Schnitte:
 ### 4.3 Seiten von {App}
 
 Alle App-Seiten fangen gleich an: Titel, ein Satz Einleitung, die Zeile „Öffnen mit“ und der Block **„Benötigte
-Module“** (Aufbau in 5.5).
+Module“** (Aufbau in 5.5). Beim Assistenten stehen Kopf und Modulblock auf „Antworten“; „Sprache“ und „Weckwort“
+zeigen nur die Zeilen ihrer Module (Spracherkennung, Sprachausgabe, Mikrofon bzw. Weckwort), der Verlauf keine.
 
 #### 4.3.1 Assistent
 
@@ -396,7 +401,7 @@ Beantwortet Fragen, auf Wunsch zu dem, was auf dem Bildschirm ist.
 │ ● Weckwort          Hört zu                                                        ›  │
 │ ● Texterkennung     Bereit                                                         ›  │
 └───────────────────────────────────────────────────────────────────────────────────────┘
-[ Antworten ]  [ Sprache ]  [ Weckwort ]                       ← SelectorBar (Fluent)
+Seitenleiste: Assistent ▾  Verlauf · Antworten · Sprache · Weckwort   (Unterseiten statt SelectorBar)
 ```
 
 **Antworten**
@@ -500,7 +505,7 @@ Die Ordnerkarten zeigen nur die Ordner von {App}; „Entfernen“ gibt die eigen
 ist kein Duplikat: Die Modulseite Notizsuche in {Runtime} zeigt alle Ordner aller Programme und kann jede Freigabe
 widerrufen.
 
-#### 4.3.4 Verlauf
+#### 4.3.4 Assistent › Verlauf
 Wie heute, dazu oben ein zugeklappter Abschnitt „Einstellungen“ mit „Unterhaltungen speichern“, „Bildschirmfotos
 mitspeichern“ und „Aufbewahren“ (`history.*`), mit SaveBar.
 
@@ -984,8 +989,8 @@ Legende: **{A}** = {App}, **{R}** = {Runtime}. „Entfällt“ steht nur mit Beg
 ### 10.1 Client-App
 | Heute | Element | Ziel | Bemerkung |
 |---|---|---|---|
-| A Verlauf | Liste, Suche, leeren, exportieren, löschen, Anhänge | A Verlauf | unverändert |
-| A Assistent | `history.enabled`, `store_screenshots`, `retention_days` | A Verlauf, Abschnitt „Einstellungen“ | neben den Daten |
+| A Verlauf | Liste, Suche, leeren, exportieren, löschen, Anhänge | A Assistent › Verlauf | unverändert, nur der Ort in der Navigation |
+| A Assistent | `history.enabled`, `store_screenshots`, `retention_days` | A Assistent › Verlauf, Abschnitt „Einstellungen“ | neben den Daten |
 | A Assistent | Anbieterliste, Hinzufügen, Name, Adresse, Modell, Bildmodell, Preise, API-Schlüssel | A Assistent → Antworten | – |
 | A Assistent | `local_server` und Karte „Foundry Local einrichten“ | Download: R Modelle → Lokales Sprachmodell; Anbieter: A Assistent → Antworten mit Zustandszeile | Die Karte entfällt, weil Downloads nur unter Modelle stattfinden. |
 | A Assistent | `extended_metadata`, Websuche samt Schlüsseln und SearXNG, Denkaufwand, Systemprompt, Bildschirmkontext, Datensammlung, ZDR | A Assistent → Antworten | – |
@@ -1127,7 +1132,7 @@ Am Hintergrundprozess ändert sich nichts. Die Grenze von 5 MB im Leerlauf ist n
 | Q10 | {Runtime} im Tray-Menü? | **Optional, eher nein.** Startmenü und der Eintrag in {App} reichen. Der Tray gehört zu {App}. |
 | Q11 | Explorer-Eintrag abschaltbar machen? | **Vorerst nein**, nur eine Info-Zeile in der Schnellsuche. Ein Schalter bräuchte Registrierung zur Laufzeit; das ist eigene Arbeit (`packaging/README.md`). |
 | Q12 | Gemeinsamer Weckwort-Dialog (B8)? | **Ja, aber nach Phase 3.** Die Erklärung vor dem Schalter löst das Hauptproblem schon. |
-| Q13 | Assistent als lange Seite oder mit drei Abschnitten? | **Drei Abschnitte** mit SelectorBar. Die Seite hätte sonst über 30 Zeilen, und Weckwort sowie Stimme gingen unter. |
+| Q13 | Assistent als lange Seite oder mit Abschnitten? | **Vier Unterseiten in der Seitenleiste** (Verlauf, Antworten, Sprache, Weckwort), entschieden am 25.12. mit dem Verlauf als Unterseite. Die Seite hätte sonst über 30 Zeilen, und Weckwort sowie Stimme gingen unter. |
 | Q14 | Soll die Übersicht in {Runtime} Schalter haben? | **Nein**, nur Zustände. Ein Ort je Schalter; versehentliches Abschalten in einer Liste wird vermieden. |
 
 ---
@@ -1143,7 +1148,7 @@ Weckwort-Seiten erst abgibt, wenn {Runtime} sie hat.
 | 1: {Runtime} neu gliedern | F2, F3, B2: Seitenleiste mit Übersicht, Modulen, Modelle (vorerst wie heute), Programme, Info; Modulseiten nach Vorlage; Index nach Notiz- und Fotosuche; Freigaben und Weckwort-Programme nach Programme; `--page <modul>` mit Aliasen; ein Name | `--demo --snapshot` je Seite, hell und dunkel, de und en; `--bench` für das erste Bild; Test, dass alte `--page`-Namen funktionieren |
 | 2: Modelle an einem Ort | B1, B10, Modelle-Seite nach Modulen mit Bedarf × Vorhandensein, Decoder in den Sprachpaketen, Entfernen, `--install <modul>`; in der App entfallen Modellseite und Modellgruppen, dafür kommen Modulzeilen mit Tiefenlink (`Client::connect()`); Setup-Texte | Tests für `requires` (Download-Plan, Entfernen); Schnappschüsse; Probe-Download eines kleinen Pakets (VAD 2,2 MB) über `--install` in einem Test-Datenordner |
 | 3: Weckwort in {Runtime} | F4, B5: Aufnehmen, Testen, Empfindlichkeit, Statistik auf der Modulseite; App-Seite Weckwort entfällt; Assistent → Weckwort mit Erklärung, Zuständen und Mikrofonzeile; optional B8 | Aufnehmen und Testen in {Runtime} ohne Zustimmungsdialog (Demo und echte Laufzeit mit Test-Datenordner); Ablauf Einschalten → Dialog → „Hört zu“; Schnappschüsse |
-| 4: {App} neu gliedern | F5: Navigation (Verlauf, Assistent mit drei Abschnitten, Bildschirmsuche, Schnellsuche, Allgemein, {Runtime} ↗), `layout.rs`, Verlaufs-Einstellungen, Tastenkürzel zentral, „Öffnen mit“-Zeilen, `--page`-Aliase; `app::LAUNCHER` | Schnappschuss jeder Seite und jedes Abschnitts in de und en; Test, dass jede Einstellung aus `config.rs` genau einer Seite zugeordnet ist (Erweiterung des bestehenden Schema-Tests); `--page`-Test |
+| 4: {App} neu gliedern | F5: Navigation (Assistent mit den Unterseiten Verlauf, Antworten, Sprache, Weckwort; Bildschirmsuche, Schnellsuche, Allgemein, {Runtime} ↗), `layout.rs`, Verlaufs-Einstellungen, Tastenkürzel zentral, „Öffnen mit“-Zeilen, `--page`-Aliase; `app::LAUNCHER` | Schnappschuss jeder Seite und jedes Abschnitts in de und en; Test, dass jede Einstellung aus `config.rs` genau einer Seite zugeordnet ist (Erweiterung des bestehenden Schema-Tests); `--page`-Test |
 | 5: Stimme je Anfrage | B3, B4 mit Migration; der Assistent schickt `voices` und `rate`; der Windows-Weg liest `[assistant]` | Unit-Tests `parse_speak` (Stimme je Sprache, gemischte Sprache), Migrationstest Schema 2 → 3, kurzer Hörtest |
 | 6: Lokales Sprachmodell unter Modelle | B6; Gruppe „Lokales Sprachmodell“ mit Bestätigung, Schritten, Zuständen; Anbieter „Auf diesem Gerät“ mit Zustandszeile; SetupCard und `foundry_setup.rs` entfallen | Tests über den vorhandenen `Cli`-Trait (ohne Foundry und winget); Schnappschuss |
 | 7: optional | B7 (zuletzt genutzt), B9 (eigene Apps beachten den Schalter), Laufzeit-Modul `llm` (Q3) | je nach Teil |
