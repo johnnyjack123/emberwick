@@ -1,97 +1,160 @@
-// What the Weckwort tab and the wake word card of the Assistent tab share: the user's
-// wake words, the recording of one, and which one the assistant listens for.
+// What the Weckwort page and the wake word line of the Assistent page share: which of
+// the user's wake words opens the assistant, its state and what it may do. Recording,
+// testing and revoking are in the runtime's window (src/wakeword_page.rs).
+// The microphone line is on the Sprache page too: dictation and the wake word both
+// open it in the background process.
 
-// state: 0 empty, 1 recording, 2 checking, 3 good, 4 problem.
-export struct WakeTake {
-    state: int,
-    text: string,
-}
-
-export struct WakeDay {
-    date: string,
-    text: string,
-}
-
-// One of the user's wake words.
-export struct WakePhrase {
-    id: string,
-    name: string,
-    // Under the name: recordings and sensitivity, or which program it was recorded with.
-    detail: string,
-    // Recorded with this app: it may record it again, change and delete it here.
-    editable: bool,
-    // The assistant listens for it.
-    assistant: bool,
-}
+import { Theme, Glyph } from "@fluent/theme.slint";
+import { Button } from "std-widgets.slint";
+import { Icon, Badge, Card } from "@fluent/widgets.slint";
 
 // Properties the user changes through a control are in-out with a two-way binding, so
 // the code can set them back (a refused consent, a failed save).
 export global WakeState {
-    // The user's wake words; `selected` is the one shown below the list, -1 none.
-    in property <[WakePhrase]> phrases;
-    in property <int> selected: -1;
-    in property <bool> loaded;
-
-    // Recording: of a new phrase, or of the selected one again (its name).
-    in property <string> recording-for;
-    in-out property <string> phrase;
-    // Length check of the phrase; 0 neutral, 2 warning.
-    in property <string> phrase-note;
-    in property <int> phrase-note-kind;
-    in property <[WakeTake]> takes;
-    // A take is recording: its level, 0…1.
-    in property <float> level;
-    in property <bool> playing;
-    in property <bool> can-save;
-    in property <bool> busy;
-    // The takes sound like another wake word.
-    in property <string> similar;
-
-    // The selected wake word.
-    in property <[string]> sensitivities;
-    in-out property <int> sensitivity;
-    in property <string> owner-note;
-    in property <string> stored;
-    in property <bool> testing;
-    in property <float> score;
-    in property <float> threshold;
-    in property <float> test-level;
-    in property <string> test-text;
-    in property <bool> detected;
-    in property <[WakeDay]> days;
-    in property <string> stats-summary;
-    // Status line: severity 0 info, 1 success, 2 warning, 3 error.
-    in property <string> status;
-    in property <int> status-severity;
-
-    // The assistant (Assistent tab): whether it uses a wake word, which one (index in
-    // `phrases`, -1 none), only on mains power, and what it may do with it.
-    in-out property <bool> enabled;
+    // The user's wake words by name, and whether the list came from the runtime.
     in property <[string]> phrase-names;
+    in property <bool> loaded;
+    // The one the assistant uses (index in `phrase-names`, -1 none), whether it opens
+    // with it, and only on mains power.
     in-out property <int> assistant-phrase: -1;
+    in-out property <bool> enabled;
     in-out property <bool> only-on-ac;
-    in property <string> assistant-note;
-    in property <int> assistant-note-kind;
-    // A consent dialog of the runtime manager is open.
+    // A consent dialog of the runtime manager is open: the switch is on and locked.
     in property <bool> asking;
 
-    callback select(int);
-    callback rerecord();
-    callback cancel-rerecord();
-    callback phrase-edited(string);
-    callback record(int);
-    callback stop-recording();
-    callback play(int);
-    callback save-takes();
-    callback delete-phrase();
-    callback sensitivity-chosen(int);
-    callback test(bool);
-    callback refresh-stats();
-    callback dismiss-status();
+    // State line ("Hört zu"): tone 0 neutral, 1 success, 2 caution, 3 critical; what it
+    // means; its button: 0 none, 1 "Erneut fragen", 2 "Windows-Einstellungen öffnen".
+    in property <string> state;
+    in property <int> state-tone;
+    in property <string> state-help;
+    in property <int> state-action;
+    // Whether Windows lets the background process open the microphone; empty while unknown.
+    in property <string> mic;
+    in property <int> mic-tone;
+    in property <string> mic-help;
+    in property <bool> mic-blocked;
+    // "Erfährt vom Weckwort ✓ · Hört danach zu ✓"
+    in property <string> consents;
+    // The line on the Assistent page.
+    in property <string> summary;
+    // The runtime can't be reached: severity 0 info, 1 success, 2 warning, 3 error.
+    in property <string> status;
+    in property <int> status-severity;
 
     callback toggled(bool);
     callback assistant-phrase-chosen(int);
     callback ac-toggled(bool);
+    callback state-action-clicked();
+    callback open-microphone-settings();
+    // Into the runtime's window: the form for a new wake word; the programs.
+    callback record-new();
+    callback open-programs();
     callback open-wake-page();
-    callback open-manager();
+    callback dismiss-status();
+}
+
+// "Neues aufnehmen in Emberwick Runtime ›": opens the runtime's window.
+export component RuntimeLink inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+    min-height: 28px;
+    border-radius: Theme.radius;
+    background: touch.pressed ? Theme.subtle-pressed : touch.has-hover ? Theme.subtle-hover : transparent;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    forward-focus: focus;
+    focus := FocusScope {
+        key-pressed(event) => {
+            if (event.text == " " || event.text == "\n") {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    if focus.has-focus: Rectangle {
+        border-radius: Theme.radius;
+        border-width: 2px;
+        border-color: Theme.text;
+    }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 6px;
+        spacing: 4px;
+        Text {
+            text: root.text;
+            color: Theme.link;
+            vertical-alignment: center;
+        }
+        Icon {
+            glyph: Glyph.chevron-right;
+            font-size: 10px;
+            color: Theme.link;
+        }
+    }
+}
+
+// A line with a label, a state as a badge (tone as in WakeState) and what it means.
+export component StateLine inherits HorizontalLayout {
+    in property <string> glyph;
+    in property <string> label;
+    in property <string> value;
+    in property <int> tone;
+    in property <string> help;
+    padding: 16px;
+    spacing: 16px;
+    Icon {
+        glyph: root.glyph;
+        width: 20px;
+    }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        spacing: 4px;
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            Text {
+                text: root.label;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+            Badge {
+                text: root.value;
+                tint: root.tone == 1 ? Theme.success : root.tone == 2 ? Theme.caution : root.tone == 3 ? Theme.critical : Theme.text-secondary;
+            }
+        }
+        if root.help != "": Text {
+            text: root.help;
+            font-size: 12px;
+            color: Theme.text-secondary;
+            wrap: word-wrap;
+        }
+    }
+    @children
+}
+
+// Whether Windows lets the background process open the microphone, said before anything
+// asks for it. `allowed-help` says what the page uses it for.
+export component MicrophoneLine inherits Card {
+    in property <string> allowed-help;
+    StateLine {
+        glyph: Glyph.mic;
+        label: @tr("Mikrofon");
+        value: WakeState.mic;
+        tone: WakeState.mic-tone;
+        help: WakeState.mic-tone == 1 ? root.allowed-help : WakeState.mic-help;
+        if WakeState.mic-blocked: VerticalLayout {
+            alignment: center;
+            Button {
+                text: @tr("Windows-Einstellungen öffnen");
+                clicked => { WakeState.open-microphone-settings(); }
+            }
+        }
+    }
 }

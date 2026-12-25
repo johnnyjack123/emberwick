@@ -320,7 +320,6 @@ fn wire_app_state(ui: &AppWindow) {
             "delete-conversation" => history::delete_confirmed(&ui),
             "clear-history" => history::clear_confirmed(&ui),
             "reset-settings" => settings::reset_to_defaults(&ui),
-            "delete-wakeword" => wakeword_page::delete_confirmed(&ui),
             foundry_setup::ACTION => foundry_setup::confirmed(&ui),
             a if a.starts_with("remove-key:") => {
                 apikey::remove_confirmed(&ui, &a["remove-key:".len()..])
@@ -367,9 +366,6 @@ pub(crate) fn page_changed(ui: &AppWindow, shown: i32) {
     if !matches!(shown, page::SEARCH | page::PHOTOS) {
         search_page::page_hidden();
     }
-    if shown != page::WAKEWORD {
-        wakeword_page::page_hidden(ui);
-    }
     // Tabs with module lines show whether the models are there and what the runtime says.
     if matches!(
         shown,
@@ -380,8 +376,9 @@ pub(crate) fn page_changed(ui: &AppWindow, shown: i32) {
     match shown {
         page::ASSISTANT => {
             settings::page_shown(ui);
-            wakeword_page::assistant_shown(ui);
+            wakeword_page::page_shown(ui);
         }
+        page::SPEECH => wakeword_page::microphone_shown(ui),
         page::GENERAL => info::refresh(ui),
         page::TTS => settings::reread_voices(ui),
         page::SEARCH | page::PHOTOS => search_page::page_shown(ui),
@@ -417,19 +414,22 @@ fn style_title_bar(ui: &AppWindow) {
 }
 
 /// A second start with `--page` (the launcher opening the Suche page) leaves the page
-/// on our window; it is taken when the window gets the focus.
+/// on our window; it is taken when the window gets the focus. Without one, the wake word
+/// pages read again: the user may come back from recording in the runtime's window.
 fn follow_page_requests(ui: &AppWindow) {
     use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
     let weak = ui.as_weak();
     ui.window().on_winit_window_event(move |_, event| {
         if matches!(event, winit::event::WindowEvent::Focused(true))
             && let Some(ui) = weak.upgrade()
-            && let Some(page) = win::hwnd(ui.window()).and_then(instance::take_requested_page)
-            && (page::HISTORY..=page::GENERAL).contains(&page)
-            && page != page::MODELS
         {
-            ui.global::<AppState>().set_page(page);
-            page_changed(&ui, page);
+            match win::hwnd(ui.window()).and_then(instance::take_requested_page) {
+                Some(page) if (page::HISTORY..=page::GENERAL).contains(&page) && page != page::MODELS => {
+                    ui.global::<AppState>().set_page(page);
+                    page_changed(&ui, page);
+                }
+                _ => wakeword_page::refocused(&ui, ui.global::<AppState>().get_page()),
+            }
         }
         EventResult::Propagate
     });

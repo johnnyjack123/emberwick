@@ -8,12 +8,12 @@ import { SettingsState, SettingRow, ModelRow, ListEntry } from "settings.slint";
 import { NeedsState, ModuleLine } from "needs.slint";
 import { InfoState, InfoPath } from "info.slint";
 import { SearchPage, PhotosPage, SearchState, FolderRow } from "search.slint";
-import { WakePage, WakeState, WakeTake, WakeDay, WakePhrase } from "wakeword.slint";
+import { WakePage, WakeState } from "wakeword.slint";
 import { Names, AssistantPage, ScreenPage, SpeechPage, TtsPage, GeneralPage } from "features.slint";
 import { MdBlock, MdRow } from "markdown.slint";
 
 export { HistoryState, SettingsState, NeedsState, InfoState, SearchState, WakeState, Names }
-export { ConvRow, ChatMsg, AttachmentRow, SettingRow, ListEntry, ModelRow, ModuleLine, InfoPath, MdBlock, MdRow, FolderRow, WakeTake, WakeDay, WakePhrase }
+export { ConvRow, ChatMsg, AttachmentRow, SettingRow, ListEntry, ModelRow, ModuleLine, InfoPath, MdBlock, MdRow, FolderRow }
 
 export global AppState {
     // One tab per feature; the numbers are `page::*` in src/main.rs.

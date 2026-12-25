@@ -7,7 +7,7 @@ import { Icon, IconButton, InfoBar, PageTitle, Card } from "@fluent/widgets.slin
 import { SettingsState, SettingsList, SaveBar } from "settings.slint";
 import { NeededModules } from "needs.slint";
 import { InfoState } from "info.slint";
-import { WakeState } from "wake_state.slint";
+import { WakeState, RuntimeLink, MicrophoneLine } from "wake_state.slint";
 
 // Names from emberwick-core, the same in every language where they are names.
 export global Names {
@@ -80,8 +80,7 @@ component WakeRow inherits HorizontalLayout {
     @children
 }
 
-// The assistant listens for one of the user's wake words like any other program: with
-// the user's consent, asked when it is switched on.
+// The assistant's wake word in one line: everything about it is on the Weckwort page.
 component AssistantWakeCard inherits VerticalLayout {
     spacing: 4px;
     VerticalLayout {
@@ -96,81 +95,15 @@ component AssistantWakeCard inherits VerticalLayout {
         }
     }
     Card {
-        VerticalLayout {
-            WakeRow {
-                glyph: Glyph.ringer;
-                label: @tr("Weckwort verwenden");
-                help: @tr("Der Assistent öffnet sich, wenn du das Weckwort sagst. Beim Einschalten fragt {} zweimal: ob er davon erfahren darf und ob er hören darf, was du danach sagst.", Names.runtime);
-                VerticalLayout {
-                    alignment: center;
-                    Switch {
-                        text: WakeState.enabled ? @tr("Ein") : @tr("Aus");
-                        checked <=> WakeState.enabled;
-                        enabled: !WakeState.asking && WakeState.phrases.length > 0;
-                        toggled => { WakeState.toggled(self.checked); }
-                        accessible-label: @tr("Weckwort verwenden");
-                    }
-                }
-            }
-            Rectangle {
-                height: 1px;
-                background: Theme.divider;
-            }
-            WakeRow {
-                glyph: Glyph.mic;
-                label: @tr("Weckwort");
-                help: WakeState.phrases.length == 0
-                    ? @tr("Du hast noch kein Weckwort aufgenommen.")
-                    : @tr("Eines deiner Weckwörter; neue nimmst du auf der Seite „Weckwort“ auf.");
-                VerticalLayout {
-                    alignment: center;
-                    if WakeState.phrases.length > 0: ComboBox {
-                        min-width: 200px;
-                        enabled: !WakeState.asking;
-                        model: WakeState.phrase-names;
-                        current-index <=> WakeState.assistant-phrase;
-                        selected(value) => { WakeState.assistant-phrase-chosen(self.current-index); }
-                        accessible-label: @tr("Weckwort");
-                    }
-                    if WakeState.phrases.length == 0: Button {
-                        text: @tr("Weckwort aufnehmen");
-                        clicked => { WakeState.open-wake-page(); }
-                    }
-                }
-            }
-            Rectangle {
-                height: 1px;
-                background: Theme.divider;
-            }
-            WakeRow {
-                glyph: Glyph.power;
-                label: @tr("Nur am Netzteil");
-                help: @tr("Im Akkubetrieb hört der Assistent nicht auf das Weckwort.");
-                VerticalLayout {
-                    alignment: center;
-                    Switch {
-                        text: WakeState.only-on-ac ? @tr("Ein") : @tr("Aus");
-                        checked <=> WakeState.only-on-ac;
-                        toggled => { WakeState.ac-toggled(self.checked); }
-                        accessible-label: @tr("Nur am Netzteil");
-                    }
-                }
-            }
-            if WakeState.assistant-note != "": VerticalLayout {
-                padding-left: 52px;
-                padding-right: 16px;
-                padding-bottom: 14px;
-                spacing: 8px;
-                InfoBar {
-                    severity: WakeState.assistant-note-kind;
-                    message: WakeState.assistant-note;
-                }
-                HorizontalLayout {
-                    alignment: start;
-                    Button {
-                        text: @tr("Freigaben in {}", Names.runtime);
-                        clicked => { WakeState.open-manager(); }
-                    }
+        WakeRow {
+            glyph: Glyph.ringer;
+            label: WakeState.summary;
+            help: @tr("Welches deiner Weckwörter den Assistenten öffnet, ob er darauf hört und was er dabei darf.");
+            VerticalLayout {
+                alignment: center;
+                RuntimeLink {
+                    text: @tr("Weckwort");
+                    clicked => { WakeState.open-wake-page(); }
                 }
             }
         }
@@ -180,7 +113,7 @@ component AssistantWakeCard inherits VerticalLayout {
 export component AssistantPage inherits VerticalLayout {
     FeaturePage {
         title: Names.assistant;
-        intro: @tr("Antworten kommen von einem Sprachmodell: über OpenRouter, direkt bei Anthropic oder von einem Dienst mit OpenAI-kompatibler Schnittstelle, auch lokal auf diesem Gerät. Auf Wunsch recherchiert der Assistent im Web. Spracheingabe und Vorlesen haben eigene Seiten, die Weckwörter selbst auch.");
+        intro: @tr("Antworten kommen von einem Sprachmodell: über OpenRouter, direkt bei Anthropic oder von einem Dienst mit OpenAI-kompatibler Schnittstelle, auch lokal auf diesem Gerät. Auf Wunsch recherchiert der Assistent im Web. Spracheingabe, Vorlesen und das Weckwort haben eigene Seiten.");
         SettingsList {
             // The first row is a setting, not a heading that would bring its own space.
             padding-top: 16px;
@@ -213,6 +146,10 @@ export component SpeechPage inherits VerticalLayout {
         SettingsList {
             padding-top: 16px;
             rows: SettingsState.speech-rows;
+        }
+        // Said before the first dictation, not when it fails.
+        if WakeState.mic != "": MicrophoneLine {
+            allowed-help: @tr("Für die Spracheingabe öffnet der Assistent das Mikrofon, solange du sprichst; Windows zeigt dann sein Symbol in der Taskleiste.");
         }
         NeededModules {
             modules: [1];

@@ -66,8 +66,8 @@ msgstr "{} in the background"
 msgid "Starten"
 msgstr "Start"
 
-msgid "Antworten kommen von einem Sprachmodell: über OpenRouter, direkt bei Anthropic oder von einem Dienst mit OpenAI-kompatibler Schnittstelle, auch lokal auf diesem Gerät. Auf Wunsch recherchiert der Assistent im Web. Spracheingabe und Vorlesen haben eigene Seiten, die Weckwörter selbst auch."
-msgstr "Answers come from a language model: through OpenRouter, directly from Anthropic, or from a service with an OpenAI-compatible API, also locally on this device. If you like, the assistant researches on the web. Voice input and reading aloud have their own pages, and so do the wake words."
+msgid "Antworten kommen von einem Sprachmodell: über OpenRouter, direkt bei Anthropic oder von einem Dienst mit OpenAI-kompatibler Schnittstelle, auch lokal auf diesem Gerät. Auf Wunsch recherchiert der Assistent im Web. Spracheingabe, Vorlesen und das Weckwort haben eigene Seiten."
+msgstr "Answers come from a language model: through OpenRouter, directly from Anthropic, or from a service with an OpenAI-compatible API, also locally on this device. If you like, the assistant researches on the web. Voice input, reading aloud and the wake word have their own pages."
 
 msgid "Markiere etwas auf dem Bildschirm, um seinen Text zu übernehmen oder danach zu suchen. Der Text wird auf diesem Gerät erkannt."
 msgstr "Select something on the screen to take its text or search for it. The text is recognized on this device."
@@ -267,77 +267,11 @@ msgstr "The launcher finds photos by what they show and by tags. Everything runs
 msgid "Weckwort"
 msgstr "Wake word"
 
-msgid "Deine Weckwörter gehören dir: Du nimmst jedes dreimal auf und entscheidest für jedes Programm, ob es davon erfahren darf, auch für den Assistenten. Erkannt wird auf diesem Rechner; gespeichert werden nur Merkmale deiner Aufnahmen, keine Tonaufnahmen. Solange ein Programm zuhört, zeigt Windows das Mikrofon-Symbol in der Taskleiste; zugehört wird nur bei entsperrtem Bildschirm und nicht, solange ein anderes Programm das Mikrofon nutzt."
-msgstr "Your wake words belong to you: you record each one three times and decide for every program whether it may be told about it, the assistant included. Detection runs on this computer; only features of your recordings are stored, no audio. While a program listens, Windows shows the microphone icon in the taskbar; listening happens only while the screen is unlocked and not while another program uses the microphone."
-
-msgid "Deine Weckwörter"
-msgstr "Your wake words"
-
-msgid "Phrase"
-msgstr "Phrase"
-
-msgid "Zwei Wörter mit mehreren Silben funktionieren am besten. Je kürzer die Phrase, desto öfter löst sie versehentlich aus."
-msgstr "Two words with several syllables work best. The shorter the phrase, the more often it triggers by mistake."
-
-msgid "z. B. Hallo Rechner"
-msgstr "e.g. Hello Computer"
-
-msgid "Aufnahmen"
-msgstr "Recordings"
-
-msgid "Sprich die Phrase dreimal so, wie du sie später sagst: in normaler Lautstärke und Entfernung zum Mikrofon."
-msgstr "Say the phrase three times the way you'll say it later: at normal volume and distance from the microphone."
-
-msgid "Aufnahme {}"
-msgstr "Recording {}"
-
-msgid "Neu aufnehmen"
-msgstr "Record again"
-
-msgid "Stopp"
-msgstr "Stop"
-
-msgid "Anhören"
-msgstr "Play"
-
-msgid "Aufnahmen übernehmen"
-msgstr "Save recordings"
-
-msgid "Empfindlichkeit"
-msgstr "Sensitivity"
-
-msgid "Gilt für jedes Programm, das auf dieses Weckwort hört. Empfindlich überhört es seltener, löst aber öfter versehentlich aus."
-msgstr "Applies to every program listening for this wake word. Sensitive misses it less often but triggers by mistake more often."
-
 msgid "Nur am Netzteil"
 msgstr "Only when plugged in"
 
 msgid "Im Akkubetrieb hört der Assistent nicht auf das Weckwort."
 msgstr "On battery the assistant doesn't listen for the wake word."
-
-msgid "Testen"
-msgstr "Test"
-
-msgid "Zeigt, wie sehr das Mikrofon gerade nach diesem Weckwort klingt. Kein Programm reagiert währenddessen darauf. Beim ersten Test fragt {}, ob diese App davon erfahren darf."
-msgstr "Shows how much the microphone currently sounds like this wake word. No program responds to it meanwhile. On the first test {} asks whether this app may be told about it."
-
-msgid "Test beenden"
-msgstr "Stop test"
-
-msgid "Test starten"
-msgstr "Start test"
-
-msgid "Ähnlichkeit"
-msgstr "Similarity"
-
-msgid "Pegel"
-msgstr "Level"
-
-msgid "Auslösungen"
-msgstr "Triggers"
-
-msgid "Aktualisieren"
-msgstr "Refresh"
 
 msgid "Aus der Fotosuche entfernen"
 msgstr "Remove from the photo search"
@@ -357,57 +291,6 @@ msgstr "Waiting for your permission… A window of {} asks whether the photos in
 msgid "Fotoordner hinzufügen …"
 msgstr "Add photo folder…"
 
-msgid "Jedes Weckwort wird für sich erkannt. Versehentliche Auslösungen addieren sich deshalb ungefähr je Weckwort: Nimm nur auf, was du auch nutzt."
-msgstr "Each wake word is listened for on its own, so triggers by mistake add up roughly per wake word: only record what you use."
-
-msgid "Noch keine Weckwörter. Nimm unten dein erstes auf."
-msgstr "No wake words yet. Record your first one below."
-
-msgid "Programme"
-msgstr "Programs"
-
-msgid "Welche Programme davon erfahren und hören dürfen, was du danach sagst, siehst und änderst du in {} unter „Programme“."
-msgstr "Which programs may be told about it and hear what you say next is shown and changed in {} under Programs."
-
-msgid "{} öffnen"
-msgstr "Open {}"
-
-msgid "Weckwort löschen"
-msgstr "Delete wake word"
-
-msgid "Löscht die Merkmale der Aufnahmen und alle Freigaben. Programme, die darauf hören, hören auf."
-msgstr "Deletes the features of the recordings and every consent. Programs listening for it stop."
-
-msgid "Löschen"
-msgstr "Delete"
-
-msgid "„{}“ neu aufnehmen"
-msgstr "Record \"{}\" again"
-
-msgid "Neues Weckwort aufnehmen"
-msgstr "Record a new wake word"
-
-msgid "Ähnlich wie ein anderes Weckwort"
-msgstr "Similar to another wake word"
-
-msgid "Weckwort verwenden"
-msgstr "Use a wake word"
-
-msgid "Der Assistent öffnet sich, wenn du das Weckwort sagst. Beim Einschalten fragt {} zweimal: ob er davon erfahren darf und ob er hören darf, was du danach sagst."
-msgstr "The assistant opens when you say the wake word. When you turn this on, {} asks twice: whether it may be told about it, and whether it may hear what you say next."
-
-msgid "Du hast noch kein Weckwort aufgenommen."
-msgstr "You haven't recorded a wake word yet."
-
-msgid "Eines deiner Weckwörter; neue nimmst du auf der Seite „Weckwort“ auf."
-msgstr "One of your wake words; you record new ones on the Wake word page."
-
-msgid "Weckwort aufnehmen"
-msgstr "Record a wake word"
-
-msgid "Freigaben in {}"
-msgstr "Consents in {}"
-
 msgid "Modelle und Lizenzen"
 msgstr "Models and licences"
 
@@ -416,3 +299,54 @@ msgstr "Required modules"
 
 msgid "Sie laufen in {}; dort lädst du auch ihre Modelle herunter. Jede Zeile öffnet das Modul dort."
 msgstr "They run in {}, where you also download their models. Each line opens the module there."
+
+msgid "Der Assistent öffnet sich, wenn du dein Weckwort sagst. Erkannt wird auf diesem Gerät."
+msgstr "The assistant opens when you say your wake word. It's recognized on this device."
+
+msgid "Noch kein Weckwort"
+msgstr "No wake word yet"
+
+msgid "Du nimmst es in {} auf: dreimal gesprochen, erkannt auf diesem Gerät. Danach wählst du es hier aus."
+msgstr "You record it in {}: spoken three times, recognized on this device. Then you choose it here."
+
+msgid "In {} aufnehmen"
+msgstr "Record in {}"
+
+msgid "Eines deiner Weckwörter. Aufgenommen, getestet und verwaltet werden sie in {}."
+msgstr "One of your wake words. They're recorded, tested and managed in {}."
+
+msgid "Neues aufnehmen in {}"
+msgstr "Record a new one in {}"
+
+msgid "Mit dem Weckwort öffnen"
+msgstr "Open with the wake word"
+
+msgid "Beim Einschalten fragt dich {} in einem eigenen Fenster: ob der Assistent erfahren darf, wann du dein Weckwort sagst, und ob er hören darf, was du direkt danach sagst. Ohne das Zweite öffnet er sich nur und hört erst ab dann zu."
+msgstr "When you turn this on, {} asks you in a window of its own: whether the assistant may be told when you say your wake word, and whether it may hear what you say right after. Without the second, it only opens and starts listening from then on."
+
+msgid "Zustand"
+msgstr "State"
+
+msgid "Erneut fragen"
+msgstr "Ask again"
+
+msgid "Windows-Einstellungen öffnen"
+msgstr "Open Windows Settings"
+
+msgid "Freigaben"
+msgstr "Access"
+
+msgid "In {} ändern"
+msgstr "Change in {}"
+
+msgid "Solange der Assistent auf das Weckwort hört, ist das Mikrofon offen und Windows zeigt sein Symbol in der Taskleiste. Zugehört wird nur bei entsperrtem Bildschirm."
+msgstr "While the assistant listens for the wake word, the microphone is open and Windows shows its icon in the taskbar. It only listens while the screen is unlocked."
+
+msgid "Mikrofon"
+msgstr "Microphone"
+
+msgid "Welches deiner Weckwörter den Assistenten öffnet, ob er darauf hört und was er dabei darf."
+msgstr "Which of your wake words opens the assistant, whether it listens for it, and what it may do."
+
+msgid "Für die Spracheingabe öffnet der Assistent das Mikrofon, solange du sprichst; Windows zeigt dann sein Symbol in der Taskleiste."
+msgstr "For voice input the assistant opens the microphone while you speak; Windows then shows its icon in the taskbar."

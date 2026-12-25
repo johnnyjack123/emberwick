@@ -206,10 +206,10 @@ pub fn section(path: &str) -> Option<(Text, Text)> {
             t(
                 "Hört auf deine Weckwörter, lokal auf diesem Gerät, für die Programme, denen du sie \
                  freigegeben hast; das Mikrofon ist nur offen, solange eines zuhört. Aufgenommen \
-                 werden sie auf der Seite „Weckwort“.",
+                 und getestet werden sie im Fenster der Laufzeit, über „Neues aufnehmen“ oben.",
                 "Listens for your wake words, locally on this device, for the programs you shared \
-                 them with; the microphone is only open while one listens. You record them on the \
-                 Wake word page.",
+                 them with; the microphone is only open while one listens. You record and test \
+                 them in the runtime's window, through \"Record a new one\" above.",
             ),
         ),
         "tts" => (

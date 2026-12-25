@@ -30,7 +30,7 @@ emberwick-net = { path = "../../crates/net", features = ["gzip"] }
 emberwick-ui = { path = "../../crates/ui" }
 # Model helpers; its `ui/` is imported as `@fluent/…` by the build script.
 emberwick-fluent = { path = "../../crates/fluent" }
-# Weckwort page: records the phrase; the runtime (client above) listens.
+# Which speech engines this build has; the runtime (client above) recognizes speech.
 emberwick-speech = { path = "../../crates/speech" }
 slint = { version = "1.19.1", default-features = false, features = [
     "std",
@@ -53,7 +53,6 @@ features = [
     "Win32_Graphics_Dwm",
     "Win32_Security",
     "Win32_System_Com",
-    "Win32_System_IO",
     "Win32_System_LibraryLoader",
     "Win32_System_ProcessStatus",
     "Win32_System_Threading",
