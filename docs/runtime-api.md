@@ -300,6 +300,10 @@ Zustand der Laufzeit und ihrer Module. Lädt nichts.
 {"jsonrpc":"2.0","id":2,"result":{
   "runtime":"Emberwick Runtime","version":"0.1.0","protocol":1,
   "pid":28540,"uptime_ms":17,"clients":1,
+  "programs":[
+    {"name":"Emberwick","exe":"C:\\…\\Emberwick\\emberwick.exe","dir":"C:\\…\\Emberwick",
+     "modules":["wakeword","tts"],"last_ms":1766580000123,"connected":true}
+  ],
   "memory":{"private_bytes":1851392,"working_set":11091968},
   "modules":{
     "ocr":{
@@ -340,6 +344,11 @@ herunterladen.“). Ein Modul, das bereit ist, hat kein Feld `problem`.
 | `idle` | bereit, Modell nicht im Speicher; der nächste Aufruf lädt es |
 | `loading` | Modell wird gerade geladen |
 | `loaded` | Modell im Speicher |
+
+`programs` sagt, welche Programme seit dem Start der Laufzeit welche Module aufgerufen haben, das zuletzt genutzte
+zuerst; abgelehnte Aufrufe zählen mit. Ein Programm ist wie bei den Freigaben sein Name aus `runtime.hello` mit dem
+Ordner seiner Programmdatei. `last_ms` ist die Unix-Zeit des letzten Aufrufs, `connected`, ob es gerade verbunden ist.
+Die Liste steht nur im Speicher und beginnt mit jedem Start der Laufzeit leer; Methoden `runtime.*` zählen nicht.
 
 `memory` sind die privaten Bytes und das Working Set der Laufzeit. `packages` sind alle Modellpakete des Moduls;
 `required` sagt, ob es mit den aktuellen Einstellungen gebraucht wird (Spracherkennung: Silero VAD und entweder

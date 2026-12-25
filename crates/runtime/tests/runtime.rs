@@ -263,6 +263,15 @@ fn protocol_errors_are_answered_and_the_connection_survives() {
     let reply = read_line(&mut pipe);
     assert_eq!(reply["id"], "s");
     assert!(reply["result"]["clients"].as_u64().unwrap() >= 2);
+    // What the client called under its first name, refused or not, the most recent
+    // first; as `x` it has called no module yet.
+    let programs = reply["result"]["programs"].as_array().unwrap();
+    assert_eq!(programs.len(), 1, "{programs:?}");
+    assert_eq!(programs[0]["name"], "runtime-test");
+    assert_eq!(programs[0]["modules"], json!(["stt", "ocr"]));
+    // The connection goes by `x` now: a program is its name and folder.
+    assert_eq!(programs[0]["connected"], false);
+    assert!(programs[0]["last_ms"].as_u64().unwrap() > 0);
 
     // An oversized line is dropped with an error; the connection keeps working.
     let big = vec![b'x'; 64 * 1024 * 1024 + 10];

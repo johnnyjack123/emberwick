@@ -1115,7 +1115,7 @@ steht darunter.
 | B4 | Konfiguration: `[assistant] voice_de`, `voice_en`, `speech_rate`; Migration aus `[tts]` (Schema 3). Ohne Angabe wählt die Laufzeit automatisch. | klein | 5 |
 | B5 | `emberwick-core`: `privacy::microphone()` liest den ConsentStore (6.2). Die Laufzeit meldet Zugriff verweigert beim Weckwort als `error` mit `reason: "microphone_denied"`. | klein | 3 |
 | B6 | Foundry-CLI-Code (`crates/net/src/foundry.rs`: `Cli`, `setup`, `download`, Cache) nach `emberwick-models` verschieben; `ensure` bleibt beim Assistenten | mittel (Verschieben, kein neues Verhalten) | 6 |
-| B7 | optional: Die Laufzeit merkt sich je Programm die zuletzt genutzten Module, nur im Speicher. `runtime.status` bekommt `clients: [{name, dir, modules, last_ms}]`. Ersetzt `users()` (`window.rs:784-804`). | klein | 7 |
+| B7 | optional: Die Laufzeit merkt sich je Programm die zuletzt genutzten Module, nur im Speicher. `runtime.status` bekommt `programs: [{name, exe, dir, modules, last_ms, connected}]` (`clients` bleibt die Zahl der Verbindungen). Ersetzt `users()` (`window.rs:784-804`). | klein | 7 |
 | B8 | optional: gemeinsamer Weckwort-Dialog. `wakeword.request` mit `audio:true` legt eine Anfrage mit beiden Fragen an; `runtime.consent.answer` nimmt `audio: bool`. | klein bis mittel | 3 oder später |
 | B9 | optional: Die eigenen Apps beachten `runtime.ocr.enabled` und `runtime.stt.enabled` auch im eigenen Prozess (Bildschirmsuche, Diktat) und zeigen sonst „{Modul} ist in {Runtime} ausgeschaltet [Öffnen]“ | klein | 7 |
 | B10 | Texte der Laufzeit (`modules.rs:17`, `stt.rs:67`) verweisen auf {Runtime} | sehr klein | 2 |

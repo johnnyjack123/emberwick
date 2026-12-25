@@ -36,6 +36,7 @@ mod server;
 mod service;
 mod stt;
 mod tts;
+mod usage;
 mod vector;
 mod wakeword;
 
@@ -84,6 +85,8 @@ pub struct State {
     pub tts: tts::Tts,
     pub wakeword: wakeword::WakeWord,
     pub photos: photos::Photos,
+    /// Which programs called which modules, for `runtime.status`.
+    pub usage: usage::Usage,
     clients: AtomicUsize,
     /// Open connections, for notifications that are not replies (`index.progress`).
     connections: Mutex<Vec<Weak<server::Conn>>>,
@@ -133,6 +136,7 @@ impl State {
             ),
             photos: photos::Photos::new(photo, idle_unload(photo, &config)),
             config: Mutex::new(config),
+            usage: usage::Usage::default(),
             clients: AtomicUsize::new(0),
             connections: Mutex::new(Vec::new()),
             next_connection: AtomicU32::new(1),

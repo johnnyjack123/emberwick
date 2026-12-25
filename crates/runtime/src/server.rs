@@ -14,7 +14,7 @@ use emberwick_runtime_client::protocol::{
 };
 
 use super::rpc::{self, Params, Request, RpcError};
-use super::{State, embed, index, modules, ocr, photos, pipe, stt, tts, wakeword};
+use super::{State, embed, index, modules, ocr, photos, pipe, stt, tts, usage, wakeword};
 use crate::handle::OwnedHandle;
 use crate::index::registry::App;
 
@@ -177,6 +177,9 @@ fn handle_line(conn: &Arc<Conn>, state: &Arc<State>, line: &[u8]) {
             return;
         }
     };
+    if let Some(module) = usage::module_of(&req.method) {
+        state.usage.record(conn.app(), module);
+    }
     match req.method.as_str() {
         method::HELLO => conn.reply(&req.id, hello(conn, state, &req.params)),
         method::STATUS => conn.reply(&req.id, Ok(status(state))),
@@ -411,6 +414,7 @@ pub fn status(state: &State) -> Value {
         "pid": std::process::id(),
         "uptime_ms": state.started.elapsed().as_millis() as u64,
         "clients": state.clients(),
+        "programs": state.usage.to_json(&state.connections().iter().map(|c| c.app()).collect::<Vec<_>>()),
         "memory": {
             "private_bytes": memory.map(|m| m.private_bytes),
             "working_set": memory.map(|m| m.working_set),
