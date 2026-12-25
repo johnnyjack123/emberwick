@@ -366,6 +366,7 @@ pub(crate) fn page_changed(ui: &AppWindow, shown: i32) {
             wakeword_page::assistant_shown(ui);
         }
         page::GENERAL => info::refresh(ui),
+        page::TTS => settings::reread_voices(ui),
         page::SEARCH | page::PHOTOS => search_page::page_shown(ui),
         page::WAKEWORD => wakeword_page::page_shown(ui),
         _ => {}

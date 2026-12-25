@@ -39,7 +39,7 @@ impl ModelInfo for NoCatalog {
 }
 
 /// The installed voices, for the voice fields.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Voices {
     pub list: Vec<emberwick_tts::Voice>,
     /// Name of the voice that speaks a language when none is chosen.

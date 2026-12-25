@@ -546,6 +546,10 @@ fn download(ui: &AppWindow, id: &str) {
                 Ok(()) => {
                     with(|c| c.bad.remove(pkg.id));
                     rescan(&ui);
+                    // A new voice belongs in the voice fields right away.
+                    if pkg.id.starts_with("tts-") {
+                        crate::settings::reread_voices(&ui);
+                    }
                     ui::toast(
                         &ui,
                         &tr!("{name} ist bereit.", "{name} is ready.", name = pkg.name),

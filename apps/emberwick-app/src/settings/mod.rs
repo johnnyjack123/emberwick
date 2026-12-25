@@ -210,6 +210,24 @@ pub fn page_shown(ui: &AppWindow) {
     }
 }
 
+/// Reads the installed voices again, when the speech output tab becomes visible or a
+/// voice package arrives: the list from the start of the app may be out of date.
+pub fn reread_voices(ui: &AppWindow) {
+    let voices = Voices::installed();
+    let changed = with(|c| {
+        let changed = c.form.voices != voices;
+        if changed {
+            c.form.voices = voices;
+        }
+        changed
+    })
+    .unwrap_or(false);
+    if changed {
+        emberwick_core::info!("Stimmen neu gelesen");
+        rebuild(ui);
+    }
+}
+
 /// The settings with unsaved changes, if they are valid.
 pub fn draft_config() -> Option<Config> {
     with(|c| c.form.config().ok()).flatten()
