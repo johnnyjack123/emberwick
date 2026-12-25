@@ -59,9 +59,12 @@ jobs:
             runner: windows-latest
             # SHA-256 of the release asset, as GitHub lists it for v1.32.0.
             ort_sha256: aaa1d04fcf86bd31e84b90bc0cbde80e632bd0720dcc5d8ba05c4fe45c09d127
+            # Only this runner's folder menu (Shell.Application) lists packaged commands.
+            explorer_check: -RequireShellMenu
           - arch: arm64
             runner: windows-11-arm
             ort_sha256: 5eacf4eb3bee0cc99e280ddef563c90c561de61b1e08809fe648922326e3ce50
+            explorer_check: ''
     env:
       EMBERWICK_ORT_DLL: ${{ github.workspace }}\third_party\onnxruntime-win-${{ matrix.arch }}-1.32.0\lib\onnxruntime.dll
       EMBERWICK_MODELS_DIR: ${{ github.workspace }}\models
@@ -238,6 +241,15 @@ jobs:
           retention-days: 7
           # Already Brotli-compressed.
           compression-level: 0
+
+      # A right-click in Explorer must never end the background process (packaging/README.md,
+      # "Vorfall 24.12."): registers the package for the programs just built, with a
+      # throwaway certificate, and activates the Explorer command the way Explorer does.
+      # After the upload, so a failure still leaves the setup to look at.
+      - name: Explorer command check
+        if: matrix.part == 'setup'
+        shell: powershell
+        run: '& .\packaging\check-explorer-command.ps1 -Arch ${{ matrix.arch }} ${{ matrix.explorer_check }}'
 
       - name: Upload test log
         if: failure() && matrix.part == 'tests'
