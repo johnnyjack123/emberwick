@@ -16,6 +16,8 @@ emberwick-core = { path = "../../crates/core" }
 emberwick-fluent = { path = "../../crates/fluent" }
 emberwick-models = { path = "../../crates/models" }
 emberwick-runtime-client = { path = "../../crates/runtime-client" }
+# Only whether this build runs Whisper; the manager never transcribes.
+emberwick-speech = { path = "../../crates/speech" }
 emberwick-ui = { path = "../../crates/ui" }
 serde_json = "1"
 slint = { version = "1.19.1", default-features = false, features = [

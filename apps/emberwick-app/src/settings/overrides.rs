@@ -52,6 +52,10 @@ const fn t(de: &'static str, en: &'static str) -> Text {
 
 const NO_TEXT: Text = t("", "");
 
+fn whisper_built() -> bool {
+    emberwick_speech::engine::EngineKind::Whisper.is_available()
+}
+
 // Segoe Fluent Icons, as in ui/theme.slint.
 const KEYBOARD: &str = "\u{E765}";
 const ROBOT: &str = "\u{E99A}";
@@ -660,9 +664,12 @@ pub fn field(path: &str) -> FieldOverride {
             }),
             ..o()
         },
+        // Without Whisper in this build there is nothing to choose, and Parakeet detects
+        // the language by itself.
         "speech.engine" => FieldOverride {
             label: Some(t("Erkennungsmodell", "Recognition model")),
             glyph: MIC,
+            hidden: !whisper_built(),
             ..o()
         },
         "speech.language" => FieldOverride {
@@ -675,7 +682,7 @@ pub fn field(path: &str) -> FieldOverride {
             )),
             glyph: GLOBE,
             control: Some(Control::Language),
-            ..o()
+            hidden: !whisper_built(),
         },
         "speech.silence_ms" => FieldOverride {
             label: Some(SENTENCE_END),

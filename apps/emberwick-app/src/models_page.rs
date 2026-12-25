@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use emberwick_core::config::{Config, EmbedModelKind, SpeechEngineKind};
 use emberwick_core::i18n::Text;
 use emberwick_core::tr;
+use emberwick_speech::engine::{EngineKind, effective_config};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::models::need::{self, Tone};
@@ -95,8 +96,23 @@ const GROUPS: [Group; 6] = [
     },
 ];
 
+/// Speech recognition without Whisper: one model, no choice.
+const SPEECH_HELP_PARAKEET: Text = Text::new(
+    "Silero VAD erkennt, wann du sprichst; Parakeet macht daraus Text.",
+    "Silero VAD detects when you speak; Parakeet turns it into text.",
+);
+
+/// Whether this build can use the package: Whisper is a cargo feature, and offering a
+/// download it cannot run would only confuse.
+fn offered(id: &str) -> bool {
+    id != "whisper" || EngineKind::Whisper.is_available()
+}
+
 /// The setting that picks a package among its alternatives, and its value for it.
 fn variant(id: &str) -> Option<(&'static str, &'static str)> {
+    if !EngineKind::Whisper.is_available() && matches!(id, "parakeet" | "whisper") {
+        return None;
+    }
     Some(match id {
         "parakeet" => ("speech.engine", SpeechEngineKind::Parakeet.as_str()),
         "whisper" => ("speech.engine", SpeechEngineKind::Whisper.as_str()),
@@ -106,9 +122,11 @@ fn variant(id: &str) -> Option<(&'static str, &'static str)> {
     })
 }
 
-/// The settings as they are on screen, saved or not: which variant is in use.
+/// The settings as they are on screen, saved or not, as this build follows them: which
+/// variant is in use.
 fn current_config() -> Config {
-    crate::settings::draft_config().unwrap_or_else(|| Config::load().config)
+    let cfg = crate::settings::draft_config().unwrap_or_else(|| Config::load().config);
+    effective_config(&cfg)
 }
 
 // Row states shared with ui/models.slint.
@@ -235,9 +253,13 @@ pub fn rescan(ui: &AppWindow) {
     let config = current_config();
     with(|c| {
         for (i, g) in GROUPS.iter().enumerate() {
+            let help = match g.id {
+                "speech" if !EngineKind::Whisper.is_available() => SPEECH_HELP_PARAKEET,
+                _ => g.help,
+            };
             let group = ModelGroup {
                 title: g.title.get().into(),
-                help: g.help.get().into(),
+                help: help.get().into(),
                 note: g.note.get().into(),
                 ..c.groups.row_data(i).unwrap_or_default()
             };
@@ -249,6 +271,7 @@ pub fn rescan(ui: &AppWindow) {
             let rows: Vec<ModelPackage> = g
                 .packages
                 .iter()
+                .filter(|id| offered(id))
                 .filter_map(|id| Package::by_id(id))
                 .map(|p| {
                     // A running job owns its row until it finishes.

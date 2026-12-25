@@ -668,11 +668,14 @@ choice!(
                 })
                 .unwrap()
         };
-        assert!(
-            help("speech.engine").starts_with("Parakeet"),
-            "{}",
-            help("speech.engine")
-        );
+        // Hidden in builds without Whisper: nothing to choose.
+        if emberwick_speech::engine::EngineKind::Whisper.is_available() {
+            assert!(
+                help("speech.engine").starts_with("Parakeet"),
+                "{}",
+                help("speech.engine")
+            );
+        }
         assert!(help("ocr.charset").starts_with("„Lateinisch“"));
         assert!(
             split_doc("Additional shortcut, e.g. Ctrl+K. Empty = off.")

@@ -1094,8 +1094,9 @@ mod tests {
                 .error
                 .contains("Hyper")
         );
-        form.set_text("speech.language", "Deutsch");
-        assert!(!form.row("speech.language", &NoCatalog).error.is_empty());
+        // The only language field is hidden in builds without Whisper.
+        assert!(text_error("speech.language", &Control::Language, "Deutsch").is_some());
+        assert!(text_error("speech.language", &Control::Language, "de").is_none());
         form.set_text("assistant.providers.0.model", "");
         assert_eq!(
             form.row("assistant.providers.0.model", &NoCatalog).error,

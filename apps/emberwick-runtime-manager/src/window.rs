@@ -17,6 +17,7 @@ use emberwick_fluent::rows;
 use emberwick_fluent::{instance, win};
 use emberwick_models::modules::{MODULES, Module};
 use emberwick_models::need::{self, Tone};
+use emberwick_speech::engine::{EngineKind, effective_config};
 use emberwick_models::{Languages, PACKAGES, Package, State, human_size, language_name};
 use emberwick_runtime_client::Error;
 use emberwick_runtime_client::protocol::{code, method};
@@ -86,6 +87,19 @@ thread_local! {
 
 fn with<R>(f: impl FnOnce(&mut Ctl) -> R) -> Option<R> {
     CTL.with(|c| c.borrow_mut().as_mut().map(f))
+}
+
+impl Ctl {
+    /// The settings as the runtime of this build follows them: which models count.
+    fn followed(&self) -> Config {
+        effective_config(&self.config)
+    }
+}
+
+/// Whether this build can use the package: Whisper is a cargo feature, and offering a
+/// download it cannot run would only confuse.
+fn offered(p: &Package) -> bool {
+    p.id != "whisper" || EngineKind::Whisper.is_available()
 }
 
 pub fn run(options: &Options, started: Instant) -> i32 {
@@ -543,17 +557,18 @@ fn show_local(ui: &ManagerWindow) {
             EmbedModelKind::Gemma => 0,
             EmbedModelKind::E5 => 1,
         });
+        let followed = c.followed();
         let package_rows: Vec<PackageRow> = PACKAGES
             .iter()
-            .enumerate()
-            .map(|(i, p)| {
+            .filter(|p| offered(p))
+            .map(|p| {
                 // A running job owns its row until it finishes.
                 if c.jobs.contains_key(p.id)
-                    && let Some(row) = c.packages.row_data(i)
+                    && let Some(row) = c.packages.iter().find(|r| r.id == p.id)
                 {
                     return row;
                 }
-                package_row(p, &dir, &c.config, c.bad.get(p.id))
+                package_row(p, &dir, &followed, c.bad.get(p.id))
             })
             .collect();
         rows::update_eq(&c.packages, package_rows);
@@ -566,7 +581,7 @@ fn show_local(ui: &ManagerWindow) {
             })
             .collect();
         models.set_languages(ModelRc::new(VecModel::from(languages)));
-        models.set_languages_note(languages_note(&c.config).into());
+        models.set_languages_note(languages_note(&followed).into());
     });
     models.set_switch_note(
         tr!(
@@ -829,7 +844,7 @@ fn module_row(
         .and_then(|s| s["enabled"].as_bool())
         .unwrap_or_else(|| m.enabled(&c.config));
     let missing: Vec<&Package> = m
-        .missing(&c.config, dir)
+        .missing(&c.followed(), dir)
         .into_iter()
         .map(|(p, _)| p)
         .collect();
@@ -1375,7 +1390,7 @@ fn open_folder(dir: &std::path::Path) -> bool {
 
 fn ask_install(ui: &ManagerWindow, id: &str) {
     let Some(m) = Module::by_id(id) else { return };
-    let config = with(|c| c.config.clone()).unwrap_or_default();
+    let config = with(|c| c.followed()).unwrap_or_default();
     let dir = emberwick_core::paths::models_dir();
     let terms: Vec<String> = m
         .missing(&config, &dir)
@@ -1401,7 +1416,7 @@ fn install(ui: &ManagerWindow, id: &str) {
         return;
     }
     let Some(m) = Module::by_id(id) else { return };
-    let config = with(|c| c.config.clone()).unwrap_or_default();
+    let config = with(|c| c.followed()).unwrap_or_default();
     let dir = emberwick_core::paths::models_dir();
     let packages: Vec<&'static Package> = m
         .missing(&config, &dir)

@@ -81,6 +81,17 @@ impl EngineKind {
     }
 }
 
+/// The settings as this build follows them: without Whisper, dictation and the runtime
+/// fall back to Parakeet, so its models are the ones that count and Whisper is not
+/// offered.
+pub fn effective_config(cfg: &emberwick_core::config::Config) -> emberwick_core::config::Config {
+    let mut cfg = cfg.clone();
+    if !EngineKind::Whisper.is_available() {
+        cfg.speech.engine = emberwick_core::config::SpeechEngineKind::Parakeet;
+    }
+    cfg
+}
+
 impl fmt::Display for EngineKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.id())
@@ -234,6 +245,14 @@ mod tests {
             EngineKind::Whisper.is_available(),
             cfg!(feature = "whisper")
         );
+        let mut cfg = emberwick_core::config::Config::default();
+        cfg.speech.engine = emberwick_core::config::SpeechEngineKind::Whisper;
+        let wanted = if cfg!(feature = "whisper") {
+            emberwick_core::config::SpeechEngineKind::Whisper
+        } else {
+            emberwick_core::config::SpeechEngineKind::Parakeet
+        };
+        assert_eq!(effective_config(&cfg).speech.engine, wanted);
     }
 
     #[test]
