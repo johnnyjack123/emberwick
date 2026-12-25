@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use emberwick_core::config::{Config, EmbedModelKind, SpeechEngineKind};
+use emberwick_core::tr;
 
 use crate::{Package, State};
 
@@ -249,6 +250,44 @@ impl Module {
         emberwick_core::i18n::Text::new(self.description_de, self.description_en).get()
     }
 
+    /// The label of every module's switch, in the app and in the runtime manager alike.
+    pub fn switch_label() -> &'static str {
+        tr!("Modul eingeschaltet", "Module on")
+    }
+
+    /// What turning the module off means, under its switch.
+    pub fn switch_help(&self) -> String {
+        let app = emberwick_core::app::DISPLAY_NAME;
+        let assistant = emberwick_core::app::ASSISTANT.get();
+        match self.id {
+            // The own apps load these models in their own process and don't follow the
+            // switch (yet); saying otherwise would be wrong.
+            "ocr" => tr!(
+                "Aus: Andere Programme können das Modul nicht nutzen. {screen} und {assistant} nutzen die Modelle direkt und sind nicht betroffen.",
+                "Off: other programs can't use the module. {screen} and {assistant} use the models directly and aren't affected.",
+                screen = emberwick_core::app::SCREEN_SEARCH.get(),
+                assistant = assistant
+            ),
+            "stt" => tr!(
+                "Aus: Andere Programme können das Modul nicht nutzen. Der {assistant} nutzt die Modelle direkt und ist nicht betroffen.",
+                "Off: other programs can't use the module. The {assistant} uses the models directly and isn't affected.",
+                assistant = assistant
+            ),
+            // The assistant falls back to the Windows voices in its own process.
+            "tts" => tr!(
+                "Aus: Kein Programm kann das Modul nutzen, auch {app} nicht; der {assistant} liest dann mit den Stimmen von Windows vor. Modelle und Daten bleiben.",
+                "Off: no program can use the module, {app} included; the {assistant} then reads aloud with the Windows voices. Models and data stay.",
+                app = app,
+                assistant = assistant
+            ),
+            _ => tr!(
+                "Aus: Kein Programm kann das Modul nutzen, auch {app} nicht. Modelle und Daten bleiben.",
+                "Off: no program can use the module, {app} included. Models and data stay.",
+                app = app
+            ),
+        }
+    }
+
     pub fn enabled(&self, cfg: &Config) -> bool {
         (self.enabled)(cfg)
     }
@@ -296,6 +335,25 @@ impl Module {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_switch_says_what_off_means() {
+        for lang in emberwick_core::i18n::Lang::ALL {
+            let _l = emberwick_core::i18n::scoped(lang);
+            assert!(!Module::switch_label().is_empty());
+            for m in MODULES {
+                let help = m.switch_help();
+                // Only where the own apps really stop does it say so.
+                assert_eq!(
+                    help.contains(emberwick_core::app::DISPLAY_NAME),
+                    !m.in_process,
+                    "{}: {help}",
+                    m.id
+                );
+                assert!(help.contains(emberwick_core::app::ASSISTANT.get()) || !matches!(m.id, "ocr" | "stt" | "tts"));
+            }
+        }
+    }
 
     #[test]
     fn manifests_are_consistent() {

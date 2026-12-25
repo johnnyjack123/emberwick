@@ -67,33 +67,33 @@ impl Block {
         let runtime = RUNTIME_DISPLAY_NAME;
         match self {
             Block::ScreenShare => tr!(
-                "Die {runtime} stellt die Texterkennung auch anderen Programmen auf diesem Gerät bereit, etwa eigenen Skripten. Die Bildschirmsuche hat ihre eigene und bleibt davon unberührt.",
-                "The {runtime} offers text recognition to other programs on this device too, such as your own scripts. Screen search has its own and is not affected.",
+                "Die {runtime} stellt die Texterkennung auch anderen Programmen auf diesem Gerät bereit, etwa eigenen Skripten.",
+                "The {runtime} offers text recognition to other programs on this device too, such as your own scripts.",
                 runtime = runtime
             ),
             Block::SpeechShare => tr!(
-                "Die {runtime} stellt die Spracherkennung auch anderen Programmen auf diesem Gerät bereit. Der Assistent hat seine eigene und bleibt davon unberührt.",
-                "The {runtime} offers speech recognition to other programs on this device too. The assistant has its own and is not affected.",
+                "Die {runtime} stellt die Spracherkennung auch anderen Programmen auf diesem Gerät bereit.",
+                "The {runtime} offers speech recognition to other programs on this device too.",
                 runtime = runtime
             ),
             Block::TtsShare => tr!(
-                "Die {runtime} stellt die Sprachausgabe auch anderen Programmen auf diesem Gerät bereit. Die eigenen Stimmen laufen nur in ihr: Ist das Modul aus, liest auch der Assistent mit den Stimmen von Windows vor.",
-                "The {runtime} offers speech output to other programs on this device too. The own voices run only in it: with the module off, the assistant reads aloud with the Windows voices too.",
+                "Die {runtime} stellt die Sprachausgabe auch anderen Programmen auf diesem Gerät bereit. Die eigenen Stimmen laufen nur in ihr.",
+                "The {runtime} offers speech output to other programs on this device too. The own voices run only in it.",
                 runtime = runtime
             ),
             Block::WakeShare => tr!(
-                "Deine Weckwörter liegen in der {runtime}. Jedes Programm, auch der Assistent, braucht deine Zustimmung, um davon zu erfahren, und eine zweite für das, was du danach sagst; beides verwaltest du in der {runtime}-Verwaltung. Abschalten stoppt das Weckwort für alle Programme, auch für den Assistenten.",
-                "Your wake words live in the {runtime}. Every program, the assistant too, needs your consent to be told about one, and a second one for what you say after it; you manage both in the {runtime} manager. Turning it off stops the wake word for all programs, the assistant included.",
+                "Deine Weckwörter liegen in der {runtime}. Jedes Programm, auch der Assistent, braucht deine Zustimmung, um davon zu erfahren, und eine zweite für das, was du danach sagst; beides verwaltest du in der {runtime}-Verwaltung. Das Mikrofon ist nur offen, solange ein Programm zuhört.",
+                "Your wake words live in the {runtime}. Every program, the assistant too, needs your consent to be told about one, and a second one for what you say after it; you manage both in the {runtime} manager. The microphone is only open while a program listens.",
                 runtime = runtime
             ),
             Block::SearchShare => tr!(
-                "Die Notizsuche läuft in der {runtime}; andere Programme können sie mitbenutzen, sehen aber nur Ordner, die du ihnen freigibst. Abschalten stoppt sie für alle Programme, auch für den Launcher.",
-                "The notes search runs in the {runtime}; other programs can use it too, but only see folders you share with them. Turning it off stops it for all programs, the launcher included.",
+                "Die Notizsuche läuft in der {runtime}; andere Programme können sie mitbenutzen, sehen aber nur Ordner, die du ihnen freigibst. Sie braucht die Einbettungen, die Texte in Vektoren umwandeln.",
+                "The notes search runs in the {runtime}; other programs can use it too, but only see folders you share with them. It needs the embeddings, which turn texts into vectors.",
                 runtime = runtime
             ),
             Block::PhotosShare => tr!(
-                "Die Fotosuche läuft in der {runtime}; andere Programme können sie mitbenutzen, sehen aber nur Ordner, die du ihnen freigibst. Abschalten stoppt sie für alle Programme, auch für den Launcher.",
-                "The photo search runs in the {runtime}; other programs can use it too, but only see folders you share with them. Turning it off stops it for all programs, the launcher included.",
+                "Die Fotosuche läuft in der {runtime}; andere Programme können sie mitbenutzen, sehen aber nur Ordner, die du ihnen freigibst.",
+                "The photo search runs in the {runtime}; other programs can use it too, but only see folders you share with them.",
                 runtime = runtime
             ),
             _ => String::new(),

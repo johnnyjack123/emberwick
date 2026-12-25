@@ -94,7 +94,6 @@ const SCREENSHOT_MODEL: Text = t("Modell für Bildschirmfotos", "Model for scree
 const MODEL_ID: Text = t("Modell-ID", "Model ID");
 const EMPTY_IS_LANGUAGE_MODEL: Text = t("leer = Sprachmodell", "empty = language model");
 const UNLOAD_AFTER: Text = t("Entladen nach", "Unload after");
-const SHARE_WITH_PROGRAMS: Text = t("Für andere Programme freigeben", "Allow other programs");
 const RUNS_LOCALLY: Text = t(
     "Läuft lokal auf diesem Gerät.",
     "Runs locally on this device.",
@@ -769,33 +768,20 @@ pub fn field(path: &str) -> FieldOverride {
             }),
             ..o()
         },
+        // Label and help of the module switches: `Module::switch_label`, `switch_help`.
         "runtime.ocr.enabled" => FieldOverride {
-            label: Some(SHARE_WITH_PROGRAMS),
             glyph: TEXT,
             ..o()
         },
         "runtime.stt.enabled" => FieldOverride {
-            label: Some(SHARE_WITH_PROGRAMS),
             glyph: MIC,
             ..o()
         },
-        // These modules serve the launcher as well: their switches are not about
-        // sharing (see `layout::Block::share_help`).
         "runtime.embed.enabled" => FieldOverride {
-            label: Some(t("Modul Einbettungen", "Embeddings module")),
-            help: Some(t(
-                "Wandelt Texte in Vektoren um; die Notizsuche braucht es.",
-                "Turns texts into vectors; the notes search needs it.",
-            )),
             glyph: SEARCH,
             ..o()
         },
         "runtime.index.enabled" => FieldOverride {
-            label: Some(t("Modul Semantische Suche", "Semantic search module")),
-            help: Some(t(
-                "Ein Programm sieht nur die Ordner, die du ihm freigegeben hast.",
-                "A program only sees the folders you shared with it.",
-            )),
             glyph: SEARCH,
             ..o()
         },
@@ -848,11 +834,6 @@ pub fn field(path: &str) -> FieldOverride {
             ..o()
         },
         "runtime.photos.enabled" => FieldOverride {
-            label: Some(t("Modul Fotosuche", "Photo search module")),
-            help: Some(t(
-                "Ein Programm sieht nur die Ordner, die du ihm freigegeben hast.",
-                "A program only sees the folders you shared with it.",
-            )),
             glyph: PHOTO,
             ..o()
         },
@@ -871,7 +852,6 @@ pub fn field(path: &str) -> FieldOverride {
             ..o()
         },
         "runtime.tts.enabled" => FieldOverride {
-            label: Some(SHARE_WITH_PROGRAMS),
             glyph: SPEAKER,
             ..o()
         },
@@ -899,11 +879,6 @@ pub fn field(path: &str) -> FieldOverride {
             ..o()
         },
         "runtime.wakeword.enabled" => FieldOverride {
-            label: Some(t("Modul Weckwort", "Wake word module")),
-            help: Some(t(
-                "Das Mikrofon ist nur offen, solange ein Programm zuhört.",
-                "The microphone is only open while a program listens.",
-            )),
             glyph: MIC,
             ..o()
         },

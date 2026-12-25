@@ -753,6 +753,8 @@ fn credit(p: &Package) -> String {
 /// What the runtime reported: modules, approvals, indexes.
 fn show_remote(ui: &ManagerWindow) {
     update_notice(ui);
+    ui.global::<ModulesState>()
+        .set_switch_label(Module::switch_label().into());
     let dir = emberwick_core::paths::models_dir();
     let syncing = with(|c| {
         let status = c.snapshot.status.as_ref().and_then(|r| r.as_ref().ok());
@@ -947,6 +949,7 @@ fn module_row(
         details: details.join(" · ").into(),
         installed,
         enabled,
+        switch_help: m.switch_help().into(),
         downloadable: !installed,
         install_text: tr!(
             "Installieren ({size})",

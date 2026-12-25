@@ -37,12 +37,6 @@ msgstr "Allow"
 msgid "Ablehnen"
 msgstr "Deny"
 
-msgid "Ein"
-msgstr "On"
-
-msgid "Aus"
-msgstr "Off"
-
 msgid "Abbrechen"
 msgstr "Cancel"
 

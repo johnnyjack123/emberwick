@@ -526,7 +526,6 @@ fn block_rows(block: Block, form: &Form, models: &dyn ModelInfo) -> Vec<SettingR
         form.items
             .iter()
             .filter(|item| form.is_shown(item) && layout::blocks(item).contains(&block))
-            .filter(|item| !(block.is_share() && matches!(item, Item::SubSection { .. })))
             .map(|item| row_for(item, form, models)),
     );
     rows

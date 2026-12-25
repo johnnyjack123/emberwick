@@ -16,6 +16,8 @@ export struct ModuleRow {
     details: string,
     installed: bool,
     enabled: bool,
+    // What "Aus" means for this module.
+    switch-help: string,
     // Something to download for "Installieren".
     downloadable: bool,
     // "Installieren (210 MB)"
@@ -131,6 +133,8 @@ export global ManagerState {
 
 export global ModulesState {
     in property <[ModuleRow]> modules;
+    // "Modul eingeschaltet", the same for every module (and in the app).
+    in property <string> switch-label;
     in property <string> data-dir;
     callback install(string);
     callback cancel(string);
@@ -245,12 +249,18 @@ component ModuleCard inherits Card {
                     color: Theme.text-secondary;
                     wrap: word-wrap;
                 }
+                Text {
+                    text: m.switch-help;
+                    font-size: 12px;
+                    color: Theme.text-tertiary;
+                    wrap: word-wrap;
+                }
             }
             VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 0;
                 Switch {
-                    text: m.enabled ? @tr("Ein") : @tr("Aus");
+                    text: ModulesState.switch-label;
                     checked: m.enabled;
                     enabled: !m.busy;
                     toggled => { ModulesState.set-enabled(m.id, self.checked); }

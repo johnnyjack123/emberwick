@@ -188,6 +188,18 @@ fn push_fields(def: &StructDef, prefix: &str, out: &mut Vec<Item>) {
                 field_doc.trim().to_string()
             }
         });
+        // Every module switch reads the same, here and in the runtime manager.
+        let module = path
+            .strip_prefix("runtime.")
+            .and_then(|p| p.strip_suffix(".enabled"))
+            .and_then(emberwick_models::modules::Module::by_id);
+        let (label, help) = match module {
+            Some(m) => (
+                emberwick_models::modules::Module::switch_label().to_string(),
+                m.switch_help(),
+            ),
+            None => (label, help),
+        };
         let cards: &[KeyCard] = match path.as_str() {
             "assistant.web.engine" => &[KeyCard::Brave, KeyCard::Tavily],
             "assistant.web.searxng_header" => &[KeyCard::Searxng],
