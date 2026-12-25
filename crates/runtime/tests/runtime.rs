@@ -612,6 +612,40 @@ fn a_client_never_gets_lost_while_the_runtime_comes_and_goes() {
     );
 }
 
+/// The same, harder: several runtimes at once, and clients that come back in steps of
+/// a millisecond around the moment their runtime exits.
+#[test]
+#[ignore = "hunts for races around the exit; starts some 300 runtimes"]
+fn a_client_never_gets_lost_at_the_moment_the_runtime_exits() {
+    const GRACE_MS: u64 = 100;
+    let runtimes = AtomicU32::new(0);
+    std::thread::scope(|scope| {
+        for t in 0..6u64 {
+            let runtimes = &runtimes;
+            scope.spawn(move || {
+                let setup = Setup::with_grace("", GRACE_MS as u32);
+                let mut last = 0;
+                for i in 0..100u64 {
+                    let mut c = setup.client();
+                    let s = c
+                        .call("runtime.status", json!({}))
+                        .unwrap_or_else(|e| panic!("Laufzeit {t}, Verbindung {i}: {e:?}"));
+                    let pid = s["pid"].as_u64().unwrap();
+                    if pid != last {
+                        runtimes.fetch_add(1, Ordering::Relaxed);
+                        last = pid;
+                    }
+                    drop(c);
+                    // The main loop's timer is only as fine as the system's (up to ~16 ms).
+                    let step = (i * 7 + t * 5) % 30;
+                    std::thread::sleep(Duration::from_millis(GRACE_MS - 5 + step));
+                }
+            });
+        }
+    });
+    println!("600 Verbindungen, {} Laufzeit-Prozesse", runtimes.load(Ordering::Relaxed));
+}
+
 // ---------------------------------------------------------------------------
 // Semantic search: approvals, consent, sync and search
 // ---------------------------------------------------------------------------

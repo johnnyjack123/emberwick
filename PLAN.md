@@ -99,7 +99,12 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
   - Ohne Clients und geladene Modelle beendet sie sich nach 10 s. Eine Installation ohne Nutzung kostet also 0 MB.
   - Eine Instanz pro Sitzung über einen Mutex. Beim Beenden nimmt sie zuerst keine Verbindungen mehr an, dann gibt
     sie den Mutex frei; ein Client, der genau dazwischen kommt, startet die nächste Instanz, die auf den Mutex wartet.
-    Getestet mit 8 gleichzeitig startenden Clients und 30 Verbindungen rund um das Beenden.
+    Vor dem Schließen belegt sie ihre wartenden Instanzen selbst, denn ein abgebrochenes `ConnectNamedPipe` lässt eine
+    Instanz weiter warten: Ein Client, der in diesem Moment kam, bekam sonst eine Verbindung, die gleich wieder zuging
+    (selten in der CI). Jetzt bekommt er `ERROR_PIPE_BUSY` und wartet, bis die Pipe verschwunden ist.
+    Getestet mit 8 gleichzeitig startenden Clients und 30 Verbindungen rund um das Beenden; dazu ein Stresstest
+    (`--ignored`) mit 6 Laufzeiten und je 100 Verbindungen genau im Moment des Beendens: vorher gingen in 16 von 20
+    Läufen Verbindungen verloren, jetzt in keinem von 20 (zusammen 12 000 Verbindungen, 6 685 Laufzeit-Starts).
 - **Module:** Jeder Dienst ist ein Modul mit Manifest in `emberwick-models` (`crates/models/src/modules.rs`): `id`, Name
   und Beschreibung (de/en), Methoden, die eigenen Modellpakete und Datenordner, Standard-Leerlaufzeit. Zustände: nicht
   installiert → installiert und eingeschaltet → installiert und abgeschaltet (`[runtime.<id>] enabled`, Modelle
