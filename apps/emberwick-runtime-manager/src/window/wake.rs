@@ -154,17 +154,7 @@ fn day_rows(v: &Value, now_ms: i64) -> Vec<WakeDay> {
             let f = d["false_triggers"].as_u64().unwrap_or(0);
             WakeDay {
                 date: day_label(d["date"].as_str().unwrap_or_default(), now_ms).into(),
-                text: if f == 0 {
-                    tr!("{n}× ausgelöst", "triggered {n} times", n = n)
-                } else {
-                    tr!(
-                        "{n}× ausgelöst, davon {f}× versehentlich",
-                        "triggered {n} times, {f} of them by mistake",
-                        n = n,
-                        f = f
-                    )
-                }
-                .into(),
+                text: day_count(n, f).into(),
             }
         })
         .collect()
@@ -237,20 +227,7 @@ fn phrase_rows(v: &Value, days: &HashMap<String, Vec<WakeDay>>) -> Vec<WakeWordR
                 p["detections_7d"].as_u64().unwrap_or(0),
                 p["false_triggers_7d"].as_u64().unwrap_or(0),
             );
-            let stats = if total == 0 {
-                tr!(
-                    "In den letzten 7 Tagen nicht ausgelöst",
-                    "Not triggered in the last 7 days"
-                )
-                .to_string()
-            } else {
-                tr!(
-                    "In den letzten 7 Tagen {total}× ausgelöst, davon {wrong}× vermutlich versehentlich",
-                    "Triggered {total} times in the last 7 days, {wrong} of them probably by mistake",
-                    total = total,
-                    wrong = wrong
-                )
-            };
+            let stats = week_count(total, wrong);
             let apps: Vec<WakeAppRow> = p["apps"]
                 .as_array()
                 .into_iter()
@@ -416,6 +393,45 @@ pub fn delete(ui: &ManagerWindow, id: &str) {
     });
 }
 
+/// One day of the statistics: "triggered 5 times, 1 of them by mistake", "triggered once".
+fn day_count(n: u64, wrong: u64) -> String {
+    match (n, wrong) {
+        (1, 0) => tr!("1× ausgelöst", "triggered once").into(),
+        (1, _) => tr!("1× ausgelöst, versehentlich", "triggered once, by mistake").into(),
+        (n, 0) => tr!("{n}× ausgelöst", "triggered {n} times", n = n),
+        (n, f) => tr!(
+            "{n}× ausgelöst, davon {f}× versehentlich",
+            "triggered {n} times, {f} of them by mistake",
+            n = n,
+            f = f
+        ),
+    }
+}
+
+/// The last seven days in one line.
+fn week_count(n: u64, wrong: u64) -> String {
+    match (n, wrong) {
+        (0, _) => tr!("In den letzten 7 Tagen nicht ausgelöst", "Not triggered in the last 7 days").into(),
+        (1, 0) => tr!("In den letzten 7 Tagen 1× ausgelöst", "Triggered once in the last 7 days").into(),
+        (1, _) => tr!(
+            "In den letzten 7 Tagen 1× ausgelöst, vermutlich versehentlich",
+            "Triggered once in the last 7 days, probably by mistake"
+        )
+        .into(),
+        (n, 0) => tr!(
+            "In den letzten 7 Tagen {n}× ausgelöst",
+            "Triggered {n} times in the last 7 days",
+            n = n
+        ),
+        (n, f) => tr!(
+            "In den letzten 7 Tagen {n}× ausgelöst, davon {f}× vermutlich versehentlich",
+            "Triggered {n} times in the last 7 days, {f} of them probably by mistake",
+            n = n,
+            f = f
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -471,6 +487,21 @@ mod tests {
         assert_eq!(rows[2].date, "7.3.");
         let _l = emberwick_core::i18n::scoped(emberwick_core::i18n::Lang::En);
         assert_eq!(day_rows(&v, now)[2].date, "Mar 7");
+        assert_eq!(day_rows(&v, now)[2].text, "triggered once");
         assert!(day_rows(&json!({}), now).is_empty());
+    }
+
+    #[test]
+    fn counts_read_in_both_languages() {
+        let _l = emberwick_core::i18n::scoped(emberwick_core::i18n::Lang::En);
+        assert_eq!(day_count(1, 1), "triggered once, by mistake");
+        assert_eq!(day_count(3, 0), "triggered 3 times");
+        assert_eq!(week_count(1, 0), "Triggered once in the last 7 days");
+        assert_eq!(week_count(9, 0), "Triggered 9 times in the last 7 days");
+        assert_eq!(week_count(9, 2), "Triggered 9 times in the last 7 days, 2 of them probably by mistake");
+        let _l = emberwick_core::i18n::scoped(emberwick_core::i18n::Lang::De);
+        assert_eq!(week_count(0, 0), "In den letzten 7 Tagen nicht ausgelöst");
+        assert_eq!(week_count(4, 0), "In den letzten 7 Tagen 4× ausgelöst");
+        assert_eq!(day_count(2, 1), "2× ausgelöst, davon 1× versehentlich");
     }
 }
