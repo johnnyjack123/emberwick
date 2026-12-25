@@ -249,6 +249,64 @@ export component TtsPage inherits VerticalLayout {
 export component GeneralPage inherits VerticalLayout {
     FeaturePage {
         title: @tr("Allgemein");
+        // Hotkeys, the Copilot key and the wake word live in the background process; if
+        // it is gone, this says so and starts it again.
+        VerticalLayout {
+            padding-top: 24px;
+            padding-bottom: 6px;
+            Text {
+                text: @tr("Hintergrund");
+                font-size: 14px;
+                font-weight: 600;
+                color: Theme.text;
+                accessible-role: text;
+            }
+        }
+        Card {
+            HorizontalLayout {
+                padding: 16px;
+                spacing: 16px;
+                Icon {
+                    glyph: Glyph.power;
+                    width: 20px;
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 2px;
+                    Text {
+                        text: @tr("{} im Hintergrund", Names.app);
+                        color: Theme.text;
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        if !InfoState.background-starting: Icon {
+                            glyph: InfoState.background-running ? Glyph.check : Glyph.warning;
+                            color: InfoState.background-running ? Theme.success : Theme.caution;
+                            font-size: 12px;
+                            vertical-alignment: top;
+                        }
+                        Text {
+                            text: InfoState.background-state;
+                            font-size: 12px;
+                            color: Theme.text-secondary;
+                            wrap: word-wrap;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                }
+                if !InfoState.background-running: VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 0;
+                    Button {
+                        text: @tr("Starten");
+                        enabled: !InfoState.background-starting;
+                        clicked => { InfoState.start-background(); }
+                    }
+                }
+            }
+        }
         SettingsList {
             rows: SettingsState.general-rows;
         }

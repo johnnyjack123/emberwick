@@ -53,11 +53,22 @@ thread_local! {
 
 /// Shows a message at the bottom of the content area for a few seconds.
 pub fn toast(ui: &AppWindow, text: &str, severity: Severity) {
+    toast_with_action(ui, text, severity, "", "");
+}
+
+/// A toast with a button: `label` on it, `id` back in `toast-action-clicked`.
+pub fn toast_with_action(ui: &AppWindow, text: &str, severity: Severity, label: &str, id: &str) {
     let state = ui.global::<AppState>();
     state.set_toast(text.into());
     state.set_toast_severity(severity as i32);
-    // Problems stay longer: they usually need reading.
-    let secs = if severity >= Severity::Warning { 10 } else { 4 };
+    state.set_toast_action(label.into());
+    state.set_toast_action_id(id.into());
+    // Problems stay longer: they usually need reading; so does a button.
+    let secs = if severity >= Severity::Warning || !label.is_empty() {
+        10
+    } else {
+        4
+    };
     let weak = ui.as_weak();
     TOAST_TIMER.with(|t| {
         t.start(

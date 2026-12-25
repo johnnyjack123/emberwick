@@ -969,10 +969,10 @@ pub fn field(path: &str) -> FieldOverride {
         "general.autostart" => FieldOverride {
             label: Some(t("Mit Windows starten", "Start with Windows")),
             help: Some(t(
-                "Startet den Hintergrunddienst bei der Anmeldung. Er braucht im Ruhezustand \
-                 weniger als 5 MB Arbeitsspeicher.",
-                "Starts the background service when you sign in. It needs less than 5 MB of \
-                 memory while idle.",
+                "Startet den Hintergrundprozess bei der Anmeldung: Tastenkürzel, Copilot-Taste \
+                 und Weckwort. Er braucht im Ruhezustand weniger als 5 MB Arbeitsspeicher.",
+                "Starts the background process when you sign in: shortcuts, the Copilot key and \
+                 the wake word. It needs less than 5 MB of memory while idle.",
             )),
             glyph: POWER,
             ..o()

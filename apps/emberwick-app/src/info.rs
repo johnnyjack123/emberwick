@@ -40,6 +40,8 @@ pub fn init(ui: &AppWindow, renderer: &str) {
     let w = ui.as_weak();
     state.on_open_runtime_manager(move || open_runtime_manager(&w.unwrap(), ""));
     let w = ui.as_weak();
+    state.on_start_background(move || start_background(&w.unwrap()));
+    let w = ui.as_weak();
     state.on_open_path(move |id| {
         let Some((_, _, path)) = folders().into_iter().find(|(i, _, _)| *i == id.as_str()) else {
             return;
@@ -96,7 +98,111 @@ fn spawn_runtime_manager(args: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// What Allgemein says about the background process.
+fn background_text(running: bool, starting: bool, memory: Option<u64>) -> String {
+    if starting {
+        return tr!("Wird gestartet …", "Starting…").into();
+    }
+    match (running, memory) {
+        (true, Some(bytes)) => tr!(
+            "Läuft · {size}",
+            "Running · {size}",
+            size = emberwick_models::human_size(bytes)
+        ),
+        (true, None) => tr!("Läuft", "Running").into(),
+        (false, _) => tr!(
+            "Läuft nicht. Tastenkürzel, Copilot-Taste und Weckwort reagieren nicht.",
+            "Not running. Shortcuts, the Copilot key and the wake word don't respond."
+        )
+        .into(),
+    }
+}
+
+fn show_background(ui: &AppWindow) {
+    let state = ui.global::<InfoState>();
+    let running = crate::daemon::running();
+    let memory = if running { crate::daemon::memory() } else { None };
+    let text = background_text(running, state.get_background_starting(), memory);
+    state.set_background_running(running);
+    if state.get_background_state() != text.as_str() {
+        state.set_background_state(text.into());
+    }
+}
+
+thread_local! {
+    static BACKGROUND_TIMER: slint::Timer = slint::Timer::default();
+}
+
+/// Keeps the state of the background process current while Allgemein is visible: it
+/// may end while the app is open.
+fn watch_background(ui: &AppWindow) {
+    show_background(ui);
+    let weak = ui.as_weak();
+    BACKGROUND_TIMER.with(|t| {
+        t.start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_secs(2),
+            move || {
+                let Some(ui) = weak.upgrade() else { return };
+                if ui.global::<crate::AppState>().get_page() == crate::page::GENERAL {
+                    show_background(&ui);
+                } else {
+                    BACKGROUND_TIMER.with(slint::Timer::stop);
+                }
+            },
+        )
+    });
+}
+
+/// "Starten" in Allgemein and in the toast after saving.
+pub fn start_background(ui: &AppWindow) {
+    let state = ui.global::<InfoState>();
+    if state.get_background_starting() {
+        return;
+    }
+    state.set_background_starting(true);
+    show_background(ui);
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let mut running = crate::daemon::start_now();
+        if running {
+            // It creates its mutex first thing; a few seconds cover a slow start.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while !crate::daemon::running() && std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            running = crate::daemon::running();
+        }
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            ui.global::<InfoState>().set_background_starting(false);
+            show_background(&ui);
+            if running {
+                ui::toast(
+                    &ui,
+                    &tr!(
+                        "{app} läuft im Hintergrund.",
+                        "{app} is running in the background.",
+                        app = emberwick_core::app::DISPLAY_NAME
+                    ),
+                    Severity::Success,
+                );
+            } else {
+                ui::toast(
+                    &ui,
+                    &tr!(
+                        "{app} ließ sich nicht im Hintergrund starten. Mehr dazu steht im Protokoll.",
+                        "{app} couldn't start in the background. The log has the details.",
+                        app = emberwick_core::app::DISPLAY_NAME
+                    ),
+                    Severity::Warning,
+                );
+            }
+        });
+    });
+}
+
 pub fn refresh(ui: &AppWindow) {
+    watch_background(ui);
     let renderer = RENDERER.with(|r| r.borrow().clone());
     ui.global::<InfoState>().set_details(
         tr!(
@@ -133,4 +239,23 @@ pub fn refresh(ui: &AppWindow) {
         .collect();
     ui.global::<InfoState>()
         .set_paths(ModelRc::new(VecModel::from(rows)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use emberwick_core::i18n::{Lang, scoped};
+
+    #[test]
+    fn the_background_line_says_what_stops_working() {
+        let _de = scoped(Lang::De);
+        assert_eq!(background_text(true, false, Some(2_900_000)), "Läuft · 2,9 MB");
+        assert_eq!(background_text(true, false, None), "Läuft");
+        assert!(background_text(false, false, None).contains("Tastenkürzel"));
+        assert_eq!(background_text(false, true, None), "Wird gestartet …");
+        drop(_de);
+        let _en = scoped(Lang::En);
+        assert_eq!(background_text(true, false, Some(2_900_000)), "Running · 2.9 MB");
+        assert!(background_text(false, false, None).starts_with("Not running."));
+    }
 }

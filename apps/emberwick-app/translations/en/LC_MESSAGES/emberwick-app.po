@@ -60,6 +60,15 @@ msgid "Anhänge:"
 msgstr "Attachments:"
 
 # features.slint (Allgemein holds the former info page)
+msgid "Hintergrund"
+msgstr "Background"
+
+msgid "{} im Hintergrund"
+msgstr "{} in the background"
+
+msgid "Starten"
+msgstr "Start"
+
 msgid "Antworten kommen von einem Sprachmodell: über OpenRouter, direkt bei Anthropic oder von einem Dienst mit OpenAI-kompatibler Schnittstelle, auch lokal auf diesem Gerät. Auf Wunsch recherchiert der Assistent im Web. Spracheingabe und Vorlesen haben eigene Seiten, die Weckwörter selbst auch."
 msgstr "Answers come from a language model: through OpenRouter, directly from Anthropic, or from a service with an OpenAI-compatible API, also locally on this device. If you like, the assistant researches on the web. Voice input and reading aloud have their own pages, and so do the wake words."
 

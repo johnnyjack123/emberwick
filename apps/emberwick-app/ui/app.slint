@@ -22,7 +22,11 @@ export global AppState {
     in-out property <int> page;
     in property <string> toast;
     in property <int> toast-severity;
+    // A button in the toast: its label, and what `toast-action-clicked` gets back.
+    in property <string> toast-action;
+    in property <string> toast-action-id;
     callback dismiss-toast();
+    callback toast-action-clicked(string);
     callback page-changed(int);
 
     in property <bool> dialog-open;
@@ -163,7 +167,9 @@ export component AppWindow inherits Window {
                 width: parent.width - 48px;
                 text: AppState.toast;
                 severity: AppState.toast-severity;
+                action: AppState.toast-action;
                 closed => { AppState.dismiss-toast(); }
+                action-clicked => { AppState.toast-action-clicked(AppState.toast-action-id); }
             }
         }
     }

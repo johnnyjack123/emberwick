@@ -9,6 +9,9 @@
 use std::path::Path;
 
 use windows::Win32::Foundation::{CloseHandle, E_ACCESSDENIED, HANDLE};
+use windows::Win32::System::ProcessStatus::{
+    GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
+};
 use windows::Win32::System::Threading::{
     CREATE_BREAKAWAY_FROM_JOB, GetExitCodeProcess, INFINITE, OpenMutexW, OpenProcess,
     PROCESS_CREATION_FLAGS, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
@@ -31,6 +34,66 @@ pub fn ensure_running() {
     };
     if let Some(pid) = pid {
         watch(pid);
+    }
+}
+
+/// Whether the background process for these settings runs. A run with its own data
+/// folder (development, tests) has none: the user's background process reads the user's
+/// settings, not these, and such a run never starts or messages it.
+pub fn running() -> bool {
+    ours() && mutex_exists(app::DAEMON_MUTEX_W)
+}
+
+/// Whether the user's background process serves this run's settings: not in a run with
+/// its own data folder.
+pub fn ours() -> bool {
+    !paths::data_dir_redirected()
+}
+
+/// `toast-action-id` of "Starten".
+pub const START: &str = "start-background";
+
+/// Private bytes of the background process, if Windows tells.
+pub fn memory() -> Option<u64> {
+    if !ours() {
+        return None;
+    }
+    let pid = ipc::find_daemon().and_then(window_pid)?;
+    // SAFETY: plain call; the handle is closed below.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+    let mut c = PROCESS_MEMORY_COUNTERS_EX {
+        cb: size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: the counters struct is sized and owned here; the handle is ours.
+    let ok = unsafe {
+        let ok = GetProcessMemoryInfo(
+            process,
+            (&raw mut c).cast::<PROCESS_MEMORY_COUNTERS>(),
+            c.cb,
+        );
+        let _ = CloseHandle(process);
+        ok
+    };
+    ok.is_ok().then_some(c.PrivateUsage as u64)
+}
+
+/// "Starten": starts the background process from the app's folder, as at the app's
+/// start. Whether it started; a run with its own data folder never does.
+pub fn start_now() -> bool {
+    if !ours() {
+        info!("Eigener Datenordner: Hintergrundprozess wird nicht gestartet");
+        return false;
+    }
+    if mutex_exists(app::DAEMON_MUTEX_W) {
+        return true;
+    }
+    match paths::exe_dir().and_then(|dir| start(&dir.join(app::EXE_NAME))) {
+        Some(pid) => {
+            watch(pid);
+            true
+        }
+        None => false,
     }
 }
 

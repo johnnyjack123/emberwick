@@ -16,4 +16,9 @@ export global InfoState {
     callback open-path(string);
     // Starts the runtime manager, which decides what other programs may do.
     callback open-runtime-manager();
+    // The background process (hotkeys, Copilot key, wake word): state line and "Starten".
+    in property <bool> background-running: true;
+    in property <bool> background-starting;
+    in property <string> background-state;
+    callback start-background();
 }

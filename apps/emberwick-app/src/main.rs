@@ -294,6 +294,14 @@ fn wire_app_state(ui: &AppWindow) {
     let w = ui.as_weak();
     state.on_dismiss_toast(move || ui::dismiss_toast(&w.unwrap()));
     let w = ui.as_weak();
+    state.on_toast_action_clicked(move |id| {
+        let ui = w.unwrap();
+        ui::dismiss_toast(&ui);
+        if id == daemon::START {
+            info::start_background(&ui);
+        }
+    });
+    let w = ui.as_weak();
     state.on_dialog_cancelled(move || ui::close_dialog(&w.unwrap()));
     let w = ui.as_weak();
     state.on_dialog_confirmed(move |action| {

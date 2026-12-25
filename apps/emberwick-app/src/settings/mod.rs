@@ -797,24 +797,34 @@ fn save_config(config: &Config) -> Result<(), String> {
 fn notify_daemon(ui: &AppWindow) {
     let weak = ui.as_weak();
     std::thread::spawn(move || {
-        let result = ipc::send_to_daemon(Command::ConfigChanged);
+        // A run with its own data folder leaves the user's background process alone.
+        let result = if crate::daemon::ours() {
+            ipc::send_to_daemon(Command::ConfigChanged)
+        } else {
+            Err(IpcError::NotRunning)
+        };
+        let app = emberwick_core::app::DISPLAY_NAME;
         let _ = weak.upgrade_in_event_loop(move |ui| match result {
             Ok(()) => ui::toast(&ui, tr!("Gespeichert.", "Saved."), Severity::Success),
-            Err(IpcError::NotRunning) => ui::toast(
+            Err(IpcError::NotRunning) => ui::toast_with_action(
                 &ui,
-                tr!(
-                    "Gespeichert. Der Hintergrunddienst läuft nicht; die Änderungen gelten beim nächsten Start.",
-                    "Saved. The background service isn't running; the changes apply the next time it starts."
+                &tr!(
+                    "Gespeichert. {app} läuft gerade nicht im Hintergrund, deshalb reagieren Tastenkürzel und Weckwort nicht.",
+                    "Saved. {app} isn't running in the background, so shortcuts and the wake word don't respond.",
+                    app = app
                 ),
-                Severity::Info,
+                Severity::Warning,
+                tr!("Starten", "Start"),
+                crate::daemon::START,
             ),
             Err(e) => {
                 emberwick_core::warn!("ConfigChanged nicht zugestellt: {e}");
                 ui::toast(
                     &ui,
                     &tr!(
-                        "Gespeichert, aber der Hintergrunddienst hat nicht reagiert ({e}). Die Änderungen gelten nach einem Neustart.",
-                        "Saved, but the background service didn't respond ({e}). The changes apply after a restart.",
+                        "Gespeichert, aber {app} hat im Hintergrund nicht reagiert ({e}). Die Änderungen gelten nach einem Neustart.",
+                        "Saved, but {app} didn't respond in the background ({e}). The changes apply after a restart.",
+                        app = app,
                         e = e
                     ),
                     Severity::Warning,
