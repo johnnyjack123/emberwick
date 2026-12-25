@@ -191,14 +191,22 @@ fn wake_words(now: i64) -> Vec<Value> {
 impl Runtime {
     fn status(&self) -> Value {
         let module = |state: &str, loaded: bool| json!({"state": state, "installed": state != "not_installed", "enabled": state != "disabled", "loaded": loaded});
-        json!({"modules": {
-            "ocr": module("idle", false),
-            "stt": module("disabled", false),
-            "embed": module("loaded", true),
-            "index": module("idle", false),
-            "tts": module("idle", false),
-            "photos": module("idle", false),
-        }})
+        let mut wakeword = module("loaded", true);
+        wakeword["listening"] = json!({"state": "listening", "reason": null, "subscriptions": 1, "paused_by": 0});
+        // Three connections: this window and two programs.
+        json!({
+            "runtime": emberwick_core::app::RUNTIME_DISPLAY_NAME, "version": env!("CARGO_PKG_VERSION"), "protocol": 1,
+            "clients": 3, "memory": {"private_bytes": 412_000_000, "working_set": 455_000_000},
+            "modules": {
+                "ocr": module("idle", false),
+                "stt": module("disabled", false),
+                "embed": module("loaded", true),
+                "index": module("idle", false),
+                "tts": module("idle", false),
+                "wakeword": wakeword,
+                "photos": module("idle", false),
+            },
+        })
     }
 }
 
@@ -264,6 +272,17 @@ impl Rpc for Runtime {
                 self.phrases.retain(|p| p["id"] != id.as_str());
                 Ok(json!({ "deleted": 1, "id": id }))
             }
+            "tts.voices" => Ok(json!({
+                "voices": [
+                    {"id": "pocket:de-DE:george", "name": "George", "language": "de-DE", "gender": "male", "engine": "pocket"},
+                    {"id": "pocket:de-DE:vera", "name": "Vera", "language": "de-DE", "gender": "female", "engine": "pocket"},
+                    {"id": "onecore:de-DE:Katja", "name": "Katja", "language": "de-DE", "gender": "female", "engine": "onecore"},
+                    {"id": "onecore:en-US:Zira", "name": "Zira", "language": "en-US", "gender": "female", "engine": "onecore"},
+                ],
+                "defaults": {"de": "pocket:de-DE:george", "en": "onecore:en-US:Zira"},
+            })),
+            // Nothing plays in the demo.
+            "tts.speak" => Ok(json!({ "utterance": "u1" })),
             "index.sync" => {
                 let id = params["index"].as_str().unwrap_or_default().to_string();
                 self.syncing.insert(id.clone(), 0);

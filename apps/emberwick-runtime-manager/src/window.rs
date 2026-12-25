@@ -1,17 +1,17 @@
-//! The main window: modules, models, approvals, wake words and the index.
+//! The main window: the overview, a page per module, models, programs and info.
 //!
 //! What the runtime knows (state of the modules, approvals, indexes) comes over the pipe
 //! every few seconds; what the manager does itself (switches and the embedding model in
 //! the settings, downloads, uninstalling) works on the files its role allows.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use emberwick_core::config::{Config, EmbedModelKind};
+use emberwick_core::config::{Charset, Config, EmbedModelKind, IndexSpeed};
 use emberwick_core::{app, error, files, info, tr, warn};
 use emberwick_fluent::rows;
 use emberwick_fluent::{instance, win};
@@ -26,13 +26,21 @@ use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, SharedString,
 
 use crate::rpc::{Live, Rpc, Worker};
 use crate::{
-    AppRow, ApprovalsState, FolderRow, IndexRow, IndexState, LanguageRow, ManagerState,
-    ManagerWindow, ModelsState, ModuleRow, ModulesState, Options, PackageRow, WakeWordRow, WakeWordsState, format,
+    IndexRow, IndexState, LanguageRow, ManagerState, ManagerWindow, ModelsState, ModuleRow,
+    ModulesState, Options, PackageRow, ProgramRow, ProgramsState, VoiceRow, VoicesState,
+    WakeWordRow, WakeWordsState, format, pages,
 };
 
+mod about;
+mod folders;
+mod programs;
+mod voices;
 mod wake;
 
-const PROPERTY: &str = "Emberwick.RuntimeManager";
+/// Tags the window, so a second start finds it and hands it its `--page`.
+fn property() -> String {
+    format!("{}.RuntimeManager", app::APP_ID)
+}
 /// How often the window asks the runtime for news; faster while an index syncs.
 const REFRESH: Duration = Duration::from_secs(4);
 const REFRESH_SYNCING: Duration = Duration::from_secs(1);
@@ -57,7 +65,7 @@ const ACCENT: i32 = 4;
 struct Snapshot {
     status: Option<Result<Value, Error>>,
     approvals: Option<Result<Value, Error>>,
-    /// Only while the Weckwort page is shown.
+    /// Only on the pages that show wake words or programs.
     wakeword: Option<Result<Value, Error>>,
 }
 
@@ -68,16 +76,22 @@ struct Ctl {
     snapshot: Snapshot,
     modules: Rc<VecModel<ModuleRow>>,
     packages: Rc<VecModel<PackageRow>>,
-    apps: Rc<VecModel<AppRow>>,
-    indexes: Rc<VecModel<IndexRow>>,
+    programs: Rc<VecModel<ProgramRow>>,
+    notes: Rc<VecModel<IndexRow>>,
+    photos: Rc<VecModel<IndexRow>>,
     wake_words: Rc<VecModel<WakeWordRow>>,
+    voices: Rc<VecModel<VoiceRow>>,
     /// Running downloads, checks, installs and uninstalls, by package or module id.
     jobs: HashMap<String, Arc<AtomicBool>>,
     /// Progress of a module's install or uninstall: fraction and text.
     module_progress: HashMap<String, (f32, String)>,
+    /// Module jobs that uninstall rather than install.
+    uninstalling: HashSet<String>,
     /// Files that failed verification, fetched again by the next download.
     bad: HashMap<&'static str, Vec<String>>,
     refresh_timer: Timer,
+    /// A typed idle time is written once the typing stops.
+    idle_timer: Timer,
 }
 
 thread_local! {
@@ -103,14 +117,19 @@ fn offered(p: &Package) -> bool {
 }
 
 pub fn run(options: &Options, started: Instant) -> i32 {
-    let mutex = format!("Local\\{}", PROPERTY);
+    let property = property();
+    let mutex = format!("Local\\{property}");
     let _instance = if options.offscreen || options.demo {
         None
     } else {
         match instance::acquire(&mutex) {
             Some(i) => Some(i),
             None => {
-                instance::activate_existing(PROPERTY, true);
+                // The open window shows the page asked for once it has the focus.
+                if let Some(page) = options.page {
+                    instance::request_page(&property, page);
+                }
+                instance::activate_existing(&property, true);
                 return 0;
             }
         }
@@ -129,8 +148,14 @@ pub fn run(options: &Options, started: Instant) -> i32 {
     crate::apply_language();
     let theme = crate::theme_of(options, &config);
     ui.invoke_set_theme(crate::theme_index(theme));
-    ui.global::<ManagerState>()
-        .set_app_name(app::RUNTIME_DISPLAY_NAME.into());
+    let state = ui.global::<ManagerState>();
+    state.set_app_name(app::RUNTIME_DISPLAY_NAME.into());
+    state.set_screen_search(app::SCREEN_SEARCH.get().into());
+    state.set_page_overview(pages::OVERVIEW);
+    state.set_page_notes(pages::module("index").unwrap_or_default());
+    state.set_page_models(pages::MODELS);
+    state.set_page_programs(pages::PROGRAMS);
+    state.set_page_info(pages::INFO);
 
     let rpc: Box<dyn Rpc> = if options.demo {
         Box::new(crate::demo::Runtime::default())
@@ -144,12 +169,24 @@ pub fn run(options: &Options, started: Instant) -> i32 {
     ui.global::<ModelsState>()
         .set_packages(ModelRc::from(packages.clone()));
     // Refreshed in place every few seconds: see `emberwick_fluent::rows::update`.
-    let apps = Rc::new(VecModel::<AppRow>::default());
-    let indexes = Rc::new(VecModel::<IndexRow>::default());
-    ui.global::<ApprovalsState>().set_apps(ModelRc::from(apps.clone()));
-    ui.global::<IndexState>().set_indexes(ModelRc::from(indexes.clone()));
+    let programs = Rc::new(VecModel::<ProgramRow>::default());
+    let notes = Rc::new(VecModel::<IndexRow>::default());
+    let photos = Rc::new(VecModel::<IndexRow>::default());
+    ui.global::<ProgramsState>()
+        .set_programs(ModelRc::from(programs.clone()));
+    let index = ui.global::<IndexState>();
+    index.set_notes(ModelRc::from(notes.clone()));
+    index.set_photos(ModelRc::from(photos.clone()));
     let wake_words = Rc::new(VecModel::<WakeWordRow>::default());
     ui.global::<WakeWordsState>().set_phrases(ModelRc::from(wake_words.clone()));
+    let voices = Rc::new(VecModel::<VoiceRow>::default());
+    ui.global::<VoicesState>()
+        .set_voices(ModelRc::from(voices.clone()));
+    let module_state = ui.global::<ModulesState>();
+    let charsets: Vec<SharedString> = Charset::ALL.iter().map(|c| c.label().into()).collect();
+    module_state.set_charsets(ModelRc::new(VecModel::from(charsets)));
+    let speeds: Vec<SharedString> = IndexSpeed::ALL.iter().map(|s| s.label().into()).collect();
+    module_state.set_speeds(ModelRc::new(VecModel::from(speeds)));
     CTL.with(|c| {
         *c.borrow_mut() = Some(Ctl {
             worker: Worker::spawn(rpc),
@@ -158,13 +195,17 @@ pub fn run(options: &Options, started: Instant) -> i32 {
             snapshot: Snapshot::default(),
             modules,
             packages,
-            apps,
-            indexes,
+            programs,
+            notes,
+            photos,
             wake_words,
+            voices,
             jobs: HashMap::new(),
             module_progress: HashMap::new(),
+            uninstalling: HashSet::new(),
             bad: HashMap::new(),
             refresh_timer: Timer::default(),
+            idle_timer: Timer::default(),
         })
     });
     wire(&ui);
@@ -174,14 +215,19 @@ pub fn run(options: &Options, started: Instant) -> i32 {
         update_notice(&ui);
     }
     show_local(&ui);
+    // The first frame shows the modules from the settings; the runtime's answer follows.
+    show_remote(&ui);
+    about::show_info(&ui);
+    page_shown(&ui);
     refresh(&ui);
 
     let offscreen = options.offscreen;
     let dark = win::is_dark(theme);
-    crate::when_native(&ui, move |_, hwnd| {
+    crate::when_native(&ui, move |ui, hwnd| {
         win::style_title_bar(hwnd, dark);
         if !offscreen {
-            instance::mark(hwnd, PROPERTY);
+            instance::mark(hwnd, &property);
+            follow_page_requests(ui, property);
         }
     });
     let _dev = crate::finish_dev_run(&ui, options, started, "manager");
@@ -211,6 +257,7 @@ fn wire(ui: &ManagerWindow) {
         if let Some(ui) = w.upgrade() {
             update_notice(&ui);
             show_local(&ui);
+            page_shown(&ui);
             refresh(&ui);
         }
     });
@@ -251,6 +298,24 @@ fn wire(ui: &ManagerWindow) {
     modules.on_uninstall(move |id| {
         if let Some(ui) = w.upgrade() {
             ask_uninstall(&ui, &id);
+        }
+    });
+    let w = ui.as_weak();
+    modules.on_set_idle(move |id, text| {
+        if let Some(ui) = w.upgrade() {
+            set_idle_soon(&ui, &id, &text);
+        }
+    });
+    let w = ui.as_weak();
+    modules.on_set_charset(move |i| {
+        if let Some(ui) = w.upgrade() {
+            set_charset(&ui, i);
+        }
+    });
+    let w = ui.as_weak();
+    modules.on_set_speed(move |i| {
+        if let Some(ui) = w.upgrade() {
+            set_speed(&ui, i);
         }
     });
 
@@ -316,17 +381,26 @@ fn wire(ui: &ManagerWindow) {
     });
 
     let w = ui.as_weak();
-    ui.global::<ApprovalsState>().on_revoke(move |index, app| {
+    ui.global::<ProgramsState>().on_revoke(move |index, app| {
         if let Some(ui) = w.upgrade() {
             ask_revoke(&ui, &index, &app);
         }
     });
+    let index = ui.global::<IndexState>();
     let w = ui.as_weak();
-    ui.global::<IndexState>().on_sync(move |index| {
+    index.on_sync(move |index| {
         if let Some(ui) = w.upgrade() {
             sync(&ui, &index);
         }
     });
+    let w = ui.as_weak();
+    index.on_sync_all(move |kind| {
+        if let Some(ui) = w.upgrade() {
+            folders::sync_all(&ui, &kind);
+        }
+    });
+    voices::wire(ui);
+    about::wire(ui);
 
     let w = ui.as_weak();
     ui.window().on_close_requested(move || {
@@ -444,10 +518,16 @@ fn is_not_manager(r: &Option<Result<Value, Error>>) -> bool {
     matches!(r, Some(Err(Error::Rpc { code: c, .. })) if *c == code::NOT_MANAGER)
 }
 
+/// The page shows folders or programs, which only the runtime's own window may see.
+fn shows_approvals(page: i32) -> bool {
+    page == pages::PROGRAMS || matches!(pages::module_at(page), Some("index" | "photos" | "wakeword"))
+}
+
 /// Problems with the connection on every page; missing rights on the pages that need them.
 fn update_notice(ui: &ManagerWindow) {
     let state = ui.global::<ManagerState>();
     let page = state.get_page();
+    let approvals_page = shows_approvals(page);
     let (text, severity) = with(|c| {
         if let Some(Err(e)) = &c.snapshot.status {
             return (
@@ -459,22 +539,22 @@ fn update_notice(ui: &ManagerWindow) {
                 3,
             );
         }
-        if page >= 2 && (is_not_manager(&c.snapshot.approvals) || is_not_manager(&c.snapshot.wakeword)) {
+        if approvals_page && (is_not_manager(&c.snapshot.approvals) || is_not_manager(&c.snapshot.wakeword)) {
             return (
                 tr!(
-                    "Die Laufzeit kennt dieses Programm nicht als ihre Verwaltung, deshalb bleiben Freigaben und Ordner verborgen. Das passiert, wenn die Verwaltung nicht aus dem Programmordner gestartet wurde.",
-                    "The runtime doesn't know this program as its manager, so approvals and folders stay hidden. This happens when the manager wasn't started from the program folder."
-                )
-                .to_string(),
+                    "Dieses Fenster wurde nicht aus dem Programmordner von {runtime} gestartet, deshalb zeigt die Laufzeit ihm keine Freigaben und Ordner.",
+                    "This window wasn't started from the {runtime} program folder, so the runtime doesn't show it approvals and folders.",
+                    runtime = app::RUNTIME_DISPLAY_NAME
+                ),
                 2,
             );
         }
-        if page >= 2
+        if approvals_page
             && let Some(Err(e)) = &c.snapshot.approvals
         {
             return (problem(e), 2);
         }
-        if page == wake::PAGE
+        if wake::wanted_on(page)
             && let Some(Err(e)) = &c.snapshot.wakeword
         {
             return (problem(e), 2);
@@ -509,15 +589,43 @@ fn refresh(ui: &ManagerWindow) {
             };
             let _ = weak.upgrade_in_event_loop(move |ui| {
                 with(|c| {
-                    c.snapshot = Snapshot {
-                        status: Some(status),
-                        approvals,
-                        wakeword,
-                    };
+                    let running = status.is_ok();
+                    c.snapshot.status = Some(status);
+                    c.snapshot.approvals = approvals;
+                    // Pages without wake words keep the last list for the counts.
+                    if wakeword.is_some() || !running {
+                        c.snapshot.wakeword = wakeword;
+                    }
                 });
                 show_remote(&ui);
             });
         })
+    });
+}
+
+/// A page became visible: what it needs once, not on every refresh.
+fn page_shown(ui: &ManagerWindow) {
+    let page = ui.global::<ManagerState>().get_page();
+    if pages::module_at(page) == Some("tts") {
+        voices::load(ui);
+    }
+}
+
+/// A second start with `--page` leaves the page on our window; it is taken when the
+/// window gets the focus.
+fn follow_page_requests(ui: &ManagerWindow, property: String) {
+    use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
+    let weak = ui.as_weak();
+    ui.window().on_winit_window_event(move |_, event| {
+        if matches!(event, winit::event::WindowEvent::Focused(true))
+            && let Some(ui) = weak.upgrade()
+            && let Some(page) = win::hwnd(ui.window())
+                .and_then(|hwnd| instance::take_requested_page(hwnd, &property))
+            && (pages::OVERVIEW..=pages::INFO).contains(&page)
+        {
+            ui.global::<ManagerState>().invoke_go(page);
+        }
+        EventResult::Propagate
     });
 }
 
@@ -582,6 +690,13 @@ fn show_local(ui: &ManagerWindow) {
             .collect();
         models.set_languages(ModelRc::new(VecModel::from(languages)));
         models.set_languages_note(languages_note(&followed).into());
+        let modules = ui.global::<ModulesState>();
+        modules.set_languages(stt_languages(&followed).into());
+        let position = |i: Option<usize>| i.unwrap_or(0) as i32;
+        modules.set_charset(position(Charset::ALL.iter().position(|x| *x == c.config.ocr.charset)));
+        modules.set_speed(position(
+            IndexSpeed::ALL.iter().position(|x| *x == c.config.runtime.index.speed),
+        ));
     });
     models.set_switch_note(
         tr!(
@@ -750,7 +865,7 @@ fn credit(p: &Package) -> String {
     )
 }
 
-/// What the runtime reported: modules, approvals, indexes.
+/// What the runtime reported: modules, approvals, wake words, folders.
 fn show_remote(ui: &ManagerWindow) {
     update_notice(ui);
     ui.global::<ModulesState>()
@@ -765,24 +880,24 @@ fn show_remote(ui: &ManagerWindow) {
             .and_then(|r| r.as_ref().ok())
             .and_then(|v| v["folders"].as_array().cloned())
             .unwrap_or_default();
-        let module_rows: Vec<ModuleRow> = MODULES
+        let phrases = c.snapshot.wakeword.as_ref().and_then(|r| r.as_ref().ok());
+        let module_rows: Vec<ModuleRow> = pages::MODULE_ORDER
             .iter()
-            .map(|m| module_row(m, status.map(|s| &s["modules"][m.id]), &folders, &dir, c))
+            .filter_map(|id| Module::by_id(id))
+            .map(|m| {
+                let seen = Seen { status: status.map(|s| &s["modules"][m.id]), folders: &folders, phrases };
+                module_row(m, &seen, &dir, c)
+            })
             .collect();
         rows::update_eq(&c.modules, module_rows);
 
         let approvals_known = matches!(c.snapshot.approvals, Some(Ok(_)));
-        let approvals = ui.global::<ApprovalsState>();
-        rows::update(&c.apps, app_rows(&folders), |a, b| {
-            (&a.name, &a.exe, &a.dir) == (&b.name, &b.exe, &b.dir) && rows::same_rows(&a.folders, &b.folders)
-        });
-        approvals.set_loaded(approvals_known);
-        let index = ui.global::<IndexState>();
-        let index_rows: Vec<IndexRow> = folders.iter().map(index_row).collect();
-        let syncing = index_rows.iter().any(|r| r.syncing);
-        rows::update_eq(&c.indexes, index_rows);
-        index.set_loaded(approvals_known);
+        rows::update(&c.programs, programs::rows(&folders, phrases), programs::same);
+        ui.global::<ProgramsState>().set_loaded(approvals_known);
+        let syncing = folders::show(&c.notes, &c.photos, &folders);
+        ui.global::<IndexState>().set_loaded(approvals_known);
         wake::show(ui, &c.wake_words, c.snapshot.wakeword.as_ref());
+        about::show_overview(ui, c.snapshot.status.as_ref(), &dir, &c.config);
         syncing
     })
     .unwrap_or(false);
@@ -795,7 +910,7 @@ fn glyph(id: &str) -> &'static str {
         "stt" => "\u{E720}",
         "embed" => "\u{E8F1}",
         "tts" => "\u{E767}",
-        "wakeword" => "\u{E8D6}",
+        "wakeword" => "\u{EA8F}",
         "photos" => "\u{E91B}",
         _ => "\u{E721}",
     }
@@ -809,15 +924,59 @@ fn approval_content(a: &Value) -> Vec<String> {
     }
 }
 
-/// Who uses a module. Screen search and the assistant load the text and speech models
-/// themselves; the semantic search is used by the programs with approved folders, the
-/// embedding model by those reading notes, the photo model by those reading photos.
-fn users(m: &Module, folders: &[Value]) -> Vec<String> {
-    let reading = |content: Option<&str>| {
-        let mut names: Vec<String> = folders
+/// What the runtime reported about one module and the approvals around it.
+struct Seen<'a> {
+    /// `runtime.status` of the module; `None` while the runtime does not answer.
+    status: Option<&'a Value>,
+    folders: &'a [Value],
+    /// `runtime.wakeword.list`, if it was asked for.
+    phrases: Option<&'a Value>,
+}
+
+impl Seen<'_> {
+    /// The programs approved for a folder with `content` ("notes" or "photos").
+    fn readers(&self, content: Option<&str>) -> Vec<&Value> {
+        self.folders
             .iter()
-            .flat_map(|f| f["apps"].as_array().cloned().unwrap_or_default())
+            .flat_map(|f| f["apps"].as_array().into_iter().flatten())
             .filter(|a| content.is_none_or(|c| approval_content(a).iter().any(|x| x == c)))
+            .collect()
+    }
+
+    /// The programs a wake word is shared with; `None` while the list is unknown.
+    fn listeners(&self) -> Option<Vec<&Value>> {
+        let phrases = self.phrases?["phrases"].as_array()?;
+        Some(
+            phrases
+                .iter()
+                .flat_map(|p| p["apps"].as_array().into_iter().flatten())
+                .collect(),
+        )
+    }
+}
+
+/// How many programs may use a module that needs an approval; `None` when unknown.
+fn approved_programs(m: &Module, seen: &Seen) -> Option<usize> {
+    let apps = match m.id {
+        "index" => seen.readers(Some("notes")),
+        "photos" => seen.readers(Some("photos")),
+        "wakeword" => seen.listeners()?,
+        _ => return None,
+    };
+    let mut keys: Vec<String> = apps.iter().map(|a| programs::key(a)).collect();
+    keys.sort();
+    keys.dedup();
+    Some(keys.len())
+}
+
+/// Who uses a module. Screen search and the assistant load the text and speech models
+/// themselves; the note search is used by the programs with approved folders, the
+/// embedding model by those reading notes, the photo model by those reading photos, the
+/// wake word by those it is shared with.
+fn users(m: &Module, seen: &Seen) -> Vec<String> {
+    let names = |apps: Vec<&Value>| {
+        let mut names: Vec<String> = apps
+            .iter()
             .map(|a| format::app_name(a["name"].as_str().unwrap_or_default()))
             .collect();
         names.sort();
@@ -826,27 +985,328 @@ fn users(m: &Module, folders: &[Value]) -> Vec<String> {
     };
     match m.id {
         "ocr" => vec![app::SCREEN_SEARCH.get().into(), app::ASSISTANT.get().into()],
-        "stt" | "wakeword" => vec![app::ASSISTANT.get().into()],
-        "embed" => reading(Some("notes")),
-        "photos" => reading(Some("photos")),
-        "index" => reading(None),
+        "stt" => vec![app::ASSISTANT.get().into()],
+        "embed" => names(seen.readers(Some("notes"))),
+        "photos" => names(seen.readers(Some("photos"))),
+        "index" => names(seen.readers(None)),
+        "wakeword" => seen.listeners().map(names).unwrap_or_default(),
         _ => Vec::new(),
     }
 }
 
-fn module_row(
-    m: &Module,
-    status: Option<&Value>,
-    folders: &[Value],
-    dir: &std::path::Path,
-    c: &Ctl,
-) -> ModuleRow {
-    // The runtime reads the same settings; what it reports is what holds.
-    let enabled = status
+/// The models of a module with these settings and whether they are there, one per line:
+/// "Parakeet TDT 0.6B v3 (int8) · installiert · 662 MB".
+fn model_text(m: &Module, config: &Config, dir: &std::path::Path, index_bytes: u64) -> String {
+    if m.id == "index" {
+        let mut text = tr!(
+            "Kein eigenes: sucht nach Stichworten und mit den Einbettungen nach Bedeutung",
+            "None of its own: searches by keyword, and by meaning with the embeddings"
+        )
+        .to_string();
+        if index_bytes > 0 {
+            text.push_str(&tr!(
+                " · Suchdaten {size}",
+                " · search data {size}",
+                size = human_size(index_bytes)
+            ));
+        }
+        return text;
+    }
+    let mut ids = (m.required)(config);
+    ids.extend((m.optional)(config));
+    let mut lines: Vec<String> = ids
+        .iter()
+        .filter_map(|id| Package::by_id(id))
+        .filter(|p| offered(p))
+        .map(|p| {
+            let full = p.name.get();
+            let name = full.split_once(": ").map_or(full, |(_, n)| n);
+            // A package another module brings along says whose it is.
+            let owner = MODULES
+                .iter()
+                .find(|o| o.id != m.id && o.packages.contains(&p.id))
+                .map(|o| tr!(" (aus der {module})", " (from {module})", module = o.name()))
+                .unwrap_or_default();
+            let scan = p.scan(dir);
+            let state = match scan.state {
+                State::Complete => tr!(
+                    "installiert · {size}",
+                    "installed · {size}",
+                    size = human_size(scan.present)
+                ),
+                State::Incomplete => tr!("unvollständig", "incomplete").to_string(),
+                State::Missing => tr!(
+                    "fehlt · {size}",
+                    "missing · {size}",
+                    size = human_size(p.total_size())
+                ),
+            };
+            format!("{name}{owner} · {state}")
+        })
+        .collect();
+    // Nothing is required: say which voices speak without the own ones.
+    if m.id == "tts" {
+        lines.push(if lines.is_empty() {
+            tr!(
+                "Stimmen von Windows; eigene Stimmen je Sprache unter „Modelle“",
+                "Windows voices; own voices per language on the Models page"
+            )
+            .to_string()
+        } else {
+            tr!(
+                "Ohne eigene Stimme: die Stimmen von Windows",
+                "Without an own voice: the Windows voices"
+            )
+            .to_string()
+        });
+    }
+    lines.join("\n")
+}
+
+/// Why the wake word is paused, from `wakeword.state`.
+fn pause_reason(reason: &str) -> &'static str {
+    match reason {
+        "locked" => tr!("Bildschirm gesperrt", "Screen locked"),
+        "screen_off" => tr!("Bildschirm aus", "Screen off"),
+        "microphone_busy" => tr!(
+            "Mikrofon wird von einem anderen Programm genutzt",
+            "Microphone in use by another program"
+        ),
+        "battery" => tr!("Akkubetrieb", "On battery"),
+        _ => tr!("Von einem Programm angehalten", "Paused by a program"),
+    }
+}
+
+/// The one main state of a module, its tone and what it means; the first that applies in
+/// the order of `docs/ui-plan.md` (5.2).
+fn main_state(m: &Module, seen: &Seen, missing: &[&Package], dir: &std::path::Path, c: &Ctl) -> (String, i32, String) {
+    let s = seen.status;
+    let state = s.and_then(|s| s["state"].as_str()).unwrap_or_default();
+    let enabled = s
         .and_then(|s| s["enabled"].as_bool())
         .unwrap_or_else(|| m.enabled(&c.config));
+    if c.jobs.contains_key(m.id) {
+        if c.uninstalling.contains(m.id) {
+            return (tr!("Wird deinstalliert …", "Uninstalling…").into(), ACCENT, String::new());
+        }
+        let percent = c.module_progress.get(m.id).map_or(0.0, |(f, _)| *f) * 100.0;
+        return (
+            tr!(
+                "Wird heruntergeladen … {n} %",
+                "Downloading… {n}%",
+                n = percent.round() as u32
+            ),
+            ACCENT,
+            String::new(),
+        );
+    }
+    if !missing.is_empty() {
+        let size: u64 = missing
+            .iter()
+            .map(|p| p.incomplete_files(dir).iter().map(|f| f.size).sum::<u64>())
+            .sum();
+        if missing.iter().any(|p| p.scan(dir).state == State::Incomplete) {
+            return (
+                tr!("Unvollständig", "Incomplete").into(),
+                CAUTION,
+                tr!(
+                    "Es fehlen Dateien ({size}); „Installieren“ ergänzt sie.",
+                    "Files are missing ({size}); \"Install\" completes them.",
+                    size = human_size(size)
+                ),
+            );
+        }
+        return (
+            tr!("Nicht installiert", "Not installed").into(),
+            CAUTION,
+            tr!(
+                "Die Modelle fehlen ({size}).",
+                "The models are missing ({size}).",
+                size = human_size(size)
+            ),
+        );
+    }
+    if !enabled {
+        return (tr!("Ausgeschaltet", "Turned off").into(), NEUTRAL, String::new());
+    }
+    match state {
+        "unavailable" => {
+            let why = s
+                .and_then(|s| s["problem"].as_str())
+                .unwrap_or_default()
+                .to_string();
+            return (tr!("Nicht verfügbar", "Unavailable").into(), CAUTION, why);
+        }
+        "loading" => return (tr!("Wird geladen …", "Loading…").into(), ACCENT, String::new()),
+        _ => {}
+    }
+    if m.id == "wakeword"
+        && let Some(l) = s.map(|s| &s["listening"])
+    {
+        match l["state"].as_str() {
+            Some("listening") => {
+                let n = l["subscriptions"].as_u64().unwrap_or(0);
+                let help = if n == 1 {
+                    tr!("Für 1 Programm", "For 1 program").to_string()
+                } else {
+                    tr!("Für {n} Programme", "For {n} programs", n = n)
+                };
+                return (tr!("Hört zu", "Listening").into(), GOOD, help);
+            }
+            Some("paused") => {
+                let why = pause_reason(l["reason"].as_str().unwrap_or_default());
+                return (
+                    tr!("Pausiert: {why}", "Paused: {why}", why = why),
+                    NEUTRAL,
+                    String::new(),
+                );
+            }
+            Some("error") => {
+                let why = l["message"].as_str().unwrap_or_default().to_string();
+                return (tr!("Fehler beim Zuhören", "Listening failed").into(), CRITICAL, why);
+            }
+            _ => {}
+        }
+    }
+    if matches!(m.id, "index" | "photos") {
+        let content = if m.id == "index" { "notes" } else { "photos" };
+        let syncing: Vec<&Value> = seen
+            .folders
+            .iter()
+            .filter(|f| matches!(f["state"].as_str(), Some("syncing" | "queued")))
+            .filter(|f| {
+                f["apps"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|a| approval_content(a).iter().any(|x| x == content))
+            })
+            .collect();
+        if !syncing.is_empty() {
+            let n = |k: &str| syncing.iter().filter_map(|f| f["sync"][k].as_u64()).sum::<u64>();
+            let text = if n("total") > 0 {
+                tr!(
+                    "Gleicht ab: {done} von {total}",
+                    "Syncing: {done} of {total}",
+                    done = format::count(n("done")),
+                    total = format::count(n("total"))
+                )
+            } else {
+                tr!("Gleicht ab …", "Syncing…").to_string()
+            };
+            return (text, ACCENT, String::new());
+        }
+    }
+    if state == "loaded" {
+        return (
+            tr!("Aktiv · im Arbeitsspeicher", "Active · in memory").into(),
+            GOOD,
+            String::new(),
+        );
+    }
+    (
+        tr!("Bereit", "Ready").into(),
+        GOOD,
+        tr!(
+            "Wird geladen, sobald ein Programm es braucht.",
+            "Loads as soon as a program needs it."
+        )
+        .into(),
+    )
+}
+
+/// What uninstalling a module deletes, on its page and in the question before.
+fn uninstall_text(m: &Module) -> String {
+    match m.id {
+        "ocr" => tr!(
+            "Die Modelle der Texterkennung werden gelöscht. Auch {search} und {assistant} nutzen sie und können danach keinen Text mehr erkennen, bis sie neu geladen sind.",
+            "The text recognition models are deleted. {search} and {assistant} use them as well and can't recognize text until they are downloaded again.",
+            search = app::SCREEN_SEARCH.get(),
+            assistant = app::ASSISTANT.get()
+        ),
+        "stt" => tr!(
+            "Die Modelle der Spracherkennung werden gelöscht. Auch {assistant} nutzt sie und versteht danach keine Sprache mehr, bis sie neu geladen sind.",
+            "The speech recognition models are deleted. {assistant} uses them as well and can't understand speech until they are downloaded again.",
+            assistant = app::ASSISTANT.get()
+        ),
+        "embed" => tr!(
+            "Die Einbettungsmodelle werden gelöscht. Die Suche nach Bedeutung geht danach nicht mehr, die Suche nach Stichworten schon.",
+            "The embedding models are deleted. Searching by meaning stops working; keyword search keeps working."
+        )
+        .to_string(),
+        "index" => tr!(
+            "Alle Freigaben und Suchindizes werden gelöscht. Programme müssen danach wieder um Erlaubnis fragen; deine Notizen bleiben, wie sie sind.",
+            "All approvals and search indexes are deleted. Programs have to ask again afterwards; your notes stay as they are."
+        )
+        .to_string(),
+        "photos" => tr!(
+            "Das Modell der Fotosuche und seine Schlagwörter werden gelöscht. Deine Fotos und die Freigaben bleiben; gefunden wird nach Inhalt erst wieder, wenn das Modell neu geladen ist.",
+            "The photo search model and its tags are deleted. Your photos and the approvals stay; searching by what photos show works again once the model is downloaded."
+        )
+        .to_string(),
+        "wakeword" => tr!(
+            "Die Weckwort-Modelle, alle gespeicherten Aufnahmen-Merkmale und das Protokoll der Auslösungen werden gelöscht. Silero VAD bleibt erhalten, es gehört zur Spracherkennung.",
+            "The wake word models, all stored recording features and the trigger log are deleted. Silero VAD stays; it belongs to speech recognition."
+        )
+        .to_string(),
+        "tts" => tr!(
+            "Die eigenen Stimmen (Pocket TTS) werden gelöscht. Vorgelesen wird danach mit den Stimmen von Windows.",
+            "The own voices (Pocket TTS) are deleted. Text is then read aloud with the Windows voices."
+        )
+        .to_string(),
+        _ => tr!(
+            "Die Modelle und Daten des Moduls werden gelöscht.",
+            "The module's models and data are deleted."
+        )
+        .to_string(),
+    }
+}
+
+/// What the idle time keeps in memory, under the field.
+fn idle_help(m: &Module) -> String {
+    match m.id {
+        "ocr" => tr!(
+            "So lange ohne Anfrage bleibt das Modell im Arbeitsspeicher (rund 150 MB).",
+            "How long the model stays in memory without a request (about 150 MB)."
+        ),
+        "stt" => tr!(
+            "So lange ohne Anfrage bleibt das Modell im Arbeitsspeicher (rund 750 MB).",
+            "How long the model stays in memory without a request (about 750 MB)."
+        ),
+        "embed" => tr!(
+            "So lange ohne Anfrage bleibt das Modell im Arbeitsspeicher (rund 230 MB).",
+            "How long the model stays in memory without a request (about 230 MB)."
+        ),
+        "index" => tr!(
+            "So lange ohne Anfrage bleiben die Suchdaten im Arbeitsspeicher.",
+            "How long the search data stays in memory without a request."
+        ),
+        "photos" => tr!(
+            "So lange ohne Anfrage bleibt das Modell im Arbeitsspeicher (rund 300 MB beim Suchen).",
+            "How long the model stays in memory without a request (about 300 MB while searching)."
+        ),
+        "tts" => tr!(
+            "So lange nach dem Vorlesen bleibt die Sprachausgabe im Arbeitsspeicher: mit den eigenen Stimmen rund 250 MB für eine Sprache, rund 400 MB für beide; mit denen von Windows rund 20 MB.",
+            "How long speech output stays in memory after reading aloud: with the own voices about 250 MB for one language, about 400 MB for both; with the Windows voices about 20 MB."
+        ),
+        "wakeword" => tr!(
+            "So lange, nachdem das letzte Programm aufgehört hat zuzuhören, bleiben die Modelle im Arbeitsspeicher (rund 5 MB).",
+            "How long the models stay in memory after the last program stopped listening (about 5 MB)."
+        ),
+        _ => "",
+    }
+    .to_string()
+}
+
+fn module_row(m: &Module, seen: &Seen, dir: &std::path::Path, c: &Ctl) -> ModuleRow {
+    // The runtime reads the same settings; what it reports is what holds.
+    let enabled = seen
+        .status
+        .and_then(|s| s["enabled"].as_bool())
+        .unwrap_or_else(|| m.enabled(&c.config));
+    let followed = c.followed();
     let missing: Vec<&Package> = m
-        .missing(&c.followed(), dir)
+        .missing(&followed, dir)
         .into_iter()
         .map(|(p, _)| p)
         .collect();
@@ -858,81 +1318,11 @@ fn module_row(
         .map(|p| p.scan(dir).present)
         .sum();
     let index_bytes: u64 = if m.id == "index" {
-        folders.iter().filter_map(|f| f["db_bytes"].as_u64()).sum()
+        seen.folders.iter().filter_map(|f| f["db_bytes"].as_u64()).sum()
     } else {
         0
     };
-    let state = status
-        .and_then(|s| s["state"].as_str())
-        .map(str::to_string)
-        .unwrap_or_else(|| {
-            match (installed, enabled) {
-                (false, _) => "not_installed",
-                (true, false) => "disabled",
-                (true, true) => "idle",
-            }
-            .to_string()
-        });
-    let (status_text, tone) = match state.as_str() {
-        "not_installed" => (tr!("Nicht installiert", "Not installed"), CAUTION),
-        "disabled" => (tr!("Ausgeschaltet", "Off"), NEUTRAL),
-        "unavailable" => (tr!("Nicht verfügbar", "Unavailable"), CRITICAL),
-        "loading" => (tr!("Wird geladen", "Loading"), ACCENT),
-        "loaded" => (tr!("Im Arbeitsspeicher", "In memory"), ACCENT),
-        _ => (tr!("Bereit", "Ready"), GOOD),
-    };
-    let mut details = Vec::new();
-    if present + index_bytes > 0 {
-        details.push(tr!(
-            "Belegt {size}",
-            "Uses {size}",
-            size = human_size(present + index_bytes)
-        ));
-    }
-    if m.id == "index" && !folders.is_empty() {
-        details.push(tr!("{n} Ordner", "{n} folders", n = folders.len()));
-    }
-    // Nothing is required: say which voices speak and where the local ones come from.
-    if m.id == "tts" {
-        let local: Vec<String> = emberwick_models::TTS_LANGUAGES
-            .iter()
-            .filter(|l| {
-                emberwick_models::tts_package(l).is_some_and(|p| p.scan(dir).state == State::Complete)
-            })
-            .map(|l| language_name(l))
-            .collect();
-        let mimi = Package::by_id("tts-pocket-mimi").is_some_and(|p| p.scan(dir).state == State::Complete);
-        if local.is_empty() || !mimi {
-            details.push(tr!(
-                "Nutzt die Stimmen von Windows; eigene Stimmen je Sprache unter „Modelle“",
-                "Uses the Windows voices; own voices per language on the Models page"
-            ).to_string());
-        } else {
-            details.push(tr!(
-                "Eigene Stimmen (Pocket TTS): {langs}; sonst die Stimmen von Windows",
-                "Own voices (Pocket TTS): {langs}; otherwise the Windows voices",
-                langs = local.join(", ")
-            ));
-        }
-    }
-    if m.id == "wakeword" {
-        details.push(tr!("Nutzt Silero VAD aus der Spracherkennung", "Uses Silero VAD from speech recognition").to_string());
-        if let Some(l) = status.map(|s| &s["listening"]) {
-            match (l["state"].as_str(), l["reason"].as_str()) {
-                (Some("listening"), _) => details.push(tr!("Hört gerade zu", "Listening right now").to_string()),
-                (Some("paused"), _) => details.push(tr!("Zuhören pausiert", "Listening paused").to_string()),
-                _ => {}
-            }
-        }
-    }
-    let users = users(m, folders);
-    if !users.is_empty() {
-        details.push(tr!(
-            "Genutzt von: {apps}",
-            "Used by: {apps}",
-            apps = users.join(", ")
-        ));
-    }
+    let (status, tone, status_help) = main_state(m, seen, &missing, dir, c);
     let missing_size: u64 = missing
         .iter()
         .map(|p| p.incomplete_files(dir).iter().map(|f| f.size).sum::<u64>())
@@ -944,9 +1334,13 @@ fn module_row(
         name: m.name().into(),
         description: m.description().into(),
         glyph: glyph(m.id).into(),
-        status: status_text.into(),
+        status: status.into(),
         tone,
-        details: details.join(" · ").into(),
+        status_help: status_help.into(),
+        model: model_text(m, &followed, dir, index_bytes).into(),
+        access: m.access.label(approved_programs(m, seen)).into(),
+        access_help: m.access.help().into(),
+        users: users(m, seen).join(", ").into(),
         installed,
         enabled,
         switch_help: m.switch_help().into(),
@@ -957,185 +1351,13 @@ fn module_row(
             size = human_size(missing_size)
         )
         .into(),
-        removable: present > 0 || (m.id == "index" && (!folders.is_empty() || index_bytes > 0)),
+        removable: present > 0 || (m.id == "index" && (!seen.folders.is_empty() || index_bytes > 0)),
+        uninstall_text: uninstall_text(m).into(),
         busy,
         progress,
         progress_text: progress_text.into(),
-    }
-}
-
-/// The program of an approval without its date and origin: what `approvals.revoke` takes back.
-fn app_identity(a: &Value) -> Value {
-    let mut id = a.clone();
-    if let Some(o) = id.as_object_mut() {
-        o.remove("approved_ms");
-        o.remove("via");
-    }
-    id
-}
-
-#[derive(Default)]
-struct AppGroup {
-    name: String,
-    exes: Vec<String>,
-    dir: String,
-    folders: Vec<FolderRow>,
-}
-
-fn app_rows(folders: &[Value]) -> Vec<AppRow> {
-    // By name and program folder if the runtime names one, else by name and program
-    // file; in the order of their names.
-    let mut by_app: BTreeMap<(String, String), AppGroup> = BTreeMap::new();
-    for f in folders {
-        for a in f["apps"].as_array().into_iter().flatten() {
-            let name = a["name"].as_str().unwrap_or_default().to_string();
-            let exe = a["exe"].as_str().unwrap_or_default().to_string();
-            let dir = a["dir"].as_str().unwrap_or_default().to_string();
-            let key = (
-                name.clone(),
-                if dir.is_empty() {
-                    exe.clone()
-                } else {
-                    dir.to_lowercase()
-                },
-            );
-            let group = by_app.entry(key).or_insert_with(|| AppGroup {
-                name,
-                dir,
-                ..AppGroup::default()
-            });
-            if !group.exes.iter().any(|e| e.eq_ignore_ascii_case(&exe)) {
-                group.exes.push(exe);
-            }
-            let since = a["approved_ms"]
-                .as_i64()
-                .map(format::when)
-                .unwrap_or_default();
-            let content = approval_content(a);
-            let what = match (content.iter().any(|c| c == "notes"), content.iter().any(|c| c == "photos")) {
-                (true, true) => tr!("Notizen und Fotos", "Notes and photos"),
-                (false, true) => tr!("Fotos", "Photos"),
-                _ => tr!("Notizen", "Notes"),
-            };
-            let since = if a["via"] == "dev-auto-approve" {
-                tr!(
-                    "Ohne Rückfrage freigegeben (Entwicklung) am {when}",
-                    "Approved without asking (development) on {when}",
-                    when = since
-                )
-            } else {
-                tr!("Freigegeben am {when}", "Approved on {when}", when = since)
-            };
-            group.folders.push(FolderRow {
-                index: f["index"].as_str().unwrap_or_default().into(),
-                path: f["path"].as_str().unwrap_or_default().into(),
-                since: format!("{what} · {since}").into(),
-                app: app_identity(a).to_string().into(),
-            });
-        }
-    }
-    by_app
-        .into_values()
-        .map(|g| AppRow {
-            name: format::app_name(&g.name).into(),
-            exe: g.exes.join("\n").into(),
-            dir: g.dir.into(),
-            folders: ModelRc::new(VecModel::from(g.folders)),
-        })
-        .collect()
-}
-
-fn index_row(f: &Value) -> IndexRow {
-    let state = f["state"].as_str().unwrap_or("new");
-    let n = |k: &str| f[k].as_u64().unwrap_or(0);
-    let (status, tone) = match state {
-        "ready" => (tr!("Aktuell", "Up to date"), GOOD),
-        "syncing" => (tr!("Wird abgeglichen", "Syncing"), ACCENT),
-        "queued" => (tr!("Wartet auf Abgleich", "Waiting to sync"), ACCENT),
-        "pending" => (
-            tr!(
-                "Wartet auf Netzteil oder Modell",
-                "Waiting for power or model"
-            ),
-            CAUTION,
-        ),
-        _ => (tr!("Noch nicht abgeglichen", "Not synced yet"), NEUTRAL),
-    };
-    let mut details = Vec::new();
-    // A folder shared only for photos has no notes to count, and the other way round.
-    if f.get("files").is_some() {
-        details.push(tr!("{n} Notizen", "{n} notes", n = format::count(n("files"))));
-        details.push(tr!(
-            "{n} Abschnitte",
-            "{n} sections",
-            n = format::count(n("chunks"))
-        ));
-    }
-    let photos = &f["photos"];
-    if photos.is_object() {
-        let p = |k: &str| photos[k].as_u64().unwrap_or(0);
-        details.push(tr!("{n} Fotos", "{n} photos", n = format::count(p("embedded"))));
-        let skipped: u64 = photos["skipped"]
-            .as_object()
-            .map_or(0, |o| o.values().filter_map(Value::as_u64).sum());
-        if skipped > 0 {
-            details.push(tr!(
-                "{n} übersprungen",
-                "{n} skipped",
-                n = format::count(skipped)
-            ));
-        }
-        if p("pending") > 0 {
-            details.push(tr!(
-                "{n} Fotos warten",
-                "{n} photos waiting",
-                n = format::count(p("pending"))
-            ));
-        }
-    }
-    if let Some(bytes) = f["db_bytes"].as_u64() {
-        details.push(human_size(bytes));
-    }
-    if n("pending_chunks") > 0 {
-        details.push(tr!(
-            "{n} Abschnitte warten",
-            "{n} sections waiting",
-            n = format::count(n("pending_chunks"))
-        ));
-    }
-    details.push(match f["synced_at"].as_i64() {
-        Some(ms) => tr!(
-            "zuletzt abgeglichen {when}",
-            "last synced {when}",
-            when = format::when(ms)
-        ),
-        None => tr!("noch nie abgeglichen", "never synced").to_string(),
-    });
-    let apps: Vec<String> = f["apps"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|a| format::app_name(a["name"].as_str().unwrap_or_default()))
-        .collect();
-    let sync = &f["sync"];
-    let progress = match (sync["done"].as_f64(), sync["total"].as_f64()) {
-        (Some(d), Some(t)) if t > 0.0 => (d / t) as f32,
-        _ => 0.0,
-    };
-    IndexRow {
-        index: f["index"].as_str().unwrap_or_default().into(),
-        path: f["path"].as_str().unwrap_or_default().into(),
-        status: status.into(),
-        tone,
-        details: details.join(" · ").into(),
-        apps: tr!(
-            "Programme: {apps}",
-            "Programs: {apps}",
-            apps = apps.join(", ")
-        )
-        .into(),
-        syncing: matches!(state, "syncing" | "queued"),
-        progress,
+        idle_s: m.idle_unload(&c.config).as_secs() as i32,
+        idle_help: idle_help(m).into(),
     }
 }
 
@@ -1204,6 +1426,108 @@ fn set_enabled(ui: &ManagerWindow, id: &str, on: bool) {
             show_remote(ui);
         }
     }
+}
+
+fn module_idle<'a>(config: &'a mut Config, id: &str) -> Option<&'a mut u32> {
+    let r = &mut config.runtime;
+    Some(match id {
+        "ocr" => &mut r.ocr.idle_s,
+        "stt" => &mut r.stt.idle_s,
+        "embed" => &mut r.embed.idle_s,
+        "index" => &mut r.index.idle_s,
+        "tts" => &mut r.tts.idle_s,
+        "wakeword" => &mut r.wakeword.idle_s,
+        "photos" => &mut r.photos.idle_s,
+        _ => return None,
+    })
+}
+
+/// The seconds a typed text stands for, if it is one the runtime takes.
+fn idle_seconds(text: &str) -> Option<u32> {
+    text.trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|s| (emberwick_models::modules::MIN_IDLE_S..=86_400).contains(s))
+}
+
+/// Writes a typed idle time once the typing stops; every key would rewrite the file.
+fn set_idle_soon(ui: &ManagerWindow, id: &str, text: &str) {
+    let Some(seconds) = idle_seconds(text) else { return };
+    let id = id.to_string();
+    let weak = ui.as_weak();
+    with(|c| {
+        c.idle_timer.start(
+            slint::TimerMode::SingleShot,
+            Duration::from_millis(700),
+            move || {
+                if let Some(ui) = weak.upgrade() {
+                    change_setting(&ui, |c| {
+                        if let Some(idle) = module_idle(c, &id) {
+                            *idle = seconds;
+                        }
+                    });
+                }
+            },
+        )
+    });
+}
+
+fn set_charset(ui: &ManagerWindow, index: i32) {
+    let Some(charset) = usize::try_from(index).ok().and_then(|i| Charset::ALL.get(i)) else {
+        return;
+    };
+    change_setting(ui, |c| c.ocr.charset = *charset);
+}
+
+fn set_speed(ui: &ManagerWindow, index: i32) {
+    let Some(speed) = usize::try_from(index).ok().and_then(|i| IndexSpeed::ALL.get(i)) else {
+        return;
+    };
+    change_setting(ui, |c| c.runtime.index.speed = *speed);
+}
+
+/// A setting of a module page: written at once, the runtime reads it on its next request.
+fn change_setting(ui: &ManagerWindow, change: impl FnOnce(&mut Config)) {
+    if demo_only(ui) {
+        return;
+    }
+    match change_config(change) {
+        Ok(config) => {
+            info!("Einstellung einer Modulseite geändert");
+            with(|c| c.config = config);
+            show_local(ui);
+            show_remote(ui);
+        }
+        Err(e) => toast(ui, &e, CRITICAL),
+    }
+}
+
+/// Which of the chosen languages speech recognition understands.
+fn stt_languages(config: &Config) -> String {
+    let Some(stt) = Package::by_id(match config.speech.engine {
+        emberwick_core::config::SpeechEngineKind::Parakeet => "parakeet",
+        emberwick_core::config::SpeechEngineKind::Whisper => "whisper",
+    }) else {
+        return String::new();
+    };
+    let covered: Vec<String> = emberwick_models::TTS_LANGUAGES
+        .iter()
+        .filter(|l| config.runtime.speaks(l) && stt.languages.covers(l))
+        .map(|l| language_name(l))
+        .collect();
+    if covered.is_empty() {
+        return tr!(
+            "Versteht {all}.",
+            "Understands {all}.",
+            all = stt.languages.describe()
+        );
+    }
+    tr!(
+        "Versteht {all}, von deinen Sprachen {langs}.",
+        "Understands {all}; of your languages, {langs}.",
+        all = stt.languages.describe(),
+        langs = covered.join(", ")
+    )
 }
 
 fn ask_embed_model(ui: &ManagerWindow, choice: i32) {
@@ -1321,6 +1645,7 @@ fn end_job(id: &str) {
     with(|c| {
         c.jobs.remove(id);
         c.module_progress.remove(id);
+        c.uninstalling.remove(id);
     });
 }
 
@@ -1619,40 +1944,7 @@ fn verify(ui: &ManagerWindow, id: &str) {
 
 fn ask_uninstall(ui: &ManagerWindow, id: &str) {
     let Some(m) = Module::by_id(id) else { return };
-    let text = match m.id {
-        "ocr" => tr!(
-            "Die Modelle der Texterkennung werden gelöscht. Auch {search} und {assistant} nutzen sie und können danach keinen Text mehr erkennen, bis sie neu geladen sind.",
-            "The text recognition models are deleted. {search} and {assistant} use them as well and can't recognize text until they are downloaded again.",
-            search = app::SCREEN_SEARCH.get(),
-            assistant = app::ASSISTANT.get()
-        ),
-        "stt" => tr!(
-            "Die Modelle der Spracherkennung werden gelöscht. Auch {assistant} nutzt sie und versteht danach keine Sprache mehr, bis sie neu geladen sind.",
-            "The speech recognition models are deleted. {assistant} uses them as well and can't understand speech until they are downloaded again.",
-            assistant = app::ASSISTANT.get()
-        ),
-        "embed" => tr!(
-            "Die Einbettungsmodelle werden gelöscht. Die Suche nach Bedeutung geht danach nicht mehr, die Suche nach Stichworten schon.",
-            "The embedding models are deleted. Searching by meaning stops working; keyword search keeps working."
-        )
-        .to_string(),
-        "index" => tr!(
-            "Alle Freigaben und Suchindizes werden gelöscht. Programme müssen danach wieder um Erlaubnis fragen; deine Notizen bleiben, wie sie sind.",
-            "All approvals and search indexes are deleted. Programs have to ask again afterwards; your notes stay as they are."
-        )
-        .to_string(),
-        "wakeword" => tr!(
-            "Die Weckwort-Modelle, alle gespeicherten Aufnahmen-Merkmale und das Protokoll der Auslösungen werden gelöscht. Silero VAD bleibt erhalten, es gehört zur Spracherkennung.",
-            "The wake word models, all stored recording features and the trigger log are deleted. Silero VAD stays; it belongs to speech recognition."
-        )
-        .to_string(),
-        "tts" => tr!(
-            "Die eigenen Stimmen (Pocket TTS) werden gelöscht. Vorgelesen wird danach mit den Stimmen von Windows.",
-            "The own voices (Pocket TTS) are deleted. Text is then read aloud with the Windows voices."
-        )
-        .to_string(),
-        _ => return,
-    };
+    let text = uninstall_text(m);
     confirm(
         ui,
         &tr!(
@@ -1675,6 +1967,7 @@ fn uninstall(ui: &ManagerWindow, id: &str) {
     }
     let Some(m) = Module::by_id(id) else { return };
     let Some(_flag) = start_job(m.id) else { return };
+    with(|c| c.uninstalling.insert(m.id.to_string()));
     set_module_progress(
         ui,
         m.id,
@@ -1852,55 +2145,15 @@ mod tests {
     }
 
     #[test]
-    fn approvals_group_by_program_folder_and_revoke_what_the_runtime_listed() {
-        let app = |name: &str, exe: &str, dir: Option<&str>| {
-            let mut a = json!({"name": name, "exe": exe, "approved_ms": 1, "via": "consent"});
-            if let Some(d) = dir {
-                a["dir"] = json!(d);
-            }
-            a
-        };
-        let folders = vec![
-            json!({"index": "a", "path": r"C:\Notizen", "apps": [
-                app("Emberwick", r"C:\P\Emberwick\emberwick-app.exe", Some(r"C:\P\Emberwick")),
-                app("tool", r"C:\T\tool.exe", None),
-            ]}),
-            json!({"index": "b", "path": r"D:\Mehr", "apps": [
-                app("Emberwick", r"C:\P\Emberwick\emberwick.exe", Some(r"C:\p\emberwick")),
-                app("tool", r"C:\T\other.exe", None),
-            ]}),
-        ];
-        let rows = app_rows(&folders);
-        assert_eq!(
-            rows.len(),
-            3,
-            "one program per folder and name, else per program file"
-        );
-
-        let ember = &rows[0];
-        assert_eq!(ember.name, "Emberwick");
-        assert_eq!(ember.dir, r"C:\P\Emberwick");
-        assert_eq!(
-            ember.exe,
-            "C:\\P\\Emberwick\\emberwick-app.exe\nC:\\P\\Emberwick\\emberwick.exe"
-        );
-        assert_eq!(ember.folders.row_count(), 2);
-        let sent: Value = serde_json::from_str(&ember.folders.row_data(1).unwrap().app).unwrap();
-        assert_eq!(
-            sent,
-            json!({"name": "Emberwick", "exe": r"C:\P\Emberwick\emberwick.exe", "dir": r"C:\p\emberwick"})
-        );
-
-        let tools: Vec<_> = rows[1..]
-            .iter()
-            .map(|r| (r.exe.to_string(), r.dir.to_string()))
-            .collect();
-        assert_eq!(
-            tools,
-            [
-                (r"C:\T\other.exe".to_string(), String::new()),
-                (r"C:\T\tool.exe".to_string(), String::new())
-            ]
-        );
+    fn every_module_has_an_idle_time() {
+        let mut config = Config::default();
+        for m in MODULES {
+            let idle = *module_idle(&mut config, m.id).unwrap_or_else(|| panic!("{} hat keine Zeit", m.id));
+            assert_eq!(idle, m.default_idle_s, "{}", m.id);
+            assert!(!idle_help(m).is_empty(), "{}", m.id);
+        }
+        assert_eq!(idle_seconds(" 120 "), Some(120));
+        assert_eq!(idle_seconds("2"), None);
+        assert_eq!(idle_seconds("zwei"), None);
     }
 }

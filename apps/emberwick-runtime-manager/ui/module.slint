@@ -1,0 +1,633 @@
+// One page per module, all from the same template: head with the switch, the facts
+// (state, models, access, users), what only this module has, its settings, uninstalling.
+
+import { ScrollView, Button, Switch, ProgressIndicator, ComboBox, LineEdit } from "std-widgets.slint";
+import { Theme, Glyph } from "@fluent/theme.slint";
+import { Icon, IconButton, Card, SectionTitle, PageTitle, InfoBar } from "@fluent/widgets.slint";
+import { ManagerState, ModulesState, ModelsState, WakeWordsState, IndexState, VoicesState, ModuleRow, IndexRow } from "state.slint";
+import { Tone, PageLink, FactRow } from "common.slint";
+
+component Divider inherits Rectangle {
+    height: 1px;
+    background: Theme.divider;
+}
+
+component Help inherits Text {
+    font-size: 12px;
+    color: Theme.text-secondary;
+    wrap: word-wrap;
+}
+
+// The folders of the note or the photo search.
+component FolderList inherits VerticalLayout {
+    in property <[IndexRow]> folders;
+    in property <string> empty;
+    spacing: 8px;
+    if IndexState.loaded && root.folders.length == 0: Text {
+        text: root.empty;
+        color: Theme.text-secondary;
+        wrap: word-wrap;
+    }
+    for x in root.folders: Card {
+        VerticalLayout {
+            padding: 16px;
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 16px;
+                Icon {
+                    glyph: Glyph.folder;
+                    width: 20px;
+                }
+                VerticalLayout {
+                    spacing: 2px;
+                    horizontal-stretch: 1;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        Text {
+                            text: x.path;
+                            color: Theme.text;
+                            wrap: char-wrap;
+                            horizontal-stretch: 1;
+                        }
+                        Tone {
+                            text: x.status;
+                            tone: x.tone;
+                        }
+                    }
+                    Help {
+                        text: x.details;
+                    }
+                    Help {
+                        text: x.apps;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 0;
+                    IconButton {
+                        glyph: Glyph.refresh;
+                        text: @tr("Jetzt abgleichen");
+                        enabled: !x.syncing;
+                        clicked => { IndexState.sync(x.index); }
+                    }
+                }
+            }
+            if x.syncing: HorizontalLayout {
+                padding-left: 36px;
+                ProgressIndicator {
+                    height: 4px;
+                    progress: x.progress;
+                    indeterminate: x.progress <= 0;
+                }
+            }
+        }
+    }
+}
+
+component FolderArea inherits VerticalLayout {
+    in property <string> title;
+    in property <string> text;
+    in property <string> kind;
+    in property <[IndexRow]> folders;
+    in property <string> empty;
+    spacing: 8px;
+    HorizontalLayout {
+        padding-top: 16px;
+        spacing: 8px;
+        SectionTitle {
+            text: root.title;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+        }
+        if root.folders.length > 1: IconButton {
+            glyph: Glyph.refresh;
+            text: @tr("Alle abgleichen");
+            horizontal-stretch: 0;
+            clicked => { IndexState.sync-all(root.kind); }
+        }
+    }
+    Help {
+        text: root.text;
+    }
+    FolderList {
+        folders: root.folders;
+        empty: root.empty;
+    }
+}
+
+component WakeArea inherits VerticalLayout {
+    spacing: 8px;
+    SectionTitle {
+        text: @tr("Deine Weckwörter");
+    }
+    Help {
+        text: @tr("Jedes Programm braucht zwei Zustimmungen: eine, um zu erfahren, wann du ein Weckwort sagst, und eine für das, was du danach sagst. Jedes Weckwort wird für sich erkannt; versehentliche Auslösungen addieren sich deshalb ungefähr je Weckwort.");
+    }
+    if WakeWordsState.loaded && WakeWordsState.phrases.length == 0: Text {
+        text: @tr("Noch hast du kein Weckwort aufgenommen. Das geht in Programmen, die Weckwörter anbieten.");
+        color: Theme.text-secondary;
+        wrap: word-wrap;
+    }
+    for p in WakeWordsState.phrases: Card {
+        VerticalLayout {
+            padding: 16px;
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 16px;
+                Icon {
+                    glyph: Glyph.ringer;
+                    width: 20px;
+                }
+                VerticalLayout {
+                    spacing: 2px;
+                    horizontal-stretch: 1;
+                    Text {
+                        text: p.name;
+                        color: Theme.text;
+                        font-weight: 600;
+                    }
+                    Help {
+                        text: p.recorded;
+                    }
+                    Help {
+                        text: p.stats;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    ComboBox {
+                        min-width: 160px;
+                        model: WakeWordsState.sensitivities;
+                        current-index: p.sensitivity;
+                        selected(value) => { WakeWordsState.set-sensitivity(p.id, self.current-index); }
+                        accessible-label: @tr("Empfindlichkeit");
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 0;
+                    IconButton {
+                        glyph: Glyph.delete;
+                        text: @tr("Löschen");
+                        danger: true;
+                        clicked => { WakeWordsState.delete(p.id); }
+                    }
+                }
+            }
+            if p.apps.length == 0: HorizontalLayout {
+                padding-left: 36px;
+                Help {
+                    text: @tr("Noch keinem Programm freigegeben.");
+                }
+            }
+            for a in p.apps: HorizontalLayout {
+                padding-left: 36px;
+                spacing: 12px;
+                Icon {
+                    glyph: Glyph.robot;
+                    width: 16px;
+                    font-size: 14px;
+                    color: Theme.text-secondary;
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 2px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        Text {
+                            text: a.name;
+                            color: Theme.text;
+                        }
+                        if a.listening: Tone {
+                            text: @tr("hört gerade zu");
+                            tone: 4;
+                        }
+                    }
+                    Text {
+                        text: a.consents;
+                        font-size: 12px;
+                        color: a.audio ? Theme.caution : Theme.text-secondary;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: a.exe;
+                        font-size: 12px;
+                        color: Theme.text-secondary;
+                        wrap: char-wrap;
+                    }
+                    Help {
+                        text: a.since;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    if a.audio: Button {
+                        text: @tr("Ton entziehen");
+                        clicked => { WakeWordsState.revoke(p.id, a.app, true); }
+                    }
+                    Button {
+                        text: @tr("Widerrufen");
+                        clicked => { WakeWordsState.revoke(p.id, a.app, false); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component VoiceArea inherits VerticalLayout {
+    spacing: 8px;
+    SectionTitle {
+        text: @tr("Stimmen");
+    }
+    Help {
+        text: @tr("Welche Stimme ein Programm nimmt, legt das Programm fest. Ohne Angabe nimmt {} die Standardstimme der Sprache.", ManagerState.app-name);
+    }
+    if VoicesState.problem != "": Text {
+        text: VoicesState.problem;
+        color: Theme.text-secondary;
+        wrap: word-wrap;
+    }
+    if !VoicesState.loaded && VoicesState.problem == "": Text {
+        text: @tr("Die Stimmen werden gelesen …");
+        color: Theme.text-secondary;
+    }
+    if VoicesState.voices.length > 0: Card {
+        VerticalLayout {
+            for v[i] in VoicesState.voices: VerticalLayout {
+                if i > 0: Divider { }
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 12px;
+                    padding-top: 8px;
+                    padding-bottom: 8px;
+                    spacing: 16px;
+                    Icon {
+                        glyph: Glyph.speaker;
+                        width: 20px;
+                        color: Theme.text-secondary;
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        spacing: 2px;
+                        Text {
+                            text: v.name;
+                            color: Theme.text;
+                        }
+                        Help {
+                            text: v.detail;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Button {
+                            text: @tr("Probe hören");
+                            clicked => { VoicesState.preview(v.id); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        alignment: start;
+        PageLink {
+            text: @tr("Eigene Stimmen je Sprache unter „Modelle“");
+            clicked => { ManagerState.go(ManagerState.page-models); }
+        }
+    }
+}
+
+component SettingLine inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> help;
+    spacing: 16px;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        spacing: 2px;
+        Text {
+            text: root.label;
+            color: Theme.text;
+            wrap: word-wrap;
+        }
+        if root.help != "": Help {
+            text: root.help;
+        }
+    }
+    @children
+}
+
+export component ModulePage inherits ScrollView {
+    in property <ModuleRow> m;
+    VerticalLayout {
+        padding: 32px;
+        padding-top: 16px;
+        spacing: 8px;
+        alignment: start;
+        HorizontalLayout {
+            alignment: start;
+            PageLink {
+                text: @tr("Übersicht");
+                clicked => { ManagerState.go(ManagerState.page-overview); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 16px;
+            PageTitle {
+                text: m.name;
+                horizontal-stretch: 1;
+                wrap: word-wrap;
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                Switch {
+                    text: ModulesState.switch-label;
+                    checked: m.enabled;
+                    enabled: !m.busy;
+                    toggled => { ModulesState.set-enabled(m.id, self.checked); }
+                }
+            }
+        }
+        Text {
+            text: m.description;
+            color: Theme.text-secondary;
+            wrap: word-wrap;
+        }
+        Help {
+            text: m.switch-help;
+            color: Theme.text-tertiary;
+        }
+        if ManagerState.notice != "": InfoBar {
+            severity: ManagerState.notice-severity;
+            message: ManagerState.notice;
+        }
+        Card {
+            VerticalLayout {
+                padding: 16px;
+                spacing: 12px;
+                FactRow {
+                    label: @tr("Zustand");
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 4px;
+                        HorizontalLayout {
+                            alignment: start;
+                            Tone {
+                                text: m.status;
+                                tone: m.tone;
+                            }
+                        }
+                        if m.status-help != "": Help {
+                            text: m.status-help;
+                        }
+                        if m.busy: VerticalLayout {
+                            spacing: 4px;
+                            ProgressIndicator {
+                                height: 4px;
+                                progress: m.progress;
+                                indeterminate: m.progress <= 0;
+                            }
+                            Help {
+                                text: m.progress-text;
+                            }
+                        }
+                    }
+                    if m.busy: VerticalLayout {
+                        alignment: start;
+                        Button {
+                            text: @tr("Abbrechen");
+                            clicked => { ModulesState.cancel(m.id); }
+                        }
+                    }
+                    if !m.busy && m.downloadable: VerticalLayout {
+                        alignment: start;
+                        Button {
+                            text: m.install-text;
+                            primary: !m.installed;
+                            clicked => { ModulesState.install(m.id); }
+                        }
+                    }
+                }
+                Divider { }
+                FactRow {
+                    label: @tr("Modelle");
+                    Text {
+                        text: m.model;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        horizontal-stretch: 1;
+                    }
+                    VerticalLayout {
+                        alignment: start;
+                        PageLink {
+                            text: @tr("Modelle");
+                            clicked => { ManagerState.go(ManagerState.page-models); }
+                        }
+                    }
+                }
+                Divider { }
+                FactRow {
+                    label: @tr("Zugriff");
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 2px;
+                        Text {
+                            text: m.access;
+                            color: Theme.text;
+                            wrap: word-wrap;
+                        }
+                        Help {
+                            text: m.access-help;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: start;
+                        PageLink {
+                            text: @tr("Programme");
+                            clicked => { ManagerState.go(ManagerState.page-programs); }
+                        }
+                    }
+                }
+                if m.users != "": Divider { }
+                if m.users != "": FactRow {
+                    label: @tr("Genutzt von");
+                    Text {
+                        text: m.users;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        horizontal-stretch: 1;
+                    }
+                }
+            }
+        }
+
+        if m.id == "stt": VerticalLayout {
+            spacing: 8px;
+            padding-top: 16px;
+            SectionTitle {
+                text: @tr("Sprachen");
+            }
+            Text {
+                text: ModulesState.languages;
+                color: Theme.text;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                alignment: start;
+                PageLink {
+                    text: @tr("Sprachen wählen unter „Modelle“");
+                    clicked => { ManagerState.go(ManagerState.page-models); }
+                }
+            }
+        }
+        if m.id == "tts": VoiceArea {
+            padding-top: 16px;
+        }
+        if m.id == "wakeword": WakeArea {
+            padding-top: 16px;
+        }
+        if m.id == "embed": VerticalLayout {
+            spacing: 8px;
+            padding-top: 16px;
+            SectionTitle {
+                text: @tr("Modell");
+            }
+            Text {
+                text: @tr("Programme bekommen Vektoren des gewählten Modells. Welches das ist, wählst du unter „Modelle“; ein Wechsel bettet die Notizen aller Ordner neu ein.");
+                color: Theme.text;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                alignment: start;
+                PageLink {
+                    text: @tr("Modell wählen unter „Modelle“");
+                    clicked => { ManagerState.go(ManagerState.page-models); }
+                }
+            }
+        }
+        if m.id == "index": FolderArea {
+            title: @tr("Ordner");
+            text: @tr("Die Notizordner aller Programme. Neue und geänderte Notizen werden alle 15 Minuten am Netzteil eingelesen.");
+            kind: "notes";
+            folders: IndexState.notes;
+            empty: @tr("Noch ist kein Notizordner indexiert.");
+        }
+        if m.id == "photos": FolderArea {
+            title: @tr("Fotoordner");
+            text: @tr("Die Fotoordner aller Programme. Neue und geänderte Fotos werden alle 15 Minuten am Netzteil eingelesen.");
+            kind: "photos";
+            folders: IndexState.photos;
+            empty: @tr("Noch ist kein Fotoordner indexiert.");
+        }
+
+        SectionTitle {
+            text: @tr("Einstellungen");
+        }
+        Card {
+            VerticalLayout {
+                padding: 16px;
+                spacing: 12px;
+                SettingLine {
+                    label: @tr("Aus dem Arbeitsspeicher nehmen nach");
+                    help: m.idle-help;
+                    HorizontalLayout {
+                        horizontal-stretch: 0;
+                        spacing: 8px;
+                        VerticalLayout {
+                            alignment: center;
+                            LineEdit {
+                                width: 96px;
+                                text: m.idle-s;
+                                input-type: number;
+                                horizontal-alignment: right;
+                                edited(text) => { ModulesState.set-idle(m.id, text); }
+                                accessible-label: @tr("Aus dem Arbeitsspeicher nehmen nach");
+                            }
+                        }
+                        Text {
+                            text: @tr("s");
+                            width: 24px;
+                            color: Theme.text-secondary;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+                if m.id == "ocr": Divider { }
+                if m.id == "ocr": SettingLine {
+                    label: @tr("Zeichenvorrat");
+                    help: @tr("„Lateinisch“ ist schneller und macht weniger Fehler bei deutschen Texten. Gilt auch für die {}.", ManagerState.screen-search);
+                    VerticalLayout {
+                        alignment: center;
+                        ComboBox {
+                            min-width: 180px;
+                            model: ModulesState.charsets;
+                            current-index: ModulesState.charset;
+                            selected(value) => { ModulesState.set-charset(self.current-index); }
+                            accessible-label: @tr("Zeichenvorrat");
+                        }
+                    }
+                }
+                if m.id == "index": Divider { }
+                if m.id == "index": SettingLine {
+                    label: @tr("Einlesen");
+                    help: @tr("Sparsam rechnet mit zwei Threads im Energiesparmodus von Windows: Der Rechner bleibt kühl und leise, große Ordner brauchen aber Stunden. Schnell nutzt alle Kerne bis auf zwei und ist etwa viermal so schnell, braucht für Notizen aber bis zu 1 GB mehr Arbeitsspeicher. Beides nur am Netzteil; gilt auch für die Fotosuche.");
+                    VerticalLayout {
+                        alignment: center;
+                        ComboBox {
+                            min-width: 180px;
+                            model: ModulesState.speeds;
+                            current-index: ModulesState.speed;
+                            selected(value) => { ModulesState.set-speed(self.current-index); }
+                            accessible-label: @tr("Einlesen");
+                        }
+                    }
+                }
+                if m.id == "photos": Divider { }
+                if m.id == "photos": SettingLine {
+                    label: @tr("Einlesen");
+                    help: @tr("Wie schnell neue Fotos eingelesen werden, stellst du bei der Notizsuche ein; es gilt für beide.");
+                    VerticalLayout {
+                        alignment: center;
+                        PageLink {
+                            text: @tr("Notizsuche");
+                            clicked => { ManagerState.go(ManagerState.page-notes); }
+                        }
+                    }
+                }
+            }
+        }
+
+        if m.removable: SectionTitle {
+            text: @tr("Deinstallieren");
+        }
+        if m.removable: Card {
+            HorizontalLayout {
+                padding: 16px;
+                spacing: 16px;
+                Help {
+                    text: m.uninstall-text;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 0;
+                    IconButton {
+                        glyph: Glyph.delete;
+                        text: @tr("Deinstallieren …");
+                        danger: true;
+                        enabled: !m.busy;
+                        clicked => { ModulesState.uninstall(m.id); }
+                    }
+                }
+            }
+        }
+    }
+}

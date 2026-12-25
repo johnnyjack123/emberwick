@@ -1,6 +1,7 @@
-//! Weckwort page: the user's wake words, who recorded each, how often it triggered, and
-//! the programs it is shared with and with which consents; revoking either consent,
-//! the sensitivity and deleting a phrase. The manager may change every phrase.
+//! The wake words on the module page Weckwort: who recorded each, how often it triggered,
+//! and the programs it is shared with and with which consents; revoking either consent,
+//! the sensitivity and deleting a phrase. The manager may change every phrase. The page
+//! Programme shows the same consents per program.
 
 use emberwick_core::config::WakeSensitivity;
 use slint::{Model, ModelRc, SharedString, VecModel};
@@ -8,11 +9,14 @@ use slint::{Model, ModelRc, SharedString, VecModel};
 use super::*;
 use crate::{WakeAppRow, WakeWordRow, WakeWordsState};
 
-pub const PAGE: i32 = 4;
+/// Pages that show wake words or count their programs: only there is the list worth
+/// asking for on every refresh.
+pub fn wanted_on(page: i32) -> bool {
+    page == pages::OVERVIEW || page == pages::PROGRAMS || pages::module_at(page) == Some("wakeword")
+}
 
-/// The page is shown: only then is the list worth asking for on every refresh.
 pub fn wanted(ui: &ManagerWindow) -> bool {
-    ui.global::<ManagerState>().get_page() == PAGE
+    wanted_on(ui.global::<ManagerState>().get_page())
 }
 
 pub fn init(ui: &ManagerWindow) {
@@ -68,8 +72,41 @@ fn sensitivity_index(s: &str) -> i32 {
 
 /// The program of an approval without its date, origin and state: what
 /// `runtime.wakeword.revoke` takes back.
-fn identity(a: &Value) -> Value {
+pub fn identity(a: &Value) -> Value {
     json!({ "name": a["name"], "exe": a["exe"] })
+}
+
+/// What a program may do with a wake word, and whether that includes the audio.
+pub fn consents(a: &Value) -> (String, bool) {
+    let has = |g: &str| {
+        a["consents"]
+            .as_array()
+            .is_some_and(|c| c.iter().any(|x| x == g))
+    };
+    let audio = has("audio");
+    let text = match (has("notify"), audio) {
+        (true, true) => tr!(
+            "Erfährt vom Weckwort und hört, was du danach sagst",
+            "Is told about the wake word and hears what you say next"
+        ),
+        (true, false) => tr!("Erfährt vom Weckwort", "Is told about the wake word"),
+        _ => tr!("Keine Freigabe", "Nothing shared"),
+    };
+    (text.to_string(), audio)
+}
+
+/// "Freigegeben am 24.12.2026, 14:05"
+pub fn since(a: &Value) -> String {
+    let when = a["approved_ms"].as_i64().map(format::when).unwrap_or_default();
+    if a["via"] == "dev-auto-approve" {
+        tr!(
+            "Ohne Rückfrage freigegeben (Entwicklung) am {when}",
+            "Approved without asking (development) on {when}",
+            when = when
+        )
+    } else {
+        tr!("Freigegeben am {when}", "Approved on {when}", when = when)
+    }
 }
 
 fn phrase_rows(v: &Value) -> Vec<WakeWordRow> {
@@ -112,30 +149,8 @@ fn phrase_rows(v: &Value) -> Vec<WakeWordRow> {
                 .into_iter()
                 .flatten()
                 .map(|a| {
-                    let has = |g: &str| {
-                        a["consents"]
-                            .as_array()
-                            .is_some_and(|c| c.iter().any(|x| x == g))
-                    };
-                    let audio = has("audio");
-                    let consents = match (has("notify"), audio) {
-                        (true, true) => tr!(
-                            "Erfährt vom Weckwort und hört, was du danach sagst",
-                            "Is told about the wake word and hears what you say next"
-                        ),
-                        (true, false) => tr!("Erfährt vom Weckwort", "Is told about the wake word"),
-                        _ => tr!("Keine Freigabe", "Nothing shared"),
-                    };
-                    let when = a["approved_ms"].as_i64().map(format::when).unwrap_or_default();
-                    let since = if a["via"] == "dev-auto-approve" {
-                        tr!(
-                            "Ohne Rückfrage freigegeben (Entwicklung) am {when}",
-                            "Approved without asking (development) on {when}",
-                            when = when
-                        )
-                    } else {
-                        tr!("Freigegeben am {when}", "Approved on {when}", when = when)
-                    };
+                    let (consents, audio) = consents(a);
+                    let since = since(a);
                     WakeAppRow {
                         name: format::app_name(a["name"].as_str().unwrap_or_default()).into(),
                         exe: a["exe"].as_str().unwrap_or_default().into(),

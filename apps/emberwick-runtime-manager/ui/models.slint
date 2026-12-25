@@ -1,0 +1,262 @@
+// Modelle: the languages, the embedding model and every model package with download,
+// check and terms.
+
+import { ScrollView, Button, ProgressIndicator, CheckBox } from "std-widgets.slint";
+import { Theme, Glyph } from "@fluent/theme.slint";
+import { IconButton, Card, Badge, SectionTitle } from "@fluent/widgets.slint";
+import { ModelsState, PackageRow } from "state.slint";
+import { Tone, PageIntro } from "common.slint";
+
+component ModelChoice inherits Rectangle {
+    in property <string> title;
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked();
+    border-radius: Theme.radius;
+    border-width: selected ? 2px : 1px;
+    border-color: selected ? Theme.accent : Theme.card-stroke;
+    background: touch.has-hover ? Theme.card-hover : Theme.card;
+    accessible-role: button;
+    accessible-label: title;
+    accessible-item-selected: selected;
+    accessible-action-default => { clicked(); }
+    forward-focus: focus;
+    focus := FocusScope {
+        key-pressed(event) => {
+            if (event.text == " " || event.text == "\n") {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    if focus.has-focus: Rectangle {
+        border-radius: Theme.radius;
+        border-width: 2px;
+        border-color: Theme.text;
+    }
+    HorizontalLayout {
+        padding: 14px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: start;
+            padding-top: 2px;
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                border-radius: 9px;
+                border-width: root.selected ? 5px : 1px;
+                border-color: root.selected ? Theme.accent : Theme.text-secondary;
+            }
+        }
+        VerticalLayout {
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.title;
+                color: Theme.text;
+                font-weight: 600;
+            }
+            Text {
+                text: root.text;
+                font-size: 12px;
+                color: Theme.text-secondary;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
+component PackageCard inherits Card {
+    in property <PackageRow> pkg;
+    property <bool> busy: pkg.state == 3 || pkg.state == 4;
+    VerticalLayout {
+        padding: 16px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 16px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    Text {
+                        text: pkg.name;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
+                    if pkg.standing != "": Tone {
+                        text: pkg.standing;
+                        tone: pkg.standing-tone;
+                    }
+                    if !pkg.published && pkg.state != 0: Badge {
+                        text: @tr("noch nicht veröffentlicht");
+                    }
+                }
+                Text {
+                    text: pkg.purpose;
+                    font-size: 12px;
+                    color: Theme.text-secondary;
+                    wrap: word-wrap;
+                }
+                if pkg.status != "": Text {
+                    text: pkg.status;
+                    font-size: 12px;
+                    color: pkg.state == 5 ? Theme.critical : Theme.text-secondary;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: pkg.credit;
+                    font-size: 12px;
+                    color: Theme.text-secondary;
+                    wrap: word-wrap;
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: end;
+                horizontal-stretch: 0;
+                if !busy && pkg.state != 0 && pkg.published: VerticalLayout {
+                    alignment: center;
+                    Button {
+                        text: pkg.state == 1 ? @tr("Herunterladen ({})", pkg.size) : @tr("Ergänzen");
+                        primary: true;
+                        clicked => { ModelsState.download(pkg.id); }
+                    }
+                }
+                if busy: VerticalLayout {
+                    alignment: center;
+                    Button {
+                        text: @tr("Abbrechen");
+                        clicked => { ModelsState.cancel(pkg.id); }
+                    }
+                }
+                if !busy && pkg.state != 1: VerticalLayout {
+                    alignment: center;
+                    Button {
+                        text: @tr("Prüfen");
+                        clicked => { ModelsState.verify(pkg.id); }
+                    }
+                }
+            }
+        }
+        if pkg.terms != "": HorizontalLayout {
+            spacing: 4px;
+            alignment: start;
+            Text {
+                text: pkg.terms;
+                font-size: 12px;
+                color: Theme.text-secondary;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+            IconButton {
+                glyph: Glyph.open;
+                text: @tr("Bedingungen lesen");
+                height: 28px;
+                horizontal-stretch: 0;
+                clicked => { ModelsState.open-terms(pkg.id); }
+            }
+        }
+        if busy: ProgressIndicator {
+            height: 4px;
+            progress: pkg.progress;
+            indeterminate: pkg.progress <= 0;
+        }
+    }
+}
+
+export component ModelsPage inherits ScrollView {
+    VerticalLayout {
+        padding: 32px;
+        padding-top: 24px;
+        spacing: 8px;
+        alignment: start;
+        PageIntro {
+            title: @tr("Modelle");
+            text: @tr("Die Modelle laufen auf diesem Gerät. Downloads werden vor der Verwendung mit SHA-256 geprüft.");
+        }
+        SectionTitle {
+            text: @tr("Sprachen");
+        }
+        Text {
+            text: @tr("Die Sprachen, in denen die Modelle sprechen und verstehen sollen. Zum Vorlesen gibt es je Sprache eigene Stimmen; wechselt eine Antwort die Sprache, liest jede Stimme ihre Sätze.");
+            font-size: 12px;
+            color: Theme.text-secondary;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 24px;
+            alignment: start;
+            for l in ModelsState.languages: CheckBox {
+                text: l.name;
+                checked: l.selected;
+                toggled => { ModelsState.set-language(l.code, self.checked); }
+            }
+        }
+        Text {
+            text: ModelsState.languages-note;
+            font-size: 12px;
+            color: Theme.text-secondary;
+            wrap: word-wrap;
+        }
+        SectionTitle {
+            text: @tr("Modell der semantischen Suche");
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            ModelChoice {
+                horizontal-stretch: 1;
+                title: "EmbeddingGemma 300M";
+                text: @tr("Findet mehr, auch über Sprachgrenzen hinweg. Etwa 15 Minuten für 2.000 Notizen.");
+                selected: ModelsState.embed-model == 0;
+                clicked => { ModelsState.choose-embed-model(0); }
+            }
+            ModelChoice {
+                horizontal-stretch: 1;
+                title: "multilingual-e5-small";
+                text: @tr("Fünf- bis siebenmal schneller beim Indexieren, findet etwas weniger. Etwa 1 Minute für 2.000 Notizen.");
+                selected: ModelsState.embed-model == 1;
+                clicked => { ModelsState.choose-embed-model(1); }
+            }
+        }
+        Text {
+            text: ModelsState.switch-note;
+            font-size: 12px;
+            color: Theme.text-secondary;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            padding-top: 16px;
+            spacing: 8px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                SectionTitle {
+                    text: @tr("Modellpakete");
+                }
+                Text {
+                    text: ModelsState.models-dir;
+                    font-size: 12px;
+                    color: Theme.text-secondary;
+                    wrap: char-wrap;
+                }
+            }
+            IconButton {
+                glyph: Glyph.folder;
+                text: @tr("Öffnen");
+                horizontal-stretch: 0;
+                clicked => { ModelsState.open-folder(); }
+            }
+        }
+        for p in ModelsState.packages: PackageCard {
+            pkg: p;
+        }
+    }
+}

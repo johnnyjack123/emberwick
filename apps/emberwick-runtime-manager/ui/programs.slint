@@ -1,0 +1,142 @@
+// Programme: who uses the runtime and what the user allowed each program (folders and
+// wake words), with taking it back.
+
+import { ScrollView, Button } from "std-widgets.slint";
+import { Theme, Glyph } from "@fluent/theme.slint";
+import { Icon, Card, Badge } from "@fluent/widgets.slint";
+import { ManagerState, ProgramsState, WakeWordsState } from "state.slint";
+import { Tone, PageIntro } from "common.slint";
+
+component Kind inherits Text {
+    width: 96px;
+    color: Theme.text-secondary;
+    vertical-alignment: center;
+}
+
+export component ProgramsPage inherits ScrollView {
+    VerticalLayout {
+        padding: 32px;
+        padding-top: 24px;
+        spacing: 8px;
+        alignment: start;
+        PageIntro {
+            title: @tr("Programme");
+            text: @tr("Wer die Laufzeit nutzt und was du ihm erlaubt hast. Texterkennung, Spracherkennung, Sprachausgabe und Einbettungen kann jedes Programm deines Kontos nutzen; Ordner und Weckwörter nur mit deiner Freigabe.");
+        }
+        if ProgramsState.loaded && ProgramsState.programs.length == 0: Text {
+            text: @tr("Noch hat kein Programm einen Ordner oder ein Weckwort bekommen.");
+            color: Theme.text-secondary;
+            wrap: word-wrap;
+        }
+        for a in ProgramsState.programs: Card {
+            VerticalLayout {
+                padding: 16px;
+                spacing: 10px;
+                HorizontalLayout {
+                    spacing: 16px;
+                    Icon {
+                        glyph: Glyph.robot;
+                        width: 20px;
+                    }
+                    VerticalLayout {
+                        spacing: 2px;
+                        horizontal-stretch: 1;
+                        Text {
+                            text: a.name;
+                            color: Theme.text;
+                            font-weight: 600;
+                        }
+                        Text {
+                            text: a.exe;
+                            font-size: 12px;
+                            color: Theme.text-secondary;
+                            wrap: char-wrap;
+                        }
+                        if a.dir != "": Text {
+                            text: @tr("Programmordner: {}", a.dir);
+                            font-size: 12px;
+                            color: Theme.text-secondary;
+                            wrap: char-wrap;
+                        }
+                    }
+                }
+                for f[i] in a.folders: HorizontalLayout {
+                    padding-left: 36px;
+                    spacing: 12px;
+                    Kind {
+                        text: i == 0 ? @tr("Ordner") : "";
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        Text {
+                            text: f.path;
+                            color: Theme.text;
+                            wrap: char-wrap;
+                        }
+                        Text {
+                            text: f.since;
+                            font-size: 12px;
+                            color: Theme.text-secondary;
+                            wrap: word-wrap;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Button {
+                            text: @tr("Widerrufen");
+                            clicked => { ProgramsState.revoke(f.index, f.app); }
+                        }
+                    }
+                }
+                for w[i] in a.wake: HorizontalLayout {
+                    padding-left: 36px;
+                    spacing: 12px;
+                    Kind {
+                        text: i == 0 ? @tr("Weckwort") : "";
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        spacing: 2px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            Text {
+                                text: @tr("„{}“", w.phrase);
+                                color: Theme.text;
+                            }
+                            if w.listening: Tone {
+                                text: @tr("hört gerade zu");
+                                tone: 4;
+                            }
+                        }
+                        Text {
+                            text: w.consents;
+                            font-size: 12px;
+                            color: w.audio ? Theme.caution : Theme.text-secondary;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: w.since;
+                            font-size: 12px;
+                            color: Theme.text-secondary;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 6px;
+                        if w.audio: Button {
+                            text: @tr("Ton entziehen");
+                            clicked => { WakeWordsState.revoke(w.id, w.app, true); }
+                        }
+                        Button {
+                            text: @tr("Widerrufen");
+                            clicked => { WakeWordsState.revoke(w.id, w.app, false); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

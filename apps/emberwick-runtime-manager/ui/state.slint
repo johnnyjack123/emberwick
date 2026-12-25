@@ -1,0 +1,288 @@
+// Rows and globals of the manager window, shared by its pages.
+
+// tone: 0 neutral, 1 success, 2 caution, 3 critical, 4 accent (information).
+export struct ModuleRow {
+    id: string,
+    name: string,
+    description: string,
+    glyph: string,
+    // The one main state ("Bereit", "Hört zu", "Nicht installiert") and its tone.
+    status: string,
+    tone: int,
+    // What the state means or why it is so; under the state on the module page.
+    status-help: string,
+    // "Parakeet TDT 0.6B v3 (int8) · installiert · 662 MB"
+    model: string,
+    // "Alle Programme" or "Nur mit Freigabe · 2 Programme", and why.
+    access: string,
+    access-help: string,
+    // Who uses it; empty when nobody is known.
+    users: string,
+    installed: bool,
+    enabled: bool,
+    // What "Aus" means for this module.
+    switch-help: string,
+    // Something to download for "Installieren".
+    downloadable: bool,
+    // "Installieren (210 MB)"
+    install-text: string,
+    // Something to remove for "Deinstallieren", and what that deletes.
+    removable: bool,
+    uninstall-text: string,
+    busy: bool,
+    progress: float,
+    progress-text: string,
+    // Seconds without a request until the model leaves memory, and what it holds there.
+    idle-s: int,
+    idle-help: string,
+}
+
+// state: 0 complete, 1 missing, 2 incomplete, 3 downloading, 4 verifying, 5 failed.
+export struct PackageRow {
+    id: string,
+    name: string,
+    purpose: string,
+    size: string,
+    state: int,
+    status: string,
+    terms: string,
+    // "Quelle: … · Lizenz: … · Sprachen: …"
+    credit: string,
+    // Not online yet: no download button.
+    published: bool,
+    progress: float,
+    // Whether it is needed and whether it is there: "In Verwendung", "Gebraucht für …".
+    standing: string,
+    standing-tone: int,
+}
+
+export struct LanguageRow {
+    code: string,
+    name: string,
+    selected: bool,
+}
+
+// A folder a program may read.
+export struct FolderRow {
+    index: string,
+    path: string,
+    // "Notizen · Freigegeben am 24.12.2026, 14:05"
+    since: string,
+    // The program of this approval as `approvals.list` gave it (JSON); goes back
+    // unchanged with "Widerrufen", so the runtime alone decides what identifies a program.
+    app: string,
+}
+
+// A wake word a program may use, seen from the program.
+export struct ProgramWakeRow {
+    // The phrase id and how the user wrote it.
+    id: string,
+    phrase: string,
+    // "Erfährt vom Weckwort und hört, was du danach sagst"
+    consents: string,
+    since: string,
+    audio: bool,
+    listening: bool,
+    // The program as `runtime.wakeword.list` gave it (JSON), for "Widerrufen".
+    app: string,
+}
+
+// A program that uses the runtime with something the user approved.
+export struct ProgramRow {
+    name: string,
+    // One program file per line.
+    exe: string,
+    // The program folder, if the runtime names one.
+    dir: string,
+    folders: [FolderRow],
+    wake: [ProgramWakeRow],
+}
+
+export struct IndexRow {
+    index: string,
+    path: string,
+    status: string,
+    tone: int,
+    details: string,
+    apps: string,
+    syncing: bool,
+    progress: float,
+}
+
+// A program a wake word is shared with.
+export struct WakeAppRow {
+    name: string,
+    exe: string,
+    // "Erfährt davon und hört, was danach kommt"
+    consents: string,
+    // "Seit 24.12.2026, 14:05"
+    since: string,
+    audio: bool,
+    listening: bool,
+    // The program as `runtime.wakeword.list` gave it (JSON), for "Widerrufen".
+    app: string,
+}
+
+// One of the user's wake words.
+export struct WakeWordRow {
+    id: string,
+    name: string,
+    // "Aufgenommen mit „emberwick“ · 3 Aufnahmen"
+    recorded: string,
+    // "In den letzten 7 Tagen 9× ausgelöst, davon 2× vermutlich versehentlich"
+    stats: string,
+    sensitivity: int,
+    apps: [WakeAppRow],
+}
+
+// Something on the overview that needs a look, with the page that helps.
+export struct HintRow {
+    text: string,
+    // InfoBar severity: 0 information, 1 success, 2 warning, 3 error.
+    severity: int,
+    action: string,
+    page: int,
+}
+
+export struct VoiceRow {
+    id: string,
+    name: string,
+    // "Deutsch · eigene Stimme"
+    detail: string,
+}
+
+export struct InfoFolder {
+    id: string,
+    label: string,
+    path: string,
+    // This program may open it in Explorer.
+    openable: bool,
+}
+
+export global ManagerState {
+    // 0 Übersicht, 1 to 7 the modules (src/pages.rs: MODULE_ORDER), 8 Modelle,
+    // 9 Programme, 10 Info.
+    in-out property <int> page;
+    // The pages by name, set from src/pages.rs.
+    in property <int> page-overview: 0;
+    in property <int> page-notes: 6;
+    in property <int> page-models: 8;
+    in property <int> page-programs: 9;
+    in property <int> page-info: 10;
+    in property <string> app-name;
+    in property <string> screen-search;
+    // Problem with the runtime connection or the rights of this program, for every page.
+    in property <string> notice;
+    in property <int> notice-severity;
+    in property <string> toast;
+    in property <int> toast-severity;
+    callback dismiss-toast();
+    callback page-changed(int);
+
+    in property <bool> dialog-open;
+    in property <string> dialog-title;
+    in property <string> dialog-text;
+    in property <string> dialog-confirm;
+    in property <string> dialog-action;
+    callback dialog-confirmed(string);
+    callback dialog-cancelled();
+
+    public function go(page: int) {
+        self.page = page;
+        self.page-changed(page);
+    }
+}
+
+export global OverviewState {
+    // "Läuft · 2 Programme verbunden · 640 MB im Arbeitsspeicher"
+    in property <string> runtime;
+    in property <int> runtime-tone;
+    in property <[HintRow]> hints;
+    // "Modelle 1,9 GB · frei 23 GB"
+    in property <string> storage;
+}
+
+export global ModulesState {
+    // In the order of the sidebar.
+    in property <[ModuleRow]> modules;
+    // "Modul eingeschaltet", the same for every module (and in the app).
+    in property <string> switch-label;
+    // Speech recognition: which of the chosen languages its model understands.
+    in property <string> languages;
+    // Text recognition: the character set.
+    in property <[string]> charsets;
+    in property <int> charset;
+    // Note and photo search: how fast new files are read in.
+    in property <[string]> speeds;
+    in property <int> speed;
+    callback install(string);
+    callback cancel(string);
+    callback set-enabled(string, bool);
+    callback uninstall(string);
+    callback set-idle(string, string);
+    callback set-charset(int);
+    callback set-speed(int);
+}
+
+export global ModelsState {
+    // 0 EmbeddingGemma, 1 multilingual-e5.
+    in property <int> embed-model;
+    in property <string> switch-note;
+    in property <string> models-dir;
+    in property <[PackageRow]> packages;
+    // The languages the models should speak and understand, and what each module covers.
+    in property <[LanguageRow]> languages;
+    in property <string> languages-note;
+    callback set-language(string, bool);
+    callback choose-embed-model(int);
+    callback download(string);
+    callback cancel(string);
+    callback verify(string);
+    callback open-terms(string);
+    callback open-folder();
+}
+
+export global ProgramsState {
+    in property <[ProgramRow]> programs;
+    in property <bool> loaded;
+    // A folder: the index and the program (JSON).
+    callback revoke(string, string);
+}
+
+export global WakeWordsState {
+    in property <[WakeWordRow]> phrases;
+    in property <bool> loaded;
+    in property <[string]> sensitivities;
+    // Phrase id, the program (JSON), and whether only the audio is taken back.
+    callback revoke(string, string, bool);
+    callback set-sensitivity(string, int);
+    callback delete(string);
+}
+
+export global IndexState {
+    // The folders of the note search and of the photo search; one folder can be in both.
+    in property <[IndexRow]> notes;
+    in property <[IndexRow]> photos;
+    in property <bool> loaded;
+    callback sync(string);
+    // "notes" or "photos".
+    callback sync-all(string);
+}
+
+export global VoicesState {
+    in property <[VoiceRow]> voices;
+    in property <bool> loaded;
+    // Why there are no voices, or that the runtime could not be asked.
+    in property <string> problem;
+    callback preview(string);
+}
+
+export global InfoState {
+    // "Emberwick Runtime 0.1.0 · Protokoll 1"
+    in property <string> version;
+    // Pipe name and where the interface is described.
+    in property <string> interface;
+    in property <[InfoFolder]> folders;
+    in property <string> licenses;
+    callback open-folder(string);
+}

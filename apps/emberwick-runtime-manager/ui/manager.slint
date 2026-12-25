@@ -1,874 +1,14 @@
-// Main window of the runtime manager: modules, models, approvals, wake words and the index.
+// Main window of the runtime: the overview, one page per module, models, programs and info.
 
-import { Palette, ScrollView, Button, Switch, ProgressIndicator, ComboBox, CheckBox } from "std-widgets.slint";
+import { Palette, ScrollView } from "std-widgets.slint";
 import { Theme, Glyph } from "@fluent/theme.slint";
-import { Icon, IconButton, Card, Badge, InfoBar, NavItem, PageTitle, SectionTitle, ConfirmDialog, Toast } from "@fluent/widgets.slint";
-
-// tone: 0 neutral, 1 success, 2 caution, 3 critical, 4 accent.
-export struct ModuleRow {
-    id: string,
-    name: string,
-    description: string,
-    glyph: string,
-    status: string,
-    tone: int,
-    // "Belegt 210 MB · Genutzt von: …"
-    details: string,
-    installed: bool,
-    enabled: bool,
-    // What "Aus" means for this module.
-    switch-help: string,
-    // Something to download for "Installieren".
-    downloadable: bool,
-    // "Installieren (210 MB)"
-    install-text: string,
-    // Something to remove for "Deinstallieren".
-    removable: bool,
-    busy: bool,
-    progress: float,
-    progress-text: string,
-}
-
-// state: 0 complete, 1 missing, 2 incomplete, 3 downloading, 4 verifying, 5 failed.
-export struct PackageRow {
-    id: string,
-    name: string,
-    purpose: string,
-    size: string,
-    state: int,
-    status: string,
-    terms: string,
-    // "Quelle: … · Lizenz: … · Sprachen: …"
-    credit: string,
-    // Not online yet: no download button.
-    published: bool,
-    progress: float,
-    // Whether it is needed and whether it is there: "In Verwendung", "Gebraucht für …".
-    standing: string,
-    standing-tone: int,
-}
-
-export struct LanguageRow {
-    code: string,
-    name: string,
-    selected: bool,
-}
-
-export struct FolderRow {
-    index: string,
-    path: string,
-    // "Freigegeben am 24.12.2026, 14:05"
-    since: string,
-    // The program of this approval as `approvals.list` gave it (JSON); goes back
-    // unchanged with "Widerrufen", so the runtime alone decides what identifies a program.
-    app: string,
-}
-
-export struct AppRow {
-    name: string,
-    // One program file per line.
-    exe: string,
-    // The program folder, if the runtime names one.
-    dir: string,
-    folders: [FolderRow],
-}
-
-export struct IndexRow {
-    index: string,
-    path: string,
-    status: string,
-    tone: int,
-    details: string,
-    apps: string,
-    syncing: bool,
-    progress: float,
-}
-
-// A program a wake word is shared with.
-export struct WakeAppRow {
-    name: string,
-    exe: string,
-    // "Erfährt davon und hört, was danach kommt"
-    consents: string,
-    // "Seit 24.12.2026, 14:05"
-    since: string,
-    audio: bool,
-    listening: bool,
-    // The program as `runtime.wakeword.list` gave it (JSON), for "Widerrufen".
-    app: string,
-}
-
-// One of the user's wake words.
-export struct WakeWordRow {
-    id: string,
-    name: string,
-    // "Aufgenommen mit „emberwick“ · 3 Aufnahmen"
-    recorded: string,
-    // "In den letzten 7 Tagen 9× ausgelöst, davon 2× vermutlich versehentlich"
-    stats: string,
-    sensitivity: int,
-    apps: [WakeAppRow],
-}
-
-export global ManagerState {
-    // 0 Module, 1 Modelle, 2 Freigaben, 3 Index, 4 Weckwort.
-    in-out property <int> page;
-    in property <string> app-name;
-    // Problem with the runtime connection or the rights of this program, for every page.
-    in property <string> notice;
-    in property <int> notice-severity;
-    in property <string> toast;
-    in property <int> toast-severity;
-    callback dismiss-toast();
-    callback page-changed(int);
-
-    in property <bool> dialog-open;
-    in property <string> dialog-title;
-    in property <string> dialog-text;
-    in property <string> dialog-confirm;
-    in property <string> dialog-action;
-    callback dialog-confirmed(string);
-    callback dialog-cancelled();
-}
-
-export global ModulesState {
-    in property <[ModuleRow]> modules;
-    // "Modul eingeschaltet", the same for every module (and in the app).
-    in property <string> switch-label;
-    in property <string> data-dir;
-    callback install(string);
-    callback cancel(string);
-    callback set-enabled(string, bool);
-    callback uninstall(string);
-}
-
-export global ModelsState {
-    // 0 EmbeddingGemma, 1 multilingual-e5.
-    in property <int> embed-model;
-    in property <string> switch-note;
-    in property <string> models-dir;
-    in property <[PackageRow]> packages;
-    // The languages the models should speak and understand, and what each module covers.
-    in property <[LanguageRow]> languages;
-    in property <string> languages-note;
-    callback set-language(string, bool);
-    callback choose-embed-model(int);
-    callback download(string);
-    callback cancel(string);
-    callback verify(string);
-    callback open-terms(string);
-    callback open-folder();
-}
-
-export global ApprovalsState {
-    in property <[AppRow]> apps;
-    in property <bool> loaded;
-    callback revoke(string, string);
-}
-
-export global WakeWordsState {
-    in property <[WakeWordRow]> phrases;
-    in property <bool> loaded;
-    in property <[string]> sensitivities;
-    // Phrase id, the program (JSON), and whether only the audio is taken back.
-    callback revoke(string, string, bool);
-    callback set-sensitivity(string, int);
-    callback delete(string);
-}
-
-export global IndexState {
-    in property <[IndexRow]> indexes;
-    in property <bool> loaded;
-    callback sync(string);
-}
-
-component Tone inherits Badge {
-    in property <int> tone;
-    tint: tone == 1 ? Theme.success : tone == 2 ? Theme.caution : tone == 3 ? Theme.critical : tone == 4 ? Theme.accent : Theme.text-secondary;
-}
-
-component PageIntro inherits VerticalLayout {
-    in property <string> title;
-    in property <string> text;
-    spacing: 4px;
-    padding-bottom: 12px;
-    PageTitle {
-        text: root.title;
-    }
-    Text {
-        text: root.text;
-        color: Theme.text-secondary;
-        wrap: word-wrap;
-    }
-    if ManagerState.notice != "": VerticalLayout {
-        padding-top: 12px;
-        InfoBar {
-            severity: ManagerState.notice-severity;
-            message: ManagerState.notice;
-        }
-    }
-}
-
-component ModuleCard inherits Card {
-    in property <ModuleRow> m;
-    VerticalLayout {
-        padding: 16px;
-        spacing: 10px;
-        HorizontalLayout {
-            spacing: 16px;
-            Icon {
-                glyph: m.glyph;
-                width: 20px;
-            }
-            VerticalLayout {
-                horizontal-stretch: 1;
-                spacing: 2px;
-                alignment: center;
-                HorizontalLayout {
-                    spacing: 8px;
-                    alignment: start;
-                    Text {
-                        text: m.name;
-                        color: Theme.text;
-                        vertical-alignment: center;
-                    }
-                    Tone {
-                        text: m.status;
-                        tone: m.tone;
-                    }
-                }
-                Text {
-                    text: m.description;
-                    font-size: 12px;
-                    color: Theme.text-secondary;
-                    wrap: word-wrap;
-                }
-                Text {
-                    text: m.details;
-                    font-size: 12px;
-                    color: Theme.text-secondary;
-                    wrap: word-wrap;
-                }
-                Text {
-                    text: m.switch-help;
-                    font-size: 12px;
-                    color: Theme.text-tertiary;
-                    wrap: word-wrap;
-                }
-            }
-            VerticalLayout {
-                alignment: center;
-                horizontal-stretch: 0;
-                Switch {
-                    text: ModulesState.switch-label;
-                    checked: m.enabled;
-                    enabled: !m.busy;
-                    toggled => { ModulesState.set-enabled(m.id, self.checked); }
-                }
-            }
-        }
-        HorizontalLayout {
-            padding-left: 36px;
-            spacing: 8px;
-            alignment: start;
-            if m.busy: Button {
-                text: @tr("Abbrechen");
-                clicked => { ModulesState.cancel(m.id); }
-            }
-            if !m.busy && m.downloadable: Button {
-                text: m.install-text;
-                primary: !m.installed;
-                clicked => { ModulesState.install(m.id); }
-            }
-            if !m.busy && m.removable: IconButton {
-                glyph: Glyph.delete;
-                text: @tr("Deinstallieren");
-                danger: true;
-                clicked => { ModulesState.uninstall(m.id); }
-            }
-        }
-        if m.busy: VerticalLayout {
-            padding-left: 36px;
-            spacing: 4px;
-            ProgressIndicator {
-                height: 4px;
-                progress: m.progress;
-                indeterminate: m.progress <= 0;
-            }
-            Text {
-                text: m.progress-text;
-                font-size: 12px;
-                color: Theme.text-secondary;
-            }
-        }
-    }
-}
-
-component ModulesPage inherits ScrollView {
-    VerticalLayout {
-        padding: 32px;
-        padding-top: 24px;
-        spacing: 8px;
-        alignment: start;
-        PageIntro {
-            title: @tr("Module");
-            text: @tr("Was die Laufzeit anderen Programmen anbietet. Ausgeschaltete Module behalten ihre Modelle; beim Deinstallieren werden Modelle und Daten gelöscht.");
-        }
-        for m in ModulesState.modules: ModuleCard {
-            m: m;
-        }
-    }
-}
-
-component ModelChoice inherits Rectangle {
-    in property <string> title;
-    in property <string> text;
-    in property <bool> selected;
-    callback clicked();
-    border-radius: Theme.radius;
-    border-width: selected ? 2px : 1px;
-    border-color: selected ? Theme.accent : Theme.card-stroke;
-    background: touch.has-hover ? Theme.card-hover : Theme.card;
-    accessible-role: button;
-    accessible-label: title;
-    accessible-item-selected: selected;
-    accessible-action-default => { clicked(); }
-    forward-focus: focus;
-    focus := FocusScope {
-        key-pressed(event) => {
-            if (event.text == " " || event.text == "\n") {
-                root.clicked();
-                return accept;
-            }
-            reject
-        }
-    }
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-    if focus.has-focus: Rectangle {
-        border-radius: Theme.radius;
-        border-width: 2px;
-        border-color: Theme.text;
-    }
-    HorizontalLayout {
-        padding: 14px;
-        spacing: 12px;
-        VerticalLayout {
-            alignment: start;
-            padding-top: 2px;
-            Rectangle {
-                width: 18px;
-                height: 18px;
-                border-radius: 9px;
-                border-width: root.selected ? 5px : 1px;
-                border-color: root.selected ? Theme.accent : Theme.text-secondary;
-            }
-        }
-        VerticalLayout {
-            spacing: 2px;
-            horizontal-stretch: 1;
-            Text {
-                text: root.title;
-                color: Theme.text;
-                font-weight: 600;
-            }
-            Text {
-                text: root.text;
-                font-size: 12px;
-                color: Theme.text-secondary;
-                wrap: word-wrap;
-            }
-        }
-    }
-}
-
-component PackageCard inherits Card {
-    in property <PackageRow> pkg;
-    property <bool> busy: pkg.state == 3 || pkg.state == 4;
-    VerticalLayout {
-        padding: 16px;
-        spacing: 8px;
-        HorizontalLayout {
-            spacing: 16px;
-            VerticalLayout {
-                horizontal-stretch: 1;
-                spacing: 2px;
-                HorizontalLayout {
-                    spacing: 8px;
-                    alignment: start;
-                    Text {
-                        text: pkg.name;
-                        color: Theme.text;
-                        vertical-alignment: center;
-                        wrap: word-wrap;
-                    }
-                    if pkg.standing != "": Tone {
-                        text: pkg.standing;
-                        tone: pkg.standing-tone;
-                    }
-                    if !pkg.published && pkg.state != 0: Badge {
-                        text: @tr("noch nicht veröffentlicht");
-                    }
-                }
-                Text {
-                    text: pkg.purpose;
-                    font-size: 12px;
-                    color: Theme.text-secondary;
-                    wrap: word-wrap;
-                }
-                if pkg.status != "": Text {
-                    text: pkg.status;
-                    font-size: 12px;
-                    color: pkg.state == 5 ? Theme.critical : Theme.text-secondary;
-                    wrap: word-wrap;
-                }
-                Text {
-                    text: pkg.credit;
-                    font-size: 12px;
-                    color: Theme.text-secondary;
-                    wrap: word-wrap;
-                }
-            }
-            HorizontalLayout {
-                spacing: 6px;
-                alignment: end;
-                horizontal-stretch: 0;
-                if !busy && pkg.state != 0 && pkg.published: VerticalLayout {
-                    alignment: center;
-                    Button {
-                        text: pkg.state == 1 ? @tr("Herunterladen ({})", pkg.size) : @tr("Ergänzen");
-                        primary: true;
-                        clicked => { ModelsState.download(pkg.id); }
-                    }
-                }
-                if busy: VerticalLayout {
-                    alignment: center;
-                    Button {
-                        text: @tr("Abbrechen");
-                        clicked => { ModelsState.cancel(pkg.id); }
-                    }
-                }
-                if !busy && pkg.state != 1: VerticalLayout {
-                    alignment: center;
-                    Button {
-                        text: @tr("Prüfen");
-                        clicked => { ModelsState.verify(pkg.id); }
-                    }
-                }
-            }
-        }
-        if pkg.terms != "": HorizontalLayout {
-            spacing: 4px;
-            alignment: start;
-            Text {
-                text: pkg.terms;
-                font-size: 12px;
-                color: Theme.text-secondary;
-                vertical-alignment: center;
-                wrap: word-wrap;
-            }
-            IconButton {
-                glyph: Glyph.open;
-                text: @tr("Bedingungen lesen");
-                height: 28px;
-                horizontal-stretch: 0;
-                clicked => { ModelsState.open-terms(pkg.id); }
-            }
-        }
-        if busy: ProgressIndicator {
-            height: 4px;
-            progress: pkg.progress;
-            indeterminate: pkg.progress <= 0;
-        }
-    }
-}
-
-component ModelsPage inherits ScrollView {
-    VerticalLayout {
-        padding: 32px;
-        padding-top: 24px;
-        spacing: 8px;
-        alignment: start;
-        PageIntro {
-            title: @tr("Modelle");
-            text: @tr("Die Modelle laufen auf diesem Gerät. Downloads werden vor der Verwendung mit SHA-256 geprüft.");
-        }
-        SectionTitle {
-            text: @tr("Sprachen");
-        }
-        Text {
-            text: @tr("Die Sprachen, in denen die Modelle sprechen und verstehen sollen. Zum Vorlesen gibt es je Sprache eigene Stimmen; wechselt eine Antwort die Sprache, liest jede Stimme ihre Sätze.");
-            font-size: 12px;
-            color: Theme.text-secondary;
-            wrap: word-wrap;
-        }
-        HorizontalLayout {
-            spacing: 24px;
-            alignment: start;
-            for l in ModelsState.languages: CheckBox {
-                text: l.name;
-                checked: l.selected;
-                toggled => { ModelsState.set-language(l.code, self.checked); }
-            }
-        }
-        Text {
-            text: ModelsState.languages-note;
-            font-size: 12px;
-            color: Theme.text-secondary;
-            wrap: word-wrap;
-        }
-        SectionTitle {
-            text: @tr("Modell der semantischen Suche");
-        }
-        HorizontalLayout {
-            spacing: 8px;
-            ModelChoice {
-                horizontal-stretch: 1;
-                title: "EmbeddingGemma 300M";
-                text: @tr("Findet mehr, auch über Sprachgrenzen hinweg. Etwa 15 Minuten für 2.000 Notizen.");
-                selected: ModelsState.embed-model == 0;
-                clicked => { ModelsState.choose-embed-model(0); }
-            }
-            ModelChoice {
-                horizontal-stretch: 1;
-                title: "multilingual-e5-small";
-                text: @tr("Fünf- bis siebenmal schneller beim Indexieren, findet etwas weniger. Etwa 1 Minute für 2.000 Notizen.");
-                selected: ModelsState.embed-model == 1;
-                clicked => { ModelsState.choose-embed-model(1); }
-            }
-        }
-        Text {
-            text: ModelsState.switch-note;
-            font-size: 12px;
-            color: Theme.text-secondary;
-            wrap: word-wrap;
-        }
-        HorizontalLayout {
-            padding-top: 16px;
-            spacing: 8px;
-            VerticalLayout {
-                horizontal-stretch: 1;
-                alignment: center;
-                SectionTitle {
-                    text: @tr("Modellpakete");
-                }
-                Text {
-                    text: ModelsState.models-dir;
-                    font-size: 12px;
-                    color: Theme.text-secondary;
-                    wrap: char-wrap;
-                }
-            }
-            IconButton {
-                glyph: Glyph.folder;
-                text: @tr("Öffnen");
-                horizontal-stretch: 0;
-                clicked => { ModelsState.open-folder(); }
-            }
-        }
-        for p in ModelsState.packages: PackageCard {
-            pkg: p;
-        }
-    }
-}
-
-component ApprovalsPage inherits ScrollView {
-    VerticalLayout {
-        padding: 32px;
-        padding-top: 24px;
-        spacing: 8px;
-        alignment: start;
-        PageIntro {
-            title: @tr("Freigaben");
-            text: @tr("Welche Programme welche Ordner durchsuchen dürfen.");
-        }
-        if ApprovalsState.loaded && ApprovalsState.apps.length == 0: Text {
-            text: @tr("Noch hat kein Programm einen Ordner bekommen.");
-            color: Theme.text-secondary;
-        }
-        for a in ApprovalsState.apps: Card {
-            VerticalLayout {
-                padding: 16px;
-                spacing: 8px;
-                HorizontalLayout {
-                    spacing: 16px;
-                    Icon {
-                        glyph: Glyph.robot;
-                        width: 20px;
-                    }
-                    VerticalLayout {
-                        spacing: 2px;
-                        horizontal-stretch: 1;
-                        Text {
-                            text: a.name;
-                            color: Theme.text;
-                            font-weight: 600;
-                        }
-                        Text {
-                            text: a.exe;
-                            font-size: 12px;
-                            color: Theme.text-secondary;
-                            wrap: char-wrap;
-                        }
-                        if a.dir != "": Text {
-                            text: @tr("Programmordner: {}", a.dir);
-                            font-size: 12px;
-                            color: Theme.text-secondary;
-                            wrap: char-wrap;
-                        }
-                    }
-                }
-                for f in a.folders: HorizontalLayout {
-                    padding-left: 36px;
-                    spacing: 12px;
-                    Icon {
-                        glyph: Glyph.folder;
-                        width: 16px;
-                        font-size: 14px;
-                        color: Theme.text-secondary;
-                    }
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        alignment: center;
-                        Text {
-                            text: f.path;
-                            color: Theme.text;
-                            wrap: char-wrap;
-                        }
-                        Text {
-                            text: f.since;
-                            font-size: 12px;
-                            color: Theme.text-secondary;
-                        }
-                    }
-                    VerticalLayout {
-                        alignment: center;
-                        Button {
-                            text: @tr("Widerrufen");
-                            clicked => { ApprovalsState.revoke(f.index, f.app); }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-component WakeWordsPage inherits ScrollView {
-    VerticalLayout {
-        padding: 32px;
-        padding-top: 24px;
-        spacing: 8px;
-        alignment: start;
-        PageIntro {
-            title: @tr("Weckwort");
-            text: @tr("Deine Weckwörter und die Programme, denen du sie freigegeben hast. Jedes Programm braucht zwei Zustimmungen: eine, um zu erfahren, wann du ein Weckwort sagst, und eine für das, was du danach sagst. Jedes Weckwort wird für sich erkannt; versehentliche Auslösungen addieren sich deshalb ungefähr je Weckwort.");
-        }
-        if WakeWordsState.loaded && WakeWordsState.phrases.length == 0: Text {
-            text: @tr("Noch hast du kein Weckwort aufgenommen. Das geht in Programmen, die Weckwörter anbieten.");
-            color: Theme.text-secondary;
-            wrap: word-wrap;
-        }
-        for p in WakeWordsState.phrases: Card {
-            VerticalLayout {
-                padding: 16px;
-                spacing: 12px;
-                HorizontalLayout {
-                    spacing: 16px;
-                    Icon {
-                        glyph: Glyph.ringer;
-                        width: 20px;
-                    }
-                    VerticalLayout {
-                        spacing: 2px;
-                        horizontal-stretch: 1;
-                        Text {
-                            text: p.name;
-                            color: Theme.text;
-                            font-weight: 600;
-                        }
-                        Text {
-                            text: p.recorded;
-                            font-size: 12px;
-                            color: Theme.text-secondary;
-                            wrap: word-wrap;
-                        }
-                        Text {
-                            text: p.stats;
-                            font-size: 12px;
-                            color: Theme.text-secondary;
-                            wrap: word-wrap;
-                        }
-                    }
-                    VerticalLayout {
-                        alignment: center;
-                        ComboBox {
-                            min-width: 160px;
-                            model: WakeWordsState.sensitivities;
-                            current-index: p.sensitivity;
-                            selected(value) => { WakeWordsState.set-sensitivity(p.id, self.current-index); }
-                            accessible-label: @tr("Empfindlichkeit");
-                        }
-                    }
-                    VerticalLayout {
-                        alignment: center;
-                        horizontal-stretch: 0;
-                        IconButton {
-                            glyph: Glyph.delete;
-                            text: @tr("Löschen");
-                            danger: true;
-                            clicked => { WakeWordsState.delete(p.id); }
-                        }
-                    }
-                }
-                if p.apps.length == 0: HorizontalLayout {
-                    padding-left: 36px;
-                    Text {
-                        text: @tr("Noch keinem Programm freigegeben.");
-                        font-size: 12px;
-                        color: Theme.text-secondary;
-                    }
-                }
-                for a in p.apps: HorizontalLayout {
-                    padding-left: 36px;
-                    spacing: 12px;
-                    Icon {
-                        glyph: Glyph.robot;
-                        width: 16px;
-                        font-size: 14px;
-                        color: Theme.text-secondary;
-                    }
-                    VerticalLayout {
-                        horizontal-stretch: 1;
-                        alignment: center;
-                        spacing: 2px;
-                        HorizontalLayout {
-                            spacing: 8px;
-                            alignment: start;
-                            Text {
-                                text: a.name;
-                                color: Theme.text;
-                            }
-                            if a.listening: Tone {
-                                text: @tr("hört gerade zu");
-                                tone: 4;
-                            }
-                        }
-                        Text {
-                            text: a.consents;
-                            font-size: 12px;
-                            color: a.audio ? Theme.caution : Theme.text-secondary;
-                            wrap: word-wrap;
-                        }
-                        Text {
-                            text: a.exe;
-                            font-size: 12px;
-                            color: Theme.text-secondary;
-                            wrap: char-wrap;
-                        }
-                        Text {
-                            text: a.since;
-                            font-size: 12px;
-                            color: Theme.text-secondary;
-                        }
-                    }
-                    VerticalLayout {
-                        alignment: center;
-                        spacing: 6px;
-                        if a.audio: Button {
-                            text: @tr("Ton entziehen");
-                            clicked => { WakeWordsState.revoke(p.id, a.app, true); }
-                        }
-                        Button {
-                            text: @tr("Widerrufen");
-                            clicked => { WakeWordsState.revoke(p.id, a.app, false); }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-component IndexPage inherits ScrollView {
-    VerticalLayout {
-        padding: 32px;
-        padding-top: 24px;
-        spacing: 8px;
-        alignment: start;
-        PageIntro {
-            title: @tr("Index");
-            text: @tr("Die Ordner der Notiz- und Fotosuche. Neue und geänderte Notizen und Fotos werden alle 15 Minuten am Netzteil eingelesen.");
-        }
-        if IndexState.loaded && IndexState.indexes.length == 0: Text {
-            text: @tr("Noch ist kein Ordner indexiert.");
-            color: Theme.text-secondary;
-        }
-        for x in IndexState.indexes: Card {
-            VerticalLayout {
-                padding: 16px;
-                spacing: 8px;
-                HorizontalLayout {
-                    spacing: 16px;
-                    Icon {
-                        glyph: Glyph.folder;
-                        width: 20px;
-                    }
-                    VerticalLayout {
-                        spacing: 2px;
-                        horizontal-stretch: 1;
-                        HorizontalLayout {
-                            spacing: 8px;
-                            alignment: start;
-                            Text {
-                                text: x.path;
-                                color: Theme.text;
-                                wrap: char-wrap;
-                                horizontal-stretch: 1;
-                            }
-                            Tone {
-                                text: x.status;
-                                tone: x.tone;
-                            }
-                        }
-                        Text {
-                            text: x.details;
-                            font-size: 12px;
-                            color: Theme.text-secondary;
-                            wrap: word-wrap;
-                        }
-                        Text {
-                            text: x.apps;
-                            font-size: 12px;
-                            color: Theme.text-secondary;
-                            wrap: word-wrap;
-                        }
-                    }
-                    VerticalLayout {
-                        alignment: center;
-                        horizontal-stretch: 0;
-                        IconButton {
-                            glyph: Glyph.refresh;
-                            text: @tr("Jetzt abgleichen");
-                            enabled: !x.syncing;
-                            clicked => { IndexState.sync(x.index); }
-                        }
-                    }
-                }
-                if x.syncing: HorizontalLayout {
-                    padding-left: 36px;
-                    ProgressIndicator {
-                        height: 4px;
-                        progress: x.progress;
-                        indeterminate: x.progress <= 0;
-                    }
-                }
-            }
-        }
-    }
-}
+import { NavItem, ConfirmDialog, Toast } from "@fluent/widgets.slint";
+import { ManagerState, ModulesState } from "state.slint";
+import { OverviewPage } from "overview.slint";
+import { ModulePage } from "module.slint";
+import { ModelsPage } from "models.slint";
+import { ProgramsPage } from "programs.slint";
+import { InfoPage } from "info.slint";
 
 export component ManagerWindow inherits Window {
     title: ManagerState.app-name;
@@ -885,19 +25,12 @@ export component ManagerWindow inherits Window {
         Palette.color-scheme = theme == 1 ? ColorScheme.light : theme == 2 ? ColorScheme.dark : ColorScheme.unknown;
     }
 
-    function go(page: int) {
-        ManagerState.page = page;
-        ManagerState.page-changed(page);
-    }
-
     HorizontalLayout {
         VerticalLayout {
             width: 248px;
-            padding: 8px;
             padding-top: 12px;
-            spacing: 4px;
             HorizontalLayout {
-                padding-left: 16px;
+                padding-left: 24px;
                 padding-bottom: 16px;
                 height: 48px;
                 Text {
@@ -907,38 +40,58 @@ export component ManagerWindow inherits Window {
                     vertical-alignment: center;
                 }
             }
-            NavItem {
-                glyph: Glyph.package;
-                text: @tr("Module");
-                selected: ManagerState.page == 0;
-                clicked => { go(0); }
-            }
-            NavItem {
-                glyph: Glyph.download;
-                text: @tr("Modelle");
-                selected: ManagerState.page == 1;
-                clicked => { go(1); }
-            }
-            NavItem {
-                glyph: Glyph.shield;
-                text: @tr("Freigaben");
-                selected: ManagerState.page == 2;
-                clicked => { go(2); }
-            }
-            NavItem {
-                glyph: Glyph.ringer;
-                text: @tr("Weckwort");
-                selected: ManagerState.page == 4;
-                clicked => { go(4); }
-            }
-            NavItem {
-                glyph: Glyph.search;
-                text: @tr("Index");
-                selected: ManagerState.page == 3;
-                clicked => { go(3); }
-            }
-            Rectangle {
+            // Eleven entries do not fit a small window.
+            ScrollView {
                 vertical-stretch: 1;
+                VerticalLayout {
+                    padding: 8px;
+                    padding-top: 0px;
+                    spacing: 4px;
+                    alignment: start;
+                    NavItem {
+                        glyph: Glyph.info;
+                        text: @tr("Übersicht");
+                        selected: ManagerState.page == ManagerState.page-overview;
+                        clicked => { ManagerState.go(ManagerState.page-overview); }
+                    }
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-top: 12px;
+                        padding-bottom: 4px;
+                        Text {
+                            text: @tr("Module");
+                            font-size: 12px;
+                            color: Theme.text-secondary;
+                        }
+                    }
+                    for m[i] in ModulesState.modules: NavItem {
+                        glyph: m.glyph;
+                        text: m.name;
+                        selected: ManagerState.page == i + 1;
+                        clicked => { ManagerState.go(i + 1); }
+                    }
+                    Rectangle {
+                        height: 8px;
+                    }
+                    NavItem {
+                        glyph: Glyph.download;
+                        text: @tr("Modelle");
+                        selected: ManagerState.page == ManagerState.page-models;
+                        clicked => { ManagerState.go(ManagerState.page-models); }
+                    }
+                    NavItem {
+                        glyph: Glyph.shield;
+                        text: @tr("Programme");
+                        selected: ManagerState.page == ManagerState.page-programs;
+                        clicked => { ManagerState.go(ManagerState.page-programs); }
+                    }
+                    NavItem {
+                        glyph: Glyph.package;
+                        text: @tr("Info");
+                        selected: ManagerState.page == ManagerState.page-info;
+                        clicked => { ManagerState.go(ManagerState.page-info); }
+                    }
+                }
             }
         }
 
@@ -950,11 +103,32 @@ export component ManagerWindow inherits Window {
             border-color: Theme.layer-stroke;
             clip: true;
 
-            if ManagerState.page == 0: ModulesPage { }
-            if ManagerState.page == 1: ModelsPage { }
-            if ManagerState.page == 2: ApprovalsPage { }
-            if ManagerState.page == 3: IndexPage { }
-            if ManagerState.page == 4: WakeWordsPage { }
+            if ManagerState.page == ManagerState.page-overview: OverviewPage { }
+            // One instance per module, so switching starts at the top with fresh fields.
+            if ManagerState.page == 1: ModulePage {
+                m: ModulesState.modules[0];
+            }
+            if ManagerState.page == 2: ModulePage {
+                m: ModulesState.modules[1];
+            }
+            if ManagerState.page == 3: ModulePage {
+                m: ModulesState.modules[2];
+            }
+            if ManagerState.page == 4: ModulePage {
+                m: ModulesState.modules[3];
+            }
+            if ManagerState.page == 5: ModulePage {
+                m: ModulesState.modules[4];
+            }
+            if ManagerState.page == 6: ModulePage {
+                m: ModulesState.modules[5];
+            }
+            if ManagerState.page == 7: ModulePage {
+                m: ModulesState.modules[6];
+            }
+            if ManagerState.page == ManagerState.page-models: ModelsPage { }
+            if ManagerState.page == ManagerState.page-programs: ProgramsPage { }
+            if ManagerState.page == ManagerState.page-info: InfoPage { }
 
             if ManagerState.toast != "": Toast {
                 x: 24px;

@@ -28,9 +28,6 @@ msgstr "Read only: photos (JPEG, PNG, HEIC, RAW …) in this folder and its subf
 msgid "Das Indexieren läuft im Hintergrund und nur am Netzteil."
 msgstr "Indexing runs in the background and only on AC power."
 
-msgid "Widerrufen lässt sich das jederzeit unter „Freigaben“."
-msgstr "You can revoke this at any time under \"Access\"."
-
 msgid "Erlauben"
 msgstr "Allow"
 
@@ -45,9 +42,6 @@ msgstr "Uninstall"
 
 msgid "Module"
 msgstr "Modules"
-
-msgid "Was die Laufzeit anderen Programmen anbietet. Ausgeschaltete Module behalten ihre Modelle; beim Deinstallieren werden Modelle und Daten gelöscht."
-msgstr "What the runtime offers other programs. Modules that are off keep their models; uninstalling deletes models and data."
 
 
 msgid "Herunterladen ({})"
@@ -83,29 +77,11 @@ msgstr "Model packages"
 msgid "Öffnen"
 msgstr "Open"
 
-msgid "Freigaben"
-msgstr "Access"
-
-msgid "Welche Programme welche Ordner durchsuchen dürfen."
-msgstr "Which programs may search which folders."
-
 msgid "Programmordner: {}"
 msgstr "Program folder: {}"
 
-msgid "Noch hat kein Programm einen Ordner bekommen."
-msgstr "No program has been given a folder yet."
-
 msgid "Widerrufen"
 msgstr "Revoke"
-
-msgid "Index"
-msgstr "Index"
-
-msgid "Die Ordner der Notiz- und Fotosuche. Neue und geänderte Notizen und Fotos werden alle 15 Minuten am Netzteil eingelesen."
-msgstr "The folders of the note and photo search. New and changed notes and photos are read every 15 minutes on AC power."
-
-msgid "Noch ist kein Ordner indexiert."
-msgstr "No folder is indexed yet."
 
 msgid "Jetzt abgleichen"
 msgstr "Sync now"
@@ -135,24 +111,15 @@ msgstr "The program is only told that and when you said the wake word, not what 
 msgid "Erkannt wird auf diesem Gerät. Solange ein Programm zuhört, ist das Mikrofon offen und Windows zeigt sein Symbol in der Taskleiste."
 msgstr "Detection runs on this device. While a program listens, the microphone is open and Windows shows its icon in the taskbar."
 
-msgid "Ob es auch hören darf, was du danach sagst, wird extra gefragt. Widerrufen lässt sich beides jederzeit unter „Weckwort“."
-msgstr "Whether it may also hear what you say next is asked separately. You can revoke both at any time under \"Wake word\"."
-
 msgid "Das Programm bekommt, was du nach dem Weckwort sagst: den Ton der folgenden Sekunden (höchstens 10), ab dem Ende des Weckworts."
 msgstr "The program gets what you say after the wake word: the audio of the following seconds (at most 10), from the end of the wake word on."
 
 msgid "Was es damit macht, entscheidet das Programm selbst, auch ob der Ton dieses Gerät verlässt. Erlaube das nur Programmen, denen du vertraust."
 msgstr "What it does with it is up to the program, including whether the audio leaves this device. Only allow this for programs you trust."
 
-msgid "Ohne diese Freigabe erfährt das Programm weiterhin vom Weckwort, hört aber erst zu, wenn es selbst das Mikrofon öffnet. Widerrufen lässt sich das jederzeit unter „Weckwort“."
-msgstr "Without this, the program is still told about the wake word but only listens once it opens the microphone itself. You can revoke this at any time under \"Wake word\"."
-
 # manager.slint: wake words
 msgid "Weckwort"
 msgstr "Wake word"
-
-msgid "Deine Weckwörter und die Programme, denen du sie freigegeben hast. Jedes Programm braucht zwei Zustimmungen: eine, um zu erfahren, wann du ein Weckwort sagst, und eine für das, was du danach sagst. Jedes Weckwort wird für sich erkannt; versehentliche Auslösungen addieren sich deshalb ungefähr je Weckwort."
-msgstr "Your wake words and the programs you shared them with. Every program needs two consents: one to be told when you say a wake word, and one for what you say next. Each wake word is listened for on its own, so triggers by mistake add up roughly per wake word."
 
 msgid "Noch hast du kein Weckwort aufgenommen. Das geht in Programmen, die Weckwörter anbieten."
 msgstr "You haven't recorded a wake word yet. You can do that in programs that offer wake words."
@@ -180,3 +147,132 @@ msgstr "Languages"
 
 msgid "Die Sprachen, in denen die Modelle sprechen und verstehen sollen. Zum Vorlesen gibt es je Sprache eigene Stimmen; wechselt eine Antwort die Sprache, liest jede Stimme ihre Sätze."
 msgstr "The languages the models should speak and understand. Reading aloud has its own voices per language; when an answer switches language, each voice reads its sentences."
+
+msgid "Übersicht"
+msgstr "Overview"
+
+msgid "Programme"
+msgstr "Programs"
+
+msgid "Info"
+msgstr "About"
+
+msgid "Hinweise"
+msgstr "Notes"
+
+msgid "Lokale KI für deine Programme. Alles läuft auf diesem Gerät."
+msgstr "Local AI for your programs. Everything runs on this device."
+
+msgid "Speicherplatz: {}"
+msgstr "Storage: {}"
+
+msgid "Zustand"
+msgstr "State"
+
+msgid "Zugriff"
+msgstr "Access"
+
+msgid "Genutzt von"
+msgstr "Used by"
+
+msgid "Modell"
+msgstr "Model"
+
+msgid "Einstellungen"
+msgstr "Settings"
+
+msgid "Aus dem Arbeitsspeicher nehmen nach"
+msgstr "Remove from memory after"
+
+msgid "s"
+msgstr "s"
+
+msgid "Zeichenvorrat"
+msgstr "Character set"
+
+msgid "„Lateinisch“ ist schneller und macht weniger Fehler bei deutschen Texten. Gilt auch für die {}."
+msgstr "\"Latin\" is faster and makes fewer mistakes in European languages. Also applies to {}."
+
+msgid "Einlesen"
+msgstr "Reading in"
+
+msgid "Sparsam rechnet mit zwei Threads im Energiesparmodus von Windows: Der Rechner bleibt kühl und leise, große Ordner brauchen aber Stunden. Schnell nutzt alle Kerne bis auf zwei und ist etwa viermal so schnell, braucht für Notizen aber bis zu 1 GB mehr Arbeitsspeicher. Beides nur am Netzteil; gilt auch für die Fotosuche."
+msgstr "Economical computes on two threads in Windows' efficiency mode: the computer stays cool and quiet, but large folders take hours. Fast uses all cores but two and is about four times as fast, but needs up to 1 GB more memory for notes. Both only while plugged in; also applies to photo search."
+
+msgid "Wie schnell neue Fotos eingelesen werden, stellst du bei der Notizsuche ein; es gilt für beide."
+msgstr "How fast new photos are read in is set under note search; it applies to both."
+
+msgid "Notizsuche"
+msgstr "Note search"
+
+msgid "Deinstallieren …"
+msgstr "Uninstall…"
+
+msgid "Sprachen wählen unter „Modelle“"
+msgstr "Choose languages on the Models page"
+
+msgid "Stimmen"
+msgstr "Voices"
+
+msgid "Welche Stimme ein Programm nimmt, legt das Programm fest. Ohne Angabe nimmt {} die Standardstimme der Sprache."
+msgstr "Each program decides which voice it uses. Without one, {} takes the language's default voice."
+
+msgid "Die Stimmen werden gelesen …"
+msgstr "Reading the voices…"
+
+msgid "Probe hören"
+msgstr "Play sample"
+
+msgid "Eigene Stimmen je Sprache unter „Modelle“"
+msgstr "Own voices per language on the Models page"
+
+msgid "Deine Weckwörter"
+msgstr "Your wake words"
+
+msgid "Jedes Programm braucht zwei Zustimmungen: eine, um zu erfahren, wann du ein Weckwort sagst, und eine für das, was du danach sagst. Jedes Weckwort wird für sich erkannt; versehentliche Auslösungen addieren sich deshalb ungefähr je Weckwort."
+msgstr "Every program needs two consents: one to be told when you say a wake word, and one for what you say next. Each wake word is detected on its own, so accidental triggers add up roughly per wake word."
+
+msgid "Programme bekommen Vektoren des gewählten Modells. Welches das ist, wählst du unter „Modelle“; ein Wechsel bettet die Notizen aller Ordner neu ein."
+msgstr "Programs get vectors of the chosen model. You choose it on the Models page; switching embeds the notes of every folder again."
+
+msgid "Modell wählen unter „Modelle“"
+msgstr "Choose the model on the Models page"
+
+msgid "Ordner"
+msgstr "Folders"
+
+msgid "Fotoordner"
+msgstr "Photo folders"
+
+msgid "Alle abgleichen"
+msgstr "Sync all"
+
+msgid "Die Notizordner aller Programme. Neue und geänderte Notizen werden alle 15 Minuten am Netzteil eingelesen."
+msgstr "The note folders of every program. New and changed notes are read in every 15 minutes while plugged in."
+
+msgid "Die Fotoordner aller Programme. Neue und geänderte Fotos werden alle 15 Minuten am Netzteil eingelesen."
+msgstr "The photo folders of every program. New and changed photos are read in every 15 minutes while plugged in."
+
+msgid "Noch ist kein Notizordner indexiert."
+msgstr "No note folder is indexed yet."
+
+msgid "Noch ist kein Fotoordner indexiert."
+msgstr "No photo folder is indexed yet."
+
+msgid "Wer die Laufzeit nutzt und was du ihm erlaubt hast. Texterkennung, Spracherkennung, Sprachausgabe und Einbettungen kann jedes Programm deines Kontos nutzen; Ordner und Weckwörter nur mit deiner Freigabe."
+msgstr "Who uses the runtime and what you allowed them. Any program in your account can use text recognition, speech recognition, speech output and embeddings; folders and wake words only with your approval."
+
+msgid "Noch hat kein Programm einen Ordner oder ein Weckwort bekommen."
+msgstr "No program has been given a folder or a wake word yet."
+
+msgid "Modelle und Lizenzen"
+msgstr "Models and licences"
+
+msgid "Widerrufen lässt sich das jederzeit in {} unter „Programme“."
+msgstr "You can revoke this any time in {} under Programs."
+
+msgid "Ob es auch hören darf, was du danach sagst, wird extra gefragt. Widerrufen lässt sich beides jederzeit in {} unter „Programme“."
+msgstr "Whether it may also hear what you say next is asked separately. You can revoke both any time in {} under Programs."
+
+msgid "Ohne diese Freigabe erfährt das Programm weiterhin vom Weckwort, hört aber erst zu, wenn es selbst das Mikrofon öffnet. Widerrufen lässt sich das jederzeit in {} unter „Programme“."
+msgstr "Without this, the program is still told about the wake word but only listens once it opens the microphone itself. You can revoke this any time in {} under Programs."

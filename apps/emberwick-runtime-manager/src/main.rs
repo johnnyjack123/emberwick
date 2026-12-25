@@ -1,6 +1,7 @@
-//! `emberwick-runtime-manager.exe`: the runtime manager, "Emberwick Runtime" in the Start
-//! menu. Without arguments its window shows the modules, models, approvals and indexes of
-//! the local runtime. The runtime starts it with `--consent <id>` when a program asks for a
+//! `emberwick-runtime-manager.exe`: the window of the runtime, "Emberwick Runtime" in the
+//! Start menu. Without arguments it shows the overview of the local runtime; `--page` opens
+//! a module, the models, the programs or the info (`pages::parse`), also in a window that
+//! is already open. The runtime starts it with `--consent <id>` when a program asks for a
 //! folder; then it only shows the consent dialog. It runs while a window is open.
 //!
 //! Development options (`--demo` with sample data instead of the runtime, `--offscreen`,
@@ -12,6 +13,7 @@
 mod consent;
 mod demo;
 mod format;
+mod pages;
 mod rpc;
 mod uninstall;
 mod window;
@@ -63,16 +65,7 @@ impl Options {
                         _ => Theme::System,
                     })
                 }
-                "--page" => {
-                    o.page = args.next().and_then(|v| match v.as_str() {
-                        "module" | "0" => Some(0),
-                        "modelle" | "1" => Some(1),
-                        "freigaben" | "2" => Some(2),
-                        "index" | "3" => Some(3),
-                        "weckwort" | "wakeword" | "4" => Some(4),
-                        _ => None,
-                    })
-                }
+                "--page" => o.page = args.next().and_then(|v| pages::parse(&v)),
                 // Read by `emberwick_core::i18n::init`.
                 emberwick_core::i18n::ARG_LANG => {
                     args.next();
@@ -238,7 +231,7 @@ mod tests {
         assert!(o.demo && o.offscreen && o.snapshot.is_some());
         assert_eq!(o.theme, Some(Theme::Dark));
         let o = parse(&["--page", "freigaben", "--bench", "b.txt"]);
-        assert_eq!(o.page, Some(2));
+        assert_eq!(o.page, Some(pages::PROGRAMS));
         assert!(o.offscreen && o.run_for.is_some());
     }
 

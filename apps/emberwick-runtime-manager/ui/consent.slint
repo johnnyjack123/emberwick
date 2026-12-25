@@ -164,7 +164,7 @@ export component ConsentWindow inherits Window {
                     }
                     Fact {
                         glyph: Glyph.shield;
-                        text: @tr("Widerrufen lässt sich das jederzeit unter „Freigaben“.");
+                        text: @tr("Widerrufen lässt sich das jederzeit in {} unter „Programme“.", ConsentState.title);
                     }
                 }
                 if ConsentState.kind == 1: VerticalLayout {
@@ -179,7 +179,7 @@ export component ConsentWindow inherits Window {
                     }
                     Fact {
                         glyph: Glyph.shield;
-                        text: @tr("Ob es auch hören darf, was du danach sagst, wird extra gefragt. Widerrufen lässt sich beides jederzeit unter „Weckwort“.");
+                        text: @tr("Ob es auch hören darf, was du danach sagst, wird extra gefragt. Widerrufen lässt sich beides jederzeit in {} unter „Programme“.", ConsentState.title);
                     }
                 }
                 if ConsentState.kind == 2: VerticalLayout {
@@ -194,7 +194,7 @@ export component ConsentWindow inherits Window {
                     }
                     Fact {
                         glyph: Glyph.shield;
-                        text: @tr("Ohne diese Freigabe erfährt das Programm weiterhin vom Weckwort, hört aber erst zu, wenn es selbst das Mikrofon öffnet. Widerrufen lässt sich das jederzeit unter „Weckwort“.");
+                        text: @tr("Ohne diese Freigabe erfährt das Programm weiterhin vom Weckwort, hört aber erst zu, wenn es selbst das Mikrofon öffnet. Widerrufen lässt sich das jederzeit in {} unter „Programme“.", ConsentState.title);
                     }
                 }
                 HorizontalLayout {

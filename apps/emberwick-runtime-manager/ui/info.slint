@@ -1,0 +1,88 @@
+// Info: version, how programs connect, the folders, and where the models come from.
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Glyph } from "@fluent/theme.slint";
+import { Icon, IconButton, Card, SectionTitle } from "@fluent/widgets.slint";
+import { ManagerState, InfoState } from "state.slint";
+import { PageIntro } from "common.slint";
+
+export component InfoPage inherits ScrollView {
+    VerticalLayout {
+        padding: 32px;
+        padding-top: 24px;
+        spacing: 8px;
+        alignment: start;
+        PageIntro {
+            title: @tr("Info");
+        }
+        Card {
+            VerticalLayout {
+                padding: 16px;
+                spacing: 4px;
+                Text {
+                    text: InfoState.version;
+                    color: Theme.text;
+                    font-weight: 600;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: InfoState.interface;
+                    font-size: 12px;
+                    color: Theme.text-secondary;
+                    wrap: word-wrap;
+                }
+            }
+        }
+        SectionTitle {
+            text: @tr("Ordner");
+        }
+        for f in InfoState.folders: Card {
+            HorizontalLayout {
+                padding: 12px;
+                padding-left: 16px;
+                spacing: 16px;
+                Icon {
+                    glyph: Glyph.folder;
+                    width: 20px;
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 2px;
+                    Text {
+                        text: f.label;
+                        color: Theme.text;
+                    }
+                    Text {
+                        text: f.path;
+                        font-size: 12px;
+                        color: Theme.text-secondary;
+                        wrap: char-wrap;
+                    }
+                }
+                if f.openable: VerticalLayout {
+                    alignment: center;
+                    IconButton {
+                        glyph: Glyph.open;
+                        text: @tr("Öffnen");
+                        clicked => { InfoState.open-folder(f.id); }
+                    }
+                }
+            }
+        }
+        SectionTitle {
+            text: @tr("Modelle und Lizenzen");
+        }
+        Card {
+            VerticalLayout {
+                padding: 16px;
+                Text {
+                    text: InfoState.licenses;
+                    font-size: 12px;
+                    color: Theme.text-secondary;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}
