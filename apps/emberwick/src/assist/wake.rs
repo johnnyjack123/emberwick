@@ -48,7 +48,10 @@ pub fn start(config: &Config, via: &str) {
     if !config.wakeword.enabled && !via_wake {
         return;
     }
-    let link: Option<(Sender<Prefix>, Receiver<()>)> = via_wake.then(|| {
+    // With speech recognition off there is no dictation (B9): the audio after the phrase
+    // stays in the runtime, and a pill closed without a question was no false trigger.
+    let dictates = emberwick_models::modules::off_hint(config, "stt").is_none();
+    let link: Option<(Sender<Prefix>, Receiver<()>)> = (via_wake && dictates).then(|| {
         let (tx, rx) = channel();
         let (ready_tx, ready_rx) = channel();
         *lock(&PREFIX) = Some(PrefixLink {

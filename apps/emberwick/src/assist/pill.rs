@@ -31,6 +31,7 @@ use emberwick_core::i18n::Text;
 use emberwick_core::ipc::{Command, WorkerMode};
 use emberwick_core::tr;
 use emberwick_core::{info, warn};
+use emberwick_models::modules::{self, OffHint};
 use emberwick_net::{
     ChatEvent, ChatSession, EncodedImage, Message, SessionOptions, Source as WebSource, StreamEnd,
 };
@@ -228,6 +229,8 @@ pub enum BannerAction {
     /// The model wants to open an address nobody gave it; a second button
     /// says no.
     AllowUrl(u64),
+    /// The runtime manager at the page of this module, which is turned off there.
+    OpenRuntime(&'static str),
 }
 
 impl BannerAction {
@@ -236,6 +239,7 @@ impl BannerAction {
             Self::OpenSettings => tr!("Einstellungen öffnen", "Open settings"),
             Self::OpenMicSettings => tr!("Mikrofon-Einstellungen", "Microphone settings"),
             Self::AllowUrl(_) => tr!("Öffnen", "Open"),
+            Self::OpenRuntime(_) => OffHint::action(),
         }
     }
 }
@@ -255,6 +259,15 @@ impl Banner {
             action,
             layout: None,
         }
+    }
+
+    /// A module the pill needs is turned off in the runtime; the button leads there.
+    pub fn off(hint: OffHint) -> Self {
+        Self::new(
+            BannerKind::Info,
+            hint.text,
+            Some(BannerAction::OpenRuntime(hint.module)),
+        )
     }
 }
 
@@ -357,7 +370,7 @@ pub struct Setup<'a> {
     pub backend: Backend,
     pub history: Option<Writer>,
     pub images: Option<Receiver<ImageSupport>>,
-    pub voice: Option<std::result::Result<Voice, String>>,
+    pub voice: Option<std::result::Result<Voice, Banner>>,
     pub wavs: VecDeque<PathBuf>,
     pub monitor_scale: f32,
     pub max_h: f32,
@@ -559,7 +572,7 @@ impl<'a> Pill<'a> {
         };
         match s.voice {
             Some(Ok(v)) => pill.voice = Some(v),
-            Some(Err(e)) => pill.set_banner(BannerKind::Info, e, None),
+            Some(Err(b)) => pill.show_banner(b),
             None => {}
         }
         pill
@@ -571,10 +584,14 @@ impl<'a> Pill<'a> {
         text: impl Into<String>,
         action: Option<BannerAction>,
     ) {
-        if let Some(a) = action {
+        self.show_banner(Banner::new(kind, text, action));
+    }
+
+    pub(crate) fn show_banner(&mut self, b: Banner) {
+        if let Some(a) = b.action {
             self.banner_btn.set_text(a.label());
         }
-        self.banner = Some(Banner::new(kind, text, action));
+        self.banner = Some(b);
     }
 
     fn confirming(&self) -> bool {
@@ -679,7 +696,7 @@ impl<'a> Pill<'a> {
                     self.banner = None;
                 }
             }
-            Err(e) => self.set_banner(BannerKind::Info, e, None),
+            Err(b) => self.show_banner(b),
         }
     }
 
@@ -814,6 +831,14 @@ impl<'a> Pill<'a> {
     fn choose_screen(&mut self, choice: ScreenChoice, cx: &mut Cx) {
         self.choosing = false;
         self.focus_field(cx);
+        // The screen as text needs text recognition, which counts as off here too (B9).
+        if choice == ScreenChoice::Text
+            && let Some(hint) = modules::off_hint(&self.config, "ocr")
+        {
+            info!("Bildschirm als Text: Texterkennung ist ausgeschaltet");
+            self.show_banner(Banner::off(hint));
+            return;
+        }
         if choice == ScreenChoice::Image
             && let ImageRoute::Unavailable(why) = self.image_route()
         {
@@ -1397,6 +1422,22 @@ impl<'a> Pill<'a> {
         }
     }
 
+    /// The runtime manager at the page of `module`; says so if it can't.
+    fn open_runtime(&mut self, module: &str) {
+        if let Err(e) = crate::manager::open(module) {
+            self.set_banner(
+                BannerKind::Error,
+                tr!(
+                    "{runtime} lässt sich nicht öffnen: {e}",
+                    "Can't open {runtime}: {e}",
+                    runtime = emberwick_core::app::RUNTIME_DISPLAY_NAME,
+                    e = e
+                ),
+                None,
+            );
+        }
+    }
+
     /// The app on the assistant's tab; an app that is open already switches to it.
     fn open_settings(&mut self) {
         let exe = emberwick_core::paths::client_exe();
@@ -1636,6 +1677,7 @@ impl<'a> Pill<'a> {
                     match self.banner.as_ref().and_then(|b| b.action) {
                         Some(BannerAction::OpenMicSettings) => open_mic_settings(),
                         Some(BannerAction::AllowUrl(n)) => self.answer_confirm(n, true),
+                        Some(BannerAction::OpenRuntime(module)) => self.open_runtime(module),
                         _ => self.open_settings(),
                     }
                 }
@@ -2495,21 +2537,30 @@ pub fn start_voice(
     wavs: &mut VecDeque<PathBuf>,
     opts: &Options,
     wake: &Wake,
-) -> std::result::Result<Voice, String> {
+) -> std::result::Result<Voice, Banner> {
+    // Turned off in the runtime means off for the dictation too (B9): no microphone,
+    // no models, and the way to turn it on instead.
+    if let Some(hint) = modules::off_hint(config, "stt") {
+        info!("Diktat: Spracherkennung ist ausgeschaltet");
+        return Err(Banner::off(hint));
+    }
+    let notice = |text: String| Banner::new(BannerKind::Info, text, None);
     let source = if opts.wav.is_empty() {
         Source::Microphone
     } else {
         let path = wavs.pop_front().ok_or_else(|| {
-            tr!(
-                "Keine weitere Testaudiodatei (--wav).",
-                "No more test audio files (--wav)."
+            notice(
+                tr!(
+                    "Keine weitere Testaudiodatei (--wav).",
+                    "No more test audio files (--wav)."
+                )
+                .to_string(),
             )
-            .to_string()
         })?;
-        Source::wav(&path, !opts.wav_fast)?
+        Source::wav(&path, !opts.wav_fast).map_err(notice)?
     };
     Voice::start(&config.speech, mode, source, Some(wake.shared()))
-        .map_err(|e| voice::start_error_text(&e))
+        .map_err(|e| notice(voice::start_error_text(&e)))
 }
 
 /// A word-wrapped layout `width` wide and its height.
@@ -2715,5 +2766,30 @@ mod tests {
             kinds(history_attachments(b, true)),
             [AttachmentKind::OcrText, AttachmentKind::Crop]
         );
+    }
+
+    #[test]
+    fn dictation_follows_the_speech_recognition_switch() {
+        use emberwick_core::i18n::{Lang, scoped};
+        let mut config = Config::default();
+        config.runtime.stt.enabled = false;
+        // A test file, so a broken check could never open the microphone.
+        let opts = Options {
+            wav: vec![PathBuf::from("gibt-es-nicht.wav")],
+            ..Options::default()
+        };
+        let mut wavs: VecDeque<PathBuf> = opts.wav.iter().cloned().collect();
+        let _l = scoped(Lang::De);
+        let Err(banner) = start_voice(&config, Mode::Continuous, &mut wavs, &opts, &Wake::default())
+        else {
+            panic!("dictation started with speech recognition off");
+        };
+        assert_eq!(banner.action, Some(BannerAction::OpenRuntime("stt")));
+        assert_eq!(banner.kind, BannerKind::Info);
+        assert!(banner.text.starts_with("Spracherkennung ist in"), "{}", banner.text);
+        assert_eq!(wavs.len(), 1, "nothing was taken for a dictation");
+        assert_eq!(BannerAction::OpenRuntime("stt").label(), "Öffnen");
+        let _l = scoped(Lang::En);
+        assert_eq!(BannerAction::OpenRuntime("ocr").label(), "Open");
     }
 }

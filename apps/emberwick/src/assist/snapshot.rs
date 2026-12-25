@@ -90,7 +90,7 @@ pub fn render_all(dir: &Path, opts: &Options) -> Result<()> {
         .as_deref()
         .and_then(|p| image::decode_file(p).ok())
         .map(|p| image::thumbnail(&p, 192, 120, true));
-    let states: [(&str, f64, Prepare); 17] = [
+    let states: [(&str, f64, Prepare); 19] = [
         ("listening", 1.2, listening),
         ("choice", 1.0, choice),
         ("choice-text-only", 1.0, choice_text_only),
@@ -103,6 +103,8 @@ pub fn render_all(dir: &Path, opts: &Options) -> Result<()> {
         ("metadata", 1.6, metadata),
         ("no-key", 1.0, no_key),
         ("error", 1.6, error),
+        ("stt-off", 1.0, stt_off),
+        ("ocr-off", 1.0, ocr_off),
         // Tooltips appear after the system's hover time (500 ms by
         // default); the input comes once the pill has its final height.
         ("tooltip-hover", 1.8, tooltip_hover),
@@ -302,6 +304,27 @@ fn no_key(p: &mut Pill, _: &Option<Pixels>) {
         Some(BannerAction::OpenSettings),
     ));
     p.field.set_text(QUESTION.get());
+}
+
+/// The banner a module that is turned off in the runtime leaves.
+fn module_off(p: &mut Pill, id: &str) {
+    let mut config = Config::default();
+    config.runtime.ocr.enabled = false;
+    config.runtime.stt.enabled = false;
+    if let Some(hint) = emberwick_models::modules::off_hint(&config, id) {
+        p.show_banner(Banner::off(hint));
+    }
+}
+
+/// The pill opened to talk while speech recognition is turned off.
+fn stt_off(p: &mut Pill, _: &Option<Pixels>) {
+    module_off(p, "stt");
+}
+
+/// "As text" while text recognition is turned off.
+fn ocr_off(p: &mut Pill, _: &Option<Pixels>) {
+    module_off(p, "ocr");
+    p.field.set_text(SUMMARIZE.get());
 }
 
 fn error(p: &mut Pill, _: &Option<Pixels>) {
