@@ -1,6 +1,7 @@
 //! The overview's state of the runtime, hints and storage line, and the page Info.
 
 use super::*;
+use emberwick_models::PACKAGES;
 use crate::{HintRow, InfoFolder, InfoState, OverviewState};
 
 pub fn wire(ui: &ManagerWindow) {
@@ -115,6 +116,7 @@ fn hints(status: Option<&Value>, scans: &Scans, config: &Config) -> Vec<HintRow>
                 severity: 2,
                 action: tr!("Öffnen", "Open").into(),
                 page: i as i32 + 1,
+                group: SharedString::new(),
             });
         }
     }
@@ -140,6 +142,7 @@ fn hints(status: Option<&Value>, scans: &Scans, config: &Config) -> Vec<HintRow>
             severity: 0,
             action: tr!("Modelle", "Models").into(),
             page: pages::MODELS,
+            group: "tts".into(),
         });
     }
     hints

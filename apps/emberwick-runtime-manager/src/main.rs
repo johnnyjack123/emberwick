@@ -1,18 +1,22 @@
 //! `emberwick-runtime-manager.exe`: the window of the runtime, "Emberwick Runtime" in the
 //! Start menu. Without arguments it shows the overview of the local runtime; `--page` opens
 //! a module, the models, the programs or the info (`pages::parse`), also in a window that
-//! is already open. The runtime starts it with `--consent <id>` when a program asks for a
-//! folder; then it only shows the consent dialog. It runs while a window is open.
+//! is already open. `--install <name>` opens the page Models at a module, a package or the
+//! local language model and asks before it downloads (`install::Target`); apps link here
+//! instead of downloading themselves. The runtime starts it with `--consent <id>` when a
+//! program asks for a folder; then it only shows the consent dialog. It runs while a window
+//! is open.
 //!
-//! Development options (`--demo` with sample data instead of the runtime, `--offscreen`,
-//! `--snapshot`, `--bench`, `--theme`, `--page`, `--for`) never apply to a real consent
-//! request: the dialog takes them only together with `--demo`.
+//! Development options (`--demo` with sample data instead of the runtime, `--demo-llm`,
+//! `--group`, `--offscreen`, `--snapshot`, `--bench`, `--theme`, `--page`, `--for`) never
+//! apply to a real consent request: the dialog takes them only together with `--demo`.
 
 #![windows_subsystem = "windows"]
 
 mod consent;
 mod demo;
 mod format;
+mod install;
 mod pages;
 mod rpc;
 mod uninstall;
@@ -44,6 +48,12 @@ pub struct Options {
     pub bench: Option<PathBuf>,
     pub theme: Option<Theme>,
     pub page: Option<i32>,
+    /// `--install`: shown on the page Models with its confirmation.
+    pub install: Option<install::Target>,
+    /// With `--demo`: the state of the local language model, instead of asking Foundry.
+    pub demo_llm: Option<window::LlmDemo>,
+    /// With `--demo`: the group of the page Models to scroll to, for snapshots.
+    pub group: Option<String>,
 }
 
 impl Options {
@@ -66,6 +76,13 @@ impl Options {
                     })
                 }
                 "--page" => o.page = args.next().and_then(|v| pages::parse(&v)),
+                "--install" => {
+                    o.install = args.next().and_then(|v| install::Target::parse(&v));
+                    // A name this version doesn't know still opens the models.
+                    o.page.get_or_insert(pages::MODELS);
+                }
+                "--demo-llm" => o.demo_llm = args.next().and_then(|v| window::LlmDemo::parse(&v)),
+                "--group" => o.group = args.next(),
                 // Read by `emberwick_core::i18n::init`.
                 emberwick_core::i18n::ARG_LANG => {
                     args.next();
@@ -233,6 +250,21 @@ mod tests {
         let o = parse(&["--page", "freigaben", "--bench", "b.txt"]);
         assert_eq!(o.page, Some(pages::PROGRAMS));
         assert!(o.offscreen && o.run_for.is_some());
+        let o = parse(&["--consent", "abc", "--install", "vad"]);
+        assert!(o.install.is_none(), "a consent request installs nothing");
+    }
+
+    #[test]
+    fn install_opens_the_models_at_its_target() {
+        let o = parse(&["--install", "weckwort"]);
+        assert_eq!(o.install, Some(install::Target::Module("wakeword")));
+        assert_eq!(o.page, Some(pages::MODELS));
+        let o = parse(&["--install", "vad", "--page", "info"]);
+        assert_eq!(o.install, Some(install::Target::Package("vad")));
+        assert_eq!(o.page, Some(pages::INFO));
+        let o = parse(&["--install", "nichts"]);
+        assert_eq!((o.install, o.page), (None, Some(pages::MODELS)));
+        assert!(parse(&["--demo", "--demo-llm", "missing"]).demo_llm.is_some());
     }
 
     #[test]

@@ -58,7 +58,7 @@ pub fn parse(name: &str) -> Option<i32> {
 }
 
 /// Lower case without umlauts and spaces: `Übersicht`, `uebersicht` and `Note search` match.
-fn key(name: &str) -> String {
+pub(crate) fn key(name: &str) -> String {
     name.to_lowercase()
         .replace('ä', "ae")
         .replace('ö', "oe")

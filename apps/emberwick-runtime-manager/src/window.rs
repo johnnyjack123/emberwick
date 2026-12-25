@@ -16,27 +16,32 @@ use emberwick_core::{app, error, files, info, tr, warn};
 use emberwick_fluent::rows;
 use emberwick_fluent::{instance, win};
 use emberwick_models::modules::{MODULES, Module};
-use emberwick_models::need::{self, Tone};
+use emberwick_models::need::Tone;
 use emberwick_speech::engine::{EngineKind, effective_config};
-use emberwick_models::{Languages, PACKAGES, Package, State, human_size, language_name};
+use emberwick_models::{Languages, Package, State, human_size, language_name};
 use emberwick_runtime_client::Error;
 use emberwick_runtime_client::protocol::{code, method};
 use serde_json::{Value, json};
 use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, SharedString, Timer, VecModel};
 
 use crate::rpc::{Live, Rpc, Worker};
+use crate::install::Target;
 use crate::{
-    IndexRow, IndexState, LanguageRow, ManagerState, ManagerWindow, ModelsState, ModuleRow,
-    ModulesState, Options, PackageRow, ProgramRow, ProgramsState, VoiceRow, VoicesState,
-    WakeWordRow, WakeWordsState, format, pages,
+    IndexRow, IndexState, LanguageRow, ManagerState, ManagerWindow, ModelGroupRow, ModelsState,
+    ModuleRow, ModulesState, Options, PackageRow, ProgramRow, ProgramsState, VoiceRow,
+    VoicesState, WakeWordRow, WakeWordsState, format, pages,
 };
 
 mod about;
 mod folders;
+mod llm;
+mod models;
 mod programs;
 mod scans;
 mod voices;
 mod wake;
+
+pub use llm::Demo as LlmDemo;
 
 use scans::Scans;
 
@@ -55,6 +60,7 @@ const INCOMPLETE: i32 = 2;
 const DOWNLOADING: i32 = 3;
 const VERIFYING: i32 = 4;
 const FAILED: i32 = 5;
+const REMOVING: i32 = 6;
 
 // Tones of a status badge.
 const NEUTRAL: i32 = 0;
@@ -78,13 +84,17 @@ struct Ctl {
     config: Config,
     snapshot: Snapshot,
     modules: Rc<VecModel<ModuleRow>>,
-    packages: Rc<VecModel<PackageRow>>,
+    /// The heads of the groups on the page Models and their packages, in the order of
+    /// `emberwick_models::groups::ORDER`.
+    groups: Rc<VecModel<ModelGroupRow>>,
+    group_rows: Vec<Rc<VecModel<PackageRow>>>,
     programs: Rc<VecModel<ProgramRow>>,
     notes: Rc<VecModel<IndexRow>>,
     photos: Rc<VecModel<IndexRow>>,
     wake_words: Rc<VecModel<WakeWordRow>>,
     voices: Rc<VecModel<VoiceRow>>,
-    /// Running downloads, checks, installs and uninstalls, by package or module id.
+    /// Running downloads, checks, installs and uninstalls, by package or module id; a
+    /// module's download lists its packages as well, so their rows cancel it.
     jobs: HashMap<String, Arc<AtomicBool>>,
     /// Progress of a module's install or uninstall: fraction and text.
     module_progress: HashMap<String, (f32, String)>,
@@ -100,6 +110,8 @@ struct Ctl {
 thread_local! {
     static CTL: RefCell<Option<Ctl>> = const { RefCell::new(None) };
     static TOAST_TIMER: Timer = Timer::default();
+    /// Where the link of the open confirmation leads.
+    static DIALOG_LINK: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 fn with<R>(f: impl FnOnce(&mut Ctl) -> R) -> Option<R> {
@@ -131,6 +143,9 @@ pub fn run(options: &Options, started: Instant) -> i32 {
                 // The open window shows the page asked for once it has the focus.
                 if let Some(page) = options.page {
                     instance::request_page(&property, page);
+                }
+                if let Some(target) = options.install {
+                    instance::request(&property, INSTALL, target.code());
                 }
                 instance::activate_existing(&property, true);
                 return 0;
@@ -166,11 +181,11 @@ pub fn run(options: &Options, started: Instant) -> i32 {
         Box::new(Live::default())
     };
     let modules = Rc::new(VecModel::<ModuleRow>::default());
-    let packages = Rc::new(VecModel::<PackageRow>::default());
     ui.global::<ModulesState>()
         .set_modules(ModelRc::from(modules.clone()));
+    let (groups, group_rows) = models::group_models();
     ui.global::<ModelsState>()
-        .set_packages(ModelRc::from(packages.clone()));
+        .set_groups(ModelRc::from(groups.clone()));
     // Refreshed in place every few seconds: see `emberwick_fluent::rows::update`.
     let programs = Rc::new(VecModel::<ProgramRow>::default());
     let notes = Rc::new(VecModel::<IndexRow>::default());
@@ -197,7 +212,8 @@ pub fn run(options: &Options, started: Instant) -> i32 {
             config,
             snapshot: Snapshot::default(),
             modules,
-            packages,
+            groups,
+            group_rows,
             programs,
             notes,
             photos,
@@ -213,6 +229,11 @@ pub fn run(options: &Options, started: Instant) -> i32 {
     });
     wire(&ui);
     wake::init(&ui);
+    // The demo never asks Foundry; without `--demo-llm` it shows the model as missing.
+    let llm_demo = options
+        .demo
+        .then(|| options.demo_llm.clone().unwrap_or(LlmDemo::State(emberwick_models::foundry::Local::NotInstalled)));
+    llm::init(&ui, llm_demo);
     if let Some(page) = options.page {
         ui.global::<ManagerState>().set_page(page);
         update_notice(&ui);
@@ -223,6 +244,12 @@ pub fn run(options: &Options, started: Instant) -> i32 {
     about::show_info(&ui);
     page_shown(&ui);
     refresh(&ui);
+    if let Some(target) = options.install {
+        models::install_target(&ui, target);
+    }
+    if let Some(group) = options.group.as_deref().filter(|_| options.demo) {
+        ui.global::<ModelsState>().set_focus(group.into());
+    }
 
     let offscreen = options.offscreen;
     let dark = win::is_dark(theme);
@@ -281,6 +308,14 @@ fn wire(ui: &ManagerWindow) {
         let Some(ui) = w.upgrade() else { return };
         ui.global::<ManagerState>().set_dialog_open(false);
         confirmed(&ui, &action);
+    });
+    let w = ui.as_weak();
+    state.on_dialog_link_clicked(move |_| {
+        if let Some(ui) = w.upgrade()
+            && let Some(url) = DIALOG_LINK.with(|l| l.borrow().clone())
+        {
+            models::open_link(&ui, &url);
+        }
     });
 
     let modules = ui.global::<ModulesState>();
@@ -351,35 +386,38 @@ fn wire(ui: &ManagerWindow) {
         }
     });
     let w = ui.as_weak();
-    models.on_open_terms(move |id| {
-        if let Some(t) = Package::by_id(&id).and_then(|p| p.terms.as_ref())
-            && !emberwick_ui::clipboard::open_url(t.url)
-            && let Some(ui) = w.upgrade()
-        {
-            toast(
-                &ui,
-                tr!(
-                    "Der Link kann nicht geöffnet werden.",
-                    "Can't open the link."
-                ),
-                CAUTION,
-            );
+    models.on_remove(move |id| {
+        if let Some(ui) = w.upgrade() {
+            models::ask_remove(&ui, &id);
         }
     });
     let w = ui.as_weak();
-    models.on_open_folder(move || {
-        let dir = emberwick_core::paths::models_dir();
-        if !open_folder(&dir)
+    models.on_open_terms(move |id| {
+        if let Some(t) = Package::by_id(&id).and_then(|p| p.terms.as_ref())
             && let Some(ui) = w.upgrade()
         {
-            toast(
-                &ui,
-                tr!(
-                    "Der Ordner existiert noch nicht.",
-                    "The folder doesn't exist yet."
-                ),
-                NEUTRAL,
-            );
+            models::open_link(&ui, t.url);
+        }
+    });
+    let w = ui.as_weak();
+    models.on_open_source(move |id| {
+        if let Some(p) = Package::by_id(&id)
+            && let Some(ui) = w.upgrade()
+        {
+            models::open_link(&ui, p.source_url);
+        }
+    });
+    let w = ui.as_weak();
+    models.on_open_folder(move |id| {
+        if let Some(ui) = w.upgrade() {
+            models::open_folder(&ui, &id);
+        }
+    });
+    let w = ui.as_weak();
+    models.on_rescan(move || {
+        if let Some(ui) = w.upgrade() {
+            show_local(&ui);
+            show_remote(&ui);
         }
     });
 
@@ -435,7 +473,11 @@ fn confirmed(ui: &ManagerWindow, action: &str) {
         "close" => {
             let _ = slint::quit_event_loop();
         }
-        "install" => install(ui, arg),
+        "install" => models::install(ui, arg),
+        "download" => models::download_package(ui, arg),
+        "remove" => models::remove(ui, arg),
+        "llm-setup" => llm::setup(ui),
+        "llm-remove" => llm::remove(ui),
         "uninstall" => uninstall(ui, arg),
         "embed-model" => set_embed_model(ui, arg),
         "revoke" => {
@@ -481,11 +523,25 @@ fn toast(ui: &ManagerWindow, text: &str, tone: i32) {
 }
 
 fn confirm(ui: &ManagerWindow, title: &str, text: &str, button: &str, action: &str) {
+    confirm_with_link(ui, title, text, button, action, None);
+}
+
+/// [`confirm`] with a link under the text: its label and where it leads.
+fn confirm_with_link(
+    ui: &ManagerWindow,
+    title: &str,
+    text: &str,
+    button: &str,
+    action: &str,
+    link: Option<(&str, String)>,
+) {
     let state = ui.global::<ManagerState>();
     state.set_dialog_title(title.into());
     state.set_dialog_text(text.into());
     state.set_dialog_confirm(button.into());
     state.set_dialog_action(action.into());
+    state.set_dialog_link(link.as_ref().map(|(label, _)| *label).unwrap_or_default().into());
+    DIALOG_LINK.with(|l| *l.borrow_mut() = link.map(|(_, url)| url));
     state.set_dialog_open(true);
 }
 
@@ -612,21 +668,32 @@ fn page_shown(ui: &ManagerWindow) {
     if pages::module_at(page) == Some("tts") {
         voices::load(ui);
     }
+    if page == pages::MODELS {
+        llm::page_shown(ui);
+    }
 }
 
-/// A second start with `--page` leaves the page on our window; it is taken when the
-/// window gets the focus.
+/// What a second start with `--install` leaves on the window (`instance::request`).
+const INSTALL: &str = "Install";
+
+/// A second start with `--page` or `--install` leaves it on our window; it is taken when
+/// the window gets the focus.
 fn follow_page_requests(ui: &ManagerWindow, property: String) {
     use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
     let weak = ui.as_weak();
     ui.window().on_winit_window_event(move |_, event| {
         if matches!(event, winit::event::WindowEvent::Focused(true))
             && let Some(ui) = weak.upgrade()
-            && let Some(page) = win::hwnd(ui.window())
-                .and_then(|hwnd| instance::take_requested_page(hwnd, &property))
-            && (pages::OVERVIEW..=pages::INFO).contains(&page)
+            && let Some(hwnd) = win::hwnd(ui.window())
         {
-            ui.global::<ManagerState>().invoke_go(page);
+            if let Some(page) = instance::take_requested_page(hwnd, &property)
+                && (pages::OVERVIEW..=pages::INFO).contains(&page)
+            {
+                ui.global::<ManagerState>().invoke_go(page);
+            }
+            if let Some(target) = instance::take_request(hwnd, &property, INSTALL).and_then(Target::from_code) {
+                models::install_target(&ui, target);
+            }
         }
         EventResult::Propagate
     });
@@ -659,9 +726,8 @@ fn schedule_refresh(ui: &ManagerWindow, syncing: bool) {
 
 /// What the manager reads itself: settings and model folders.
 fn show_local(ui: &ManagerWindow) {
-    let dir = emberwick_core::paths::models_dir();
     let models = ui.global::<ModelsState>();
-    models.set_models_dir(dir.display().to_string().into());
+    let scans = Scans::new(emberwick_core::paths::models_dir());
     with(|c| {
         c.config = Config::load().config;
         models.set_embed_model(match c.config.runtime.embed.model {
@@ -669,20 +735,7 @@ fn show_local(ui: &ManagerWindow) {
             EmbedModelKind::E5 => 1,
         });
         let followed = c.followed();
-        let package_rows: Vec<PackageRow> = PACKAGES
-            .iter()
-            .filter(|p| offered(p))
-            .map(|p| {
-                // A running job owns its row until it finishes.
-                if c.jobs.contains_key(p.id)
-                    && let Some(row) = c.packages.iter().find(|r| r.id == p.id)
-                {
-                    return row;
-                }
-                package_row(p, &dir, &followed, c.bad.get(p.id))
-            })
-            .collect();
-        rows::update_eq(&c.packages, package_rows);
+        models::show(ui, c, &followed, &scans);
         let languages: Vec<LanguageRow> = emberwick_models::TTS_LANGUAGES
             .iter()
             .map(|code| LanguageRow {
@@ -701,13 +754,6 @@ fn show_local(ui: &ManagerWindow) {
             IndexSpeed::ALL.iter().position(|x| *x == c.config.runtime.index.speed),
         ));
     });
-    models.set_switch_note(
-        tr!(
-            "Ein Wechsel bettet alle Notizen der freigegebenen Ordner mit dem neuen Modell neu ein, nur am Netzteil. Bis das fertig ist, findet die Suche nach Bedeutung in einem Ordner nichts; die Suche nach Stichworten geht weiter. Die Notizen werden dafür nicht neu gelesen.",
-            "Switching embeds every note of the shared folders again with the new model, only on AC power. Until that is done, searching a folder by meaning finds nothing; keyword search keeps working. The notes aren't read again for this."
-        )
-        .into(),
-    );
 }
 
 /// What each module covers of the chosen languages.
@@ -778,70 +824,6 @@ fn set_language(ui: &ManagerWindow, code: &str, on: bool) {
             show_remote(ui);
         }
         Err(e) => toast(ui, &e, CRITICAL),
-    }
-}
-
-fn package_row(
-    p: &Package,
-    dir: &std::path::Path,
-    config: &Config,
-    bad: Option<&Vec<String>>,
-) -> PackageRow {
-    let scan = p.scan(dir);
-    let (state, status) = match (scan.state, bad) {
-        (_, Some(bad)) if !bad.is_empty() => (
-            FAILED,
-            tr!(
-                "Beschädigt: {files}. „Ergänzen“ lädt die Dateien neu.",
-                "Damaged: {files}. \"Repair\" downloads them again.",
-                files = bad.join(", ")
-            ),
-        ),
-        (State::Complete, _) => (
-            COMPLETE,
-            tr!(
-                "Vorhanden · {size}",
-                "Installed · {size}",
-                size = human_size(scan.present)
-            ),
-        ),
-        (State::Missing, _) if !p.published => (
-            MISSING,
-            tr!(
-                "Nicht vorhanden. Das Paket wird erst nach der Prüfung der Lizenz veröffentlicht.",
-                "Not installed. The package is published once its licence has been reviewed."
-            )
-            .to_string(),
-        ),
-        // The badge says it is missing and whether that matters.
-        (State::Missing, _) => (MISSING, String::new()),
-        // The badge says "Unvollständig"; the line says what is wrong.
-        (State::Incomplete, _) => (INCOMPLETE, scan.problems.join(", ")),
-    };
-    let (standing, tone) = if state == FAILED {
-        (tr!("Beschädigt", "Damaged").to_string(), CRITICAL)
-    } else {
-        let (s, label) = need::standing(p, config, scan.state);
-        (label, tone_of(s.tone()))
-    };
-    PackageRow {
-        id: p.id.into(),
-        name: p.name.get().into(),
-        purpose: p.purpose.get().into(),
-        size: human_size(p.total_size()).into(),
-        state,
-        status: status.into(),
-        terms: p
-            .terms
-            .as_ref()
-            .map(|t| t.note.get())
-            .unwrap_or_default()
-            .into(),
-        credit: credit(p).into(),
-        published: p.published,
-        progress: 0.0,
-        standing: standing.into(),
-        standing_tone: tone,
     }
 }
 
@@ -1364,10 +1346,8 @@ fn module_row(m: &Module, seen: &Seen, scans: &Scans, c: &Ctl) -> ModuleRow {
         0
     };
     let (status, tone, status_help) = main_state(m, seen, &missing, scans, c);
-    let missing_size: u64 = missing
-        .iter()
-        .map(|p| p.incomplete_files(scans.dir()).iter().map(|f| f.size).sum::<u64>())
-        .sum();
+    let plan = emberwick_models::groups::install_plan(m, &followed, scans);
+    let plan_size = emberwick_models::groups::plan_size(&plan, scans);
     let busy = c.jobs.contains_key(m.id);
     let (progress, progress_text) = c.module_progress.get(m.id).cloned().unwrap_or_default();
     ModuleRow {
@@ -1385,11 +1365,11 @@ fn module_row(m: &Module, seen: &Seen, scans: &Scans, c: &Ctl) -> ModuleRow {
         installed,
         enabled,
         switch_help: m.switch_help().into(),
-        downloadable: !installed,
+        downloadable: !installed && !plan.is_empty(),
         install_text: tr!(
-            "Installieren ({size})",
-            "Install ({size})",
-            size = human_size(missing_size)
+            "Installieren … ({size})",
+            "Install… ({size})",
+            size = human_size(plan_size)
         )
         .into(),
         removable: present > 0 || (m.id == "index" && (!seen.folders.is_empty() || index_bytes > 0)),
@@ -1700,13 +1680,15 @@ fn cancel(id: &str) {
 
 fn set_package_row(id: &str, update: impl FnOnce(&mut PackageRow)) {
     with(|c| {
-        for i in 0..c.packages.row_count() {
-            if let Some(mut row) = c.packages.row_data(i)
-                && row.id == id
-            {
-                update(&mut row);
-                c.packages.set_row_data(i, row);
-                return;
+        for rows in &c.group_rows {
+            for i in 0..rows.row_count() {
+                if let Some(mut row) = rows.row_data(i)
+                    && row.id == id
+                {
+                    update(&mut row);
+                    rows.set_row_data(i, row);
+                    return;
+                }
             }
         }
     });
@@ -1757,42 +1739,15 @@ fn open_folder(dir: &std::path::Path) -> bool {
     r.0 as usize > 32
 }
 
+/// "Installieren …" on the overview or a module page: the page Models at the module's
+/// group, with the confirmation (`docs/ui-plan.md`, 7.6).
 fn ask_install(ui: &ManagerWindow, id: &str) {
-    let Some(m) = Module::by_id(id) else { return };
-    let config = with(|c| c.followed()).unwrap_or_default();
-    let dir = emberwick_core::paths::models_dir();
-    let terms: Vec<String> = m
-        .missing(&config, &dir)
-        .iter()
-        .filter_map(|(p, _)| p.terms.as_ref().map(|t| t.note.get().to_string()))
-        .collect();
-    if terms.is_empty() {
-        install(ui, id);
-        return;
-    }
-    confirm(
-        ui,
-        &tr!("{name} installieren?", "Install {name}?", name = m.name()),
-        &terms.join("\n\n"),
-        tr!("Herunterladen", "Download"),
-        &format!("install:{id}"),
-    );
+    models::install_target(ui, Target::Module(id_of(id)));
 }
 
-/// Downloads the packages the module needs with these settings.
-fn install(ui: &ManagerWindow, id: &str) {
-    if demo_only(ui) {
-        return;
-    }
-    let Some(m) = Module::by_id(id) else { return };
-    let config = with(|c| c.followed()).unwrap_or_default();
-    let dir = emberwick_core::paths::models_dir();
-    let packages: Vec<&'static Package> = m
-        .missing(&config, &dir)
-        .into_iter()
-        .map(|(p, _)| p)
-        .collect();
-    download(ui, &packages, Some(m.id));
+/// The module id as the manifest spells it, for a target that outlives the string.
+fn id_of(id: &str) -> &'static str {
+    Module::by_id(id).map_or("", |m| m.id)
 }
 
 /// Downloads `packages` one after another; `module` shows the progress on its card.
@@ -1801,8 +1756,22 @@ fn download(ui: &ManagerWindow, packages: &[&'static Package], module: Option<&'
         return;
     }
     let job = module.unwrap_or(packages[0].id);
+    // Everything the download writes, requirements included: a file already on its way with
+    // another download is not fetched twice at once.
+    let mut ids: Vec<&'static str> = packages.iter().flat_map(|p| p.with_requirements()).map(|p| p.id).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    if with(|c| ids.iter().any(|id| c.jobs.contains_key(*id))).unwrap_or(true) {
+        return;
+    }
     let Some(cancel) = start_job(job) else { return };
     let packages: Vec<&'static Package> = packages.to_vec();
+    // The rows of a module's packages cancel the module's download.
+    with(|c| {
+        for id in &ids {
+            c.jobs.entry(id.to_string()).or_insert_with(|| cancel.clone());
+        }
+    });
     for p in &packages {
         set_package_row(p.id, |r| {
             r.state = DOWNLOADING;
@@ -1873,6 +1842,9 @@ fn download(ui: &ManagerWindow, packages: &[&'static Package], module: Option<&'
         }
         let _ = weak.upgrade_in_event_loop(move |ui| {
             end_job(job);
+            for id in &ids {
+                end_job(id);
+            }
             match result {
                 Ok(()) => {
                     for p in &packages {
@@ -1954,12 +1926,7 @@ fn verify(ui: &ManagerWindow, id: &str) {
                     show_local(&ui);
                     set_package_row(pkg.id, |r| {
                         if r.state == COMPLETE {
-                            r.status = tr!(
-                                "{s} · Prüfsummen stimmen",
-                                "{s} · Checksums match",
-                                s = r.status
-                            )
-                            .into();
+                            r.status = tr!("Prüfsummen stimmen", "Checksums match").into();
                         }
                     });
                 }

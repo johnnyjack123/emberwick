@@ -22,9 +22,10 @@ export struct ModuleRow {
     enabled: bool,
     // What "Aus" means for this module.
     switch-help: string,
-    // Something to download for "Installieren".
+    // Something to download for "Installieren …", which opens the page Models at the
+    // module's group with the confirmation.
     downloadable: bool,
-    // "Installieren (210 MB)"
+    // "Installieren … (210 MB)"
     install-text: string,
     // Something to remove for "Deinstallieren", and what that deletes.
     removable: bool,
@@ -37,23 +38,48 @@ export struct ModuleRow {
     idle-help: string,
 }
 
-// state: 0 complete, 1 missing, 2 incomplete, 3 downloading, 4 verifying, 5 failed.
+// A package in its module's group on the page Models.
+// state: 0 complete, 1 missing, 2 incomplete, 3 downloading, 4 verifying, 5 failed,
+// 6 removing.
 export struct PackageRow {
     id: string,
     name: string,
     purpose: string,
+    // What a download fetches, for its button: "155 MB".
     size: string,
+    // "155 MB inkl. Audio-Decoder (Pocket TTS) · Quelle: … · Lizenz: … · Sprachen: …";
+    // attribution stays visible, open licences such as CC BY 4.0 ask for it.
+    facts: string,
     state: int,
     status: string,
     terms: string,
-    // "Quelle: … · Lizenz: … · Sprachen: …"
-    credit: string,
     // Not online yet: no download button.
     published: bool,
     progress: float,
     // Whether it is needed and whether it is there: "In Verwendung", "Gebraucht für …".
     standing: string,
     standing-tone: int,
+    // "Entfernen" in the row (nothing needs it, or an optional voice) or only in the details.
+    removable: bool,
+    can-remove: bool,
+    // Details: what it shares with others, where it lies, its files.
+    note: string,
+    location: string,
+    files: string,
+    // A variant picked in its group (the embedding model): its index, else -1.
+    choice: int,
+}
+
+// The packages of one module on the page Models.
+export struct ModelGroupRow {
+    id: string,
+    title: string,
+    // "Installiert", "Englisch fehlt", "Nicht installiert", and its tone.
+    status: string,
+    tone: int,
+    packages: [PackageRow],
+    // Under the packages: "Ohne eigene Stimmen liest Windows mit seinen Stimmen vor."
+    note: string,
 }
 
 export struct LanguageRow {
@@ -146,6 +172,8 @@ export struct HintRow {
     severity: int,
     action: string,
     page: int,
+    // On the page Models: the group to show.
+    group: string,
 }
 
 export struct VoiceRow {
@@ -188,8 +216,11 @@ export global ManagerState {
     in property <string> dialog-text;
     in property <string> dialog-confirm;
     in property <string> dialog-action;
+    // A link under the text ("Lizenz lesen"), opened by `dialog-link-clicked(action)`.
+    in property <string> dialog-link;
     callback dialog-confirmed(string);
     callback dialog-cancelled();
+    callback dialog-link-clicked(string);
 
     public function go(page: int) {
         self.page = page;
@@ -231,9 +262,16 @@ export global ModulesState {
 export global ModelsState {
     // 0 EmbeddingGemma, 1 multilingual-e5.
     in property <int> embed-model;
-    in property <string> switch-note;
     in property <string> models-dir;
-    in property <[PackageRow]> packages;
+    // "Belegt 1,9 GB · frei 23 GB"
+    in property <string> storage;
+    // Files in the models folder that belong to no package, one per line.
+    in property <string> extra;
+    // Fixed order (groups::ORDER): Texterkennung, Spracherkennung, Sprachausgabe, Weckwort,
+    // Einbettungen, Fotosuche.
+    in property <[ModelGroupRow]> groups;
+    // A group to scroll to once the page shows it ("tts", "llm"); the page clears it.
+    in-out property <string> focus;
     // The languages the models should speak and understand, and what each module covers.
     in property <[LanguageRow]> languages;
     in property <string> languages-note;
@@ -242,8 +280,27 @@ export global ModelsState {
     callback download(string);
     callback cancel(string);
     callback verify(string);
+    callback remove(string);
     callback open-terms(string);
-    callback open-folder();
+    callback open-source(string);
+    // A package's folder, or the models folder for "".
+    callback open-folder(string);
+    callback rescan();
+
+    // The local language model (Foundry Local): its state, what it is, and what can be done.
+    in property <string> llm-status;
+    in property <int> llm-tone;
+    in property <string> llm-help;
+    in property <string> llm-facts;
+    in property <string> llm-note;
+    // 0 nothing (checking), 1 download, 2 installed, 3 Foundry missing, 4 only Foundry.
+    in property <int> llm-action;
+    in property <bool> llm-busy;
+    in property <bool> llm-cancellable;
+    callback llm-setup();
+    callback llm-cancel();
+    callback llm-check();
+    callback llm-remove();
 }
 
 export global ProgramsState {

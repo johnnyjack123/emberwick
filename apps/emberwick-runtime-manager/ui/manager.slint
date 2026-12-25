@@ -145,6 +145,8 @@ export component ManagerWindow inherits Window {
         title: ManagerState.dialog-title;
         text: ManagerState.dialog-text;
         confirm-text: ManagerState.dialog-confirm;
+        link-text: ManagerState.dialog-link;
+        link-clicked => { ManagerState.dialog-link-clicked(ManagerState.dialog-action); }
         confirmed => { ManagerState.dialog-confirmed(ManagerState.dialog-action); }
         cancelled => { ManagerState.dialog-cancelled(); }
     }

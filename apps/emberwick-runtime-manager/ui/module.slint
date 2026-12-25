@@ -298,7 +298,10 @@ component VoiceArea inherits VerticalLayout {
         alignment: start;
         PageLink {
             text: @tr("Eigene Stimmen je Sprache unter „Modelle“");
-            clicked => { ManagerState.go(ManagerState.page-models); }
+            clicked => {
+                ModelsState.focus = "tts";
+                ManagerState.go(ManagerState.page-models);
+            }
         }
     }
 }
@@ -429,7 +432,11 @@ export component ModulePage inherits ScrollView {
                         alignment: start;
                         PageLink {
                             text: @tr("Modelle");
-                            clicked => { ManagerState.go(ManagerState.page-models); }
+                            // Note search has no model of its own; it searches with the embeddings.
+                            clicked => {
+                                ModelsState.focus = m.id == "index" ? "embed" : m.id;
+                                ManagerState.go(ManagerState.page-models);
+                            }
                         }
                     }
                 }
@@ -509,7 +516,10 @@ export component ModulePage inherits ScrollView {
                 alignment: start;
                 PageLink {
                     text: @tr("Modell wählen unter „Modelle“");
-                    clicked => { ManagerState.go(ManagerState.page-models); }
+                    clicked => {
+                        ModelsState.focus = "embed";
+                        ManagerState.go(ManagerState.page-models);
+                    }
                 }
             }
         }

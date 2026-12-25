@@ -1,23 +1,33 @@
-// Modelle: the languages, the embedding model and every model package with download,
-// check and terms.
+// Modelle: every model package in the group of the module that owns it, with need ×
+// presence, download, check and removal; the languages that decide which voices are
+// needed; the local language model (Foundry Local). docs/ui-plan.md, 7.
 
 import { ScrollView, Button, ProgressIndicator, CheckBox } from "std-widgets.slint";
 import { Theme, Glyph } from "@fluent/theme.slint";
-import { IconButton, Card, Badge, SectionTitle } from "@fluent/widgets.slint";
-import { ModelsState, PackageRow } from "state.slint";
+import { IconButton, Card, SectionTitle } from "@fluent/widgets.slint";
+import { ModelsState, PackageRow, ModelGroupRow } from "state.slint";
 import { Tone, PageIntro } from "common.slint";
 
-component ModelChoice inherits Rectangle {
-    in property <string> title;
-    in property <string> text;
+component Help inherits Text {
+    font-size: 12px;
+    color: Theme.text-secondary;
+    wrap: word-wrap;
+}
+
+component Divider inherits Rectangle {
+    height: 1px;
+    background: Theme.divider;
+}
+
+// The circle of a variant the group picks one of (the embedding model).
+component Radio inherits Rectangle {
     in property <bool> selected;
+    in property <string> label;
     callback clicked();
-    border-radius: Theme.radius;
-    border-width: selected ? 2px : 1px;
-    border-color: selected ? Theme.accent : Theme.card-stroke;
-    background: touch.has-hover ? Theme.card-hover : Theme.card;
+    width: 20px;
+    height: 20px;
     accessible-role: button;
-    accessible-label: title;
+    accessible-label: label;
     accessible-item-selected: selected;
     accessible-action-default => { clicked(); }
     forward-focus: focus;
@@ -34,145 +44,314 @@ component ModelChoice inherits Rectangle {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
-    if focus.has-focus: Rectangle {
-        border-radius: Theme.radius;
-        border-width: 2px;
-        border-color: Theme.text;
+    Rectangle {
+        width: 18px;
+        height: 18px;
+        border-radius: 9px;
+        border-width: root.selected ? 5px : 1px;
+        border-color: root.selected ? Theme.accent : touch.has-hover || focus.has-focus ? Theme.text : Theme.text-secondary;
     }
+}
+
+component PackageLine inherits VerticalLayout {
+    in property <PackageRow> pkg;
+    // The group's variant in use, for groups with a choice.
+    in property <bool> chosen;
+    property <bool> busy: pkg.state == 3 || pkg.state == 4 || pkg.state == 6;
+    property <bool> expanded;
+    padding: 12px;
+    padding-left: 16px;
+    spacing: 8px;
     HorizontalLayout {
-        padding: 14px;
         spacing: 12px;
-        VerticalLayout {
+        if pkg.choice >= 0: VerticalLayout {
             alignment: start;
-            padding-top: 2px;
-            Rectangle {
-                width: 18px;
-                height: 18px;
-                border-radius: 9px;
-                border-width: root.selected ? 5px : 1px;
-                border-color: root.selected ? Theme.accent : Theme.text-secondary;
+            padding-top: 1px;
+            Radio {
+                label: pkg.name;
+                selected: root.chosen;
+                clicked => { ModelsState.choose-embed-model(pkg.choice); }
             }
         }
         VerticalLayout {
-            spacing: 2px;
             horizontal-stretch: 1;
-            Text {
-                text: root.title;
-                color: Theme.text;
-                font-weight: 600;
+            spacing: 2px;
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                // A long name and a long standing ("Gebraucht für Spracherkennung und
+                // Weckwort") next to three buttons would otherwise widen the page.
+                Text {
+                    text: pkg.name;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                }
+                if pkg.standing != "": Tone {
+                    text: pkg.standing;
+                    tone: pkg.standing-tone;
+                }
             }
-            Text {
-                text: root.text;
-                font-size: 12px;
-                color: Theme.text-secondary;
-                wrap: word-wrap;
+            Help {
+                text: pkg.purpose;
+            }
+            Help {
+                text: pkg.facts;
+            }
+            if pkg.status != "": Help {
+                text: pkg.status;
+                color: pkg.state == 5 ? Theme.critical : Theme.text-secondary;
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: end;
+            horizontal-stretch: 0;
+            if busy && pkg.state != 6: VerticalLayout {
+                alignment: center;
+                Button {
+                    text: @tr("Abbrechen");
+                    clicked => { ModelsState.cancel(pkg.id); }
+                }
+            }
+            if !busy && pkg.state != 0 && pkg.published: VerticalLayout {
+                alignment: center;
+                Button {
+                    text: pkg.state == 1 ? @tr("Herunterladen ({})", pkg.size) : @tr("Ergänzen");
+                    primary: true;
+                    clicked => { ModelsState.download(pkg.id); }
+                }
+            }
+            if !busy && pkg.state != 1: VerticalLayout {
+                alignment: center;
+                Button {
+                    text: @tr("Prüfen");
+                    clicked => { ModelsState.verify(pkg.id); }
+                }
+            }
+            if !busy && pkg.removable: VerticalLayout {
+                alignment: center;
+                Button {
+                    text: @tr("Entfernen");
+                    clicked => { ModelsState.remove(pkg.id); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                IconButton {
+                    glyph: expanded ? Glyph.chevron-down : Glyph.chevron-right;
+                    tooltip: expanded ? @tr("Details ausblenden") : @tr("Details anzeigen");
+                    width: 32px;
+                    clicked => { expanded = !expanded; }
+                }
+            }
+        }
+    }
+    if pkg.terms != "": HorizontalLayout {
+        spacing: 4px;
+        alignment: start;
+        Help {
+            text: pkg.terms;
+            vertical-alignment: center;
+        }
+        IconButton {
+            glyph: Glyph.open;
+            text: @tr("Bedingungen lesen");
+            height: 28px;
+            horizontal-stretch: 0;
+            clicked => { ModelsState.open-terms(pkg.id); }
+        }
+    }
+    if busy: ProgressIndicator {
+        height: 4px;
+        progress: pkg.progress;
+        indeterminate: pkg.progress <= 0;
+    }
+    if expanded: VerticalLayout {
+        spacing: 4px;
+        if pkg.note != "": Help {
+            text: pkg.note;
+            color: Theme.text;
+        }
+        Help {
+            text: @tr("Ort: {}", pkg.location);
+            wrap: char-wrap;
+        }
+        Help {
+            text: pkg.files;
+            font-family: Theme.mono;
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            alignment: start;
+            IconButton {
+                glyph: Glyph.folder;
+                text: @tr("Ordner öffnen");
+                height: 28px;
+                clicked => { ModelsState.open-folder(pkg.id); }
+            }
+            IconButton {
+                glyph: Glyph.open;
+                text: @tr("Quelle im Browser öffnen");
+                height: 28px;
+                clicked => { ModelsState.open-source(pkg.id); }
+            }
+            if !busy && pkg.can-remove && !pkg.removable: IconButton {
+                glyph: Glyph.delete;
+                text: @tr("Entfernen …");
+                height: 28px;
+                clicked => { ModelsState.remove(pkg.id); }
             }
         }
     }
 }
 
-component PackageCard inherits Card {
-    in property <PackageRow> pkg;
-    property <bool> busy: pkg.state == 3 || pkg.state == 4;
-    VerticalLayout {
-        padding: 16px;
-        spacing: 8px;
-        HorizontalLayout {
-            spacing: 16px;
-            VerticalLayout {
-                horizontal-stretch: 1;
-                spacing: 2px;
-                HorizontalLayout {
-                    spacing: 8px;
-                    alignment: start;
-                    Text {
-                        text: pkg.name;
-                        color: Theme.text;
-                        vertical-alignment: center;
-                        wrap: word-wrap;
-                    }
-                    if pkg.standing != "": Tone {
-                        text: pkg.standing;
-                        tone: pkg.standing-tone;
-                    }
-                    if !pkg.published && pkg.state != 0: Badge {
-                        text: @tr("noch nicht veröffentlicht");
-                    }
-                }
-                Text {
-                    text: pkg.purpose;
-                    font-size: 12px;
-                    color: Theme.text-secondary;
-                    wrap: word-wrap;
-                }
-                if pkg.status != "": Text {
-                    text: pkg.status;
-                    font-size: 12px;
-                    color: pkg.state == 5 ? Theme.critical : Theme.text-secondary;
-                    wrap: word-wrap;
-                }
-                Text {
-                    text: pkg.credit;
-                    font-size: 12px;
-                    color: Theme.text-secondary;
-                    wrap: word-wrap;
+component GroupHead inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> status;
+    in property <int> tone;
+    spacing: 12px;
+    alignment: start;
+    SectionTitle {
+        text: root.title;
+        vertical-alignment: center;
+    }
+    if root.status != "": VerticalLayout {
+        alignment: center;
+        Tone {
+            text: root.status;
+            tone: root.tone;
+        }
+    }
+}
+
+component GroupView inherits VerticalLayout {
+    in property <ModelGroupRow> group;
+    padding-top: 20px;
+    spacing: 8px;
+    GroupHead {
+        title: group.title;
+        status: group.status;
+        tone: group.tone;
+    }
+    if group.packages.length > 0: Card {
+        VerticalLayout {
+            for p[i] in group.packages: VerticalLayout {
+                if i > 0: Divider { }
+                PackageLine {
+                    pkg: p;
+                    chosen: p.choice == ModelsState.embed-model;
                 }
             }
+        }
+    }
+    if group.note != "": Help {
+        text: group.note;
+    }
+}
+
+component LlmGroup inherits VerticalLayout {
+    padding-top: 20px;
+    spacing: 8px;
+    GroupHead {
+        title: @tr("Lokales Sprachmodell");
+        status: ModelsState.llm-status;
+        tone: ModelsState.llm-tone;
+    }
+    Card {
+        VerticalLayout {
+            padding: 12px;
+            padding-left: 16px;
+            spacing: 8px;
             HorizontalLayout {
-                spacing: 6px;
-                alignment: end;
-                horizontal-stretch: 0;
-                if !busy && pkg.state != 0 && pkg.published: VerticalLayout {
+                spacing: 12px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 2px;
                     alignment: center;
-                    Button {
-                        text: pkg.state == 1 ? @tr("Herunterladen ({})", pkg.size) : @tr("Ergänzen");
-                        primary: true;
-                        clicked => { ModelsState.download(pkg.id); }
+                    Text {
+                        text: "Phi-4-mini";
+                        color: Theme.text;
+                    }
+                    Help {
+                        text: ModelsState.llm-facts;
+                    }
+                    if ModelsState.llm-help != "": Help {
+                        text: ModelsState.llm-help;
+                        color: ModelsState.llm-tone == 3 ? Theme.critical : Theme.text-secondary;
                     }
                 }
-                if busy: VerticalLayout {
-                    alignment: center;
-                    Button {
-                        text: @tr("Abbrechen");
-                        clicked => { ModelsState.cancel(pkg.id); }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: end;
+                    horizontal-stretch: 0;
+                    if ModelsState.llm-busy && ModelsState.llm-cancellable: VerticalLayout {
+                        alignment: center;
+                        Button {
+                            text: @tr("Abbrechen");
+                            clicked => { ModelsState.llm-cancel(); }
+                        }
                     }
-                }
-                if !busy && pkg.state != 1: VerticalLayout {
-                    alignment: center;
-                    Button {
-                        text: @tr("Prüfen");
-                        clicked => { ModelsState.verify(pkg.id); }
+                    if !ModelsState.llm-busy && (ModelsState.llm-action == 1 || ModelsState.llm-action == 4): VerticalLayout {
+                        alignment: center;
+                        Button {
+                            text: @tr("Herunterladen …");
+                            primary: true;
+                            clicked => { ModelsState.llm-setup(); }
+                        }
+                    }
+                    if !ModelsState.llm-busy && ModelsState.llm-action == 3: VerticalLayout {
+                        alignment: center;
+                        Button {
+                            text: @tr("Foundry installieren …");
+                            primary: true;
+                            clicked => { ModelsState.llm-setup(); }
+                        }
+                    }
+                    if !ModelsState.llm-busy && (ModelsState.llm-action == 2 || ModelsState.llm-action == 4): VerticalLayout {
+                        alignment: center;
+                        Button {
+                            text: @tr("Prüfen");
+                            clicked => { ModelsState.llm-check(); }
+                        }
+                    }
+                    if !ModelsState.llm-busy && ModelsState.llm-action == 2: VerticalLayout {
+                        alignment: center;
+                        Button {
+                            text: @tr("Entfernen");
+                            clicked => { ModelsState.llm-remove(); }
+                        }
                     }
                 }
             }
-        }
-        if pkg.terms != "": HorizontalLayout {
-            spacing: 4px;
-            alignment: start;
-            Text {
-                text: pkg.terms;
-                font-size: 12px;
-                color: Theme.text-secondary;
-                vertical-alignment: center;
-                wrap: word-wrap;
-            }
-            IconButton {
-                glyph: Glyph.open;
-                text: @tr("Bedingungen lesen");
-                height: 28px;
-                horizontal-stretch: 0;
-                clicked => { ModelsState.open-terms(pkg.id); }
+            if ModelsState.llm-busy: ProgressIndicator {
+                height: 4px;
+                indeterminate: true;
             }
         }
-        if busy: ProgressIndicator {
-            height: 4px;
-            progress: pkg.progress;
-            indeterminate: pkg.progress <= 0;
-        }
+    }
+    Help {
+        text: ModelsState.llm-note;
     }
 }
 
 export component ModelsPage inherits ScrollView {
+    // Puts a group's heading at the top, as far as the page reaches.
+    function scroll-to(id: string) {
+        let y = id == "ocr" ? g0.y : id == "stt" ? g1.y : id == "tts" ? g2.y : id == "wakeword" ? g3.y : id == "embed" ? g4.y : id == "photos" ? g5.y : id == "llm" ? llm.y : 0px;
+        self.content-y = min(0px, max(self.visible-height - self.content-height, 8px - y));
+    }
+
+    // Once the groups are laid out: `focus` arrives with the page (`--install`, "Modelle ›").
+    Timer {
+        interval: 60ms;
+        running: ModelsState.focus != "";
+        triggered => {
+            root.scroll-to(ModelsState.focus);
+            ModelsState.focus = "";
+        }
+    }
+
     VerticalLayout {
         padding: 32px;
         padding-top: 24px;
@@ -180,83 +359,104 @@ export component ModelsPage inherits ScrollView {
         alignment: start;
         PageIntro {
             title: @tr("Modelle");
-            text: @tr("Die Modelle laufen auf diesem Gerät. Downloads werden vor der Verwendung mit SHA-256 geprüft.");
-        }
-        SectionTitle {
-            text: @tr("Sprachen");
-        }
-        Text {
-            text: @tr("Die Sprachen, in denen die Modelle sprechen und verstehen sollen. Zum Vorlesen gibt es je Sprache eigene Stimmen; wechselt eine Antwort die Sprache, liest jede Stimme ihre Sätze.");
-            font-size: 12px;
-            color: Theme.text-secondary;
-            wrap: word-wrap;
+            text: @tr("Alle Modelle laufen auf diesem Gerät und werden vor der Verwendung mit SHA-256 geprüft.");
         }
         HorizontalLayout {
-            spacing: 24px;
-            alignment: start;
-            for l in ModelsState.languages: CheckBox {
-                text: l.name;
-                checked: l.selected;
-                toggled => { ModelsState.set-language(l.code, self.checked); }
+            spacing: 16px;
+            Text {
+                text: @tr("Deine Sprachen");
+                width: 128px;
+                color: Theme.text-secondary;
+                vertical-alignment: center;
             }
-        }
-        Text {
-            text: ModelsState.languages-note;
-            font-size: 12px;
-            color: Theme.text-secondary;
-            wrap: word-wrap;
-        }
-        SectionTitle {
-            text: @tr("Modell der Einbettungen");
-        }
-        HorizontalLayout {
-            spacing: 8px;
-            ModelChoice {
+            HorizontalLayout {
+                spacing: 24px;
+                alignment: start;
                 horizontal-stretch: 1;
-                title: "EmbeddingGemma 300M";
-                text: @tr("Findet mehr, auch über Sprachgrenzen hinweg. Etwa 15 Minuten für 2.000 Notizen.");
-                selected: ModelsState.embed-model == 0;
-                clicked => { ModelsState.choose-embed-model(0); }
+                for l in ModelsState.languages: CheckBox {
+                    text: l.name;
+                    checked: l.selected;
+                    toggled => { ModelsState.set-language(l.code, self.checked); }
+                }
             }
-            ModelChoice {
-                horizontal-stretch: 1;
-                title: "multilingual-e5-small";
-                text: @tr("Fünf- bis siebenmal schneller beim Indexieren, findet etwas weniger. Etwa 1 Minute für 2.000 Notizen.");
-                selected: ModelsState.embed-model == 1;
-                clicked => { ModelsState.choose-embed-model(1); }
-            }
-        }
-        Text {
-            text: ModelsState.switch-note;
-            font-size: 12px;
-            color: Theme.text-secondary;
-            wrap: word-wrap;
         }
         HorizontalLayout {
-            padding-top: 16px;
-            spacing: 8px;
+            padding-left: 144px;
+            Help {
+                text: @tr("Bestimmt, welche Sprachpakete gebraucht werden; wechselt eine Antwort die Sprache, liest jede Stimme ihre Sätze. Abwählen löscht nichts. {}", ModelsState.languages-note);
+            }
+        }
+        HorizontalLayout {
+            padding-top: 8px;
+            spacing: 16px;
+            Text {
+                text: @tr("Modellordner");
+                width: 128px;
+                color: Theme.text-secondary;
+            }
             VerticalLayout {
                 horizontal-stretch: 1;
-                alignment: center;
-                SectionTitle {
-                    text: @tr("Modellpakete");
-                }
+                spacing: 2px;
+                // Paths have few spaces; wrapping only at words made a long one widen the page.
                 Text {
                     text: ModelsState.models-dir;
-                    font-size: 12px;
-                    color: Theme.text-secondary;
+                    color: Theme.text;
                     wrap: char-wrap;
                 }
+                Help {
+                    text: ModelsState.storage;
+                }
             }
-            IconButton {
-                glyph: Glyph.folder;
-                text: @tr("Öffnen");
-                horizontal-stretch: 0;
-                clicked => { ModelsState.open-folder(); }
+            VerticalLayout {
+                alignment: start;
+                IconButton {
+                    glyph: Glyph.folder;
+                    text: @tr("Öffnen");
+                    height: 32px;
+                    horizontal-stretch: 0;
+                    clicked => { ModelsState.open-folder(""); }
+                }
+            }
+            VerticalLayout {
+                alignment: start;
+                IconButton {
+                    glyph: Glyph.refresh;
+                    text: @tr("Neu einlesen");
+                    height: 32px;
+                    horizontal-stretch: 0;
+                    clicked => { ModelsState.rescan(); }
+                }
             }
         }
-        for p in ModelsState.packages: PackageCard {
-            pkg: p;
+        // One instance per group, so the page can scroll to each.
+        g0 := GroupView {
+            group: ModelsState.groups[0];
+        }
+        g1 := GroupView {
+            group: ModelsState.groups[1];
+        }
+        g2 := GroupView {
+            group: ModelsState.groups[2];
+        }
+        g3 := GroupView {
+            group: ModelsState.groups[3];
+        }
+        g4 := GroupView {
+            group: ModelsState.groups[4];
+        }
+        g5 := GroupView {
+            group: ModelsState.groups[5];
+        }
+        llm := LlmGroup { }
+        if ModelsState.extra != "": VerticalLayout {
+            padding-top: 20px;
+            spacing: 4px;
+            SectionTitle {
+                text: @tr("Weitere Dateien im Modellordner");
+            }
+            Help {
+                text: ModelsState.extra;
+            }
         }
     }
 }

@@ -59,18 +59,6 @@ msgstr "Read the terms"
 msgid "Modelle"
 msgstr "Models"
 
-msgid "Die Modelle laufen auf diesem Gerät. Downloads werden vor der Verwendung mit SHA-256 geprüft."
-msgstr "The models run on this device. Downloads are checked with SHA-256 before they are used."
-
-msgid "Findet mehr, auch über Sprachgrenzen hinweg. Etwa 15 Minuten für 2.000 Notizen."
-msgstr "Finds more, also across languages. About 15 minutes for 2,000 notes."
-
-msgid "Fünf- bis siebenmal schneller beim Indexieren, findet etwas weniger. Etwa 1 Minute für 2.000 Notizen."
-msgstr "Indexes five to seven times faster, finds a little less. About 1 minute for 2,000 notes."
-
-msgid "Modellpakete"
-msgstr "Model packages"
-
 msgid "Öffnen"
 msgstr "Open"
 
@@ -136,14 +124,8 @@ msgstr "listening now"
 msgid "Ton entziehen"
 msgstr "Take back audio"
 
-msgid "noch nicht veröffentlicht"
-msgstr "not published yet"
-
 msgid "Sprachen"
 msgstr "Languages"
-
-msgid "Die Sprachen, in denen die Modelle sprechen und verstehen sollen. Zum Vorlesen gibt es je Sprache eigene Stimmen; wechselt eine Antwort die Sprache, liest jede Stimme ihre Sätze."
-msgstr "The languages the models should speak and understand. Reading aloud has its own voices per language; when an answer switches language, each voice reads its sentences."
 
 msgid "Übersicht"
 msgstr "Overview"
@@ -277,5 +259,50 @@ msgstr "No program has used a module since the runtime started, and none has bee
 msgid "verbunden"
 msgstr "connected"
 
-msgid "Modell der Einbettungen"
-msgstr "Embedding model"
+msgid "Alle Modelle laufen auf diesem Gerät und werden vor der Verwendung mit SHA-256 geprüft."
+msgstr "All models run on this device and are checked with SHA-256 before use."
+
+msgid "Deine Sprachen"
+msgstr "Your languages"
+
+msgid "Bestimmt, welche Sprachpakete gebraucht werden; wechselt eine Antwort die Sprache, liest jede Stimme ihre Sätze. Abwählen löscht nichts. {}"
+msgstr "Decides which language packages are needed; when an answer switches language, each voice reads its sentences. Deselecting deletes nothing. {}"
+
+msgid "Modellordner"
+msgstr "Models folder"
+
+msgid "Neu einlesen"
+msgstr "Scan again"
+
+msgid "Details anzeigen"
+msgstr "Show details"
+
+msgid "Details ausblenden"
+msgstr "Hide details"
+
+msgid "Entfernen"
+msgstr "Remove"
+
+msgid "Entfernen …"
+msgstr "Remove…"
+
+msgid "Herunterladen …"
+msgstr "Download…"
+
+msgid "Foundry installieren …"
+msgstr "Install Foundry…"
+
+msgid "Lokales Sprachmodell"
+msgstr "Local language model"
+
+msgid "Ordner öffnen"
+msgstr "Open folder"
+
+msgid "Ort: {}"
+msgstr "Location: {}"
+
+msgid "Quelle im Browser öffnen"
+msgstr "Open the source in the browser"
+
+msgid "Weitere Dateien im Modellordner"
+msgstr "Other files in the models folder"

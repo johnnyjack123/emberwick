@@ -4,7 +4,7 @@
 import { ScrollView, Button } from "std-widgets.slint";
 import { Theme, Glyph } from "@fluent/theme.slint";
 import { Icon, Card, InfoBar, SectionTitle } from "@fluent/widgets.slint";
-import { ManagerState, OverviewState, ModulesState, ModuleRow } from "state.slint";
+import { ManagerState, OverviewState, ModulesState, ModelsState, ModuleRow } from "state.slint";
 import { Tone, PageIntro, PageLink } from "common.slint";
 
 component ModuleLine inherits Rectangle {
@@ -121,7 +121,10 @@ export component OverviewPage inherits ScrollView {
             severity: h.severity;
             message: h.text;
             action: h.action;
-            action-clicked => { ManagerState.go(h.page); }
+            action-clicked => {
+                ModelsState.focus = h.group;
+                ManagerState.go(h.page);
+            }
         }
         SectionTitle {
             text: @tr("Module");

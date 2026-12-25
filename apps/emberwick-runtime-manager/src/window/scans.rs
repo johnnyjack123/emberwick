@@ -44,6 +44,13 @@ impl Scans {
     }
 }
 
+/// The page Models asks the same scans.
+impl emberwick_models::groups::Disk for Scans {
+    fn scan(&self, p: &'static Package) -> Scan {
+        self.of(p)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
