@@ -9,19 +9,46 @@ use std::sync::mpsc::Sender;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
+use emberwick_speech::SpeechError;
 use emberwick_speech::capture::{CaptureConfig, CaptureMsg, MicCapture, MicProcessing};
 
 /// From a source to the listener.
 pub enum Msg {
     /// 16 kHz mono, with the time its last sample was captured.
     Audio(Vec<f32>, SystemTime),
-    Error(String),
+    Error(Failure),
     /// A file source played to its end.
     Ended,
 }
 
+/// Why a source did not start or stopped.
+#[derive(Debug)]
+pub struct Failure {
+    pub message: String,
+    /// Windows' privacy settings keep the microphone closed.
+    pub denied: bool,
+}
+
+impl From<String> for Failure {
+    fn from(message: String) -> Self {
+        Failure {
+            message,
+            denied: false,
+        }
+    }
+}
+
+impl From<SpeechError> for Failure {
+    fn from(e: SpeechError) -> Self {
+        Failure {
+            denied: e == SpeechError::MicrophoneAccessDenied,
+            message: e.to_string(),
+        }
+    }
+}
+
 /// Starts delivering audio; dropping the returned guard stops it.
-pub type Factory = Arc<dyn Fn(Sender<Msg>) -> Result<Box<dyn Send>, String> + Send + Sync>;
+pub type Factory = Arc<dyn Fn(Sender<Msg>) -> Result<Box<dyn Send>, Failure> + Send + Sync>;
 
 /// Development and test override: a WAV file (or `silence`) instead of the microphone. An installed
 /// runtime removes every `EMBERWICK_*` variable at start, so it always records.
@@ -60,7 +87,7 @@ pub fn microphone() -> Factory {
         let capture = MicCapture::start(cfg, move |msg| {
             let _ = match msg {
                 CaptureMsg::Audio(a) => tx.send(Msg::Audio(a, SystemTime::now())),
-                CaptureMsg::Error(e) => tx.send(Msg::Error(e.to_string())),
+                CaptureMsg::Error(e) => tx.send(Msg::Error(e.into())),
                 CaptureMsg::Opened { device } => {
                     emberwick_core::info!("Weckwort: Mikrofon offen ({device})");
                     Ok(())
@@ -71,8 +98,7 @@ pub fn microphone() -> Factory {
                 }
                 CaptureMsg::Ended => Ok(()),
             };
-        })
-        .map_err(|e| e.to_string())?;
+        })?;
         Ok(Box::new(capture) as Box<dyn Send>)
     })
 }

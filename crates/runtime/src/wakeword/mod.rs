@@ -46,6 +46,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use emberwick_core::config::{Config, WakeSensitivity};
+use emberwick_core::privacy::{self, Blocker, Microphone};
 use emberwick_core::{info, tr, warn};
 use emberwick_runtime_client::protocol::{base64, code, method};
 use emberwick_runtime_client::wakeword as phrase;
@@ -139,6 +140,8 @@ enum Listen {
     Listening,
     Blocked(Block),
     Error,
+    /// Windows' privacy settings keep the microphone closed; the switch, if known.
+    Denied(Option<Blocker>),
     Ended,
 }
 
@@ -149,9 +152,13 @@ impl Listen {
             Listen::Listening => ("listening", None),
             Listen::Blocked(b) => ("paused", Some(b.id())),
             Listen::Error => ("error", None),
+            Listen::Denied(_) => ("error", Some("microphone_denied")),
             Listen::Ended => ("stopped", Some("source_ended")),
         };
         let mut v = json!({ "state": state, "reason": reason });
+        if let Listen::Denied(Some(b)) = self {
+            v["blocker"] = json!(b.id());
+        }
         if let Some(m) = message {
             v["message"] = json!(m);
         }
@@ -242,6 +249,10 @@ impl WakeWord {
         let mut v = inner.listen.json(None);
         v["subscriptions"] = json!(inner.subs.len());
         v["paused_by"] = json!(inner.pauses.len());
+        drop(inner);
+        if self.microphone {
+            v["microphone"] = microphone_json(privacy::microphone());
+        }
         v
     }
 
@@ -1346,7 +1357,16 @@ fn listen_loop(state: &Arc<State>) {
             subs.iter().map(|(id, c, ..)| (c.clone(), *id)).collect();
         let want = block.is_none() && !ended && retry_at.is_none_or(|t| Instant::now() >= t);
 
-        if want && source.is_none() {
+        let blocked = if want && source.is_none() && ww.microphone {
+            privacy::microphone().blocker()
+        } else {
+            None
+        };
+        if let Some(b) = blocked {
+            // Checked again in 10 s: the user may switch it on meanwhile.
+            retry_at = Some(Instant::now() + Duration::from_secs(10));
+            set_listen(ww, Listen::Denied(Some(b)), &notify, Some(&b.message()));
+        } else if want && source.is_none() {
             let cfg = state.reload_config();
             let warm = modules::check(ww.service.module, &cfg).and_then(|()| {
                 ww.service
@@ -1354,7 +1374,13 @@ fn listen_loop(state: &Arc<State>) {
                     .map(|_| ())
             });
             let (tx, rx) = channel();
-            let started = warm.and_then(|()| (ww.source)(tx).map_err(RpcError::unavailable));
+            let mut denied = false;
+            let started = warm.and_then(|()| {
+                (ww.source)(tx).map_err(|f| {
+                    denied = f.denied;
+                    RpcError::unavailable(f.message)
+                })
+            });
             match started {
                 Ok(guard) => {
                     ww.service.set_busy(true);
@@ -1386,7 +1412,8 @@ fn listen_loop(state: &Arc<State>) {
                 Err(e) => {
                     warn!("Weckwort: Zuhören geht nicht: {}", e.message);
                     retry_at = Some(Instant::now() + Duration::from_secs(10));
-                    set_listen(ww, Listen::Error, &notify, Some(&e.message));
+                    let l = if denied { Listen::Denied(None) } else { Listen::Error };
+                    set_listen(ww, l, &notify, Some(&e.message));
                 }
             }
         } else if !want && source.is_some() {
@@ -1467,12 +1494,13 @@ fn listen_loop(state: &Arc<State>) {
                 handle_events(state, &events, &chunk, gate, &active);
             }
             Ok(source::Msg::Error(e)) => {
-                warn!("Weckwort: Mikrofon: {e}");
+                warn!("Weckwort: Mikrofon: {}", e.message);
                 source = None;
                 detector = None;
                 ww.service.set_busy(false);
                 retry_at = Some(Instant::now() + Duration::from_secs(5));
-                set_listen(ww, Listen::Error, &notify, Some(&e));
+                let l = if e.denied { Listen::Denied(None) } else { Listen::Error };
+                set_listen(ww, l, &notify, Some(&e.message));
             }
             Ok(source::Msg::Ended) => {
                 ended = true;
@@ -1490,6 +1518,11 @@ fn listen_loop(state: &Arc<State>) {
     lock(&ww.ring).clear();
     state.changed();
     info!("Weckwort: Zuhören beendet (kein Abonnement)");
+}
+
+/// For `runtime.status`: `{"access":"allowed"|"ask"|"blocked","blocker":…}`.
+fn microphone_json(m: Microphone) -> Value {
+    json!({ "access": m.id(), "blocker": m.blocker().map(Blocker::id) })
 }
 
 /// 0…1 on a dB scale from -60 to -10 dBFS, for the level bar of the test mode.
@@ -1511,6 +1544,10 @@ fn set_listen(ww: &WakeWord, l: Listen, notify: &[(Arc<Conn>, u32)], message: Op
             Listen::Listening => info!("Weckwort: Mikrofon hört zu"),
             Listen::Blocked(b) => info!("Weckwort: Zuhören pausiert ({})", b.id()),
             Listen::Error => warn!("Weckwort: Fehler: {}", message.unwrap_or("")),
+            Listen::Denied(_) => warn!(
+                "Weckwort: Mikrofon in den Datenschutzeinstellungen gesperrt: {}",
+                message.unwrap_or("")
+            ),
             Listen::Ended | Listen::Stopped => info!("Weckwort: Zuhören angehalten"),
         }
         announce(notify, l, message);
@@ -1711,6 +1748,27 @@ mod tests {
                 .collect(),
             apps: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_closed_microphone_is_an_error_with_its_reason() {
+        let v = Listen::Denied(Some(Blocker::App)).json(Some("aus"));
+        assert_eq!(v["state"], "error");
+        assert_eq!(v["reason"], "microphone_denied");
+        assert_eq!(v["blocker"], "app");
+        assert_eq!(v["message"], "aus");
+        // Found out only when opening it: no switch to name.
+        let v = Listen::Denied(None).json(None);
+        assert_eq!(v["reason"], "microphone_denied");
+        assert!(v.get("blocker").is_none());
+        assert!(Listen::Error.json(None)["reason"].is_null());
+        let m = microphone_json(Microphone::Blocked(Blocker::DesktopApps));
+        assert_eq!(m, json!({ "access": "blocked", "blocker": "desktop_apps" }));
+        assert_eq!(microphone_json(Microphone::Allowed), json!({ "access": "allowed", "blocker": null }));
+        let f: source::Failure = emberwick_speech::SpeechError::MicrophoneAccessDenied.into();
+        assert!(f.denied && !f.message.is_empty());
+        let f: source::Failure = emberwick_speech::SpeechError::NoMicrophone.into();
+        assert!(!f.denied);
     }
 
     #[test]

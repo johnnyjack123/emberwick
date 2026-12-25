@@ -685,6 +685,17 @@ und die Rechenlast steigt je Weckwort ein wenig. Klingt ein neues Weckwort wie e
 - mit `only_on_ac` der Rechner am Netzteil hängt.
 
 Sonst ist das Mikrofon zu; die Laufzeit prüft die Bedingungen alle 2 s und meldet Wechsel mit `wakeword.state`.
+
+**Windows-Mikrofon:** Desktop-Programme fragt Windows nicht, bevor sie das Mikrofon öffnen; sperren die Schalter unter
+Einstellungen › Datenschutz und Sicherheit › Mikrofon den Zugriff, schlägt das Öffnen fehl. Die Laufzeit liest die
+Schalter vor dem Öffnen (nur lesend, `emberwick_core::privacy`) und erkennt die Sperre auch am Fehler beim Öffnen.
+Dann meldet sie `wakeword.state` `error` mit `reason: "microphone_denied"`, `message` sagt, welcher Schalter aus ist,
+und `blocker` nennt ihn, wenn er bekannt ist: `policy` (Gruppenrichtlinie), `device` („Zugriff auf das Mikrofon“ für
+das Gerät), `apps` („Apps den Zugriff auf das Mikrofon erlauben“), `app` (der Schalter des Programms in der Liste),
+`desktop_apps` („Desktop-Apps den Zugriff auf das Mikrofon erlauben“). Fehlt `blocker`, kam die Sperre erst beim
+Öffnen ans Licht. Die Laufzeit versucht es alle 10 s erneut und meldet `listening`, sobald der Nutzer den Zugriff
+erlaubt. Ein Programm zeigt dann einen Knopf, der `ms-settings:privacy-microphone` öffnet. Die Laufzeit ändert die
+Schalter nie. `runtime.status` meldet den Zustand auch ohne Abo (siehe unten).
 Solange sie zuhört, zeigt Windows das Mikrofon-Symbol in der Taskleiste, und unter Einstellungen › Datenschutz ›
 Mikrofon steht `emberwick-runtime.exe` als Programm, das gerade zuhört. Programme, die das Weckwort nutzen, sollen
 das dem Nutzer sagen. Das Abo hält die Laufzeit am Leben (kein Beenden nach 10 s), die Modelle bleiben geladen.
@@ -817,7 +828,18 @@ Die Schwelle folgt der Empfindlichkeit des Weckworts: 0,45 / 0,5 / 0,55 für `se
   Meldung. Nach einer Erkennung ruht dasselbe Abo 2 s.
 - `wakeword.state`: `{"subscription":1,"state":"listening"|"paused"|"stopped"|"error","reason":…,"message":…}`;
   `reason` bei `paused`: `paused` (eine Verbindung pausiert), `locked`, `screen_off`, `microphone_busy`, `battery`;
-  bei `stopped`: `revoked` (Zustimmung widerrufen), `deleted` (Weckwort gelöscht).
+  bei `stopped`: `revoked` (Zustimmung widerrufen), `deleted` (Weckwort gelöscht); bei `error`:
+  `microphone_denied` (Windows sperrt das Mikrofon, dazu `blocker`, siehe „Windows-Mikrofon“), sonst `null`.
+
+  ```json
+  {"jsonrpc":"2.0","method":"wakeword.state","params":{"subscription":1,"state":"error","reason":"microphone_denied",
+   "blocker":"app","message":"Emberwick ist in der Liste der Apps ausgeschaltet (Windows-Einstellungen › …)."}}
+  ```
+
+- In `runtime.status` steht unter `modules.wakeword.listening` derselbe Zustand ohne `subscription`, dazu
+  `subscriptions`, `paused_by` und, wenn die Laufzeit vom Mikrofon aufnimmt, `microphone`: was die Schalter von
+  Windows für die Laufzeit erlauben, `{"access":"allowed"|"ask"|"blocked","blocker":…}` (`ask`: Windows fragt beim
+  ersten Öffnen). So zeigt ein Programm die Sperre, bevor der Nutzer das Weckwort einschaltet.
 - `wakeword.score` (nur `test`): `{"subscription":1,"confidence":0.31,"gate":true,"level":0.4}` alle 80 ms, solange
   Sprache zu hören ist, sonst alle 400 ms; `level` ist der Pegel 0–1.
 - `wakeword.unsubscribe {subscription?}` beendet ein oder alle Abos dieser Verbindung (`{"removed":1}`); eine
