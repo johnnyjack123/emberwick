@@ -34,8 +34,8 @@ pub enum Models {
     /// wake word's feature models, which use the same voice activity detection:
     /// what the assistant needs. Once called `alle`, which it never was.
     Assistant,
-    /// Plus the embedding model of the semantic search (EmbeddingGemma, under the
-    /// Gemma Terms of Use).
+    /// Plus the embedding model the note search finds notes by meaning with
+    /// (EmbeddingGemma, under the Gemma Terms of Use).
     Search,
     /// Plus the photo model of the photo search (SigLIP 2, Apache 2.0).
     Photos,

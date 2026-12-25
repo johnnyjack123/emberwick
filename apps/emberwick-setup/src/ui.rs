@@ -198,13 +198,14 @@ impl Wizard {
                 tr!("Installieren", "Install"),
             ),
         };
-        // Models come later, in the app, next to the feature that needs them.
+        // Models come later, in the runtime's window; the app shows what each feature lacks.
         let intro = if self.models == Models::None && self.previous.is_none() {
             format!(
                 "{intro}\n\n{}",
                 tr!(
-                    "Modelle für Texterkennung, Spracheingabe und Suche lädst du danach in der App, bei der Funktion, die sie braucht.",
-                    "You download the models for text recognition, voice input and search later in the app, next to the feature that needs them."
+                    "Modelle lädst du später in {runtime} unter „Modelle“; die App zeigt bei jeder Funktion, was fehlt.",
+                    "You download models later in {runtime} under \"Models\"; the app shows for each feature what is missing.",
+                    runtime = emberwick_core::app::RUNTIME_DISPLAY_NAME
                 )
             )
         } else {
@@ -484,10 +485,10 @@ impl Wizard {
                 if self.models == Models::None {
                     lines.push(
                         tr!(
-                            "Die Modelle lädst du in der App: bei jeder Funktion oder alle zusammen auf der Seite „Modelle“.",
-                            "You download the models in the app: next to each feature, or all together on the \"Models\" page."
-                        )
-                        .into(),
+                            "Die Modelle lädst du in {runtime} unter „Modelle“.",
+                            "You download the models in {runtime} under \"Models\".",
+                            runtime = emberwick_core::app::RUNTIME_DISPLAY_NAME
+                        ),
                     );
                 }
                 for note in &out.model_notes {
@@ -756,8 +757,8 @@ pub fn terms(choice: Models) -> Option<&'static emberwick_models::Terms> {
 /// The note with its link, for a page with `links`.
 fn terms_link(t: &emberwick_models::Terms) -> String {
     tr!(
-        "Semantische Suche: {note} <a href=\"{url}\">Bedingungen lesen</a>",
-        "Semantic search: {note} <a href=\"{url}\">Read the terms</a>",
+        "Einbettungen: {note} <a href=\"{url}\">Bedingungen lesen</a>",
+        "Embeddings: {note} <a href=\"{url}\">Read the terms</a>",
         note = t.note,
         url = t.url
     )
