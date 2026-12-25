@@ -1088,7 +1088,12 @@ fn main_state(m: &Module, seen: &Seen, missing: &[&'static Package], scans: &Sca
             .iter()
             .map(|p| p.incomplete_files(scans.dir()).iter().map(|f| f.size).sum::<u64>())
             .sum();
-        if missing.iter().any(|p| scans.of(p).state == State::Incomplete) {
+        // Part of it on the disk, a file or a whole package: the rest completes it.
+        let partly = (m.required)(&c.followed())
+            .into_iter()
+            .filter_map(Package::by_id)
+            .any(|p| scans.of(p).state != State::Missing);
+        if partly {
             return (
                 tr!("Unvollständig", "Incomplete").into(),
                 CAUTION,
