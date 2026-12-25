@@ -513,7 +513,8 @@ fn modules_follow_their_switches() {
         (ocr["enabled"].as_bool(), ocr["loaded"].as_bool()),
         (Some(false), Some(false))
     );
-    assert!(ocr["problem"].as_str().unwrap().contains("abgeschaltet"));
+    let off = format!("{} ausgeschaltet", emberwick_core::app::RUNTIME_DISPLAY_NAME);
+    assert!(ocr["problem"].as_str().unwrap().contains(&off), "{ocr}");
     assert_eq!(status["modules"]["stt"]["enabled"], true);
 
     let list = c.call("runtime.modules", json!({})).unwrap();
