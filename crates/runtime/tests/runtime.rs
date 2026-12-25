@@ -1033,18 +1033,23 @@ fn speech_output_streams_queues_stops_and_writes_files() {
             .all(|v| v["language"].as_str().unwrap().starts_with("de"))
     );
 
-    // Streamed: the first part, then the rest.
+    // Streamed: the first part, then the rest, with the voice per language a program
+    // chose (a voice that is gone falls back to the automatic one).
     let t = Instant::now();
     let r = c
         .call(
             "tts.speak",
-            json!({ "text": "# Titel\n\nErster Satz. Zweiter Satz mit 3 °C.", "final": false }),
+            json!({
+                "text": "# Titel\n\nErster Satz. Zweiter Satz mit 3 °C.",
+                "final": false,
+                "voices": { "de": german, "en": "onecore:en-US:Niemand" },
+            }),
         )
         .unwrap();
     let u = r["utterance"].as_str().unwrap().to_string();
     c.call(
         "tts.append",
-        json!({ "utterance": u, "text": "\n\n- Punkt eins\n", "final": true }),
+        json!({ "utterance": u, "text": "\n\n- Punkt eins\n", "final": true, "voices": { "de": german } }),
     )
     .unwrap();
     let seen = until_done(&mut c, &u);

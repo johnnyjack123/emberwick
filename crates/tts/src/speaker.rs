@@ -148,6 +148,15 @@ impl PieceVoice {
     }
 }
 
+impl PieceVoice {
+    /// Chooses again for the next pieces, after the request's voices changed; the
+    /// language detected so far stays.
+    fn forget_voices(&mut self) {
+        self.voices.clear();
+        self.warned = false;
+    }
+}
+
 impl Default for PieceVoice {
     fn default() -> Self {
         Self::new()
@@ -251,6 +260,11 @@ enum Cmd {
         id: u64,
         text: String,
         last: bool,
+    },
+    Voices {
+        id: u64,
+        voice_de: Option<String>,
+        voice_en: Option<String>,
     },
     Cancel(u64),
     WarmUp,
@@ -379,6 +393,20 @@ impl Speaker {
             id,
             text: text.to_string(),
             last,
+        });
+        true
+    }
+
+    /// New voices for what utterance `id` has not synthesised yet; false if it is done or
+    /// stopping.
+    pub fn set_voices(&self, id: u64, voice_de: Option<String>, voice_en: Option<String>) -> bool {
+        if self.shared.stopping(id) {
+            return false;
+        }
+        self.send(Cmd::Voices {
+            id,
+            voice_de,
+            voice_en,
         });
         true
     }
@@ -518,6 +546,17 @@ fn synth_thread(
                 Cmd::Append { id, text, last } => {
                     if let Some(u) = queue.iter_mut().find(|u| u.id == id && !u.last) {
                         u.feed(&text, last);
+                    }
+                }
+                Cmd::Voices {
+                    id,
+                    voice_de,
+                    voice_en,
+                } => {
+                    if let Some(u) = queue.iter_mut().find(|u| u.id == id) {
+                        u.req.voice_de = voice_de;
+                        u.req.voice_en = voice_en;
+                        u.voice.forget_voices();
                     }
                 }
                 Cmd::Cancel(id) => {
@@ -903,6 +942,31 @@ mod tests {
                 "fake:de-DE:Bernd|OK."
             ]
         );
+    }
+
+    #[test]
+    fn new_voices_apply_to_what_is_not_spoken_yet() {
+        let r = rig(0, false);
+        let req = Request {
+            fallback: Some(Lang::De),
+            voice_de: Some("fake:de-DE:Bernd".into()),
+            ..Request::default()
+        };
+        let id = r.speaker.speak("Erster Satz.\n\n", false, req);
+        // The first piece is made once it sounds.
+        loop {
+            if let Ok(Event::Segment { .. }) = r.events.recv_timeout(Duration::from_secs(5)) {
+                break;
+            }
+        }
+        assert!(r.speaker.set_voices(id, Some("fake:de-DE:Anna".into()), None));
+        assert!(r.speaker.append(id, "Zweiter Satz.", true));
+        until_done(&r.events, id);
+        assert_eq!(
+            lock(&r.spoken).clone(),
+            ["fake:de-DE:Bernd|Erster Satz.", "fake:de-DE:Anna|Zweiter Satz."]
+        );
+        assert!(!r.speaker.set_voices(id, None, None), "done");
     }
 
     #[test]

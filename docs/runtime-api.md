@@ -532,8 +532,14 @@ steht im Text.“ Von Tabellen liest sie die ersten fünf Zeilen.
 **Sprache je Satz:** Ohne `lang` und `voice` erkennt die Laufzeit die Sprache jedes Satzes (deutsch oder
 englisch, an häufigen Wörtern und Buchstabenfolgen). Kurze Sätze, die das nicht verraten („OK.“, „Emberwick
 Runtime installieren.“), behalten die Sprache davor. Wechselt eine Antwort die Sprache, liest jeder Satz die Stimme
-seiner Sprache, bei eigenen Stimmen dieselbe (george bleibt george). Fehlt für eine Sprache jede Stimme, liest die
-der anderen Sprache. `lang` oder `voice` legen die Sprache für die ganze Ausgabe fest.
+seiner Sprache: die aus `voices`, sonst bei eigenen Stimmen dieselbe wie in der anderen Sprache (george bleibt
+george), sonst die automatische. Fehlt für eine Sprache jede Stimme, liest die der anderen Sprache. `lang` oder
+`voice` legen die Sprache für die ganze Ausgabe fest.
+
+**Welche Stimme spricht:** Die Laufzeit hat dafür keine Einstellung. Ein Programm schickt die Stimmen, die sein
+Nutzer gewählt hat, mit jeder Anfrage (`voices`, eine je Sprache). Ohne Angabe wählt die Laufzeit automatisch: die
+erste eigene Stimme der Sprache (george), sonst die Standardstimme von Windows. So hört jedes Programm ohne eigene
+Wahl dasselbe, und die Wahl eines Programms gilt nur für seine Ausgaben.
 
 Es spricht immer nur eine Stimme: Ausgaben aller Clients stellen sich hintereinander an. Eine Ausgabe
 („Utterance“, Id `u<Zahl>`) gehört der Verbindung, die sie gestartet hat. Nur diese bekommt ihre Notifications und
@@ -553,10 +559,10 @@ darf sie ergänzen oder stoppen; schließt die Verbindung, endet die Ausgabe.
 }}
 ```
 
-`defaults` ist die Stimme, die ohne `voice` spricht: die in den Einstellungen gewählte (`[tts] voice_de`,
-`voice_en`), sonst george, wenn das Paket der Sprache installiert ist, sonst die Standardstimme von Windows für
-diese Sprache, sonst eine bevorzugte (Katja, Zira). `null`, wenn für die Sprache keine Stimme installiert ist
-(Windows-Einstellungen › Zeit und Sprache › Sprache: Sprachpaket mit „Sprachausgabe“).
+`defaults` ist die Stimme, die ohne `voice` und `voices` spricht: george, wenn das Paket der Sprache installiert ist,
+sonst die Standardstimme von Windows für diese Sprache, sonst eine bevorzugte (Katja, Zira). `null`, wenn für die
+Sprache keine Stimme installiert ist (Windows-Einstellungen › Zeit und Sprache › Sprache: Sprachpaket mit
+„Sprachausgabe“).
 
 ### `tts.speak`
 
@@ -565,8 +571,9 @@ diese Sprache, sonst eine bevorzugte (Katja, Zira). `null`, wenn für die Sprach
 | `text` | Text | Markdown (Standard) oder Text; darf leer sein, wenn mit `tts.append` mehr folgt |
 | `format` | `"markdown"`/`"text"`, optional | `text`: keine Markdown-Auszeichnung, nur Absätze und Sätze |
 | `lang` | `"auto"`/`"de"`/`"en"`, optional | Standard `auto`: am Text erkannt, sonst die Sprache der App |
-| `voice` | Text, optional | Stimmen-Id aus `tts.voices`; legt auch die Sprache fest |
-| `rate` | Zahl 0,5–2, optional | Sprechtempo; Standard aus den Einstellungen (`[tts] rate`, Prozent). Eigene Stimmen werden zeitgestreckt (WSOLA), die Tonhöhe bleibt |
+| `voices` | Objekt, optional | Eine Stimme je Sprache: `{"de": id, "en": id}`, Ids aus `tts.voices`. Die Sprache wird weiter Satz für Satz erkannt, jeder Satz liest die Stimme seiner Sprache. Fehlt eine Sprache, ist sie `null` oder leer, wählt die Laufzeit automatisch. Eine Stimme, die nicht (mehr) installiert ist, gilt als nicht angegeben (die `tts.segment` nennen, wer liest); eine Stimme der falschen Sprache ergibt `-32602`. Andere Schlüssel werden übergangen |
+| `voice` | Text, optional | Stimmen-Id aus `tts.voices`; legt auch die Sprache fest und gilt vor `voices`. Unbekannt: `-32602` |
+| `rate` | Zahl 0,5–2, optional | Sprechtempo, Standard 1. Eigene Stimmen werden zeitgestreckt (WSOLA), die Tonhöhe bleibt |
 | `volume` | Zahl 0–1, optional | Standard 1 (die Systemlautstärke gilt zusätzlich) |
 | `final` | true/false, optional | Standard `true`. `false`: weiterer Text folgt mit `tts.append` |
 | `queue` | true/false, optional | Standard `false`: ersetzt laufende Ausgaben dieser Verbindung (sie enden mit `replaced`). `true`: stellt sich an |
@@ -575,7 +582,8 @@ diese Sprache, sonst eine bevorzugte (Katja, Zira). `null`, wenn für die Sprach
 Abspielen antwortet sofort mit der Id; das Vorlesen läuft danach und meldet sich mit Notifications:
 
 ```json
-{"jsonrpc":"2.0","id":6,"method":"tts.speak","params":{"text":"## Wetter\n\nMorgen wird es 9 °C. ","final":false}}
+{"jsonrpc":"2.0","id":6,"method":"tts.speak","params":{"text":"## Wetter\n\nMorgen wird es 9 °C. ","final":false,
+ "voices":{"de":"onecore:de-DE:Katja","en":"pocket:en-US:george"},"rate":1.1}}
 {"jsonrpc":"2.0","id":6,"result":{"utterance":"u3","load_ms":2}}
 {"jsonrpc":"2.0","method":"tts.segment","params":{"utterance":"u3","index":0,"text":"Wetter.","lang":"de",
  "voice":"onecore:de-DE:Katja","start_ms":0,"duration_ms":810}}
@@ -620,7 +628,7 @@ mitgelieferten.
 
 | Methode | Felder | Ergebnis |
 |---|---|---|
-| `tts.append` | `utterance`, `text`, `final` (Standard `false`) | `{"utterance":"u3"}`; `-32003`, wenn die Ausgabe schon zu Ende ist oder nicht dieser Verbindung gehört |
+| `tts.append` | `utterance`, `text`, `final` (Standard `false`), `voices` (optional, wie bei `tts.speak`: gilt ab dem nächsten noch nicht berechneten Satz) | `{"utterance":"u3"}`; `-32003`, wenn die Ausgabe schon zu Ende ist oder nicht dieser Verbindung gehört |
 | `tts.stop` | `utterance`, optional; ohne: alle Ausgaben dieser Verbindung | `{"stopped":1}` |
 | `tts.pause` / `tts.resume` | – | `{"paused":true}` bzw. `false`; hält die Stimme an (nur, wenn diese Verbindung etwas vorliest) |
 

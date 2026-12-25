@@ -17,7 +17,7 @@ use emberwick_core::config::Config;
 use emberwick_core::i18n::Lang;
 use emberwick_core::{info, tr};
 use emberwick_runtime_client::protocol::method;
-use emberwick_tts::{Event, Prosody, Reason, Request, Speaker, render};
+use emberwick_tts::{Event, Prosody, Reason, Request, Speaker, Voice, render};
 
 use super::rpc::{self, Params, RpcError};
 use super::server::Conn;
@@ -200,19 +200,13 @@ pub fn voices(state: &State, params: &Map<String, Value>) -> Result<Value, RpcEr
     let cfg = state.reload_config();
     modules::check(state.tts.service.module, &cfg)?;
     let all = emberwick_tts::voices().map_err(engine_error)?;
+    // What speaks without `voices`: there is no setting for it, so every program hears
+    // the same automatic choice.
     let mut defaults = Map::new();
     for lang in Lang::ALL {
-        let configured = cfg
-            .tts
-            .voice(lang)
-            .filter(|id| all.iter().any(|v| v.id.eq_ignore_ascii_case(id)))
-            .map(str::to_string);
-        let default = match configured {
-            Some(id) => Some(id),
-            None => emberwick_tts::default_voice(lang)
-                .map_err(engine_error)?
-                .map(|v| v.id),
-        };
+        let default = emberwick_tts::default_voice(lang)
+            .map_err(engine_error)?
+            .map(|v| v.id);
         defaults.insert(lang.code().into(), json!(default));
     }
     let voices: Vec<Value> = all
@@ -244,7 +238,57 @@ struct Speak<'a> {
     file: Option<std::path::PathBuf>,
 }
 
-fn parse_speak<'a>(p: &Params<'a>, cfg: &Config) -> Result<Speak<'a>, RpcError> {
+/// The installed voices, asked only when a request names one.
+type Installed<'f> = &'f dyn Fn() -> Result<Vec<Voice>, RpcError>;
+
+fn installed_voices() -> Result<Vec<Voice>, RpcError> {
+    emberwick_tts::voices().map_err(engine_error)
+}
+
+/// A voice per language from `voices` (`{"de": id, "en": id}`); `None` where the runtime
+/// chooses. A voice that is not installed (any more) is left to the automatic choice
+/// rather than failing the request: programs keep the user's choice across sessions,
+/// and a removed voice package must not silence them. Keys of other languages are
+/// ignored, so programs may already send them.
+fn parse_voices(p: &Params, installed: Installed) -> Result<Option<[Option<String>; 2]>, RpcError> {
+    if !p.has("voices") {
+        return Ok(None);
+    }
+    let v = p.object("voices")?;
+    let mut out: [Option<String>; 2] = [None, None];
+    let mut all: Option<Vec<Voice>> = None;
+    for (slot, lang) in out.iter_mut().zip([Lang::De, Lang::En]) {
+        let Some(id) = v.str(lang.code())?.map(str::trim).filter(|id| !id.is_empty()) else {
+            continue;
+        };
+        if all.is_none() {
+            all = Some(installed()?);
+        }
+        let found = all
+            .iter()
+            .flatten()
+            .find(|voice| voice.id.eq_ignore_ascii_case(id));
+        match found {
+            None => info!("Vorlesen: Stimme {id} nicht installiert, wähle automatisch"),
+            Some(voice) if voice.lang() != Some(lang) => {
+                return Err(RpcError::invalid_params(tr!(
+                    "„voices.{code}“: Die Stimme „{id}“ spricht nicht {lang}.",
+                    "\"voices.{code}\": the voice \"{id}\" doesn't speak {lang}.",
+                    code = lang.code(),
+                    id = id,
+                    lang = match lang {
+                        Lang::De => tr!("Deutsch", "German"),
+                        Lang::En => tr!("Englisch", "English"),
+                    }
+                )));
+            }
+            Some(voice) => *slot = Some(voice.id.clone()),
+        }
+    }
+    Ok(Some(out))
+}
+
+fn parse_speak<'a>(p: &Params<'a>, cfg: &Config, installed: Installed) -> Result<Speak<'a>, RpcError> {
     let Some(text) = p.str("text")? else {
         return Err(RpcError::invalid_params(tr!(
             "Parameter „text“ fehlt.",
@@ -263,21 +307,25 @@ fn parse_speak<'a>(p: &Params<'a>, cfg: &Config) -> Result<Speak<'a>, RpcError> 
         }
     };
     let mut lang = parse_lang(p)?;
+    // Without `voices` and `rate` the runtime chooses: the first own voice of each
+    // language, else Windows' default, at normal speed. It keeps no setting of its own
+    // for that; programs send what their user chose.
+    let [voice_de, voice_en] = parse_voices(p, installed)?.unwrap_or_default();
     let mut req = Request {
         lang,
         fallback: Some(emberwick_core::i18n::resolve(cfg.general.language)),
-        voice_de: cfg.tts.voice(Lang::De).map(str::to_string),
-        voice_en: cfg.tts.voice(Lang::En).map(str::to_string),
+        voice_de,
+        voice_en,
         prosody: Prosody {
             rate: p
                 .f32("rate", Prosody::MIN_RATE..=Prosody::MAX_RATE)?
-                .unwrap_or_else(|| cfg.tts.rate_factor()),
+                .unwrap_or(1.0),
             volume: p.f32("volume", 0.0..=1.0)?.unwrap_or(1.0),
         },
         plain,
     };
     if let Some(id) = p.str("voice")?.filter(|v| !v.trim().is_empty()) {
-        let voices = emberwick_tts::voices().map_err(engine_error)?;
+        let voices = installed()?;
         let Some(voice) = voices.iter().find(|v| v.id.eq_ignore_ascii_case(id.trim())) else {
             return Err(RpcError::invalid_params(tr!(
                 "Die Stimme „{id}“ ist nicht installiert (siehe tts.voices).",
@@ -356,7 +404,7 @@ pub fn speak(
 ) -> Result<Value, RpcError> {
     let cfg = state.reload_config();
     modules::check(state.tts.service.module, &cfg)?;
-    let s = parse_speak(&Params::new(params), &cfg)?;
+    let s = parse_speak(&Params::new(params), &cfg, &installed_voices)?;
     if let Some(path) = &s.file {
         // Through the module like any model request: the file shares the voices the
         // speaker has loaded, and they go after the idle time.
@@ -448,10 +496,12 @@ pub fn append(conn: &Conn, state: &State, params: &Map<String, Value>) -> Result
     let id = state.tts.owned(conn, utterance)?;
     let text = p.str("text")?.unwrap_or_default();
     let last = p.bool("final")?.unwrap_or(false);
-    let appended = state
-        .tts
-        .speaker()
-        .is_some_and(|s| s.append(id, text, last));
+    let voices = parse_voices(&p, &installed_voices)?;
+    let appended = state.tts.speaker().is_some_and(|s| {
+        // New voices apply to what is not spoken yet, so they go first.
+        let voiced = voices.is_none_or(|[de, en]| s.set_voices(id, de, en));
+        voiced && s.append(id, text, last)
+    });
     if !appended {
         return Err(RpcError::invalid_input(tr!(
             "„{utterance}“ ist schon zu Ende oder wird gestoppt.",
@@ -504,9 +554,105 @@ pub fn pause(conn: &Conn, state: &State, paused: bool) -> Result<Value, RpcError
 mod tests {
     use super::*;
 
+    fn voice(id: &str, language: &str, name: &str) -> Voice {
+        Voice {
+            id: id.into(),
+            engine: if id.starts_with("pocket:") { "pocket" } else { "onecore" },
+            language: language.into(),
+            name: name.into(),
+            gender: emberwick_tts::Gender::Unknown,
+        }
+    }
+
+    /// The voices of a machine with both local packages, independent of this one.
+    fn installed() -> Result<Vec<Voice>, RpcError> {
+        Ok(vec![
+            voice("pocket:de-DE:george", "de-DE", "George"),
+            voice("pocket:de-DE:vera", "de-DE", "Vera"),
+            voice("pocket:en-US:george", "en-US", "George"),
+            voice("onecore:de-DE:Katja", "de-DE", "Katja"),
+            voice("onecore:en-US:Zira", "en-US", "Zira"),
+        ])
+    }
+
     fn speak_params(v: Value) -> Result<Speak<'static>, RpcError> {
         let map: &'static Map<String, Value> = Box::leak(Box::new(v.as_object().unwrap().clone()));
-        parse_speak(&Params::new(map), &Config::default())
+        parse_speak(&Params::new(map), &Config::default(), &installed)
+    }
+
+    fn voices_of<'a>(s: &'a Speak<'_>) -> (Option<&'a str>, Option<&'a str>) {
+        (s.req.voice_de.as_deref(), s.req.voice_en.as_deref())
+    }
+
+    #[test]
+    fn without_voices_the_runtime_chooses() {
+        // Older clients send neither `voices` nor `rate`.
+        let s = speak_params(json!({ "text": "Hallo" })).unwrap();
+        assert_eq!(voices_of(&s), (None, None));
+        assert_eq!((s.req.lang, s.req.prosody.rate), (None, 1.0));
+        let s = speak_params(json!({ "text": "Hallo", "voices": {} })).unwrap();
+        assert_eq!(voices_of(&s), (None, None));
+        let s = speak_params(json!({ "text": "Hallo", "voices": { "de": null, "en": " " } })).unwrap();
+        assert_eq!(voices_of(&s), (None, None));
+    }
+
+    #[test]
+    fn voices_name_one_voice_per_language() {
+        let s = speak_params(json!({
+            "text": "Hallo",
+            "voices": { "de": "pocket:de-DE:vera", "en": "ONECORE:en-US:zira" },
+            "rate": 1.25,
+        }))
+        .unwrap();
+        // The installed spelling, whatever case the client used.
+        assert_eq!(voices_of(&s), (Some("pocket:de-DE:vera"), Some("onecore:en-US:Zira")));
+        assert_eq!(s.req.prosody.rate, 1.25);
+        let s = speak_params(json!({ "text": "Hi", "voices": { "en": "pocket:en-US:george", "fr": "x" } })).unwrap();
+        assert_eq!(voices_of(&s), (None, Some("pocket:en-US:george")));
+    }
+
+    #[test]
+    fn mixed_languages_keep_detecting_sentence_by_sentence() {
+        let s = speak_params(json!({
+            "text": "Morgen wird es warm. The forecast says 25 degrees.",
+            "voices": { "de": "pocket:de-DE:vera", "en": "onecore:en-US:Zira" },
+        }))
+        .unwrap();
+        // No fixed language: each sentence picks the voice of its own.
+        assert_eq!(s.req.lang, None);
+        assert_eq!(voices_of(&s), (Some("pocket:de-DE:vera"), Some("onecore:en-US:Zira")));
+        // `voice` still fixes the language and wins for it.
+        let s = speak_params(json!({
+            "text": "Hallo",
+            "voice": "onecore:de-DE:Katja",
+            "voices": { "de": "pocket:de-DE:vera", "en": "onecore:en-US:Zira" },
+        }))
+        .unwrap();
+        assert_eq!(s.req.lang, Some(Lang::De));
+        assert_eq!(voices_of(&s), (Some("onecore:de-DE:Katja"), Some("onecore:en-US:Zira")));
+    }
+
+    #[test]
+    fn an_unknown_voice_falls_back_but_a_wrong_one_fails() {
+        // Not installed (any more): the automatic voice speaks.
+        let s = speak_params(json!({
+            "text": "Hallo",
+            "voices": { "de": "pocket:de-DE:niemand", "en": "onecore:en-US:Zira" },
+        }))
+        .unwrap();
+        assert_eq!(voices_of(&s), (None, Some("onecore:en-US:Zira")));
+        for bad in [
+            json!({ "text": "x", "voices": { "de": "onecore:en-US:Zira" } }),
+            json!({ "text": "x", "voices": "pocket:de-DE:vera" }),
+            json!({ "text": "x", "voices": { "de": 3 } }),
+        ] {
+            let e = speak_params(bad.clone()).err().unwrap_or_else(|| panic!("{bad}"));
+            assert_eq!(e.code, emberwick_runtime_client::protocol::code::INVALID_PARAMS, "{bad}");
+        }
+        // The voices are only listed when a request names one.
+        let map = json!({ "text": "x" }).as_object().unwrap().clone();
+        let never = || -> Result<Vec<Voice>, RpcError> { panic!("listed voices") };
+        assert!(parse_speak(&Params::new(&map), &Config::default(), &never).is_ok());
     }
 
     #[test]
