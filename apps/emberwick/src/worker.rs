@@ -39,7 +39,10 @@ pub fn run(mode: WorkerMode, via: &str) -> i32 {
     if let Err(e) = process::set_eco_qos(false) {
         warn!("EcoQoS ließ sich nicht abschalten: {e}");
     }
-    let ipc = match Ipc::start(mode) {
+    // Offscreen snapshots have no window and run next to the user's own background
+    // process, which would take them for a live worker and send them its commands.
+    let offscreen = std::env::args().any(|a| a == "--snapshot");
+    let ipc = match Ipc::start(mode, !offscreen) {
         Ok(ipc) => ipc,
         Err(e) => {
             warn!("IPC-Fenster fehlgeschlagen: {e}");
@@ -73,9 +76,9 @@ pub struct Ipc {
 }
 
 impl Ipc {
-    /// Creates the window and registers it with the daemon. Without a daemon
-    /// (started by hand) the worker still runs.
-    pub fn start(mode: WorkerMode) -> windows::core::Result<Self> {
+    /// Creates the window and, with `register`, registers it with the daemon. Without a
+    /// daemon (started by hand) the worker still runs.
+    pub fn start(mode: WorkerMode, register: bool) -> windows::core::Result<Self> {
         let hwnd = win::create_window(
             mode.window_class(),
             w!(""),
@@ -84,6 +87,10 @@ impl Ipc {
             WINDOW_STYLE(0),
             Some(HWND_MESSAGE),
         )?;
+        if !register {
+            info!("Offscreen, nicht beim Hintergrundprozess angemeldet");
+            return Ok(Self { hwnd });
+        }
         match ipc::find_daemon() {
             Some(daemon) => match ipc::send(daemon, Some(hwnd), Command::WorkerReady(mode)) {
                 Ok(()) => info!("Beim Hintergrundprozess angemeldet"),
