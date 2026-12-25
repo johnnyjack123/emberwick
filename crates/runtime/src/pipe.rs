@@ -357,9 +357,9 @@ impl Plugs {
 
 /// Connects to the runtime's own pipe and marks the connection as its own.
 fn connect_own(name: &HSTRING) -> windows::core::Result<OwnedHandle> {
-    // fsguard: allow(the runtime's own named pipe, not a file)
     // SAFETY: valid name; the handle is owned from here on.
     let handle = OwnedHandle(unsafe {
+        // fsguard: allow(the runtime's own named pipe, not a file)
         CreateFileW(
             name,
             (GENERIC_READ | GENERIC_WRITE).0,
@@ -497,9 +497,9 @@ mod tests {
 
     /// Opens the pipe as a simple client does: once, without retrying when busy.
     fn open(name: &str) -> Result<OwnedHandle, WIN32_ERROR> {
-        // fsguard: allow(the test's named pipe, not a file)
         // SAFETY: valid name; the handle is owned from here on.
         unsafe {
+            // fsguard: allow(the test's named pipe, not a file)
             CreateFileW(
                 &HSTRING::from(name),
                 (GENERIC_READ | GENERIC_WRITE).0,
