@@ -620,7 +620,7 @@ pub fn field(path: &str) -> FieldOverride {
             ..o()
         },
         "ocr.engine" => FieldOverride {
-            label: Some(t("Verfahren", "Engine")),
+            label: Some(t("Texterkennung", "Text recognition")),
             help: Some(t(
                 "Gilt auch, wenn der Assistent den Bildschirm liest. PaddleOCR braucht das Modul \
                  Texterkennung (oben unter „Benötigte Module“); die Windows-Texterkennung ist in \

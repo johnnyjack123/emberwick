@@ -279,8 +279,8 @@ pub fn reload(ui: &AppWindow) {
                     tr!("Keine Unterhaltung passt zu dieser Suche.", "No conversation matches this search.")
                 } else {
                     tr!(
-                        "Noch keine Unterhaltungen. Gespräche mit dem Assistenten und der Bildschirmsuche erscheinen hier.",
-                        "No conversations yet. Your chats with the assistant and screen search appear here."
+                        "Noch keine Unterhaltungen. Gespräche mit dem Assistenten erscheinen hier, auch Fragen zu einem Bildschirmausschnitt.",
+                        "No conversations yet. Your chats with the assistant appear here, questions about part of the screen included."
                     )
                 }
                 .into(),
