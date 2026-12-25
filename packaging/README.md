@@ -9,7 +9,8 @@ Kontextmenü des Explorers von Windows 11 (siehe „Explorer-Kontextmenü“).
 
 | Datei | Zweck |
 |---|---|
-| `AppxManifest.xml` | Paket `Emberwick.App`, Herausgeber `CN=Emberwick`, Protokoll `emberwick-copilotkey`, Erweiterung `com.microsoft.windows.copilotkeyprovider`, Explorer-Kontextmenü (`windows.fileExplorerContextMenus` mit der COM-Klasse aus `emberwick_shell.dll`) |
+| `AppxManifest.xml` | Paket `Emberwick.App`, Herausgeber `CN=Emberwick`; Anwendung `App` (`emberwick.exe`) mit Protokoll `emberwick-copilotkey` und Erweiterung `com.microsoft.windows.copilotkeyprovider`, Anwendung `ContextMenu` mit dem Explorer-Kontextmenü (`windows.fileExplorerContextMenus` mit der COM-Klasse aus `emberwick_shell.dll`) |
+| `check-explorer-command.ps1` | Prüfung in der CI: Ein Rechtsklick im Explorer lässt den Hintergrundprozess leben (siehe „Vorfall 24.12.“); nur auf GitHub-Runnern |
 | `Assets/` | Paket-Logos, kopiert aus `icon/out/` (siehe `icon/README.md`, ebenso `apps/emberwick/res/emberwick.ico`) |
 | `Public/` | Pflichtordner der Erweiterung (`PublicFolder`) |
 | `register-dev.ps1` / `unregister-dev.ps1` | Registrierung im Entwicklermodus, ohne Signatur (entfernt auch die signierte Variante) |
@@ -47,7 +48,9 @@ Eintrag steht auch im klassischen Menü („Weitere Optionen anzeigen“).
   sondern in einen COM-Surrogat-Prozess je Klasse (`dllhost.exe /Processid:{CLSID}`, in Explorer steckt dafür
   `OOPContextMenuExt.dll`). Windows legt dafür einen „Desktop-AppX-Container“ des Pakets an (Ereignisanzeige
   *Microsoft-Windows-AppModel-Runtime/Admin*, Ereignisse 210/211/217); die Surrogate von PowerToys, Notepad, VS Code
-  usw. laufen auf diesem Rechner genauso. Ältere Builds laden die DLL in `explorer.exe`. Die DLL lädt in 3–10 ms
+  usw. laufen auf diesem Rechner genauso. Ältere Builds laden die DLL in `explorer.exe`. Der Surrogat läuft als die
+  Anwendung, unter der das Manifest die Klasse nennt; das ist deshalb eine eigene, `ContextMenu` (`AppListEntry="none"`),
+  nie `App`, als die `emberwick.exe` läuft (siehe „Vorfall 24.12.“). Die DLL lädt in 3–10 ms
   (Release-DLL 2,6 ms, Test `apps/emberwick-shell/tests/dll.rs` mit kaltem Dateicache 10 ms); Titel und Zustand
   kosten danach unter 1 ms (erster Titel mit Lesen der Einstellungen gut 1 ms), den Titel liest sie einmal pro Menü
   aus den Einstellungen. Sie startet keinen Thread und schreibt kein Protokoll.
@@ -71,24 +74,55 @@ Eintrag steht auch im klassischen Menü („Weitere Optionen anzeigen“).
   `emberwick_shell.dll.old` (dann `.1.old`, `.2.old` …) beiseite; die Deinstallation löscht sie beim nächsten
   Anmelden (HKCU `RunOnce`, Wert `EmberwickCleanup`; ein neues Setup davor nimmt ihn zurück).
 
-**Vorfall 24.12. (installierter Stand 0dbcfce).** Beim ersten Rechtsklick auf einen Ordner hing Explorer kurz; zur
-selben Zeit verschwanden Hintergrundprozess und Laufzeit ohne Protokollzeile, ohne Absturzbericht (keine Ereignisse
-1000/1001/1002, kein WER-Bericht) und ohne Panic. Die App blieb und startete die Laufzeit eine Sekunde später neu.
-Befund aus *AppModel-Runtime/Admin*: 11:50:40,572 Container für `Emberwick.App` angelegt, Prozess 35500 (dem
-Muster nach der Surrogat für `emberwick_shell.dll`) hinzugefügt; 11:50:41,707 Container zerstört. Die Laufzeit starb zwischen
-11:50:40,943 (letzte Zeile) und 11:50:41,945 (die App fand sie nicht mehr). Gestorben sind genau die Prozesse mit
-der Paket-Identität `Emberwick.App` (`emberwick.exe`: Hintergrundprozess und Laufzeit, beide bei PSM als
-Desktop-AppX-Prozesse angemeldet, Ereignisse 201/219); `emberwick-app.exe` hat keine Identität und lief weiter. Die
-Surrogate anderer Pakete laufen tagelang, unserer endete nach 1,1 s. Schluss: Windows hat beim Abbau des Containers
-alle Prozesse des Pakets beendet, von außen (`TerminateProcess`, daher keine Spur in unseren Protokollen). Ob der
-Surrogat zuerst hing (Explorer gab auf) oder nach dem Menü regulär endete, lässt sich nachträglich nicht trennen;
-ein Rechtsklick zum Nachprüfen ist auf diesem Rechner tabu. Gegenmaßnahmen: das Menü fragt den Explorer nicht mehr
+**Vorfall 24.12. (installierter Stand 0dbcfce, wieder um 14:15 und am 25.12. um 00:37 mit 0.1.1).** Beim
+Rechtsklick auf einen Ordner hing Explorer kurz; zur selben Zeit verschwanden Hintergrundprozess und Laufzeit ohne
+Protokollzeile, ohne Absturzbericht (keine Ereignisse 1000/1001/1002, kein WER-Bericht) und ohne Panic. Die App
+blieb (sie hat keine Paket-Identität) und startete die Laufzeit eine Sekunde später neu. *AppModel-Runtime/Admin*
+zeigte jedes Mal dasselbe: Container für `Emberwick.App` angelegt (210), der Surrogat hinzugefügt (211), 1,1 s
+später Container zerstört (217); am 24.12. um 14:15:15,951 zerstört, Hintergrundprozess um 14:15:15,956 mit Exit-Code
+1 beendet. Die Surrogate anderer Pakete laufen tagelang, unserer endete nach 1,1 s.
+
+*Ursache*, auf GitHub-Runnern nachgestellt (25.12., `windows-11-arm` mit Windows 11 Enterprise 25H2, Build
+26200.10251, und `windows-latest` mit Windows Server 2025, Build 26100.34034; Paket mit Wegwerf-Zertifikat für die
+Programme von 0.1.1, Klasse mit `CoCreateInstance(CLSCTX_LOCAL_SERVER)` erzeugt wie von Explorer): Windows startet den
+Surrogat als die *Anwendung*, unter der das Manifest die COM-Klasse nennt. Das war `App`, also dieselbe Anwendung,
+als die `emberwick.exe` über ihr `<msix>`-Element läuft (Hintergrundprozess, Laufzeit, Launcher). Läuft davon
+einer, scheitert die Aktivierung nach gut 1 s mit `E_ACCESSDENIED` (0x80070005), Windows baut den Container ab und
+beendet dabei jeden Prozess der Anwendung `App`, von außen und mit Exit-Code 1. Der Eintrag fehlt dann auch im Menü
+(auf dem x64-Runner fehlten im Ordner-Menü mit ihm alle Einträge aus Paketen, auch „Open in Terminal“). Läuft
+nichts von Emberwick, gelingt die Aktivierung, und der Container endet 5 s nach dem Freigeben folgenlos. Ein Beispiel
+vom ARM64-Runner (Kommando unter `App`, Hintergrundprozess läuft):
+
+```
+16:36:24.647 210 Created Desktop AppX container {7F435970-…} for package Emberwick.App_1.0.1.0_arm64__ka8g0gt6d0c2y.
+16:36:24.647 211 Added process 1544 to Desktop AppX container 7f435970-… for package Emberwick.App_…
+16:36:25.774      Hintergrundprozess beendet, Exit-Code 1 (CoCreateInstance: 0x80070005 nach 1242 ms)
+16:36:25.799 217 Destroyed Desktop AppX container {7F435970-…} for package Emberwick.App_…
+```
+
+| Manifest | Aktivierung (Hintergrundprozess läuft) | Hintergrundprozess | Launcher nach `Invoke` |
+|---|---|---|---|
+| 0.1.1: Kommando unter `App`, `packagedClassicApp` | `E_ACCESSDENIED` nach 1,2 s | beendet, Exit-Code 1 | – |
+| A: dazu ohne `uap10:RuntimeBehavior` an `com:Extension` | `E_ACCESSDENIED` nach 1,2 s | beendet, Exit-Code 1 | – |
+| B: eigene Anwendung `ContextMenu` im selben Paket | gelingt in 0,1–0,2 s | läuft | läuft |
+| C: eigenes Paket `Emberwick.ContextMenu` (mit und ohne `packagedClassicApp`) | gelingt | läuft | läuft |
+
+Beide Runner, jeweils auch mit beendetem Surrogat, während er ein Objekt hält (wie ein Absturz): unter B und C läuft
+der Hintergrundprozess weiter. Den Container legt Windows in jedem Fall an, auch ohne `packagedClassicApp` (wie für
+VS Code, dessen Manifest es nicht setzt); das Attribut ist also nicht die Ursache. Der Launcher, den `Invoke` aus dem
+Surrogat startet, läuft als `App` (sein eigenes `<msix>`-Element) und überlebt das Ende des Containers; einen
+`CREATE_BREAKAWAY_FROM_JOB` braucht er nicht.
+
+*Lösung:* B, die kleinste Änderung, die die Runner belegen: Das Kommando gehört der Anwendung `ContextMenu`
+(`AppListEntry="none"`, `Executable` wie `App` `emberwick.exe`, das aber weiter als `App` läuft). Paketname,
+Registrierung, Setup, Deinstallation, Entwickler-Skripte und das Aktualisieren einer bestehenden Installation bleiben,
+wie sie sind: Ein neues Setup aktualisiert `Emberwick.App` an Ort und Stelle, und der Klassenindex zeigt danach auf
+die neue Anwendung. Der Test `the_explorer_command_runs_apart_from_emberwick_exe` (`apps/emberwick-setup/src/appx.rs`)
+hält die Trennung im Manifest fest; `check-explorer-command.ps1` prüft sie im Job `setup` der CI auf beiden Runnern mit
+den gerade gebauten Programmen (siehe „CI“). Die Gegenmaßnahmen von damals bleiben: Das Menü fragt den Explorer nicht
 zurück (s. o.); die App startet einen fehlenden Hintergrundprozess und protokolliert, wann und mit welchem Exit-Code
-er endet; Clients protokollieren, wenn sie die Laufzeit neu starten; Panics landen im Protokoll. Offen, auf einem
-Testrechner zu prüfen: ob jedes Ende des Surrogats (auch ein reguläres nach dem Menü) die Paket-Prozesse mitnimmt,
-und ob `uap10:RuntimeBehavior="packagedClassicApp"` an `com:Extension` (das Beispiel von Microsoft setzt es nicht)
-den Container erst erzeugt. Falls ja, braucht die Laufzeit einen Start ohne Paket-Identität
-(`emberwick-runtime.exe`).
+er endet; Clients protokollieren, wenn sie die Laufzeit neu starten. Nicht auf einem Runner prüfbar: Explorer selbst
+auf Build 26300 (sein Menü kommt aus `OOPContextMenuExt.dll`); siehe „Prüfen im Explorer“.
 
 **Wann welches Menü.** Das Paket setzt voraus, dass der Rechner dem Zertifikat vertraut, und das braucht einmal
 Administratorrechte. Das Setup fragt dafür weiterhin nur, wenn die Copilot-Taste gewählt wird („ohne
@@ -109,9 +143,19 @@ Laufwerk als `"C:\"` übergibt, was die C-Laufzeit als `C:"` liest (der Launcher
 mit Attrappen (Auswahl, Hintergrund eines Ordners) und prüft die Kommandozeile, ohne etwas zu starten;
 `tests/dll.rs` lädt die gebaute DLL wie Explorer und misst. Die Registrierung zeigt `--dry-run` im Protokoll.
 
-**Prüfen im Explorer** (nach einer Installation mit Paket): Rechtsklick auf einen Ordner → „Mit Emberwick
-durchsuchen“ direkt im Menü; dasselbe auf freier Fläche in einem offenen Ordner; „Weitere Optionen anzeigen“ zeigt
-den Eintrag genau einmal; mehrere markierte Ordner, eine Datei, eine ZIP-Datei und „Dieser PC“ zeigen ihn nicht.
+**Prüfen mit Windows, ohne diesen Rechner:** `check-explorer-command.ps1` registriert das Paket auf einem GitHub-Runner
+mit einem Wegwerf-Zertifikat, startet den Hintergrundprozess aus dem Programmordner (mit Paket-Identität) und erzeugt
+die Klasse wie Explorer außerhalb des eigenen Prozesses: Titel und Zustand abfragen und freigeben (`menu`), dazu
+`Invoke` (`invoke`, der Launcher muss überleben), den Surrogat beenden, während er ein Objekt hält (`crash`), und das
+Ordner-Menü von Windows über `Shell.Application` (`shell`; nur der x64-Runner listet darin Befehle aus Paketen, die CI
+verlangt den Eintrag dort mit `-RequireShellMenu`). Nach jedem Szenario muss der Hintergrundprozess laufen; die
+Ereignisse 210/211/217 stehen in der Zusammenfassung des Laufs. Außerhalb von GitHub Actions bricht das Skript ab.
+
+**Prüfen im Explorer** (nach einer Installation mit Paket, bei laufendem Hintergrundprozess): Rechtsklick auf einen
+Ordner → „Mit Emberwick durchsuchen“ direkt im Menü; dasselbe auf freier Fläche in einem offenen Ordner; „Weitere
+Optionen anzeigen“ zeigt den Eintrag genau einmal; mehrere markierte Ordner, eine Datei, eine ZIP-Datei und „Dieser
+PC“ zeigen ihn nicht. Danach läuft `emberwick.exe` noch (Task-Manager), und *AppModel-Runtime/Admin* zeigt für den
+Container von `Emberwick.App` 210, 211 und etwa 5 s nach dem Menü 217, ohne dass `daemon.log` ein Ende meldet.
 
 ## Link für die Laufzeit (`emberwick-runtime:`)
 
@@ -138,9 +182,9 @@ Schlüssel, wenn sein Befehl in den Programmordner zeigt; `--dry-run` protokolli
   und `runFullTrust`, nicht in einem AppContainer, also liegen Pipe und Sperre (`Local\…`) im normalen Namensraum
   der Sitzung; `unvirtualizedResources` leitet weder Registry noch Dateien um; und den Namen nimmt die Laufzeit aus
   ihrem Token, nicht aus der geerbten Umgebung.
-- **Container:** Was der „Vorfall 24.12.“ oben beschreibt, gilt für eine über den Link gestartete Laufzeit genauso:
-  Baut Windows den Container des Pakets ab, endet auch sie. Ein Client, der danach keine Pipe findet, öffnet den
-  Link erneut.
+- **Container:** Der „Vorfall 24.12.“ oben traf eine über den Link gestartete Laufzeit genauso, denn auch sie läuft
+  als Anwendung `App`. Seit das Explorer-Kommando eine eigene Anwendung hat, berührt das Ende seines Containers sie
+  nicht mehr. Ein Client, der keine Pipe findet, öffnet den Link trotzdem erneut.
 - **Entwicklerstand:** `register-dev.ps1` und `register-signed.ps1` biegen nur das Paket um; der Link zeigt weiter
   auf den Programmordner des Setups und fehlt ohne Setup. Geprüft wird er ohne Registrierung:
   `cargo test -p emberwick-setup protocol` (Schlüssel, Befehl ohne Platzhalter, Probelauf ändert nichts).
@@ -365,7 +409,9 @@ je Architektur `tests` und `setup`.
   Linken jedes einzelnen Test-Binarys den Großteil der Zeit kostete. Die Zusammenfassung eines Laufs
   listet Zahl der Tests, fehlgeschlagene, mit `#[ignore]` ausgelassene und mangels Dateien
   übersprungene Tests.
-- `setup`: `build-setup.ps1` (Release-Profil wie lokal), `emberwick-setup*.exe` als Artefakt (7 Tage). Das
+- `setup`: `build-setup.ps1` (Release-Profil wie lokal), `emberwick-setup*.exe` als Artefakt (7 Tage), danach
+  `check-explorer-command.ps1` mit den gerade gebauten `emberwick.exe` und `emberwick_shell.dll` (siehe
+  „Explorer-Kontextmenü“, „Prüfen mit Windows“; etwa eine Minute). Das
   Setup entsteht also auch, wenn Tests fehlschlagen; der Lauf ist dann rot.
 
 Jeder Job hat seinen eigenen Cache. Ein neuer Lauf auf demselben Branch bricht den laufenden ab.
