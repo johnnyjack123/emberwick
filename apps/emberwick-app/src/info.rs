@@ -84,16 +84,7 @@ pub fn open_runtime_manager(ui: &AppWindow, args: &str) {
 
 /// The installed runtime manager, else the one next to this program (a build folder).
 pub fn spawn_runtime_manager(args: &str) -> Result<(), String> {
-    use emberwick_core::app;
-    let beside = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join(app::MANAGER_EXE_NAME)));
-    let exe = emberwick_runtime_client::registered_path(app::RUNTIME_REG_MANAGER)
-        .into_iter()
-        .chain(beside)
-        .find(|p| emberwick_core::files::probe(p) == Some(emberwick_core::files::Kind::File))
-        .ok_or_else(|| tr!("nicht installiert", "not installed").to_string())?;
-    emberwick_runtime_client::spawn_program(&exe, args, Default::default())
+    emberwick_runtime_client::spawn_manager(args)
         .map(|_| ())
         .map_err(|e| e.to_string())
 }

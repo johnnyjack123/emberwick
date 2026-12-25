@@ -107,6 +107,32 @@ fn spawn(exe: &Path, flags: PROCESS_CREATION_FLAGS) -> windows::core::Result<u32
     spawn_program(exe, app::ARG_RUNTIME, flags)
 }
 
+/// The runtime manager ("Emberwick Runtime"): the installer's registry value
+/// (`HKCU\Software\Emberwick\Runtime`, `Manager`), else `emberwick-runtime-manager.exe`
+/// next to the current program (development builds).
+pub fn manager_exe() -> Option<PathBuf> {
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join(app::MANAGER_EXE_NAME)));
+    registered_path(app::RUNTIME_REG_MANAGER)
+        .into_iter()
+        .chain(beside)
+        .find(|p| is_program(p))
+}
+
+/// Opens the runtime manager with `args` (`--page ocr`, `--install stt`) without waiting;
+/// a window that is open already takes the arguments over. Returns the process id;
+/// without a manager the error is [`std::io::ErrorKind::NotFound`].
+pub fn spawn_manager(args: &str) -> std::io::Result<u32> {
+    let exe = manager_exe().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            emberwick_core::tr!("nicht installiert", "not installed"),
+        )
+    })?;
+    Ok(spawn_program(&exe, args, PROCESS_CREATION_FLAGS(0))?)
+}
+
 /// Starts `exe` with `args` without waiting and without passing on handles; its
 /// working folder is its own. A console program gets no window. Returns the process id.
 pub fn spawn_program(
