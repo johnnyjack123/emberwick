@@ -306,19 +306,20 @@ Zustand der Laufzeit und ihrer Module. Lädt nichts.
       "name":"Texterkennung","state":"idle","installed":true,"enabled":true,"loaded":false,
       "engine":"paddle","active_requests":0,"idle_unload_s":60,"last_load_ms":null,
       "packages":[
-        {"id":"ocr","name":"Texterkennung (PP-OCRv5 mobile, lateinisch)","required":true,"state":"complete",
-         "size":12876261,"folder":"C:\\Users\\me\\AppData\\Local\\Emberwick\\models\\ocr","problems":[]}
+        {"id":"ocr","name":"Texterkennung (PP-OCRv5 mobile, lateinisch)","required":true,"requires":[],
+         "state":"complete","size":12876261,"folder":"C:\\Users\\me\\AppData\\Local\\Emberwick\\models\\ocr","problems":[]}
       ]
     },
     "stt":{
       "name":"Spracherkennung","state":"idle","installed":true,"enabled":true,"loaded":false,
       "engine":"parakeet","active_requests":0,"idle_unload_s":120,"last_load_ms":null,
       "packages":[
-        {"id":"vad","name":"Spracherkennung: Silero VAD","required":true,"state":"complete","size":2204103,"folder":"…","problems":[]},
-        {"id":"parakeet","name":"Spracherkennung: Parakeet TDT 0.6B v3 (int8)","required":true,"state":"complete",
-         "size":660163211,"folder":"…","problems":[]},
-        {"id":"whisper","name":"Spracherkennung: Whisper small (q8_0)","required":false,"state":"missing",
-         "size":264464607,"folder":"…","problems":["ggml-small-q8_0.bin fehlt"]}
+        {"id":"vad","name":"Spracherkennung: Silero VAD","required":true,"requires":[],"state":"complete",
+         "size":2204103,"folder":"…","problems":[]},
+        {"id":"parakeet","name":"Spracherkennung: Parakeet TDT 0.6B v3 (int8)","required":true,"requires":["vad"],
+         "state":"complete","size":660163211,"folder":"…","problems":[]},
+        {"id":"whisper","name":"Spracherkennung: Whisper small (q8_0)","required":false,"requires":["vad"],
+         "state":"missing","size":264464607,"folder":"…","problems":["ggml-small-q8_0.bin fehlt"]}
       ]
     }
   }
@@ -342,7 +343,9 @@ herunterladen.“). Ein Modul, das bereit ist, hat kein Feld `problem`.
 
 `memory` sind die privaten Bytes und das Working Set der Laufzeit. `packages` sind alle Modellpakete des Moduls;
 `required` sagt, ob es mit den aktuellen Einstellungen gebraucht wird (Spracherkennung: Silero VAD und entweder
-Parakeet oder Whisper). `state` meldet `loaded`/`loading` vorrangig: Ein gerade abgeschaltetes Modul kann noch kurz
+Parakeet oder Whisper). `requires` nennt die Pakete, ohne die ein Paket nicht läuft: Parakeet, Whisper und das Weckwort
+brauchen Silero VAD (`vad`), die Stimmen je Sprache den gemeinsamen Audio-Decoder (`tts-pocket-mimi`). Ein
+Installationswerkzeug lädt sie zuerst und entfernt sie erst mit dem letzten Paket, das sie braucht. `state` meldet `loaded`/`loading` vorrangig: Ein gerade abgeschaltetes Modul kann noch kurz
 `loaded` sein.
 
 ### `runtime.modules`

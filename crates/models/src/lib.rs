@@ -15,6 +15,7 @@
 pub mod download;
 pub mod http;
 pub mod modules;
+pub mod remove;
 
 use std::path::{Path, PathBuf};
 
@@ -64,6 +65,10 @@ pub struct Package {
     /// Whether the files are online at their URLs. Self-made packages are listed before
     /// their release is published; they can be checked and used, not downloaded.
     pub published: bool,
+    /// Packages it can't work without (the audio decoder all voices share, the voice
+    /// activity detector). [`download()`] fetches them first; [`removal_plan`] keeps them
+    /// while another package on disk still needs them.
+    pub requires: &'static [&'static str],
     pub files: &'static [ModelFile],
     pub in_use: fn(&Config) -> bool,
 }
@@ -215,6 +220,7 @@ pub static PACKAGES: &[Package] = &[
         terms: None,
         languages: Languages::Latin,
         published: true,
+        requires: &[],
         files: &[
             file!("ocr/PP-OCRv5_mobile_det_onnx/inference.onnx", 4_826_518, "a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d", HF_DET, "inference.onnx"),
             file!("ocr/PP-OCRv5_mobile_det_onnx/inference.yml", 903, "98069072e1b6b37d727fd9d9f11725faa46d6ea0de012f2ed26caea011c37699", HF_DET, "inference.yml"),
@@ -238,6 +244,7 @@ pub static PACKAGES: &[Package] = &[
         terms: None,
         languages: Languages::Independent,
         published: true,
+        requires: &[],
         files: &[file!("stt/silero-vad/silero_vad.onnx", 2_204_103, "f6f4407b41e05e277e7f5cfd9b9ae957b1dfe763c6076a934734c0b448e09b31", GH_SILERO, "src/silero_vad/data/silero_vad.onnx")],
         in_use: |_| true,
     },
@@ -259,6 +266,7 @@ pub static PACKAGES: &[Package] = &[
         terms: None,
         languages: Languages::Only(PARAKEET_LANGUAGES),
         published: true,
+        requires: &["vad"],
         files: &[
             file!("stt/parakeet-tdt-0.6b-v3-int8/nemo128.onnx", 138_778, "52a876971ab68a567d3654ae5790234601146ca2808381204e00fdc5b99a3c07", HF_PARAKEET, "nemo128.onnx"),
             file!("stt/parakeet-tdt-0.6b-v3-int8/encoder-model.int8.onnx", 636_386_400, "e8d4ad9e39f32d3fa75d7b688bd125fb9e4e471f84ef633254d8407982c80642", HF_PARAKEET, "encoder-model.int8.onnx"),
@@ -283,6 +291,7 @@ pub static PACKAGES: &[Package] = &[
         terms: None,
         languages: Languages::Many,
         published: true,
+        requires: &["vad"],
         files: &[file!("stt/whisper/ggml-small-q8_0.bin", 264_464_607, "49c8fb02b65e6049d5fa6c04f81f53b867b5ec9540406812c643f177317f779f", HF_WHISPER, "ggml-small-q8_0.bin")],
         in_use: |c| c.speech.engine == SpeechEngineKind::Whisper,
     },
@@ -301,6 +310,7 @@ pub static PACKAGES: &[Package] = &[
         terms: Some(GEMMA_TERMS),
         languages: Languages::Many,
         published: true,
+        requires: &[],
         files: &[
             file!("embed/embeddinggemma-300m/model_q4.onnx", 519_322, "ad1dfee81a70f7944b9b9d1cc6e48075b832881cf33fab2f2b248be78f3f0043", HF_GEMMA, "onnx/model_q4.onnx"),
             file!("embed/embeddinggemma-300m/model_q4.onnx_data", 196_725_760, "599962c3143b040de2dd05e5975be3e9091dd067cacc6a8f7186e3203bab9e02", HF_GEMMA, "onnx/model_q4.onnx_data"),
@@ -323,6 +333,7 @@ pub static PACKAGES: &[Package] = &[
         terms: None,
         languages: Languages::Many,
         published: true,
+        requires: &[],
         files: &[
             file!("embed/multilingual-e5-small/model_quantized.onnx", 118_308_185, "f80102d3f2a1229f387d3c81909990d8945513e347b0eab049f7de3c6f98c193", HF_E5_ONNX, "onnx/model_quantized.onnx"),
             file!("embed/multilingual-e5-small/tokenizer.json", 17_082_730, "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39", HF_E5, "tokenizer.json"),
@@ -351,6 +362,7 @@ pub static PACKAGES: &[Package] = &[
         terms: None,
         languages: Languages::Independent,
         published: true,
+        requires: &["vad"],
         files: &[
             file!("wakeword/openwakeword-0.5.1/melspectrogram.onnx", 1_087_958, "ba2b0e0f8b7b875369a2c89cb13360ff53bac436f2895cced9f479fa65eb176f", GH_OWW, "melspectrogram.onnx"),
             file!("wakeword/openwakeword-0.5.1/embedding_model.onnx", 1_326_578, "70d164290c1d095d1d4ee149bc5e00543250a7316b59f31d056cff7bd3075c1f", GH_OWW, "embedding_model.onnx"),
@@ -375,6 +387,7 @@ pub static PACKAGES: &[Package] = &[
         terms: None,
         languages: Languages::Many,
         published: true,
+        requires: &[],
         files: &[
             file!("photos/siglip2-b16-224/vision_model_q4.onnx", 63_267_466, "03e61be280fb24114facd87a1e1e6b2b654aad49845686da2f930c72740914aa", HF_SIGLIP, "onnx/vision_model_q4.onnx"),
             file!("photos/siglip2-b16-224/text_model_q4g8.onnx", 252_856_079, "add9fdb8bb6dc319ee3d06433d7bdb4577fdccb4415518b2a33fa25c2bdc79aa", GH_SIGLIP, "text_model_q4g8.onnx"),
@@ -400,6 +413,7 @@ pub static PACKAGES: &[Package] = &[
         terms: None,
         languages: Languages::Independent,
         published: true,
+        requires: &[],
         files: &[
             file!("tts/pocket-mimi/LICENSE.txt", 18_657, "9ba9550ad48438d0836ddab3da480b3b69ffa0aac7b7878b5a0039e7ab429411", GH_POCKET_MIMI, "LICENSE.txt"),
             file!("tts/pocket-mimi/mimi_decoder.onnx", 41_272_537, "fcc7475c53becb57869ff75272fecc4cb6fbf4013ca10168e97d3064264bc5d1", GH_POCKET_MIMI, "mimi_decoder.onnx"),
@@ -422,6 +436,7 @@ pub static PACKAGES: &[Package] = &[
         terms: None,
         languages: Languages::Only(&["de"]),
         published: true,
+        requires: &["tts-pocket-mimi"],
         files: &[
             file!("tts/pocket-de/config.json", 2_251, "2914603e90b9e6893f33f4d8a017ddca803eea59b36418b598fb1d63e7988daa", GH_POCKET_DE, "config.json"),
             file!("tts/pocket-de/flow_lm_int8.onnx", 102_150_629, "9a03480080a6ef0e993c1b9108491025e84a9a7175bd6ef6b3c544639c0f8701", GH_POCKET_DE, "flow_lm_int8.onnx"),
@@ -450,6 +465,7 @@ pub static PACKAGES: &[Package] = &[
         terms: None,
         languages: Languages::Only(&["en"]),
         published: true,
+        requires: &["tts-pocket-mimi"],
         files: &[
             file!("tts/pocket-en/config.json", 2_106, "b74c43f7965196d736e07eba539b7d6fb4417482f4d9ab0597bacbc72031a713", GH_POCKET_EN, "config.json"),
             file!("tts/pocket-en/flow_lm_int8.onnx", 102_150_629, "1a8f71ad95172ea8e410d82b5a81dd73c97ba9924028d3b43eb02042d54035b8", GH_POCKET_EN, "flow_lm_int8.onnx"),
@@ -548,6 +564,130 @@ impl Package {
             .collect::<Vec<_>>()
             .join("\n")
     }
+
+    /// The packages it needs, directly or through others, each once and every one
+    /// after its own requirements (the order to download them in).
+    pub fn requirements(&self) -> Vec<&'static Package> {
+        let mut out = Vec::new();
+        for id in self.requires {
+            if let Some(p) = Package::by_id(id) {
+                push_with_requirements(p, &mut out);
+            }
+        }
+        out
+    }
+
+    /// Its requirements, then itself: what [`download()`] fetches.
+    pub fn with_requirements(&'static self) -> Vec<&'static Package> {
+        let mut out = Vec::new();
+        push_with_requirements(self, &mut out);
+        out
+    }
+
+    /// The packages that name it in [`Package::requires`].
+    pub fn required_by(&self) -> Vec<&'static Package> {
+        PACKAGES
+            .iter()
+            .filter(|p| p.requires.contains(&self.id))
+            .collect()
+    }
+
+    /// Size of it and its requirements: what a first download costs ("155 MB including the
+    /// audio decoder").
+    pub fn total_size_with_requirements(&self) -> u64 {
+        self.total_size() + self.requirements().iter().map(|p| p.total_size()).sum::<u64>()
+    }
+
+    /// Bytes [`download()`] would fetch now: the files of it and its requirements that are
+    /// missing or have the wrong size.
+    pub fn download_size(&self, dir: &Path) -> u64 {
+        std::iter::once(self)
+            .chain(self.requirements())
+            .flat_map(|p| p.incomplete_files(dir))
+            .map(|f| f.size)
+            .sum()
+    }
+
+    /// [`Package::scan`] that counts the requirements: complete only when they are
+    /// complete as well. Its own files decide between missing and incomplete, so a
+    /// missing package is never "incomplete" because another one is on disk.
+    pub fn scan_with_requirements(&self, dir: &Path) -> Scan {
+        let mut scan = self.scan(dir);
+        if scan.state == State::Missing {
+            return scan;
+        }
+        for p in self.requirements() {
+            let req = p.scan(dir);
+            if req.state != State::Complete {
+                scan.state = State::Incomplete;
+                scan.problems.extend(req.problems);
+            }
+        }
+        scan
+    }
+
+    /// Whether these settings use it, itself or through a package that requires it.
+    pub fn needed(&self, cfg: &Config) -> bool {
+        (self.in_use)(cfg) || self.required_by().iter().any(|p| p.needed(cfg))
+    }
+}
+
+fn push_with_requirements(p: &'static Package, out: &mut Vec<&'static Package>) {
+    if out.iter().any(|q| q.id == p.id) {
+        return;
+    }
+    for id in p.requires {
+        if let Some(r) = Package::by_id(id) {
+            push_with_requirements(r, out);
+        }
+    }
+    out.push(p);
+}
+
+/// The packages to fetch for `ids`: each with its requirements, every package once and
+/// after its requirements. Unknown ids are left out.
+pub fn download_plan(ids: &[&str]) -> Vec<&'static Package> {
+    let mut out = Vec::new();
+    for p in ids.iter().filter_map(|id| Package::by_id(id)) {
+        push_with_requirements(p, &mut out);
+    }
+    out
+}
+
+/// What removing `pkg` takes away: the package and those of its requirements that no
+/// other package on disk (complete or not) still needs. Removing the last voice
+/// language takes the audio decoder along; removing one of two keeps it.
+pub fn removal_plan(pkg: &'static Package, dir: &Path) -> Vec<&'static Package> {
+    removal_plan_by(pkg, |p| p.scan(dir).state != State::Missing)
+}
+
+fn removal_plan_by(
+    pkg: &'static Package,
+    on_disk: impl Fn(&Package) -> bool,
+) -> Vec<&'static Package> {
+    let mut out = vec![pkg];
+    // Deepest requirements last, so a requirement is judged after everything that
+    // could still need it has been decided.
+    let mut candidates = pkg.requirements();
+    candidates.reverse();
+    for r in candidates {
+        let still_needed = r
+            .required_by()
+            .into_iter()
+            .any(|d| !out.iter().any(|o| o.id == d.id) && on_disk(d));
+        if !still_needed && on_disk(r) {
+            out.push(r);
+        }
+    }
+    out
+}
+
+/// Packages on disk that need `pkg`: removing it alone would break them.
+pub fn dependents_on_disk(pkg: &Package, dir: &Path) -> Vec<&'static Package> {
+    pkg.required_by()
+        .into_iter()
+        .filter(|p| p.scan(dir).state != State::Missing)
+        .collect()
 }
 
 fn file_name(rel: &str) -> &str {
@@ -647,8 +787,9 @@ pub fn verify(
     Ok(bad)
 }
 
-/// Downloads the files of `pkg` that are missing or have the wrong size, plus the
-/// files named in `force` (by file name; those failed verification).
+/// Downloads the files of `pkg` and of its [`Package::requirements`] that are missing or
+/// have the wrong size, requirements first, plus the files of `pkg` named in `force` (by
+/// file name; those failed verification). `progress` counts all of them together.
 pub fn download(
     pkg: &Package,
     dir: &Path,
@@ -656,10 +797,15 @@ pub fn download(
     cancel: &std::sync::atomic::AtomicBool,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<(), String> {
-    if !pkg.published {
+    let requirements = pkg.requirements();
+    if !pkg.published || requirements.iter().any(|p| !p.published) {
         return Err(not_published());
     }
-    let mut todo = pkg.incomplete_files(dir);
+    let mut todo: Vec<&ModelFile> = requirements
+        .iter()
+        .flat_map(|p| p.incomplete_files(dir))
+        .chain(pkg.incomplete_files(dir))
+        .collect();
     for f in pkg.files {
         if force.iter().any(|n| n == file_name(f.rel)) && !todo.iter().any(|t| t.rel == f.rel) {
             todo.push(f);
@@ -783,6 +929,108 @@ mod tests {
             let p = tts_package(code).unwrap();
             assert!(p.languages.covers(code) && !p.languages.covers("fr"), "{code}");
         }
+    }
+
+    #[test]
+    fn requirements_exist_and_never_form_a_cycle() {
+        fn visit(p: &Package, path: &mut Vec<&'static str>) {
+            for id in p.requires {
+                assert!(!path.contains(id), "cycle: {path:?} -> {id}");
+                let r = Package::by_id(id).unwrap_or_else(|| panic!("{}: unknown {id}", p.id));
+                path.push(r.id);
+                visit(r, path);
+                path.pop();
+            }
+        }
+        for p in PACKAGES {
+            assert!(!p.requires.contains(&p.id), "{} requires itself", p.id);
+            visit(p, &mut vec![p.id]);
+            // Every requirement comes before what needs it, and nothing twice.
+            let order = p.with_requirements();
+            assert_eq!(order.last().unwrap().id, p.id);
+            for (i, q) in order.iter().enumerate() {
+                assert!(order[..i].iter().all(|o| o.id != q.id), "{} twice", q.id);
+                for id in q.requires {
+                    assert!(order[..i].iter().any(|o| o.id == *id), "{id} after {}", q.id);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_voices_and_the_wake_word_name_what_they_share() {
+        let ids = |v: Vec<&Package>| v.iter().map(|p| p.id).collect::<Vec<_>>();
+        let de = Package::by_id("tts-pocket-de").unwrap();
+        assert_eq!(ids(de.requirements()), ["tts-pocket-mimi"]);
+        assert_eq!(ids(Package::by_id("wakeword").unwrap().requirements()), ["vad"]);
+        assert_eq!(
+            ids(Package::by_id("tts-pocket-mimi").unwrap().required_by()),
+            ["tts-pocket-de", "tts-pocket-en"]
+        );
+        let mimi_size = Package::by_id("tts-pocket-mimi").unwrap().total_size();
+        assert_eq!(de.total_size_with_requirements(), de.total_size() + mimi_size);
+        // A plan names each package once, requirements first, unknown ids left out.
+        assert_eq!(
+            ids(download_plan(&["tts-pocket-de", "tts-pocket-en", "nope", "tts-pocket-mimi"])),
+            ["tts-pocket-mimi", "tts-pocket-de", "tts-pocket-en"]
+        );
+        assert_eq!(ids(download_plan(&["parakeet", "wakeword"])), ["vad", "parakeet", "wakeword"]);
+        // The decoder is in use as long as a language is.
+        let mut cfg = Config::default();
+        let mimi = Package::by_id("tts-pocket-mimi").unwrap();
+        assert!(mimi.needed(&cfg));
+        cfg.runtime.languages = vec!["en".into()];
+        assert!(mimi.needed(&cfg) && !de.needed(&cfg));
+        cfg.runtime.tts.enabled = false;
+        assert!(!mimi.needed(&cfg));
+    }
+
+    #[test]
+    fn removal_keeps_what_another_package_needs() {
+        let ids = |v: Vec<&Package>| v.iter().map(|p| p.id).collect::<Vec<_>>();
+        let pkg = |id| Package::by_id(id).unwrap();
+        let only = |on: &'static [&'static str]| move |p: &Package| on.contains(&p.id);
+        let all = only(&["tts-pocket-mimi", "tts-pocket-de", "tts-pocket-en"]);
+        assert_eq!(ids(removal_plan_by(pkg("tts-pocket-de"), all)), ["tts-pocket-de"]);
+        let one = only(&["tts-pocket-mimi", "tts-pocket-de"]);
+        assert_eq!(
+            ids(removal_plan_by(pkg("tts-pocket-de"), one)),
+            ["tts-pocket-de", "tts-pocket-mimi"]
+        );
+        // A requirement that is not on disk is not removed again.
+        let no_decoder = only(&["tts-pocket-de"]);
+        assert_eq!(ids(removal_plan_by(pkg("tts-pocket-de"), no_decoder)), ["tts-pocket-de"]);
+        // The wake word leaves the voice activity detector to speech recognition.
+        let speech = only(&["vad", "parakeet", "wakeword"]);
+        assert_eq!(ids(removal_plan_by(pkg("wakeword"), speech)), ["wakeword"]);
+        let alone = only(&["vad", "wakeword"]);
+        assert_eq!(ids(removal_plan_by(pkg("wakeword"), alone)), ["wakeword", "vad"]);
+    }
+
+    #[test]
+    fn a_package_is_complete_only_with_its_requirements() {
+        let tmp = files::TestDir::new("models-requires");
+        let dir = tmp.join("models");
+        let [mimi, de] = ["tts-pocket-mimi", "tts-pocket-de"].map(|id| Package::by_id(id).unwrap());
+        assert_eq!(de.scan_with_requirements(&dir).state, State::Missing);
+        assert_eq!(de.download_size(&dir), de.total_size_with_requirements());
+        // Write placeholders of the right size: scanning goes by size, not by hash.
+        for f in de.files {
+            let path = f.path(&dir);
+            files::create_dirs(path.parent().unwrap()).unwrap();
+            let file = files::open(&path, files::OpenMode::Write).unwrap();
+            file.set_len(f.size).unwrap();
+        }
+        assert_eq!(de.scan(&dir).state, State::Complete);
+        let scan = de.scan_with_requirements(&dir);
+        assert_eq!(scan.state, State::Incomplete);
+        assert_eq!(scan.problems.len(), mimi.files.len());
+        assert_eq!(de.download_size(&dir), mimi.total_size());
+        assert_eq!(ids_of(dependents_on_disk(mimi, &dir)), ["tts-pocket-de"]);
+    }
+
+    fn ids_of(v: Vec<&Package>) -> Vec<&'static str> {
+        v.iter().map(|p| p.id).collect()
     }
 
     #[test]

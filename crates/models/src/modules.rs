@@ -305,6 +305,25 @@ mod tests {
                     m.id
                 );
             }
+            // What a package needs, the module needs as well, so `missing` and `installed`
+            // agree with what a download fetches.
+            for list in [(m.required)(&cfg), (m.optional)(&cfg)] {
+                for id in &list {
+                    for r in Package::by_id(id).unwrap().requirements() {
+                        assert!(list.contains(&r.id), "{}: {id} needs {}", m.id, r.id);
+                    }
+                }
+            }
+            for id in m.packages {
+                for r in Package::by_id(id).unwrap().requirements() {
+                    assert!(
+                        m.packages.contains(&r.id) || m.uses.contains(&r.id),
+                        "{}: {id} needs {} it neither owns nor uses",
+                        m.id,
+                        r.id
+                    );
+                }
+            }
             // A package it uses belongs to another module, which removes it.
             for id in m.uses {
                 assert!(

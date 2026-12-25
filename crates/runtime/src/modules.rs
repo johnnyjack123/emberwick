@@ -134,6 +134,8 @@ fn packages(m: &Module, cfg: &Config) -> Vec<Value> {
                 "id": p.id,
                 "name": p.name.get(),
                 "required": required.contains(&p.id),
+                // Downloaded first, removed only with the last package that needs it.
+                "requires": p.requires,
                 // Another module's package: uninstalling this one leaves it.
                 "shared": m.uses.contains(&p.id),
                 "state": match scan.state {
@@ -198,6 +200,8 @@ mod tests {
         let packages = v["packages"].as_array().unwrap();
         assert_eq!(packages.len(), 3);
         assert_eq!(packages.iter().filter(|p| p["required"] == true).count(), 2);
+        assert_eq!(packages[1]["id"], "parakeet");
+        assert_eq!(packages[1]["requires"], json!(["vad"]));
         assert!(v["data"][0].as_str().unwrap().ends_with(r"modules\stt"));
     }
 }
