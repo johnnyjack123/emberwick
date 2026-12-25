@@ -235,8 +235,9 @@ Ein Modul ist ein Dienst mit eigenem Lebenszyklus:
   und mit mindestens vier Abschnitten je Sitzung), Fotos mit so vielen Threads, bis zu vier gleichzeitig
   dekodiert. Gemessen etwa viermal so schnell wie `eco`. Die Modelle für Notizen und Fotos laden beim Wechsel
   neu, die Vektoren bleiben.
-- Die Schalter gelten für Programme, die die Laufzeit nutzen. Bildschirmsuche und Assistent laden dieselben
-  Modelle heute noch selbst.
+- Die Schalter gelten für alle Programme. Bildschirmsuche und Assistent laden dieselben Modelle zwar selbst,
+  beachten `[runtime.ocr]` und `[runtime.stt]` aber ebenso und zeigen sonst einen Hinweis mit dem Weg in die
+  Verwaltung (`emberwick-runtime-manager --page ocr` bzw. `--page stt`).
 
 ## Nachrichten
 

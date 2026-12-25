@@ -733,10 +733,10 @@ Jede Modulzeile zeigt genau einen Hauptzustand. Treffen mehrere zu, gilt der ers
 | Zugriff mit Freigabe (Weckwort, Notizsuche, Fotosuche) | Nur mit Freigabe · {n} Programme | Approved programs only · {n} |
 | Hilfe dazu | „Ein Programm fragt dich, bevor es einen Ordner oder ein Weckwort bekommt. Ändern unter ‚Programme‘.“ | „A program asks you before it gets a folder or a wake word. Change this under ‚Programs‘.“ |
 
-Die Hilfe zum Schalter stimmt für Texterkennung und Spracherkennung erst, wenn die eigenen Apps den Schalter beachten
-(B9). Bis dahin heißt es dort: „Aus: Andere Programme können {Modul} nicht nutzen. {Bildschirmsuche} und {Assistent}
-nutzen die Modelle direkt und sind nicht betroffen.“ Das ist ehrlich, steht aber nur bei diesen beiden Modulen, bis B9
-erledigt ist (Q4).
+Der Ausnahmetext für Texterkennung und Spracherkennung („Aus: Andere Programme können {Modul} nicht nutzen.
+{Bildschirmsuche} und {Assistent} nutzen die Modelle direkt und sind nicht betroffen.“) ist mit B9 entfallen: Die
+eigenen Apps beachten den Schalter jetzt auch im eigenen Prozess, also gilt die Hilfe oben für alle Module (Q4). Nur
+die Sprachausgabe ergänzt wie bisher, dass der {Assistent} dann mit den Stimmen von Windows vorliest.
 
 ### 5.4 Aktionen
 | Aktion | Deutsch | Englisch | Wirkung |
@@ -1117,7 +1117,7 @@ steht darunter.
 | B6 | Foundry-CLI-Code (`crates/net/src/foundry.rs`: `Cli`, `setup`, `download`, Cache) nach `emberwick-models` verschieben; `ensure` bleibt beim Assistenten | mittel (Verschieben, kein neues Verhalten) | 6 |
 | B7 | optional: Die Laufzeit merkt sich je Programm die zuletzt genutzten Module, nur im Speicher. `runtime.status` bekommt `programs: [{name, exe, dir, modules, last_ms, connected}]` (`clients` bleibt die Zahl der Verbindungen). Ersetzt `users()` (`window.rs:784-804`). | klein | 7 |
 | B8 | optional: gemeinsamer Weckwort-Dialog. `wakeword.request` mit `audio:true` legt eine Anfrage mit beiden Fragen an; `runtime.consent.answer` nimmt `audio: bool`. | klein bis mittel | 3 oder später |
-| B9 | optional: Die eigenen Apps beachten `runtime.ocr.enabled` und `runtime.stt.enabled` auch im eigenen Prozess (Bildschirmsuche, Diktat) und zeigen sonst „{Modul} ist in {Runtime} ausgeschaltet [Öffnen]“ | klein | 7 |
+| B9 | **Erledigt (25.12.).** Die eigenen Apps beachten `runtime.ocr.enabled` und `runtime.stt.enabled` auch im eigenen Prozess und zeigen sonst „{Modul} ist in {Runtime} ausgeschaltet [Öffnen]“ (`Module::off_hint`); „Öffnen“ startet {Runtime} mit `--page ocr` bzw. `--page stt` (`emberwick_runtime_client::spawn_manager`). Bildschirmsuche: Overlay ohne Texterkennung, Hinweis oben statt „Kreise etwas ein …“, Einkreisen geht weiter. Assistent: Diktat und „Als Text“ zeigen den Hinweis als Banner. Ausgeschaltete Module gelten auch für die eigenen Apps als „nicht gebraucht“ (7.2). | klein | 7 |
 | B10 | Texte der Laufzeit (`modules.rs:17`, `stt.rs:67`) verweisen auf {Runtime} | sehr klein | 2 |
 
 Oberfläche und Manager, ohne Backend:
@@ -1144,7 +1144,7 @@ Am Hintergrundprozess ändert sich nichts. Die Grenze von 5 MB im Leerlauf ist n
 | Q1 | Soll es für Programme ohne Stimmwahl eine Standardstimme als Einstellung geben? | **Nein.** Automatisch die erste eigene Stimme je Sprache, sonst Windows. Eine zweite Stimmauswahl neben der des Assistenten würde genau die Frage „welche gilt?“ wieder aufwerfen. |
 | Q2 | Whisper ausblenden oder ganz entfernen? | **Ausblenden**, solange nicht einkompiliert: Paket, `speech.engine` und `speech.language`. Ob es ganz entfällt, ist eine eigene Entscheidung (`PLAN.md`, offener Punkt). |
 | Q3 | Lokales Sprachmodell als echtes Laufzeit-Modul (`llm.endpoint`)? | **Später.** Zuerst nur der Download unter Modelle (Phase 6). Als Modul erst, wenn das Obsidian-Plugin oder ein anderes Programm es nutzen soll. |
-| Q4 | Soll der Modulschalter bei Texterkennung und Spracherkennung auch die eigenen Apps abschalten? | **Ja (B9)**, dann bedeutet „Aus“ überall dasselbe. Werte bleiben bei der Migration; wer sie unter dem alten Text „Für andere Programme freigeben“ ausgeschaltet hat, sieht in der App einen klaren Hinweis mit „Öffnen“. Bis dahin der ehrliche Ausnahmetext (5.3). |
+| Q4 | Soll der Modulschalter bei Texterkennung und Spracherkennung auch die eigenen Apps abschalten? | **Ja (B9)**, dann bedeutet „Aus“ überall dasselbe. Werte bleiben bei der Migration; wer sie unter dem alten Text „Für andere Programme freigeben“ ausgeschaltet hat, sieht in der App einen klaren Hinweis mit „Öffnen“. Umgesetzt mit B9, der Ausnahmetext (5.3) ist entfallen. |
 | Q5 | `speech.silence_ms`/`send_after_ms` nach `[assistant]` umbenennen? | **Nein, vorerst nicht.** Nur die Oberfläche verschieben. Die Stimmen dagegen schon (B4), weil sie das Verhalten der Laufzeit ändern. |
 | Q6 | Darf die App selbst herunterladen, oder nur verweisen? | **Nur verweisen**, über `--install <modul>`. Ein Klick in der App, Bestätigung und Fortschritt an einem Ort, eine Warteschlange. |
 | Q7 | Weckwörter nur in {Runtime} aufnehmen? | **Ja.** Sie gehören dem Nutzer und nicht dem Assistenten; dort braucht der Test keine Zustimmung. Der Assistent verweist mit `--record`. |
@@ -1172,7 +1172,7 @@ Weckwort-Seiten erst abgibt, wenn {Runtime} sie hat.
 | 4: {App} neu gliedern | F5: Navigation (Assistent mit den Unterseiten Verlauf, Antworten, Sprache, Weckwort; Bildschirmsuche, Schnellsuche, Allgemein, {Runtime} ↗), `layout.rs`, Verlaufs-Einstellungen, Tastenkürzel zentral, „Öffnen mit“-Zeilen, `--page`-Aliase; `app::LAUNCHER` | Schnappschuss jeder Seite und jedes Abschnitts in de und en; Test, dass jede Einstellung aus `config.rs` genau einer Seite zugeordnet ist (Erweiterung des bestehenden Schema-Tests); `--page`-Test |
 | 5: Stimme je Anfrage | B3, B4 mit Migration; der Assistent schickt `voices` und `rate`; der Windows-Weg liest `[assistant]` | Unit-Tests `parse_speak` (Stimme je Sprache, gemischte Sprache), Migrationstest Schema 2 → 3, kurzer Hörtest |
 | 6: Lokales Sprachmodell unter Modelle | B6; Gruppe „Lokales Sprachmodell“ mit Bestätigung, Schritten, Zuständen; Anbieter „Auf diesem Gerät“ mit Zustandszeile; SetupCard und `foundry_setup.rs` entfallen | Tests über den vorhandenen `Cli`-Trait (ohne Foundry und winget); Schnappschuss |
-| 7: optional | B7 (zuletzt genutzt), B9 (eigene Apps beachten den Schalter), Laufzeit-Modul `llm` (Q3) | je nach Teil |
+| 7: optional | B7 (zuletzt genutzt), B9 (eigene Apps beachten den Schalter, erledigt), Laufzeit-Modul `llm` (Q3) | je nach Teil |
 
 Abhängigkeiten zwischen den Phasen:
 - Phase 2 setzt Phase 1 voraus, Phase 3 setzt Phase 1 voraus.
