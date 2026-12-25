@@ -106,6 +106,22 @@ pub fn open_url(url: &str) -> bool {
     r.0 as usize > 32
 }
 
+/// Opens Windows' microphone privacy settings. The one settings page our windows link
+/// to; [`open_url`] refuses `ms-settings:` on purpose, so no other page can be opened.
+pub fn open_microphone_settings() -> bool {
+    let r = unsafe {
+        ShellExecuteW(
+            None,
+            w!("open"),
+            &HSTRING::from(emberwick_core::privacy::MICROPHONE_SETTINGS),
+            None,
+            None,
+            SW_SHOWNORMAL,
+        )
+    };
+    r.0 as usize > 32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

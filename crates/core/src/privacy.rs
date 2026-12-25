@@ -89,6 +89,19 @@ impl Microphone {
 }
 
 impl Blocker {
+    pub const ALL: [Blocker; 5] = [
+        Blocker::Policy,
+        Blocker::Device,
+        Blocker::Apps,
+        Blocker::App,
+        Blocker::DesktopApps,
+    ];
+
+    /// The blocker an [`id`](Blocker::id) names, as the runtime reports it.
+    pub fn from_id(id: &str) -> Option<Blocker> {
+        Self::ALL.into_iter().find(|b| b.id() == id)
+    }
+
     /// `policy`, `device`, `apps`, `app` or `desktop_apps`.
     pub fn id(self) -> &'static str {
         match self {
@@ -489,12 +502,14 @@ mod tests {
     fn every_blocker_says_where_to_look() {
         for lang in crate::i18n::Lang::ALL {
             let _l = crate::i18n::scoped(lang);
-            for b in [Blocker::Policy, Blocker::Device, Blocker::Apps, Blocker::App, Blocker::DesktopApps] {
+            for b in Blocker::ALL {
                 assert!(!b.message().is_empty() && !b.id().is_empty());
+                assert_eq!(Blocker::from_id(b.id()), Some(b));
             }
         }
         assert_eq!(Microphone::Blocked(Blocker::App).id(), "blocked");
         assert_eq!(Microphone::Blocked(Blocker::App).blocker(), Some(Blocker::App));
+        assert_eq!(Blocker::from_id("speaker"), None);
     }
 
     #[test]

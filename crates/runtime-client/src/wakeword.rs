@@ -1,6 +1,10 @@
 //! Helpers around the wake word that runtime and clients share: how a phrase is
-//! compared, a rough length check that needs no model, and removing the phrase from
-//! the start of a transcript (the audio handed out after a detection contains it).
+//! compared, a rough length check that needs no model, removing the phrase from the
+//! start of a transcript (the audio handed out after a detection contains it), and what
+//! the runtime reports about the microphone.
+
+use emberwick_core::privacy::{Blocker, Microphone};
+use serde_json::Value;
 
 /// Phrases are matched without case and with single spaces.
 pub fn normalize(phrase: &str) -> String {
@@ -172,6 +176,58 @@ fn similarity(a: &str, b: &str) -> f32 {
     1.0 - prev[b.len()] as f32 / max as f32
 }
 
+/// Whether the wake word may open the microphone: what the runtime reports, or Windows'
+/// switches as a program reads them itself while the runtime does not run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MicAccess {
+    Allowed,
+    /// Windows asks the user the first time.
+    Ask,
+    /// Closed; which switch closes it, in the UI language.
+    Blocked(String),
+}
+
+impl From<Microphone> for MicAccess {
+    fn from(m: Microphone) -> Self {
+        match m {
+            Microphone::Allowed => MicAccess::Allowed,
+            Microphone::Ask => MicAccess::Ask,
+            Microphone::Blocked(b) => MicAccess::Blocked(b.message()),
+        }
+    }
+}
+
+/// The microphone as `runtime.status` reports it under `modules.wakeword.listening`: a
+/// listener Windows refused (`error` with `microphone_denied`) first, else the switches
+/// while the runtime records from the microphone. `None` if it says nothing about it.
+pub fn microphone(listening: &Value) -> Option<MicAccess> {
+    let blocked = |blocker: &Value, message: &Value| {
+        let text = blocker
+            .as_str()
+            .and_then(Blocker::from_id)
+            .map(Blocker::message)
+            .or_else(|| message.as_str().filter(|m| !m.trim().is_empty()).map(str::to_string))
+            .unwrap_or_else(|| {
+                emberwick_core::tr!(
+                    "Windows lässt das Mikrofon nicht zu (Windows-Einstellungen › Datenschutz und Sicherheit › Mikrofon).",
+                    "Windows doesn't allow the microphone (Windows Settings › Privacy & security › Microphone)."
+                )
+                .to_string()
+            });
+        MicAccess::Blocked(text)
+    };
+    if listening["state"] == "error" && listening["reason"] == "microphone_denied" {
+        return Some(blocked(&listening["blocker"], &listening["message"]));
+    }
+    let m = &listening["microphone"];
+    match m["access"].as_str()? {
+        "allowed" => Some(MicAccess::Allowed),
+        "ask" => Some(MicAccess::Ask),
+        "blocked" => Some(blocked(&m["blocker"], &Value::Null)),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -239,5 +295,37 @@ mod tests {
             strip_phrase("Okay Lumo, stell einen Timer", "okay lumo"),
             "Stell einen Timer"
         );
+    }
+
+    #[test]
+    fn the_microphone_reads_from_what_the_runtime_reports() {
+        use serde_json::json;
+        let _l = emberwick_core::i18n::scoped(emberwick_core::i18n::Lang::De);
+        assert_eq!(microphone(&json!({ "state": "idle" })), None);
+        assert_eq!(
+            microphone(&json!({ "state": "listening", "microphone": { "access": "allowed", "blocker": null } })),
+            Some(MicAccess::Allowed)
+        );
+        assert_eq!(
+            microphone(&json!({ "microphone": { "access": "ask" } })),
+            Some(MicAccess::Ask)
+        );
+        assert_eq!(
+            microphone(&json!({ "microphone": { "access": "blocked", "blocker": "desktop_apps" } })),
+            Some(MicAccess::Blocked(Blocker::DesktopApps.message()))
+        );
+        // A refusal while opening wins over switches that looked open.
+        let denied = json!({
+            "state": "error", "reason": "microphone_denied", "blocker": null,
+            "message": "Zugriff verweigert.", "microphone": { "access": "allowed" },
+        });
+        assert_eq!(microphone(&denied), Some(MicAccess::Blocked("Zugriff verweigert.".into())));
+        let known = json!({ "state": "error", "reason": "microphone_denied", "blocker": "app" });
+        assert_eq!(microphone(&known), Some(MicAccess::Blocked(Blocker::App.message())));
+        let Some(MicAccess::Blocked(text)) = microphone(&json!({ "microphone": { "access": "blocked" } })) else {
+            panic!("blocked without a switch");
+        };
+        assert!(text.contains("Mikrofon"), "{text}");
+        assert_eq!(MicAccess::from(Microphone::Ask), MicAccess::Ask);
     }
 }
