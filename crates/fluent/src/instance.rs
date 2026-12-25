@@ -89,6 +89,44 @@ pub fn find(property: &str) -> Option<HWND> {
     search.found
 }
 
+/// The page a second start asks for, left on the running window as page + 1 under
+/// `{property}.Page`.
+fn page_property(property: &str) -> HSTRING {
+    HSTRING::from(format!("{property}.Page"))
+}
+
+/// Leaves `page` on the window tagged with `property`; it takes it with
+/// [`take_requested_page`] when it gets the focus. False if there is no such window.
+pub fn request_page(property: &str, page: i32) -> bool {
+    let Some(hwnd) = find(property) else {
+        return false;
+    };
+    set_page(hwnd, property, page);
+    true
+}
+
+fn set_page(hwnd: HWND, property: &str, page: i32) {
+    // SAFETY: a window of the running instance; the value is a number, not a handle.
+    unsafe {
+        let value = HANDLE(std::ptr::without_provenance_mut(page.max(0) as usize + 1));
+        let _ = SetPropW(hwnd, &page_property(property), Some(value));
+    }
+}
+
+/// The page a second start asked for, once.
+pub fn take_requested_page(hwnd: HWND, property: &str) -> Option<i32> {
+    let name = page_property(property);
+    // SAFETY: our own window; the property is a number, not a handle.
+    unsafe {
+        let value = GetPropW(hwnd, &name);
+        if value.is_invalid() {
+            return None;
+        }
+        let _ = RemovePropW(hwnd, &name);
+        Some(value.0 as usize as i32 - 1)
+    }
+}
+
 /// Finds the window of the running instance and, with `to_front`, brings it to the
 /// front. Development runs pass `false`: they must not take the user's focus.
 pub fn activate_existing(property: &str, to_front: bool) -> bool {
@@ -122,5 +160,42 @@ mod tests {
         drop(first);
         assert!(acquire(&name).is_some());
         assert!(find("Emberwick.Test.NoSuchWindow").is_none());
+    }
+
+    #[test]
+    fn a_requested_page_is_taken_once() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, HWND_MESSAGE, WINDOW_EX_STYLE, WINDOW_STYLE,
+        };
+        use windows::core::w;
+        // SAFETY: a message-only window of this test, destroyed at the end.
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("STATIC"),
+                w!(""),
+                WINDOW_STYLE(0),
+                0,
+                0,
+                0,
+                0,
+                Some(HWND_MESSAGE),
+                None,
+                None,
+                None,
+            )
+        }
+        .unwrap();
+        let property = "Emberwick.Test.Pages";
+        assert_eq!(take_requested_page(hwnd, property), None);
+        set_page(hwnd, property, 6);
+        assert_eq!(take_requested_page(hwnd, property), Some(6));
+        assert_eq!(take_requested_page(hwnd, property), None);
+        set_page(hwnd, property, 0);
+        assert_eq!(take_requested_page(hwnd, property), Some(0));
+        // SAFETY: our window.
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
     }
 }
