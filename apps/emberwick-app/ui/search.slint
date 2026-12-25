@@ -6,7 +6,7 @@ import { Theme, Glyph } from "@fluent/theme.slint";
 import { Icon, IconButton, InfoBar, Card } from "@fluent/widgets.slint";
 import { SettingsState, SettingsList } from "settings.slint";
 import { ModelsState, ModelGroupView } from "models.slint";
-import { FeaturePage } from "features.slint";
+import { FeaturePage, Names } from "features.slint";
 
 // tone: 0 up to date, 1 sync queued or running, 2 waiting (power, model).
 export struct FolderRow {
@@ -270,7 +270,7 @@ export component SearchPage inherits VerticalLayout {
                     indeterminate: true;
                 }
                 Text {
-                    text: @tr("Warte auf deine Zustimmung … Ein Fenster der Laufzeit-Verwaltung fragt, ob der Ordner durchsucht werden darf.");
+                    text: @tr("Warte auf deine Zustimmung … Ein Fenster von {} fragt, ob der Ordner durchsucht werden darf.", Names.runtime);
                     color: Theme.text;
                     wrap: word-wrap;
                     vertical-alignment: center;
@@ -367,7 +367,7 @@ export component PhotosPage inherits VerticalLayout {
                     indeterminate: true;
                 }
                 Text {
-                    text: @tr("Warte auf deine Zustimmung … Ein Fenster der Laufzeit-Verwaltung fragt, ob die Fotos im Ordner durchsucht werden dürfen.");
+                    text: @tr("Warte auf deine Zustimmung … Ein Fenster von {} fragt, ob die Fotos im Ordner durchsucht werden dürfen.", Names.runtime);
                     color: Theme.text;
                     wrap: word-wrap;
                     vertical-alignment: center;

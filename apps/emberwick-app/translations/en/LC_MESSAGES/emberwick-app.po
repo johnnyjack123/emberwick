@@ -297,8 +297,8 @@ msgstr "Loading folders…"
 msgid "Noch keine Ordner. Füge zum Beispiel den Ordner deines Obsidian-Tresors hinzu."
 msgstr "No folders yet. Add your Obsidian vault's folder, for example."
 
-msgid "Warte auf deine Zustimmung … Ein Fenster der Laufzeit-Verwaltung fragt, ob der Ordner durchsucht werden darf."
-msgstr "Waiting for your permission… A window of the runtime manager asks whether the folder may be searched."
+msgid "Warte auf deine Zustimmung … Ein Fenster von {} fragt, ob der Ordner durchsucht werden darf."
+msgstr "Waiting for your permission… A window of {} asks whether the folder may be searched."
 
 msgid "Ordner hinzufügen …"
 msgstr "Add folder…"
@@ -367,8 +367,8 @@ msgstr "On battery the assistant doesn't listen for the wake word."
 msgid "Testen"
 msgstr "Test"
 
-msgid "Zeigt, wie sehr das Mikrofon gerade nach diesem Weckwort klingt. Kein Programm reagiert währenddessen darauf. Beim ersten Test fragt die Laufzeit-Verwaltung, ob diese App davon erfahren darf."
-msgstr "Shows how much the microphone currently sounds like this wake word. No program responds to it meanwhile. On the first test the runtime manager asks whether this app may be told about it."
+msgid "Zeigt, wie sehr das Mikrofon gerade nach diesem Weckwort klingt. Kein Programm reagiert währenddessen darauf. Beim ersten Test fragt {}, ob diese App davon erfahren darf."
+msgstr "Shows how much the microphone currently sounds like this wake word. No program responds to it meanwhile. On the first test {} asks whether this app may be told about it."
 
 msgid "Test beenden"
 msgstr "Stop test"
@@ -400,8 +400,8 @@ msgstr "The launcher finds photos in these folders by what they show (\"dog on t
 msgid "Noch keine Fotoordner. Füge zum Beispiel deinen Bilder-Ordner hinzu."
 msgstr "No photo folders yet. Add your Pictures folder, for example."
 
-msgid "Warte auf deine Zustimmung … Ein Fenster der Laufzeit-Verwaltung fragt, ob die Fotos im Ordner durchsucht werden dürfen."
-msgstr "Waiting for your permission… A window of the runtime manager asks whether the photos in the folder may be searched."
+msgid "Warte auf deine Zustimmung … Ein Fenster von {} fragt, ob die Fotos im Ordner durchsucht werden dürfen."
+msgstr "Waiting for your permission… A window of {} asks whether the photos in the folder may be searched."
 
 msgid "Fotoordner hinzufügen …"
 msgstr "Add photo folder…"
@@ -415,11 +415,11 @@ msgstr "No wake words yet. Record your first one below."
 msgid "Programme"
 msgstr "Programs"
 
-msgid "Welche Programme davon erfahren und hören dürfen, was du danach sagst, siehst und änderst du in der Laufzeit-Verwaltung."
-msgstr "Which programs may be told about it and hear what you say next is shown and changed in the runtime manager."
+msgid "Welche Programme davon erfahren und hören dürfen, was du danach sagst, siehst und änderst du in {} unter „Programme“."
+msgstr "Which programs may be told about it and hear what you say next is shown and changed in {} under Programs."
 
-msgid "Verwaltung öffnen"
-msgstr "Open manager"
+msgid "{} öffnen"
+msgstr "Open {}"
 
 msgid "Weckwort löschen"
 msgstr "Delete wake word"
@@ -442,8 +442,8 @@ msgstr "Similar to another wake word"
 msgid "Weckwort verwenden"
 msgstr "Use a wake word"
 
-msgid "Der Assistent öffnet sich, wenn du das Weckwort sagst. Beim Einschalten fragt die Laufzeit-Verwaltung zweimal: ob er davon erfahren darf und ob er hören darf, was du danach sagst."
-msgstr "The assistant opens when you say the wake word. When you turn this on, the runtime manager asks twice: whether it may be told about it, and whether it may hear what you say next."
+msgid "Der Assistent öffnet sich, wenn du das Weckwort sagst. Beim Einschalten fragt {} zweimal: ob er davon erfahren darf und ob er hören darf, was du danach sagst."
+msgstr "The assistant opens when you say the wake word. When you turn this on, {} asks twice: whether it may be told about it, and whether it may hear what you say next."
 
 msgid "Du hast noch kein Weckwort aufgenommen."
 msgstr "You haven't recorded a wake word yet."
@@ -454,8 +454,8 @@ msgstr "One of your wake words; you record new ones on the Wake word page."
 msgid "Weckwort aufnehmen"
 msgstr "Record a wake word"
 
-msgid "Freigaben in der Verwaltung"
-msgstr "Consents in the manager"
+msgid "Freigaben in {}"
+msgstr "Consents in {}"
 
 msgid "noch nicht veröffentlicht"
 msgstr "not published yet"

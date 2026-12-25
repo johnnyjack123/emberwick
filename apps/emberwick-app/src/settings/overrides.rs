@@ -5,7 +5,7 @@
 //! type (bool → switch, choice → dropdown, number → number field, text → text field).
 //! Add an entry only for a shorter label, limits, a unit or a special control.
 
-use emberwick_core::app::ASSISTANT;
+use emberwick_core::app::{self, ASSISTANT};
 use emberwick_core::config::{AiService, Assistant, LocalServer};
 use emberwick_core::i18n::{Lang, Text};
 
@@ -141,7 +141,7 @@ pub fn section(path: &str) -> Option<(Text, Text)> {
         "circle" => (t("Suche mit Google Lens", "Searching with Google Lens"), NO_TEXT),
         "history" => (t("Verlauf", "History"), NO_TEXT),
         "runtime" => (
-            t("Lokale KI-Laufzeit", "Local AI runtime"),
+            t(app::RUNTIME_DISPLAY_NAME, app::RUNTIME_DISPLAY_NAME),
             t(
                 "Andere Programme, etwa eigene Skripte oder ein Obsidian-Plugin, können die \
                  Module dieser App mitbenutzen. Nur dein Benutzerkonto hat Zugriff, und alles \
@@ -168,14 +168,14 @@ pub fn section(path: &str) -> Option<(Text, Text)> {
         "runtime.embed" => (
             t("Modul Einbettungen", "Embeddings module"),
             t(
-                "Wandelt Texte in Vektoren um; die semantische Suche und andere Programme \
+                "Wandelt Texte in Vektoren um; die Notizsuche und andere Programme \
                  nutzen es. Das Modell steht unter „Modelle“.",
-                "Turns texts into vectors; semantic search and other programs use it. The \
+                "Turns texts into vectors; note search and other programs use it. The \
                  model is on the Models page.",
             ),
         ),
         "runtime.index" => (
-            t("Modul Semantische Suche", "Semantic search module"),
+            t("Modul Notizsuche", "Note search module"),
             t(
                 "Ein Programm sieht nur die Ordner, die du ihm freigegeben hast. Der Index \
                  wird alle 15 Minuten aktualisiert, neue Notizen nur am Netzteil.",

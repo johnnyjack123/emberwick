@@ -479,11 +479,11 @@ pub fn message(f: &Failure, op: Op) -> String {
     match code {
         // The setup installs the manager; this is left for a broken or partial install.
         code::CONSENT_UNAVAILABLE => tr!(
-            "Die Laufzeit-Verwaltung „{manager}“ ließ sich nicht starten. Sie fragt dich, ob {app} \
-             einen Ordner durchsuchen darf. Fehlt sie, installiere {app} bitte neu.",
-            "The runtime manager \"{manager}\" couldn't be started. It asks you whether {app} may \
-             search a folder. If it's missing, please reinstall {app}.",
-            manager = RUNTIME_DISPLAY_NAME,
+            "{runtime} ließ sich nicht starten. Es fragt dich, ob {app} einen Ordner durchsuchen \
+             darf. Fehlt es, installiere {app} bitte neu.",
+            "{runtime} couldn't be started. It asks you whether {app} may search a folder. If \
+             it's missing, please reinstall {app}.",
+            runtime = RUNTIME_DISPLAY_NAME,
             app = DISPLAY_NAME
         ),
         code::CONSENT_DENIED => tr!(
@@ -517,13 +517,14 @@ pub fn message(f: &Failure, op: Op) -> String {
             runtime = RUNTIME_DISPLAY_NAME
         ),
         code::MODULE_DISABLED => tr!(
-            "Die semantische Suche ist abgeschaltet (unten auf der Seite „Suche“, unter {runtime}).",
-            "Semantic search is turned off (at the bottom of the Search page, under {runtime}).",
+            "Die Notizsuche ist abgeschaltet (unten auf der Seite „Suche“, unter {runtime}).",
+            "Note search is turned off (at the bottom of the Search page, under {runtime}).",
             runtime = RUNTIME_DISPLAY_NAME
         ),
         code::METHOD_NOT_FOUND => tr!(
-            "Die installierte KI-Laufzeit kennt die Notizsuche noch nicht. Bitte {app} aktualisieren.",
-            "The installed AI runtime doesn't know the notes search yet. Please update {app}.",
+            "Die installierte {runtime} kennt die Notizsuche noch nicht. Bitte {app} aktualisieren.",
+            "The installed {runtime} doesn't know note search yet. Please update {app}.",
+            runtime = RUNTIME_DISPLAY_NAME,
             app = DISPLAY_NAME
         ),
         code::BUSY => tr!(
@@ -559,8 +560,8 @@ pub fn model_state(config: &Config, models_dir: &Path) -> ModelState {
         return ModelState {
             name,
             text: tr!(
-                "Die semantische Suche ist abgeschaltet (unten auf dieser Seite, unter {runtime}). Der Launcher findet Notizen dann nicht.",
-                "Semantic search is turned off (at the bottom of this page, under {runtime}). The launcher won't find notes then.",
+                "Die Notizsuche ist abgeschaltet (unten auf dieser Seite, unter {runtime}). Der Launcher findet Notizen dann nicht.",
+                "Note search is turned off (at the bottom of this page, under {runtime}). The launcher won't find notes then.",
                 runtime = RUNTIME_DISPLAY_NAME
             ),
             state: 2,
@@ -882,7 +883,7 @@ mod tests {
         for _ in 0..6 {
             texts.push(message(&add(&mut rt, dir.path(), Kind::Notes).unwrap_err(), Op::Add));
         }
-        assert!(texts[0].contains(RUNTIME_DISPLAY_NAME) && texts[0].contains("Laufzeit-Verwaltung"), "{}", texts[0]);
+        assert!(texts[0].starts_with(RUNTIME_DISPLAY_NAME) && texts[0].contains("Ordner"), "{}", texts[0]);
         assert!(texts[1].contains("abgelehnt"));
         assert!(texts[2].contains("keine Antwort"));
         assert_eq!(texts[3], "Dieser Ordner lässt sich nicht durchsuchen: Ordner nicht erlaubt");
@@ -1005,7 +1006,7 @@ mod tests {
         assert!(add(&mut rt, dir.path(), Kind::Photos).unwrap().contains("Fotosuche"));
         let e = add(&mut rt, dir.path(), Kind::Photos).unwrap_err();
         assert!(message(&e, Op::AddPhotos).starts_with("Die Fotosuche ist abgeschaltet"));
-        assert!(message(&e, Op::Add).starts_with("Die semantische Suche ist abgeschaltet"));
+        assert!(message(&e, Op::Add).starts_with("Die Notizsuche ist abgeschaltet"));
         remove(&mut rt, "1", Some(Kind::Photos)).unwrap();
         assert_eq!(rt.calls[3].1, json!({"index":"1","kind":"photos"}));
         // Notes stay the default: nothing new for an old runtime.

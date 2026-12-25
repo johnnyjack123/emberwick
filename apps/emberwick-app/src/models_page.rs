@@ -58,8 +58,8 @@ const GROUPS: [Group; 6] = [
         id: "tts",
         title: Text::new("Sprachausgabe", "Speech output"),
         help: Text::new(
-            "Eigene Stimmen, die auf diesem Gerät laufen: ein Paket je Sprache und der Audio-Decoder, den alle brauchen. Welche Sprachen, legst du in der Laufzeit-Verwaltung unter „Modelle“ fest. Ohne sie liest Windows mit seinen Stimmen vor.",
-            "Own voices that run on this device: a package per language and the audio decoder they all need. You choose the languages in the runtime manager under Models. Without them, Windows reads aloud with its voices.",
+            "Eigene Stimmen, die auf diesem Gerät laufen: ein Paket je Sprache und der Audio-Decoder, den alle brauchen. Welche Sprachen, legst du in {runtime} unter „Modelle“ fest. Ohne sie liest Windows mit seinen Stimmen vor.",
+            "Own voices that run on this device: a package per language and the audio decoder they all need. You choose the languages in {runtime} under Models. Without them, Windows reads aloud with its voices.",
         ),
         note: NO_TEXT,
         packages: &["tts-pocket-mimi", "tts-pocket-de", "tts-pocket-en"],
@@ -76,7 +76,7 @@ const GROUPS: [Group; 6] = [
     },
     Group {
         id: "search",
-        title: Text::new("Semantische Suche", "Semantic search"),
+        title: Text::new("Einbettungen", "Embeddings"),
         help: Text::new(
             "Zwei Varianten für dieselbe Aufgabe, verwendet wird eine: EmbeddingGemma findet mehr, multilingual-e5 ist schneller. Ein Wechsel bettet die Notizen neu ein.",
             "Two variants for the same task, one of them is used: EmbeddingGemma finds more, multilingual-e5 is faster. Switching embeds the notes again.",
@@ -259,7 +259,8 @@ pub fn rescan(ui: &AppWindow) {
             };
             let group = ModelGroup {
                 title: g.title.get().into(),
-                help: help.get().into(),
+                // Texts are constants; the product name comes from its own.
+                help: help.get().replace("{runtime}", emberwick_core::app::RUNTIME_DISPLAY_NAME).into(),
                 note: g.note.get().into(),
                 ..c.groups.row_data(i).unwrap_or_default()
             };

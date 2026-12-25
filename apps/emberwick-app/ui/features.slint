@@ -100,7 +100,7 @@ component AssistantWakeCard inherits VerticalLayout {
             WakeRow {
                 glyph: Glyph.ringer;
                 label: @tr("Weckwort verwenden");
-                help: @tr("Der Assistent öffnet sich, wenn du das Weckwort sagst. Beim Einschalten fragt die Laufzeit-Verwaltung zweimal: ob er davon erfahren darf und ob er hören darf, was du danach sagst.");
+                help: @tr("Der Assistent öffnet sich, wenn du das Weckwort sagst. Beim Einschalten fragt {} zweimal: ob er davon erfahren darf und ob er hören darf, was du danach sagst.", Names.runtime);
                 VerticalLayout {
                     alignment: center;
                     Switch {
@@ -168,7 +168,7 @@ component AssistantWakeCard inherits VerticalLayout {
                 HorizontalLayout {
                     alignment: start;
                     Button {
-                        text: @tr("Freigaben in der Verwaltung");
+                        text: @tr("Freigaben in {}", Names.runtime);
                         clicked => { WakeState.open-manager(); }
                     }
                 }

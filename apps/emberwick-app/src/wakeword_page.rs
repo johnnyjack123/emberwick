@@ -36,8 +36,8 @@ const RATE: usize = 16_000;
 /// A take ends by itself after this long; the phrase takes one or two seconds.
 const MAX_TAKE: Duration = Duration::from_secs(4);
 const STATS_DAYS: u32 = 7;
-/// The runtime manager's wake word page.
-const MANAGER_PAGE: &str = "--page weckwort";
+/// The wake word page of the runtime's window.
+const MANAGER_PAGE: &str = "--page wakeword";
 
 // WakeTake.state
 const EMPTY: i32 = 0;
@@ -146,8 +146,8 @@ fn note_text(note: &AssistantNote) -> (String, Severity) {
         AssistantNote::None => (String::new(), Severity::Info),
         AssistantNote::Asking(name) => (
             tr!(
-                "Die {runtime}-Verwaltung fragt dich gerade, ob der Assistent erfahren darf, wann du „{name}“ sagst, und danach, ob er hören darf, was du anschließend sagst. Antworte dort.",
-                "The {runtime} manager is asking you whether the assistant may be told when you say \"{name}\", and then whether it may hear what you say next. Answer there.",
+                "{runtime} fragt dich gerade, ob der Assistent erfahren darf, wann du „{name}“ sagst, und danach, ob er hören darf, was du anschließend sagst. Antworte dort.",
+                "{runtime} is asking you whether the assistant may be told when you say \"{name}\", and then whether it may hear what you say next. Answer there.",
                 runtime = RUNTIME_DISPLAY_NAME,
                 name = name
             ),
@@ -458,8 +458,8 @@ fn show(ui: &AppWindow) {
             sel.filter(|s| !s.editable)
                 .map(|s| {
                     tr!(
-                        "„{name}“ wurde mit einem anderen Programm aufgenommen. Ändern, testen und löschen lässt es sich dort oder in der {runtime}-Verwaltung; ob der Assistent darauf hört, stellst du auf der Seite „Assistent“ ein.",
-                        "\"{name}\" was recorded with another program. It can be changed, tested and deleted there or in the {runtime} manager; whether the assistant listens for it is set on the Assistant page.",
+                        "„{name}“ wurde mit einem anderen Programm aufgenommen. Ändern, testen und löschen lässt es sich dort oder in {runtime}; ob der Assistent darauf hört, stellst du auf der Seite „Assistent“ ein.",
+                        "\"{name}\" was recorded with another program. It can be changed, tested and deleted there or in {runtime}; whether the assistant listens for it is set on the Assistant page.",
                         name = s.name,
                         runtime = RUNTIME_DISPLAY_NAME
                     )
@@ -696,9 +696,9 @@ fn consent_error_text(e: &RtError, name: &str) -> (String, Severity) {
         // The setup installs the manager; this is left for a broken or partial install.
         code::CONSENT_UNAVAILABLE => (
             tr!(
-                "Die Laufzeit-Verwaltung „{manager}“ ließ sich nicht starten. Sie fragt dich, ob {app} auf ein Weckwort hören darf. Fehlt sie, installiere {app} bitte neu.",
-                "The runtime manager \"{manager}\" couldn't be started. It asks you whether {app} may listen for a wake word. If it's missing, please reinstall {app}.",
-                manager = RUNTIME_DISPLAY_NAME,
+                "{runtime} ließ sich nicht starten. Es fragt dich, ob {app} auf ein Weckwort hören darf. Fehlt es, installiere {app} bitte neu.",
+                "{runtime} couldn't be started. It asks you whether {app} may listen for a wake word. If it's missing, please reinstall {app}.",
+                runtime = RUNTIME_DISPLAY_NAME,
                 app = emberwick_core::app::DISPLAY_NAME
             ),
             Severity::Error,
@@ -1446,8 +1446,8 @@ fn set_test(ui: &AppWindow, on: bool) {
             state.set_test_text(
                 if asks {
                     tr!(
-                        "Die {runtime}-Verwaltung fragt dich, ob diese App erfahren darf, wann du „{name}“ sagst. Antworte dort.",
-                        "The {runtime} manager asks you whether this app may be told when you say \"{name}\". Answer there.",
+                        "{runtime} fragt dich, ob diese App erfahren darf, wann du „{name}“ sagst. Antworte dort.",
+                        "{runtime} asks you whether this app may be told when you say \"{name}\". Answer there.",
                         runtime = RUNTIME_DISPLAY_NAME,
                         name = target.name
                     )

@@ -109,14 +109,14 @@ pub fn added(r: Result<Value, Error>) -> Result<String, String> {
             )
             .into(),
             code::CONSENT_UNAVAILABLE => tr!(
-                "Die Laufzeit-Verwaltung „{manager}“ ließ sich nicht starten. Fehlt sie, installiere {app} bitte neu.",
-                "The runtime manager \"{manager}\" couldn't be started. If it's missing, please reinstall {app}.",
-                manager = app::RUNTIME_DISPLAY_NAME,
+                "{runtime} ließ sich nicht starten. Fehlt es, installiere {app} bitte neu.",
+                "{runtime} couldn't be started. If it's missing, please reinstall {app}.",
+                runtime = app::RUNTIME_DISPLAY_NAME,
                 app = app::DISPLAY_NAME
             ),
             code::MODULE_DISABLED => tr!(
-                "Die semantische Suche ist in {runtime} ausgeschaltet.",
-                "Semantic search is turned off in {runtime}.",
+                "Die Notizsuche ist in {runtime} ausgeschaltet.",
+                "Note search is turned off in {runtime}.",
                 runtime = app::RUNTIME_DISPLAY_NAME
             ),
             code::INVALID_PARAMS => tr!(
@@ -132,8 +132,9 @@ pub fn added(r: Result<Value, Error>) -> Result<String, String> {
             _ => tr!("Ordner nicht hinzugefügt: {message}", "Folder not added: {message}", message = message),
         }),
         Err(e) => Err(tr!(
-            "Die lokale KI-Laufzeit ist nicht erreichbar: {e}",
-            "The local AI runtime can't be reached: {e}",
+            "{runtime} ist nicht erreichbar: {e}",
+            "{runtime} can't be reached: {e}",
+            runtime = app::RUNTIME_DISPLAY_NAME,
             e = e
         )),
     }
@@ -559,7 +560,7 @@ mod tests {
         assert!(added(Err(rpc(code::CONSENT_UNAVAILABLE))).unwrap_err().contains(app::RUNTIME_DISPLAY_NAME));
         assert!(added(Err(rpc(code::INVALID_PARAMS))).unwrap_err().ends_with("kaputt"));
         assert!(added(Err(rpc(-1))).unwrap_err().ends_with("kaputt"));
-        assert!(added(Err(Error::NotInstalled)).unwrap_err().starts_with("Die lokale KI-Laufzeit"));
+        assert!(added(Err(Error::NotInstalled)).unwrap_err().starts_with(app::RUNTIME_DISPLAY_NAME));
         let _l = emberwick_core::i18n::scoped(emberwick_core::i18n::Lang::En);
         assert!(added(Err(rpc(code::CONSENT_DENIED))).unwrap_err().starts_with("Sharing was declined"));
     }

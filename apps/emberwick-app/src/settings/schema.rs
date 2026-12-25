@@ -533,7 +533,8 @@ mod tests {
         }
         // Names that read the same in both languages.
         same.retain(|s| {
-            !["Anthropic", "OpenRouter", "Launcher", "Apps", "Name"].contains(&s.as_str())
+            !["Anthropic", "OpenRouter", "Launcher", "Apps", "Name", emberwick_core::app::RUNTIME_DISPLAY_NAME]
+                .contains(&s.as_str())
         });
         assert!(same.is_empty(), "untranslated: {same:?}");
         let field = |items: &[Item], path: &str| {

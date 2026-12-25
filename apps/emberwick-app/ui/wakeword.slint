@@ -214,7 +214,7 @@ export component WakePage inherits VerticalLayout {
                         Row {
                             glyph: Glyph.check;
                             label: @tr("Testen");
-                            help: @tr("Zeigt, wie sehr das Mikrofon gerade nach diesem Weckwort klingt. Kein Programm reagiert währenddessen darauf. Beim ersten Test fragt die Laufzeit-Verwaltung, ob diese App davon erfahren darf.");
+                            help: @tr("Zeigt, wie sehr das Mikrofon gerade nach diesem Weckwort klingt. Kein Programm reagiert währenddessen darauf. Beim ersten Test fragt {}, ob diese App davon erfahren darf.", Names.runtime);
                             VerticalLayout {
                                 alignment: center;
                                 Button {
@@ -309,11 +309,11 @@ export component WakePage inherits VerticalLayout {
                         Row {
                             glyph: Glyph.shield;
                             label: @tr("Programme");
-                            help: @tr("Welche Programme davon erfahren und hören dürfen, was du danach sagst, siehst und änderst du in der Laufzeit-Verwaltung.");
+                            help: @tr("Welche Programme davon erfahren und hören dürfen, was du danach sagst, siehst und änderst du in {} unter „Programme“.", Names.runtime);
                             VerticalLayout {
                                 alignment: center;
                                 Button {
-                                    text: @tr("Verwaltung öffnen");
+                                    text: @tr("{} öffnen", Names.runtime);
                                     clicked => { WakeState.open-manager(); }
                                 }
                             }

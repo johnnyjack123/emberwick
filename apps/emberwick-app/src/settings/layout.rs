@@ -82,8 +82,8 @@ impl Block {
                 runtime = runtime
             ),
             Block::WakeShare => tr!(
-                "Deine Weckwörter liegen in der {runtime}. Jedes Programm, auch der Assistent, braucht deine Zustimmung, um davon zu erfahren, und eine zweite für das, was du danach sagst; beides verwaltest du in der {runtime}-Verwaltung. Das Mikrofon ist nur offen, solange ein Programm zuhört.",
-                "Your wake words live in the {runtime}. Every program, the assistant too, needs your consent to be told about one, and a second one for what you say after it; you manage both in the {runtime} manager. The microphone is only open while a program listens.",
+                "Deine Weckwörter liegen in der {runtime}. Jedes Programm, auch der Assistent, braucht deine Zustimmung, um davon zu erfahren, und eine zweite für das, was du danach sagst; beides verwaltest du in {runtime} unter „Programme“. Das Mikrofon ist nur offen, solange ein Programm zuhört.",
+                "Your wake words live in the {runtime}. Every program, the assistant too, needs your consent to be told about one, and a second one for what you say after it; you manage both in {runtime} under Programs. The microphone is only open while a program listens.",
                 runtime = runtime
             ),
             Block::SearchShare => tr!(
