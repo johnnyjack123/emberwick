@@ -6,7 +6,7 @@ import { LineEdit, Button, ComboBox } from "std-widgets.slint";
 import { Theme, Glyph } from "@fluent/theme.slint";
 import { Icon, InfoBar, Card, Badge, SectionTitle } from "@fluent/widgets.slint";
 import { SettingsState, SettingsList } from "settings.slint";
-import { ModelsState, ModelGroupView } from "models.slint";
+import { NeededModules } from "needs.slint";
 import { FeaturePage, Names } from "features.slint";
 import { WakeState, WakeTake, WakeDay, WakePhrase } from "wake_state.slint";
 
@@ -457,9 +457,8 @@ export component WakePage inherits VerticalLayout {
                 }
             }
         }
-        ModelGroupView {
-            group: ModelsState.groups[3];
-            title: @tr("Modelle");
+        NeededModules {
+            modules: [3];
         }
         SettingsList {
             rows: SettingsState.wake-share-rows;

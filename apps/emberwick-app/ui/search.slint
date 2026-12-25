@@ -5,7 +5,7 @@ import { Button, Spinner, ProgressIndicator } from "std-widgets.slint";
 import { Theme, Glyph } from "@fluent/theme.slint";
 import { Icon, IconButton, InfoBar, Card } from "@fluent/widgets.slint";
 import { SettingsState, SettingsList } from "settings.slint";
-import { ModelsState, ModelGroupView } from "models.slint";
+import { NeededModules } from "needs.slint";
 import { FeaturePage, Names } from "features.slint";
 
 // tone: 0 up to date, 1 sync queued or running, 2 waiting (power, model).
@@ -299,11 +299,8 @@ export component SearchPage inherits VerticalLayout {
             }
         }
 
-        ModelGroupView {
-            group: ModelsState.groups[4];
-            title: @tr("Modelle");
-            // The model is chosen in the list below.
-            choose: false;
+        NeededModules {
+            modules: [4, 5];
         }
         SettingsList {
             rows: SettingsState.search-rows;
@@ -386,9 +383,8 @@ export component PhotosPage inherits VerticalLayout {
             }
         }
 
-        ModelGroupView {
-            group: ModelsState.groups[5];
-            title: @tr("Modelle");
+        NeededModules {
+            modules: [6];
         }
         SettingsList {
             rows: SettingsState.photos-rows;

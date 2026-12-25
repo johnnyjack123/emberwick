@@ -1,0 +1,129 @@
+// "Benötigte Module": the runtime modules a page relies on, one line each with its main
+// state and at most one action. Models are downloaded only in {Runtime}; every line opens
+// the module there (docs/ui-plan.md, 5.5 and 7.6).
+
+import { Button } from "std-widgets.slint";
+import { Theme, Glyph } from "@fluent/theme.slint";
+import { Icon, Card, Badge } from "@fluent/widgets.slint";
+
+export struct ModuleLine {
+    id: string,
+    glyph: string,
+    name: string,
+    // The one main state: "Bereit", "Nicht installiert", "Ausgeschaltet" …
+    status: string,
+    // 0 neutral, 1 success, 2 caution, 3 critical, 4 info.
+    tone: int,
+    help: string,
+    // The action of a caution state, "Installieren … (2,4 MB)"; empty for none.
+    action: string,
+}
+
+export global NeedsState {
+    // Fixed order: 0 Texterkennung, 1 Spracherkennung, 2 Sprachausgabe, 3 Weckwort,
+    // 4 Einbettungen, 5 Notizsuche, 6 Fotosuche (ORDER in src/needs.rs).
+    in property <[ModuleLine]> modules;
+    in property <string> runtime;
+    // The line's action: install or turn on, in {Runtime}.
+    callback act(string);
+    // The whole line: the module's page in {Runtime}.
+    callback open(string);
+}
+
+component Line inherits Rectangle {
+    in property <ModuleLine> line;
+    accessible-role: button;
+    accessible-label: line.name + ", " + line.status;
+    accessible-action-default => { NeedsState.open(line.id); }
+    background: touch.has-hover ? Theme.subtle-hover : transparent;
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { NeedsState.open(line.id); }
+    }
+    HorizontalLayout {
+        padding: 12px;
+        padding-left: 16px;
+        spacing: 12px;
+        Icon {
+            glyph: line.glyph;
+            width: 20px;
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Text {
+                    text: line.name;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                }
+                Badge {
+                    text: line.status;
+                    tint: line.tone == 1 ? Theme.success : line.tone == 2 ? Theme.caution : line.tone == 3 ? Theme.critical : line.tone == 4 ? Theme.info : Theme.text-secondary;
+                }
+            }
+            if line.help != "": Text {
+                text: line.help;
+                font-size: 12px;
+                color: Theme.text-secondary;
+                wrap: word-wrap;
+            }
+        }
+        if line.action != "": VerticalLayout {
+            alignment: center;
+            Button {
+                text: line.action;
+                clicked => { NeedsState.act(line.id); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                glyph: Glyph.chevron-right;
+                width: 16px;
+                color: Theme.text-secondary;
+            }
+        }
+    }
+}
+
+// The lines of `modules` (indexes into `NeedsState.modules`) under one heading.
+export component NeededModules inherits VerticalLayout {
+    in property <[int]> modules;
+    spacing: 4px;
+    VerticalLayout {
+        padding-top: 24px;
+        padding-bottom: 6px;
+        spacing: 2px;
+        Text {
+            text: @tr("Benötigte Module");
+            font-size: 14px;
+            font-weight: 600;
+            color: Theme.text;
+            accessible-role: text;
+        }
+        Text {
+            text: @tr("Sie laufen in {}; dort lädst du auch ihre Modelle herunter. Jede Zeile öffnet das Modul dort.", NeedsState.runtime);
+            font-size: 12px;
+            color: Theme.text-secondary;
+            wrap: word-wrap;
+        }
+    }
+    Card {
+        VerticalLayout {
+            for i[n] in root.modules: VerticalLayout {
+                if n > 0: Rectangle {
+                    height: 1px;
+                    background: Theme.divider;
+                }
+                Line {
+                    line: NeedsState.modules[i];
+                }
+            }
+        }
+    }
+}

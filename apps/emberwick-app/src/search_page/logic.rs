@@ -596,8 +596,8 @@ pub fn model_state(config: &Config, models_dir: &Path) -> ModelState {
         State::Incomplete => ModelState {
             name,
             text: tr!(
-                "Unvollständig. Bitte unten unter „Modelle“ ergänzen.",
-                "Incomplete. Please complete it under Models below."
+                "Unvollständig. „Installieren …“ unter „Benötigte Module“ ergänzt es.",
+                "Incomplete. \"Install…\" under Required modules completes it."
             )
             .into(),
             state: 1,
@@ -645,8 +645,8 @@ pub fn photo_model_state(config: &Config, models_dir: &Path) -> ModelState {
         ),
         State::Incomplete => (
             tr!(
-                "Unvollständig. Bitte unten unter „Modelle“ ergänzen.",
-                "Incomplete. Please complete it under Models below."
+                "Unvollständig. „Installieren …“ unter „Benötigte Module“ ergänzt es.",
+                "Incomplete. \"Install…\" under Required modules completes it."
             ),
             1,
         ),

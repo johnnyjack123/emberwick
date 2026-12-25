@@ -5,20 +5,21 @@ import { Theme, Glyph } from "@fluent/theme.slint";
 import { NavItem, ConfirmDialog, Toast } from "@fluent/widgets.slint";
 import { HistoryPage, HistoryState, ConvRow, ChatMsg, AttachmentRow } from "history.slint";
 import { SettingsState, SettingRow, ModelRow, ListEntry } from "settings.slint";
-import { ModelsPage, ModelsState, ModelPackage, ModelGroup } from "models.slint";
+import { NeedsState, ModuleLine } from "needs.slint";
 import { InfoState, InfoPath } from "info.slint";
 import { SearchPage, PhotosPage, SearchState, FolderRow } from "search.slint";
 import { WakePage, WakeState, WakeTake, WakeDay, WakePhrase } from "wakeword.slint";
 import { Names, AssistantPage, ScreenPage, SpeechPage, TtsPage, GeneralPage } from "features.slint";
 import { MdBlock, MdRow } from "markdown.slint";
 
-export { HistoryState, SettingsState, ModelsState, InfoState, SearchState, WakeState, Names }
-export { ConvRow, ChatMsg, AttachmentRow, SettingRow, ListEntry, ModelRow, ModelPackage, ModelGroup, InfoPath, MdBlock, MdRow, FolderRow, WakeTake, WakeDay, WakePhrase }
+export { HistoryState, SettingsState, NeedsState, InfoState, SearchState, WakeState, Names }
+export { ConvRow, ChatMsg, AttachmentRow, SettingRow, ListEntry, ModelRow, ModuleLine, InfoPath, MdBlock, MdRow, FolderRow, WakeTake, WakeDay, WakePhrase }
 
 export global AppState {
     // One tab per feature; the numbers are `page::*` in src/main.rs.
     // 0 Verlauf, 1 Assistent, 2 Bildschirmsuche, 3 Spracherkennung, 4 Sprachausgabe,
-    // 5 Weckwort, 6 Suche, 7 Fotos, 8 Modelle, 9 Allgemein.
+    // 5 Weckwort, 6 Suche, 7 Fotos, 9 Allgemein. 8 was Modelle: the models are in
+    // {Runtime} now, and `--page modelle` opens them there.
     in-out property <int> page;
     in property <string> toast;
     in property <int> toast-severity;
@@ -124,12 +125,6 @@ export component AppWindow inherits Window {
                 selected: AppState.page == 7;
                 clicked => { go(7); }
             }
-            NavItem {
-                glyph: Glyph.package;
-                text: @tr("Modelle");
-                selected: AppState.page == 8;
-                clicked => { go(8); }
-            }
             Rectangle {
                 vertical-stretch: 1;
             }
@@ -158,7 +153,6 @@ export component AppWindow inherits Window {
             if AppState.page == 5: WakePage { }
             if AppState.page == 6: SearchPage { }
             if AppState.page == 7: PhotosPage { }
-            if AppState.page == 8: ModelsPage { }
             if AppState.page == 9: GeneralPage { }
 
             if AppState.toast != "": Toast {

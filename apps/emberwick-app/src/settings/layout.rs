@@ -22,7 +22,7 @@ pub enum Block {
     WakeShare,
     /// Suche: the launcher's settings.
     Launcher,
-    /// Suche: the embedding model and how fast notes are read.
+    /// Suche: how fast notes are read.
     Search,
     SearchShare,
     /// Fotos: how fast photos are read.
@@ -101,13 +101,21 @@ impl Block {
     }
 }
 
-/// The blocks an item is shown in; none for headings a page replaces with its title.
+/// Settings only {Runtime} shows: the embedding model is chosen on its page Models, next
+/// to the models themselves (`docs/ui-plan.md`, 10.1).
+pub const IN_RUNTIME: &[&str] = &["runtime.embed.model"];
+
+/// The blocks an item is shown in; none for headings a page replaces with its title and
+/// for settings of [`IN_RUNTIME`].
 pub fn blocks(item: &Item) -> &'static [Block] {
     let key = match item {
         Item::Section { key, .. } | Item::SubSection { key, .. } => key.as_str(),
         Item::Field(f) => f.path.as_str(),
         Item::ApiKey(_) | Item::Providers | Item::FoundrySetup => return &[Block::Assistant],
     };
+    if IN_RUNTIME.contains(&key) {
+        return &[];
+    }
     match key {
         // When and how the assistant reads aloud: on the speech output page until the
         // assistant gets its own speech page.
@@ -115,8 +123,6 @@ pub fn blocks(item: &Item) -> &'static [Block] {
         | "assistant.voice_de"
         | "assistant.voice_en"
         | "assistant.speech_rate" => return &[Block::Tts],
-        // A choice between models: next to the models on the Suche tab.
-        "runtime.embed.model" => return &[Block::Search],
         // One setting for notes and photos, shown on both tabs.
         "runtime.index.speed" => return &[Block::Search, Block::Photos],
         // The page title says it.
@@ -163,7 +169,8 @@ mod tests {
     fn every_setting_has_a_page() {
         for item in schema::items() {
             if let Item::Field(f) = &item {
-                assert!(!blocks(&item).is_empty(), "{} is on no page", f.path);
+                let elsewhere = IN_RUNTIME.contains(&f.path.as_str());
+                assert_eq!(blocks(&item).is_empty(), elsewhere, "{}", f.path);
             }
         }
         assert_eq!(
@@ -185,7 +192,7 @@ mod tests {
         assert_eq!(at("runtime.ocr.enabled"), [Block::ScreenShare]);
         assert_eq!(at("runtime.stt.idle_s"), [Block::SpeechShare]);
         assert_eq!(at("runtime.wakeword.enabled"), [Block::WakeShare]);
-        assert_eq!(at("runtime.embed.model"), [Block::Search]);
+        assert_eq!(at("runtime.embed.model"), []);
         assert_eq!(at("runtime.index.speed"), [Block::Search, Block::Photos]);
         assert_eq!(at("runtime.photos.enabled"), [Block::PhotosShare]);
         assert_eq!(at("launcher.hotkey"), [Block::Launcher]);

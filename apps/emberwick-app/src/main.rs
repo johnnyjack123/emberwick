@@ -1,5 +1,6 @@
-//! Client app: chat history and one tab per feature with its settings, models and
-//! runtime module, plus the models and general settings.
+//! Client app: chat history and one tab per feature with its settings and the runtime
+//! modules it needs, plus the general settings. Models are downloaded in {Runtime}:
+//! `--page modelle` opens them there.
 //!
 //! Started by the background process (or from the Start menu) and closed by the
 //! user; it is not resident, so it may use more memory than the daemon.
@@ -14,7 +15,7 @@ mod history;
 mod info;
 mod instance;
 mod markdown;
-mod models_page;
+mod needs;
 mod script;
 mod search_page;
 mod settings;
@@ -34,6 +35,7 @@ pub mod page {
     pub const WAKEWORD: i32 = 5;
     pub const SEARCH: i32 = 6;
     pub const PHOTOS: i32 = 7;
+    /// No tab any more: the models are in {Runtime}, which `--page modelle` opens.
     pub const MODELS: i32 = 8;
     pub const GENERAL: i32 = 9;
 
@@ -164,6 +166,13 @@ fn main() {
     let options = parse_options();
     emberwick_core::files::init(emberwick_core::files::Role::App);
 
+    if options.page == Some(page::MODELS) && !options.development() {
+        // The models moved to {Runtime}; old links still land there.
+        if let Err(e) = info::spawn_runtime_manager("--page modelle") {
+            emberwick_core::warn!("Laufzeit-Verwaltung nicht gestartet: {e}");
+        }
+        return;
+    }
     let Some(_instance) = instance::acquire() else {
         let to_front = !options.offscreen;
         if instance::activate_existing(to_front, options.page) {
@@ -226,13 +235,13 @@ fn main() {
         config.history.enabled,
         config.assistant.extended_metadata,
     );
-    models_page::init(&ui);
+    needs::init(&ui, !options.development());
     search_page::init(&ui, options.search_demo);
     info::init(&ui, &renderer);
     wakeword_page::init(&ui, &config, options.wake_demo);
     wire_app_state(&ui);
 
-    if let Some(page) = options.page {
+    if let Some(page) = options.page.filter(|p| *p != page::MODELS) {
         ui.global::<AppState>().set_page(page);
         page_changed(&ui, page);
     }
@@ -330,7 +339,7 @@ fn wire_app_state(ui: &AppWindow) {
     ui.window().on_close_requested(move || {
         let ui = w.unwrap();
         let dirty = settings::is_dirty();
-        let busy = models_page::busy() || foundry_setup::busy();
+        let busy = foundry_setup::busy();
         if !dirty && !busy {
             let _ = slint::quit_event_loop();
             return CloseRequestResponse::HideWindow;
@@ -361,12 +370,12 @@ pub(crate) fn page_changed(ui: &AppWindow, shown: i32) {
     if shown != page::WAKEWORD {
         wakeword_page::page_hidden(ui);
     }
-    // Tabs with models show whether they are on the disk.
+    // Tabs with module lines show whether the models are there and what the runtime says.
     if matches!(
         shown,
-        page::SCREEN | page::SPEECH | page::TTS | page::WAKEWORD | page::SEARCH | page::PHOTOS | page::MODELS
+        page::SCREEN | page::SPEECH | page::TTS | page::WAKEWORD | page::SEARCH | page::PHOTOS
     ) {
-        models_page::rescan(ui);
+        needs::refresh(ui);
     }
     match shown {
         page::ASSISTANT => {
@@ -417,6 +426,7 @@ fn follow_page_requests(ui: &AppWindow) {
             && let Some(ui) = weak.upgrade()
             && let Some(page) = win::hwnd(ui.window()).and_then(instance::take_requested_page)
             && (page::HISTORY..=page::GENERAL).contains(&page)
+            && page != page::MODELS
         {
             ui.global::<AppState>().set_page(page);
             page_changed(&ui, page);

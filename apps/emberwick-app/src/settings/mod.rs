@@ -228,31 +228,6 @@ pub fn reread_voices(ui: &AppWindow) {
     }
 }
 
-/// The settings with unsaved changes, if they are valid.
-pub fn draft_config() -> Option<Config> {
-    with(|c| c.form.config().ok()).flatten()
-}
-
-/// Picks `value` (as written in the TOML file) for the choice setting `key`, as if
-/// it was chosen in its list; saved with the other changes.
-pub fn choose(ui: &AppWindow, key: &str, value: &str) {
-    let chosen = with(|c| {
-        let Some(Control::Choice(name)) = c.form.field(key).map(|f| f.control.clone()) else {
-            return false;
-        };
-        let Some(index) = schema::find_choice(name).and_then(|ch| ch.values.iter().position(|v| *v == value))
-        else {
-            return false;
-        };
-        c.form.set_choice(key, index);
-        true
-    });
-    if chosen == Some(true) {
-        // Built anew: a list the user picked from no longer follows its binding.
-        rebuild(ui);
-    }
-}
-
 /// Settings that show or hide others: the page is built anew.
 fn reshapes(key: &str) -> bool {
     matches!(
@@ -573,8 +548,6 @@ fn update_flags(ui: &AppWindow) {
     let state = ui.global::<SettingsState>();
     state.set_dirty(dirty);
     state.set_has_errors(errors);
-    // Which model variant is in use follows the unsaved choice.
-    crate::models_page::settings_changed();
 }
 
 /// Reads a sample sentence with the voice and rate currently in the form.

@@ -83,7 +83,7 @@ pub fn open_runtime_manager(ui: &AppWindow, args: &str) {
 }
 
 /// The installed runtime manager, else the one next to this program (a build folder).
-fn spawn_runtime_manager(args: &str) -> Result<(), String> {
+pub fn spawn_runtime_manager(args: &str) -> Result<(), String> {
     use emberwick_core::app;
     let beside = std::env::current_exe()
         .ok()

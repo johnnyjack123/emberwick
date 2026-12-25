@@ -169,9 +169,8 @@ pub fn section(path: &str) -> Option<(Text, Text)> {
             t("Modul Einbettungen", "Embeddings module"),
             t(
                 "Wandelt Texte in Vektoren um; die Notizsuche und andere Programme \
-                 nutzen es. Das Modell steht unter „Modelle“.",
-                "Turns texts into vectors; note search and other programs use it. The \
-                 model is on the Models page.",
+                 nutzen es.",
+                "Turns texts into vectors; note search and other programs use it.",
             ),
         ),
         "runtime.index" => (
@@ -187,9 +186,9 @@ pub fn section(path: &str) -> Option<(Text, Text)> {
             t("Modul Fotosuche", "Photo search module"),
             t(
                 "Findet Fotos in freigegebenen Ordnern nach ihrem Inhalt und vergibt Schlagwörter. \
-                 Neue Fotos werden nur am Netzteil eingelesen. Das Modell steht unter „Modelle“.",
+                 Neue Fotos werden nur am Netzteil eingelesen.",
                 "Finds photos in shared folders by what they show and tags them. New photos are \
-                 read only while plugged in. The model is on the Models page.",
+                 read only while plugged in.",
             ),
         ),
         "runtime.tts" => (
@@ -714,10 +713,10 @@ pub fn field(path: &str) -> FieldOverride {
         "ocr.engine" => FieldOverride {
             label: Some(t("Verfahren", "Engine")),
             help: Some(t(
-                "PaddleOCR braucht die Modelle unter „Modelle“; die Windows-Texterkennung ist \
-                 in Windows enthalten.",
-                "PaddleOCR needs the models under \"Models\"; Windows text recognition comes \
-                 with Windows.",
+                "PaddleOCR braucht das Modul Texterkennung (unter „Benötigte Module“); die \
+                 Windows-Texterkennung ist in Windows enthalten.",
+                "PaddleOCR needs the text recognition module (under \"Required modules\"); \
+                 Windows text recognition comes with Windows.",
             )),
             glyph: TEXT,
             ..o()
@@ -782,11 +781,6 @@ pub fn field(path: &str) -> FieldOverride {
             ..o()
         },
         "runtime.index.enabled" => FieldOverride {
-            glyph: SEARCH,
-            ..o()
-        },
-        "runtime.embed.model" => FieldOverride {
-            label: Some(t("Modell", "Model")),
             glyph: SEARCH,
             ..o()
         },

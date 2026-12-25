@@ -1,11 +1,11 @@
-// The feature tabs: each shows the feature's settings, its models and, at the end, the
-// runtime module other programs can use. Allgemein holds what belongs to no feature.
+// The feature tabs: each shows the feature's settings, the runtime modules it needs (their
+// models are in {Runtime}) and, at the end, the runtime module other programs can use. Allgemein holds what belongs to no feature.
 
 import { ScrollView, Button, Switch, ComboBox } from "std-widgets.slint";
 import { Theme, Glyph } from "@fluent/theme.slint";
 import { Icon, IconButton, InfoBar, PageTitle, Card } from "@fluent/widgets.slint";
 import { SettingsState, SettingsList, SaveBar } from "settings.slint";
-import { ModelsState, ModelGroupView } from "models.slint";
+import { NeededModules } from "needs.slint";
 import { InfoState } from "info.slint";
 import { WakeState } from "wake_state.slint";
 
@@ -197,10 +197,8 @@ export component ScreenPage inherits VerticalLayout {
         SettingsList {
             rows: SettingsState.screen-rows;
         }
-        ModelGroupView {
-            group: ModelsState.groups[0];
-            title: @tr("Modelle");
-            choose: false;
+        NeededModules {
+            modules: [0];
         }
         SettingsList {
             rows: SettingsState.screen-share-rows;
@@ -216,11 +214,8 @@ export component SpeechPage inherits VerticalLayout {
             padding-top: 16px;
             rows: SettingsState.speech-rows;
         }
-        ModelGroupView {
-            group: ModelsState.groups[1];
-            title: @tr("Modelle");
-            // The engine is chosen in the list above.
-            choose: false;
+        NeededModules {
+            modules: [1];
         }
         SettingsList {
             rows: SettingsState.speech-share-rows;
@@ -236,9 +231,8 @@ export component TtsPage inherits VerticalLayout {
             padding-top: 16px;
             rows: SettingsState.tts-rows;
         }
-        ModelGroupView {
-            group: ModelsState.groups[2];
-            title: @tr("Stimmen");
+        NeededModules {
+            modules: [2];
         }
         SettingsList {
             rows: SettingsState.tts-share-rows;

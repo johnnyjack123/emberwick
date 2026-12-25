@@ -34,7 +34,7 @@ pub fn set_language(ui: &AppWindow, lang: Lang) {
     apply_language(ui);
     crate::settings::relabel(ui);
     crate::history::relabel(ui);
-    crate::models_page::rescan(ui);
+    crate::needs::refresh(ui);
     crate::info::refresh(ui);
     crate::search_page::relabel(ui);
 }

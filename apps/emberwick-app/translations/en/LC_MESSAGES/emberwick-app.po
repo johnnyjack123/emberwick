@@ -22,9 +22,6 @@ msgstr "Photos"
 msgid "Allgemein"
 msgstr "General"
 
-msgid "Modelle"
-msgstr "Models"
-
 msgid "Info"
 msgstr "About"
 
@@ -81,9 +78,6 @@ msgstr "Voice input for the assistant. Recognition runs on this device; your voi
 msgid "Der Assistent liest Antworten vor, lokal auf diesem Gerät."
 msgstr "The assistant reads answers aloud, locally on this device."
 
-msgid "Stimmen"
-msgstr "Voices"
-
 msgid "Diese App ist für deine eigenen Funktionen. Welche anderen Programme die {} nutzen und welche Ordner sie sehen dürfen, verwaltest du in der App „{}“."
 msgstr "This app is for your own features. Which other programs use the {} and which folders they may see, you manage in the {} app."
 
@@ -103,55 +97,12 @@ msgstr "Open"
 msgid "Kopieren"
 msgstr "Copy"
 
-# models.slint
-msgid "Verwenden"
-msgstr "Use"
-
-msgid "Alle Modelle laufen auf diesem Gerät. Sie sind nach Funktion sortiert; wo eine Funktion mehrere hat, sind es Varianten für dieselbe Aufgabe, und verwendet wird eine davon."
-msgstr "All models run on this device. They are sorted by feature; where a feature has several, they are variants for the same task, and one of them is used."
-
-
-msgid "Herunterladen ({})"
-msgstr "Download ({})"
-
-msgid "Ergänzen"
-msgstr "Repair"
 
 msgid "Abbrechen"
 msgstr "Cancel"
 
 msgid "Prüfen"
 msgstr "Check"
-
-msgid "Ordner öffnen"
-msgstr "Open folder"
-
-msgid "Details ausblenden"
-msgstr "Hide details"
-
-msgid "Details anzeigen"
-msgstr "Show details"
-
-msgid "Ort: {}"
-msgstr "Location: {}"
-
-msgid "Quelle: {} · Lizenz: {} · Sprachen: {}"
-msgstr "Source: {} · License: {} · Languages: {}"
-
-msgid "Quelle im Browser öffnen"
-msgstr "Open source in browser"
-
-msgid "Bedingungen lesen"
-msgstr "Read the terms"
-
-msgid "Modellordner"
-msgstr "Models folder"
-
-msgid "Neu einlesen"
-msgstr "Rescan"
-
-msgid "Weitere Dateien im Modellordner"
-msgstr "Other files in the models folder"
 
 # settings.slint
 msgid "Hinzufügen …"
@@ -457,8 +408,11 @@ msgstr "Record a wake word"
 msgid "Freigaben in {}"
 msgstr "Consents in {}"
 
-msgid "noch nicht veröffentlicht"
-msgstr "not published yet"
-
 msgid "Modelle und Lizenzen"
 msgstr "Models and licences"
+
+msgid "Benötigte Module"
+msgstr "Required modules"
+
+msgid "Sie laufen in {}; dort lädst du auch ihre Modelle herunter. Jede Zeile öffnet das Modul dort."
+msgstr "They run in {}, where you also download their models. Each line opens the module there."
