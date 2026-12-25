@@ -200,6 +200,15 @@ impl Form {
         }
     }
 
+    /// What the text field shows: as typed, so the space between two words survives
+    /// until the next one is typed.
+    fn shown(&self) -> String {
+        match &self.again {
+            Some((_, name)) => name.clone(),
+            None => self.text.clone(),
+        }
+    }
+
     /// Whom `wakeword.add_samples` is for: the phrase recorded again, or a new text.
     fn target(&self) -> Value {
         match &self.again {
@@ -441,12 +450,13 @@ fn clear_takes(ui: &ManagerWindow) {
 /// What the form shows that follows from its state.
 fn update_form(ui: &ManagerWindow) {
     let state = ui.global::<WakeWordsState>();
-    let Some((open, again, phrase_text, can_save)) = rec(|r| {
+    let Some((open, again, phrase_text, shown, can_save)) = rec(|r| {
         let states: Vec<i32> = r.takes.iter().map(|t| t.state).collect();
         (
             r.form.open,
             r.form.again.as_ref().map(|(_, n)| n.clone()).unwrap_or_default(),
             r.form.phrase(),
+            r.form.shown(),
             r.form.can_save(&states),
         )
     }) else {
@@ -454,8 +464,8 @@ fn update_form(ui: &ManagerWindow) {
     };
     state.set_recording_open(open);
     state.set_recording_for(again.as_str().into());
-    if !again.is_empty() || state.get_phrase().as_str() != phrase_text {
-        state.set_phrase(phrase_text.as_str().into());
+    if state.get_phrase().as_str() != shown {
+        state.set_phrase(shown.as_str().into());
     }
     let note = (!phrase_text.is_empty())
         .then(|| phrase::length_note(&phrase_text))
@@ -1000,9 +1010,14 @@ mod tests {
         };
         assert_eq!(form.target(), json!({ "phrase": "Hallo Rechner" }));
         assert_eq!(form.phrase(), "Hallo Rechner");
+        // While typing, the field keeps what was typed: trimming it would swallow the
+        // space before the second word.
+        form.text = "Hallo ".into();
+        assert_eq!(form.shown(), "Hallo ");
         form.again = Some(("a1".into(), "Hey Pilo".into()));
         assert_eq!(form.target(), json!({ "id": "a1" }));
         assert_eq!(form.phrase(), "Hey Pilo");
+        assert_eq!(form.shown(), "Hey Pilo");
     }
 
     #[test]
