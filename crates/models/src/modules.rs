@@ -387,6 +387,34 @@ impl Module {
             .map(|d| data_dir.join(d.replace('/', "\\")))
             .collect()
     }
+
+    /// Its symbol (Segoe Fluent Icons), the same in the app and in the runtime manager.
+    pub fn glyph(&self) -> &'static str {
+        match self.id {
+            "ocr" => "\u{E8D2}",
+            "stt" => "\u{E720}",
+            "embed" => "\u{E8F1}",
+            "tts" => "\u{E767}",
+            "wakeword" => "\u{EA8F}",
+            "photos" => "\u{E91B}",
+            _ => "\u{E721}",
+        }
+    }
+}
+
+/// Why the wake word is paused, from `wakeword.state` (`docs/runtime-api.md`), as the app
+/// and the runtime manager say it.
+pub fn pause_reason(reason: &str) -> &'static str {
+    match reason {
+        "locked" => tr!("Bildschirm gesperrt", "Screen locked"),
+        "screen_off" => tr!("Bildschirm aus", "Screen off"),
+        "microphone_busy" => tr!(
+            "Mikrofon wird von einem anderen Programm genutzt",
+            "Microphone in use by another program"
+        ),
+        "battery" => tr!("Akkubetrieb", "On battery"),
+        _ => tr!("Von einem Programm angehalten", "Paused by a program"),
+    }
 }
 
 #[cfg(test)]

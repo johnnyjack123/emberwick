@@ -15,7 +15,7 @@ use emberwick_core::config::{Charset, Config, EmbedModelKind, IndexSpeed};
 use emberwick_core::{app, error, files, info, tr, warn};
 use emberwick_fluent::rows;
 use emberwick_fluent::{instance, win};
-use emberwick_models::modules::{MODULES, Module};
+use emberwick_models::modules::{MODULES, Module, pause_reason};
 use emberwick_models::need::Tone;
 use emberwick_speech::engine::{EngineKind, effective_config};
 use emberwick_models::{Languages, Package, State, human_size, language_name};
@@ -891,15 +891,7 @@ fn show_remote(ui: &ManagerWindow) {
 }
 
 fn glyph(id: &str) -> &'static str {
-    match id {
-        "ocr" => "\u{E8D2}",
-        "stt" => "\u{E720}",
-        "embed" => "\u{E8F1}",
-        "tts" => "\u{E767}",
-        "wakeword" => "\u{EA8F}",
-        "photos" => "\u{E91B}",
-        _ => "\u{E721}",
-    }
+    Module::by_id(id).map_or("\u{E721}", Module::glyph)
 }
 
 /// What an approval lets a program read; approvals from before photos are for notes.
@@ -1067,19 +1059,6 @@ fn model_text(m: &Module, config: &Config, scans: &Scans, index_bytes: u64) -> S
     lines.join("\n")
 }
 
-/// Why the wake word is paused, from `wakeword.state`.
-fn pause_reason(reason: &str) -> &'static str {
-    match reason {
-        "locked" => tr!("Bildschirm gesperrt", "Screen locked"),
-        "screen_off" => tr!("Bildschirm aus", "Screen off"),
-        "microphone_busy" => tr!(
-            "Mikrofon wird von einem anderen Programm genutzt",
-            "Microphone in use by another program"
-        ),
-        "battery" => tr!("Akkubetrieb", "On battery"),
-        _ => tr!("Von einem Programm angehalten", "Paused by a program"),
-    }
-}
 
 /// The one main state of a module, its tone and what it means; the first that applies in
 /// the order of `docs/ui-plan.md` (5.2).
