@@ -7,7 +7,7 @@ import { ManagerState } from "state.slint";
 // A state badge in one of the tones of state.slint.
 export component Tone inherits Badge {
     in property <int> tone;
-    tint: tone == 1 ? Theme.success : tone == 2 ? Theme.caution : tone == 3 ? Theme.critical : tone == 4 ? Theme.accent : Theme.text-secondary;
+    tint: tone == 1 ? Theme.success : tone == 2 ? Theme.caution : tone == 3 ? Theme.critical : tone == 4 ? Theme.info : Theme.text-secondary;
 }
 
 // Title, intro and the connection notice every page shows.
