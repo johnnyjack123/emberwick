@@ -1071,7 +1071,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(120));
         drop(capture);
         let n = lock(&got).len();
-        assert!(n >= RATE / 100 && n % (RATE / 100) == 0, "{n}");
+        assert!(n >= RATE / 100 && n.is_multiple_of(RATE / 100), "{n}");
     }
 
     #[test]
