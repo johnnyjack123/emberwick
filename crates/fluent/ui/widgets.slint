@@ -92,7 +92,8 @@ export component Card inherits Rectangle {
 
 export component Badge inherits Rectangle {
     in property <string> text;
-    in property <brush> tint: Theme.accent;
+    // Not the accent: users pick red ones, and a badge in red reads as an error.
+    in property <brush> tint: Theme.info;
     height: 20px;
     border-radius: 10px;
     background: tint.with-alpha(0.15);
