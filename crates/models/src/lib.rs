@@ -16,6 +16,7 @@ pub mod download;
 pub mod foundry;
 pub mod http;
 pub mod modules;
+pub mod groups;
 pub mod need;
 pub mod remove;
 
@@ -495,6 +496,9 @@ pub struct Scan {
     pub state: State,
     /// Bytes on disk of the package's files.
     pub present: u64,
+    /// Bytes of the files that are missing or have the wrong size: what a download
+    /// fetches.
+    pub missing: u64,
     /// Files that are missing or have the wrong size.
     pub problems: Vec<String>,
 }
@@ -519,6 +523,7 @@ impl Package {
     /// Cheap check by presence and size; hashing is [`verify`].
     pub fn scan(&self, dir: &Path) -> Scan {
         let mut present = 0;
+        let mut missing = 0;
         let mut found = 0;
         let mut problems = Vec::new();
         for f in self.files {
@@ -529,6 +534,7 @@ impl Package {
                 }
                 Ok(m) => {
                     present += m.size;
+                    missing += f.size;
                     found += 1;
                     problems.push(tr!(
                         "{f} hat die falsche Größe",
@@ -536,7 +542,10 @@ impl Package {
                         f = file_name(f.rel)
                     ));
                 }
-                Err(_) => problems.push(tr!("{f} fehlt", "{f} is missing", f = file_name(f.rel))),
+                Err(_) => {
+                    missing += f.size;
+                    problems.push(tr!("{f} fehlt", "{f} is missing", f = file_name(f.rel)));
+                }
             }
         }
         let state = match (found, problems.is_empty()) {
@@ -547,6 +556,7 @@ impl Package {
         Scan {
             state,
             present,
+            missing,
             problems,
         }
     }
@@ -663,7 +673,7 @@ pub fn removal_plan(pkg: &'static Package, dir: &Path) -> Vec<&'static Package> 
     removal_plan_by(pkg, |p| p.scan(dir).state != State::Missing)
 }
 
-fn removal_plan_by(
+pub(crate) fn removal_plan_by(
     pkg: &'static Package,
     on_disk: impl Fn(&Package) -> bool,
 ) -> Vec<&'static Package> {

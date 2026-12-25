@@ -1,8 +1,9 @@
 //! Foundry Local, Microsoft's local model server, through its command line: installing it
-//! through winget, setting its port and idle time, and downloading a model into its cache.
-//! The user sees the model on the page Models; that it runs through Foundry is a detail.
-//! Starting Foundry and loading the model when the assistant asks stays with the
-//! assistant (`emberwick_net::foundry::ensure`).
+//! through winget, setting its port and idle time, downloading a model into its cache and
+//! removing it again. The user sees the model in the runtime manager on the page Models
+//! (group "Lokales Sprachmodell"); that it runs through Foundry is a detail. Starting
+//! Foundry and loading the model when the assistant asks stays with the assistant
+//! (`emberwick_net::foundry::ensure`).
 //!
 //! [`setup`] runs the same commands a user would type, with fixed arguments and no shell,
 //! skipping what is already done. Everything goes through [`Cli`], so the flows are
@@ -10,6 +11,7 @@
 
 use std::fmt;
 use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -143,10 +145,10 @@ fn missing(program: &str) -> String {
         )
     } else {
         tr!(
-            "Foundry Local ist nicht installiert. Im Tab „Assistent“ richtet „Foundry Local einrichten“ es ein.",
-            "Foundry Local isn't installed. \"Set up Foundry Local\" on the Assistant tab sets it up."
+            "Foundry Local ist nicht installiert. Es kommt mit dem lokalen Sprachmodell: in {runtime} unter „Modelle“.",
+            "Foundry Local isn't installed. It comes with the local language model: in {runtime} under Models.",
+            runtime = emberwick_core::app::RUNTIME_DISPLAY_NAME
         )
-        .into()
     }
 }
 
@@ -201,6 +203,91 @@ pub fn installed(cli: &dyn Cli, cancel: &dyn Fn() -> bool) -> bool {
 pub fn cached(cli: &dyn Cli, model: &str, cancel: &dyn Fn() -> bool) -> Result<bool, Error> {
     let list = cli.run(FOUNDRY, &["cache", "list", "-o", "json"], Duration::from_secs(120), cancel)?;
     Ok(find_model(&list, model).is_some())
+}
+
+/// Whether `model` is in Foundry's cache, asked the way [`setup`] asks: a service the
+/// question started is stopped again, so checking leaves nothing running.
+pub fn check(cli: &dyn Cli, model: &str, cancel: &dyn Fn() -> bool) -> Result<bool, Error> {
+    let was_running = running(cli, cancel);
+    let result = cached(cli, model, cancel);
+    if !was_running {
+        let _ = cli.run(FOUNDRY, &["server", "stop"], Duration::from_secs(60), &|| false);
+    }
+    result
+}
+
+/// Removes `model` from Foundry's cache without a question on the console (there is none).
+/// Foundry Local itself stays installed; Windows' settings uninstall it.
+pub fn remove(cli: &dyn Cli, model: &str, cancel: &dyn Fn() -> bool) -> Result<(), Error> {
+    let was_running = running(cli, cancel);
+    let result = cli
+        .run(FOUNDRY, &["cache", "remove", model, "--force"], Duration::from_secs(300), cancel)
+        .map(|_| emberwick_core::info!("Foundry-Modell {model} entfernt"));
+    if !was_running {
+        let _ = cli.run(FOUNDRY, &["server", "stop"], Duration::from_secs(60), &|| false);
+    }
+    result
+}
+
+/// Whether Foundry's service runs; listing or removing starts it.
+fn running(cli: &dyn Cli, cancel: &dyn Fn() -> bool) -> bool {
+    cli.run(FOUNDRY, &["server", "status", "-o", "json"], Duration::from_secs(60), cancel)
+        .ok()
+        .and_then(|s| serde_json::from_str::<Status>(s.trim()).ok())
+        .is_some_and(|s| s.running)
+}
+
+/// Where Foundry keeps its models unless told otherwise (`foundry cache cd`).
+pub fn cache_dir() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join(".foundry").join("cache").join("models"))
+}
+
+/// Whether Phi-4-mini looks to be in Foundry's default cache, without Foundry: after Foundry
+/// was uninstalled its cache stays, and only the folder tells. Each candidate is looked at
+/// through its own guard that may read only that path's metadata ([`files::probe`]), so
+/// nothing else of the user's profile is opened. The layout is not a documented interface;
+/// a miss only means the model counts as not installed.
+///
+/// [`files::probe`]: emberwick_core::files::probe
+pub fn cached_on_disk(cache: &Path) -> bool {
+    let publisher = cache.join("Microsoft");
+    if emberwick_core::files::probe(&publisher) != Some(emberwick_core::files::Kind::Dir) {
+        return false;
+    }
+    CACHE_VARIANTS.iter().any(|variant| {
+        (1..=9).any(|version| {
+            let dir = publisher.join(format!("Phi-4-mini-instruct-{variant}-{version}"));
+            emberwick_core::files::probe(dir) == Some(emberwick_core::files::Kind::Dir)
+        })
+    })
+}
+
+/// The builds of Phi-4-mini Foundry picks for the hardware, as they are named in its cache
+/// (model id with `:` as `-`, such as `Phi-4-mini-instruct-generic-gpu-5`).
+const CACHE_VARIANTS: &[&str] = &["generic-gpu", "generic-cpu", "qnn-npu", "cuda-gpu", "openvino-npu", "openvino-gpu", "vitis-npu"];
+
+/// Where the local language model stands, for its group on the page Models.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Local {
+    /// Neither Foundry nor the model.
+    NotInstalled,
+    /// Foundry is there, the model is not.
+    FoundryOnly,
+    /// Foundry and the model.
+    Installed,
+    /// The model is in the cache, but Foundry was uninstalled.
+    FoundryMissing,
+}
+
+/// What [`Local`] Foundry and its cache say: `cached` from [`check`] when Foundry runs, else
+/// from [`cached_on_disk`].
+pub fn local(installed: bool, cached: bool) -> Local {
+    match (installed, cached) {
+        (true, true) => Local::Installed,
+        (true, false) => Local::FoundryOnly,
+        (false, true) => Local::FoundryMissing,
+        (false, false) => Local::NotInstalled,
+    }
 }
 
 /// What [`setup`] is doing.
@@ -313,11 +400,7 @@ pub fn setup(
     }
 
     // Listing the cache starts the service; it is stopped again unless it ran.
-    let was_running = cli
-        .run(FOUNDRY, &["server", "status", "-o", "json"], quick, cancel)
-        .ok()
-        .and_then(|s| serde_json::from_str::<Status>(s.trim()).ok())
-        .is_some_and(|s| s.running);
+    let was_running = running(cli, cancel);
     let result = download(cli, model, free_bytes, step, cancel, &mut report);
     if !was_running {
         let _ = cli.run(FOUNDRY, &["server", "stop"], quick, &|| false);
@@ -411,6 +494,10 @@ mod tests {
                 ["cache", "list", ..] => r#"{"models":[]}"#.into(),
                 ["model", "download", ..] => {
                     *self.cached.lock().unwrap() = true;
+                    String::new()
+                }
+                ["cache", "remove", ..] => {
+                    *self.cached.lock().unwrap() = false;
                     String::new()
                 }
                 _ => String::new(),
@@ -528,6 +615,64 @@ mod tests {
         assert!(installed(&m, &|| false));
         assert_eq!(cached(&m, "phi-4-mini", &|| false), Ok(true));
         assert_eq!(cached(&m, "qwen2.5-0.5b", &|| false), Ok(false));
+    }
+
+    #[test]
+    fn checking_and_removing_leave_no_service_running() {
+        let m = Machine {
+            installed: Mutex::new(true),
+            cached: Mutex::new(true),
+            ..Machine::default()
+        };
+        assert_eq!(check(&m, "phi-4-mini", &|| false), Ok(true));
+        assert_eq!(remove(&m, "phi-4-mini", &|| false), Ok(()));
+        assert_eq!(check(&m, "phi-4-mini", &|| false), Ok(false));
+        assert_eq!(
+            *m.calls.lock().unwrap(),
+            [
+                "foundry server status -o json",
+                "foundry cache list -o json",
+                "foundry server stop",
+                "foundry server status -o json",
+                "foundry cache remove phi-4-mini --force",
+                "foundry server stop",
+                "foundry server status -o json",
+                "foundry cache list -o json",
+                "foundry server stop",
+            ]
+        );
+        // A service that ran before keeps running.
+        let m = Machine {
+            installed: Mutex::new(true),
+            cached: Mutex::new(true),
+            running: true,
+            ..Machine::default()
+        };
+        assert_eq!(remove(&m, "phi-4-mini", &|| false), Ok(()));
+        assert!(!m.calls.lock().unwrap().iter().any(|c| c.contains("stop")));
+        // Without Foundry there is nothing to remove, and the reason names where it comes from.
+        let e = remove(&Machine::default(), "phi-4-mini", &|| false).unwrap_err().to_string();
+        assert!(e.contains(emberwick_core::app::RUNTIME_DISPLAY_NAME), "{e}");
+    }
+
+    #[test]
+    fn foundry_and_its_cache_give_one_state() {
+        assert_eq!(local(false, false), Local::NotInstalled);
+        assert_eq!(local(true, false), Local::FoundryOnly);
+        assert_eq!(local(true, true), Local::Installed);
+        assert_eq!(local(false, true), Local::FoundryMissing);
+    }
+
+    #[test]
+    fn the_cache_folder_tells_without_foundry() {
+        let dir = emberwick_core::files::TestDir::new("foundry-cache");
+        assert!(!cached_on_disk(dir.path()));
+        emberwick_core::files::create_dirs(dir.join("Microsoft").join("qwen2.5-0.5b-instruct-generic-cpu-4")).unwrap();
+        assert!(!cached_on_disk(dir.path()));
+        emberwick_core::files::create_dirs(dir.join("Microsoft").join("Phi-4-mini-instruct-generic-gpu-5").join("v5")).unwrap();
+        assert!(cached_on_disk(dir.path()));
+        assert!(!cached_on_disk(&dir.join("missing")));
+        assert!(cache_dir().is_some_and(|d| d.ends_with(r".foundry\cache\models")));
     }
 
     #[test]
