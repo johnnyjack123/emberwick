@@ -48,35 +48,43 @@ component ModuleLine inherits Rectangle {
             glyph: m.glyph;
             width: 20px;
         }
-        Text {
-            text: m.name;
-            width: 150px;
-            color: Theme.text;
-            vertical-alignment: center;
-        }
-        HorizontalLayout {
+        // Name and state, below them the access and the install button: in fixed columns
+        // a module with an install button made the page wider than the window, and the
+        // window may be as narrow as its minimum.
+        VerticalLayout {
             horizontal-stretch: 1;
-            spacing: 8px;
-            alignment: start;
-            VerticalLayout {
-                alignment: center;
-                Tone {
-                    text: m.status;
-                    tone: m.tone;
+            alignment: center;
+            spacing: 2px;
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Text {
+                    text: m.name;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Tone {
+                        text: m.status;
+                        tone: m.tone;
+                    }
                 }
             }
-            if !m.busy && m.downloadable && !m.installed: Button {
-                text: m.install-text;
-                clicked => { ModulesState.install(m.id); }
+            if m.access != "": Text {
+                text: m.access;
+                font-size: 12px;
+                color: Theme.text-secondary;
+                wrap: word-wrap;
             }
-        }
-        Text {
-            text: m.access;
-            width: 210px;
-            font-size: 12px;
-            color: Theme.text-secondary;
-            vertical-alignment: center;
-            wrap: word-wrap;
+            if !m.busy && m.downloadable && !m.installed: HorizontalLayout {
+                padding-top: 6px;
+                alignment: start;
+                Button {
+                    text: m.install-text;
+                    clicked => { ModulesState.install(m.id); }
+                }
+            }
         }
         Icon {
             glyph: Glyph.chevron-right;
