@@ -117,7 +117,7 @@ Surrogat startet, läuft als `App` (sein eigenes `<msix>`-Element) und überlebt
 (`AppListEntry="none"`, `Executable` wie `App` `emberwick.exe`, das aber weiter als `App` läuft). Paketname,
 Registrierung, Setup, Deinstallation, Entwickler-Skripte und das Aktualisieren einer bestehenden Installation bleiben,
 wie sie sind: Ein neues Setup aktualisiert `Emberwick.App` an Ort und Stelle, und der Klassenindex zeigt danach auf
-die neue Anwendung. Der Test `the_explorer_command_runs_apart_from_emberwick_exe` (`apps/emberwick-setup/src/appx.rs`)
+die neue Version. Der Test `the_explorer_command_runs_apart_from_emberwick_exe` (`apps/emberwick-setup/src/appx.rs`)
 hält die Trennung im Manifest fest; `check-explorer-command.ps1` prüft sie im Job `setup` der CI auf beiden Runnern mit
 den gerade gebauten Programmen (siehe „CI“). Die Gegenmaßnahmen von damals bleiben: Das Menü fragt den Explorer nicht
 zurück (s. o.); die App startet einen fehlenden Hintergrundprozess und protokolliert, wann und mit welchem Exit-Code
@@ -149,7 +149,9 @@ die Klasse wie Explorer außerhalb des eigenen Prozesses: Titel und Zustand abfr
 `Invoke` (`invoke`, der Launcher muss überleben), den Surrogat beenden, während er ein Objekt hält (`crash`), und das
 Ordner-Menü von Windows über `Shell.Application` (`shell`; nur der x64-Runner listet darin Befehle aus Paketen, die CI
 verlangt den Eintrag dort mit `-RequireShellMenu`). Nach jedem Szenario muss der Hintergrundprozess laufen; die
-Ereignisse 210/211/217 stehen in der Zusammenfassung des Laufs. Außerhalb von GitHub Actions bricht das Skript ab.
+Ereignisse 210/211/217 stehen in der Zusammenfassung des Laufs. Mit `-UpdateFrom <älteres Manifest>` registriert es
+erst jenes und aktualisiert dann an Ort und Stelle, wie ein neues Setup über einer bestehenden Installation (so
+geprüft am 25.12. von 0.1.1 auf die eigene Anwendung). Außerhalb von GitHub Actions bricht das Skript ab.
 
 **Prüfen im Explorer** (nach einer Installation mit Paket, bei laufendem Hintergrundprozess): Rechtsklick auf einen
 Ordner → „Mit Emberwick durchsuchen“ direkt im Menü; dasselbe auf freier Fläche in einem offenen Ordner; „Weitere

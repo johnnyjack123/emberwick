@@ -39,7 +39,10 @@ param(
     # Das Ordner-Menü muss den Eintrag zeigen. Ohne den Schalter darf er fehlen, wenn Windows dafür
     # gar keinen Surrogat startet: Der ARM64-Runner (Build 26200) listet über Shell.Application
     # keine Befehle aus Paketen, der x64-Runner (Server 2025, Build 26100) schon.
-    [switch]$RequireShellMenu
+    [switch]$RequireShellMenu,
+    # Erst dieses ältere Manifest registrieren und dann an Ort und Stelle auf -Manifest aktualisieren,
+    # wie ein neues Setup über einer bestehenden Installation.
+    [string]$UpdateFrom
 )
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true') {
@@ -49,7 +52,7 @@ $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 if (-not $Exe) { $Exe = Join-Path $repo 'target\release\emberwick.exe' }
 if (-not $Dll) { $Dll = Join-Path $repo 'target\shell\emberwick_shell.dll' }
 if (-not $Manifest) { $Manifest = Join-Path $PSScriptRoot 'AppxManifest.xml' }
-foreach ($f in $Exe, $Dll, $Manifest) { if (-not (Test-Path $f)) { throw "nicht gefunden: $f" } }
+foreach ($f in @($Exe, $Dll, $Manifest) + @($UpdateFrom | Where-Object { $_ })) { if (-not (Test-Path $f)) { throw "nicht gefunden: $f" } }
 $hostArch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
 $sdk = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\10.*\$hostArch\makeappx.exe" |
     Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1
@@ -310,26 +313,39 @@ function Test-Scenario([string]$kind) {
     [pscustomobject]$row
 }
 
-try {
-    # 1. Package: the manifest stamped for this runner, signed with a throwaway certificate.
-    $m.Package.Identity.SetAttribute('ProcessorArchitecture', $Arch)
-    $m.Package.Identity.SetAttribute('Version', '0.0.1.0')
-    $m.Save((Join-Path $stage 'AppxManifest.xml'))
-    Copy-Item -Recurse (Join-Path $PSScriptRoot 'Assets') $stage
-    Copy-Item -Recurse (Join-Path $PSScriptRoot 'Public') $stage
-    $msix = Join-Path $work 'check.msix'
-    & (Join-Path $sdk 'makeappx.exe') pack /d $stage /p $msix /nv /o | Out-Null
+# Packs and signs a manifest, stamped for this runner, as <name>.msix.
+function New-Msix([xml]$xml, [string]$version, [string]$name) {
+    $dir = Join-Path $stage $name
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    $xml.Package.Identity.SetAttribute('ProcessorArchitecture', $Arch)
+    $xml.Package.Identity.SetAttribute('Version', $version)
+    $xml.Save((Join-Path $dir 'AppxManifest.xml'))
+    Copy-Item -Recurse (Join-Path $PSScriptRoot 'Assets') $dir
+    Copy-Item -Recurse (Join-Path $PSScriptRoot 'Public') $dir
+    $msix = Join-Path $work "$name.msix"
+    & (Join-Path $sdk 'makeappx.exe') pack /d $dir /p $msix /nv /o | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'makeappx fehlgeschlagen' }
+    & (Join-Path $sdk 'signtool.exe') sign /fd SHA256 /sha1 $cert.Thumbprint /s My $msix | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'signtool fehlgeschlagen' }
+    $msix
+}
+
+try {
+    # 1. Package, signed with a throwaway certificate.
     $cert = New-SelfSignedCertificate -Type Custom -Subject $publisher -KeyUsage DigitalSignature `
         -FriendlyName 'Emberwick (Explorer check)' -CertStoreLocation 'Cert:\CurrentUser\My' `
         -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
     $cer = Join-Path $work 'check.cer'
     Export-Certificate -Cert $cert -FilePath $cer | Out-Null
     Import-Certificate -FilePath $cer -CertStoreLocation 'Cert:\LocalMachine\TrustedPeople' | Out-Null
-    & (Join-Path $sdk 'signtool.exe') sign /fd SHA256 /sha1 $cert.Thumbprint /s My $msix | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'signtool fehlgeschlagen' }
-    Add-AppxPackage -Path $msix -ExternalLocation $app
+    if ($UpdateFrom) {
+        [xml]$old = Get-Content -Raw -Encoding UTF8 $UpdateFrom
+        Add-AppxPackage -Path (New-Msix $old '0.0.0.1' 'old') -ExternalLocation $app
+        Write-Host "Vorher: $((Get-AppxPackage -Name $packageName).PackageFullName)"
+    }
+    Add-AppxPackage -Path (New-Msix $m '0.0.1.0' 'check') -ExternalLocation $app
     $installed = Get-AppxPackage -Name $packageName
+    if (@($installed).Count -ne 1 -or $installed.Version -ne '0.0.1.0') { throw "Paket nicht aktualisiert: $($installed.PackageFullName -join ', ')" }
     Write-Host "Paket: $($installed.PackageFullName)"
     $index = @(Get-ChildItem "Registry::HKEY_CLASSES_ROOT\PackagedCom\ClassIndex\{$clsid}" -ErrorAction SilentlyContinue | ForEach-Object PSChildName)
     if ($index -notcontains $installed.PackageFullName) { throw "Klasse {$clsid} nicht über das Paket registriert: $($index -join ', ')" }
