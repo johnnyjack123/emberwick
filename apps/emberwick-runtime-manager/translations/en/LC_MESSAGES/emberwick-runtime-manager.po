@@ -62,9 +62,6 @@ msgstr "Models"
 msgid "Die Modelle laufen auf diesem Gerät. Downloads werden vor der Verwendung mit SHA-256 geprüft."
 msgstr "The models run on this device. Downloads are checked with SHA-256 before they are used."
 
-msgid "Modell der semantischen Suche"
-msgstr "Semantic search model"
-
 msgid "Findet mehr, auch über Sprachgrenzen hinweg. Etwa 15 Minuten für 2.000 Notizen."
 msgstr "Finds more, also across languages. About 15 minutes for 2,000 notes."
 
@@ -214,9 +211,6 @@ msgstr "Choose languages on the Models page"
 msgid "Stimmen"
 msgstr "Voices"
 
-msgid "Welche Stimme ein Programm nimmt, legt das Programm fest. Ohne Angabe nimmt {} die Standardstimme der Sprache."
-msgstr "Each program decides which voice it uses. Without one, {} takes the language's default voice."
-
 msgid "Die Stimmen werden gelesen …"
 msgstr "Reading the voices…"
 
@@ -262,9 +256,6 @@ msgstr "No photo folder is indexed yet."
 msgid "Wer die Laufzeit nutzt und was du ihm erlaubt hast. Texterkennung, Spracherkennung, Sprachausgabe und Einbettungen kann jedes Programm deines Kontos nutzen; Ordner und Weckwörter nur mit deiner Freigabe."
 msgstr "Who uses the runtime and what you allowed them. Any program in your account can use text recognition, speech recognition, speech output and embeddings; folders and wake words only with your approval."
 
-msgid "Noch hat kein Programm einen Ordner oder ein Weckwort bekommen."
-msgstr "No program has been given a folder or a wake word yet."
-
 msgid "Modelle und Lizenzen"
 msgstr "Models and licences"
 
@@ -276,3 +267,15 @@ msgstr "Whether it may also hear what you say next is asked separately. You can 
 
 msgid "Ohne diese Freigabe erfährt das Programm weiterhin vom Weckwort, hört aber erst zu, wenn es selbst das Mikrofon öffnet. Widerrufen lässt sich das jederzeit in {} unter „Programme“."
 msgstr "Without this, the program is still told about the wake word but only listens once it opens the microphone itself. You can revoke this any time in {} under Programs."
+
+msgid "Welche Stimme ein Programm nimmt, legt das Programm fest. Ohne Angabe nimmt {} die erste eigene Stimme der Sprache, sonst die Standardstimme von Windows."
+msgstr "Each program decides which voice it uses. Without one, {} takes the language's first own voice, else the Windows default voice."
+
+msgid "Seit dem Start der Laufzeit hat kein Programm ein Modul genutzt, und keines hat einen Ordner oder ein Weckwort bekommen."
+msgstr "No program has used a module since the runtime started, and none has been given a folder or a wake word."
+
+msgid "verbunden"
+msgstr "connected"
+
+msgid "Modell der Einbettungen"
+msgstr "Embedding model"

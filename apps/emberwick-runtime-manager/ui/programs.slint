@@ -24,7 +24,7 @@ export component ProgramsPage inherits ScrollView {
             text: @tr("Wer die Laufzeit nutzt und was du ihm erlaubt hast. Texterkennung, Spracherkennung, Sprachausgabe und Einbettungen kann jedes Programm deines Kontos nutzen; Ordner und Weckwörter nur mit deiner Freigabe.");
         }
         if ProgramsState.loaded && ProgramsState.programs.length == 0: Text {
-            text: @tr("Noch hat kein Programm einen Ordner oder ein Weckwort bekommen.");
+            text: @tr("Seit dem Start der Laufzeit hat kein Programm ein Modul genutzt, und keines hat einen Ordner oder ein Weckwort bekommen.");
             color: Theme.text-secondary;
             wrap: word-wrap;
         }
@@ -58,6 +58,21 @@ export component ProgramsPage inherits ScrollView {
                             color: Theme.text-secondary;
                             wrap: char-wrap;
                         }
+                    }
+                    if a.connected: VerticalLayout {
+                        alignment: start;
+                        Tone {
+                            text: @tr("verbunden");
+                            tone: 1;
+                        }
+                    }
+                }
+                if a.used != "": HorizontalLayout {
+                    padding-left: 36px;
+                    Text {
+                        text: a.used;
+                        color: Theme.text-secondary;
+                        wrap: word-wrap;
                     }
                 }
                 for f[i] in a.folders: HorizontalLayout {

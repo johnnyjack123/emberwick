@@ -245,7 +245,7 @@ component VoiceArea inherits VerticalLayout {
         text: @tr("Stimmen");
     }
     Help {
-        text: @tr("Welche Stimme ein Programm nimmt, legt das Programm fest. Ohne Angabe nimmt {} die Standardstimme der Sprache.", ManagerState.app-name);
+        text: @tr("Welche Stimme ein Programm nimmt, legt das Programm fest. Ohne Angabe nimmt {} die erste eigene Stimme der Sprache, sonst die Standardstimme von Windows.", ManagerState.app-name);
     }
     if VoicesState.problem != "": Text {
         text: VoicesState.problem;

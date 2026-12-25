@@ -881,18 +881,19 @@ fn show_remote(ui: &ManagerWindow) {
             .and_then(|v| v["folders"].as_array().cloned())
             .unwrap_or_default();
         let phrases = c.snapshot.wakeword.as_ref().and_then(|r| r.as_ref().ok());
+        let used = programs::users(status);
         let module_rows: Vec<ModuleRow> = pages::MODULE_ORDER
             .iter()
             .filter_map(|id| Module::by_id(id))
             .map(|m| {
-                let seen = Seen { status: status.map(|s| &s["modules"][m.id]), folders: &folders, phrases };
+                let seen = Seen { status: status.map(|s| &s["modules"][m.id]), folders: &folders, phrases, used: &used };
                 module_row(m, &seen, &dir, c)
             })
             .collect();
         rows::update_eq(&c.modules, module_rows);
 
         let approvals_known = matches!(c.snapshot.approvals, Some(Ok(_)));
-        rows::update(&c.programs, programs::rows(&folders, phrases), programs::same);
+        rows::update(&c.programs, programs::rows(&folders, phrases, &used), programs::same);
         ui.global::<ProgramsState>().set_loaded(approvals_known);
         let syncing = folders::show(&c.notes, &c.photos, &folders);
         ui.global::<IndexState>().set_loaded(approvals_known);
@@ -931,6 +932,8 @@ struct Seen<'a> {
     folders: &'a [Value],
     /// `runtime.wakeword.list`, if it was asked for.
     phrases: Option<&'a Value>,
+    /// The programs that called modules since the runtime started.
+    used: &'a [&'a Value],
 }
 
 impl Seen<'_> {
@@ -969,29 +972,45 @@ fn approved_programs(m: &Module, seen: &Seen) -> Option<usize> {
     Some(keys.len())
 }
 
-/// Who uses a module. Screen search and the assistant load the text and speech models
-/// themselves; the note search is used by the programs with approved folders, the
-/// embedding model by those reading notes, the photo model by those reading photos, the
-/// wake word by those it is shared with.
+/// Who uses a module: the programs that called it since the runtime started, "(verbunden)"
+/// while connected; then those approved for it (folders, wake words), which may call it
+/// any time. Screen search and the assistant load the text and speech models themselves
+/// and never show up as callers; the embedding model works for those reading notes.
 fn users(m: &Module, seen: &Seen) -> Vec<String> {
-    let names = |apps: Vec<&Value>| {
-        let mut names: Vec<String> = apps
-            .iter()
-            .map(|a| format::app_name(a["name"].as_str().unwrap_or_default()))
-            .collect();
-        names.sort();
-        names.dedup();
-        names
+    let name = |a: &Value| format::app_name(a["name"].as_str().unwrap_or_default());
+    let mut out: Vec<String> = seen
+        .used
+        .iter()
+        .filter(|p| p["modules"].as_array().is_some_and(|l| l.iter().any(|x| x == m.id)))
+        .map(|p| {
+            if p["connected"] == true {
+                tr!("{name} (verbunden)", "{name} (connected)", name = name(p))
+            } else {
+                name(p)
+            }
+        })
+        .collect();
+    let approved = match m.id {
+        "embed" => seen.readers(Some("notes")),
+        "photos" => seen.readers(Some("photos")),
+        "index" => seen.readers(None),
+        "wakeword" => seen.listeners().unwrap_or_default(),
+        _ => Vec::new(),
     };
-    match m.id {
+    let mut own: Vec<String> = match m.id {
         "ocr" => vec![app::SCREEN_SEARCH.get().into(), app::ASSISTANT.get().into()],
         "stt" => vec![app::ASSISTANT.get().into()],
-        "embed" => names(seen.readers(Some("notes"))),
-        "photos" => names(seen.readers(Some("photos"))),
-        "index" => names(seen.readers(None)),
-        "wakeword" => seen.listeners().map(names).unwrap_or_default(),
         _ => Vec::new(),
+    };
+    let mut rest: Vec<String> = approved.into_iter().map(name).chain(own.drain(..)).collect();
+    rest.sort();
+    for n in rest {
+        // "Emberwick (verbunden)" already names Emberwick.
+        if !out.iter().any(|o| *o == n || o.starts_with(&format!("{n} ("))) {
+            out.push(n);
+        }
     }
+    out
 }
 
 /// The models of a module with these settings and whether they are there, one per line:
@@ -1128,6 +1147,29 @@ fn main_state(m: &Module, seen: &Seen, missing: &[&Package], dir: &std::path::Pa
     }
     if !enabled {
         return (tr!("Ausgeschaltet", "Turned off").into(), NEUTRAL, String::new());
+    }
+    if m.id == "wakeword"
+        && let Some(l) = s.map(|s| &s["listening"])
+        && (l["reason"] == "microphone_denied" || l["microphone"]["access"] == "blocked")
+    {
+        let why = l["message"]
+            .as_str()
+            .filter(|t| !t.is_empty())
+            .map_or_else(
+                || {
+                    tr!(
+                        "Erlauben lässt es sich in den Windows-Einstellungen unter Datenschutz und Sicherheit › Mikrofon.",
+                        "You can allow it in Windows Settings under Privacy & security › Microphone."
+                    )
+                    .to_string()
+                },
+                str::to_string,
+            );
+        return (
+            tr!("Mikrofon von Windows gesperrt", "Microphone blocked by Windows").into(),
+            CAUTION,
+            why,
+        );
     }
     match state {
         "unavailable" => {

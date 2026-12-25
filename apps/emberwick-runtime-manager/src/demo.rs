@@ -194,7 +194,19 @@ impl Runtime {
         let mut wakeword = module("loaded", true);
         wakeword["listening"] = json!({"state": "listening", "reason": null, "subscriptions": 1, "paused_by": 0});
         // Three connections: this window and two programs.
+        let now = emberwick_core::time::now_ms();
+        let emberwick = r"C:\Users\Anna\AppData\Local\Programs\Emberwick";
+        let obsidian = r"C:\Users\Anna\AppData\Local\Programs\Obsidian";
+        let programs = json!([
+            {"name": "emberwick-runtime", "exe": format!(r"{emberwick}\emberwick.exe"), "dir": emberwick,
+             "modules": ["wakeword", "tts", "index"], "last_ms": now - 40_000, "connected": true},
+            {"name": "emberwick", "exe": format!(r"{emberwick}\emberwick-app.exe"), "dir": emberwick,
+             "modules": ["photos"], "last_ms": now - 3_600_000, "connected": true},
+            {"name": "obsidian-semantic-search", "exe": format!(r"{obsidian}\Obsidian.exe"), "dir": obsidian,
+             "modules": ["index", "embed"], "last_ms": now - 2 * 3_600_000, "connected": false},
+        ]);
         json!({
+            "programs": programs,
             "runtime": emberwick_core::app::RUNTIME_DISPLAY_NAME, "version": env!("CARGO_PKG_VERSION"), "protocol": 1,
             "clients": 3, "memory": {"private_bytes": 412_000_000, "working_set": 455_000_000},
             "modules": {

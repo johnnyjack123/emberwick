@@ -94,6 +94,10 @@ export struct ProgramRow {
     exe: string,
     // The program folder, if the runtime names one.
     dir: string,
+    // Connected to the runtime right now.
+    connected: bool,
+    // "Zuletzt genutzt: Weckwort, Sprachausgabe · 14:05"; empty if it used no module.
+    used: string,
     folders: [FolderRow],
     wake: [ProgramWakeRow],
 }

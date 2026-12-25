@@ -1,5 +1,6 @@
 //! Programme: every program with what the user allowed it, folders and wake words
-//! together, from `runtime.approvals.list` and `runtime.wakeword.list`.
+//! together, from `runtime.approvals.list` and `runtime.wakeword.list`, and the modules it
+//! called since the runtime started (`runtime.status`, `programs`).
 
 use slint::{ModelRc, VecModel};
 
@@ -35,6 +36,10 @@ struct Group {
     name: String,
     exes: Vec<String>,
     dir: String,
+    connected: bool,
+    /// Module ids, the most recent first.
+    modules: Vec<String>,
+    last_ms: Option<i64>,
     folders: Vec<FolderRow>,
     wake: Vec<ProgramWakeRow>,
 }
@@ -59,10 +64,54 @@ impl Group {
     }
 }
 
+/// The programs that called modules (`runtime.status`, `programs`), without this window.
+pub fn users(status: Option<&Value>) -> Vec<&Value> {
+    status
+        .and_then(|s| s["programs"].as_array())
+        .into_iter()
+        .flatten()
+        .filter(|p| p["name"] != crate::CLIENT_NAME)
+        .collect()
+}
+
+/// "Zuletzt genutzt: Weckwort, Sprachausgabe · 24.12.2026, 14:05"
+fn used_text(g: &Group) -> String {
+    let names: Vec<&str> = g
+        .modules
+        .iter()
+        .filter_map(|id| Module::by_id(id))
+        .map(Module::name)
+        .collect();
+    if names.is_empty() {
+        return String::new();
+    }
+    let mut text = tr!(
+        "Zuletzt genutzt: {modules}",
+        "Recently used: {modules}",
+        modules = names.join(", ")
+    );
+    if let Some(ms) = g.last_ms {
+        text.push_str(" · ");
+        text.push_str(&format::when(ms));
+    }
+    text
+}
+
 /// The programs in the order of their names; `phrases` is `None` while the wake words are
-/// unknown (then only folders show).
-pub fn rows(folders: &[Value], phrases: Option<&Value>) -> Vec<ProgramRow> {
+/// unknown (then only folders show). `used` lists the programs that called modules.
+pub fn rows(folders: &[Value], phrases: Option<&Value>, used: &[&Value]) -> Vec<ProgramRow> {
     let mut by_app: BTreeMap<String, Group> = BTreeMap::new();
+    // Most recent first, so the merged module list keeps that order.
+    for p in used {
+        let g = Group::of(&mut by_app, p);
+        g.connected |= p["connected"] == true;
+        for m in p["modules"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+            if !g.modules.iter().any(|x| x == m) {
+                g.modules.push(m.to_string());
+            }
+        }
+        g.last_ms = g.last_ms.max(p["last_ms"].as_i64());
+    }
     for f in folders {
         for a in f["apps"].as_array().into_iter().flatten() {
             let content = approval_content(a);
@@ -100,9 +149,11 @@ pub fn rows(folders: &[Value], phrases: Option<&Value>) -> Vec<ProgramRow> {
     by_app
         .into_values()
         .map(|g| ProgramRow {
+            used: used_text(&g).into(),
             name: format::app_name(&g.name).into(),
             exe: g.exes.join("\n").into(),
             dir: g.dir.into(),
+            connected: g.connected,
             folders: ModelRc::new(VecModel::from(g.folders)),
             wake: ModelRc::new(VecModel::from(g.wake)),
         })
@@ -111,7 +162,7 @@ pub fn rows(folders: &[Value], phrases: Option<&Value>) -> Vec<ProgramRow> {
 
 /// Rows hold models, which `==` compares by identity.
 pub fn same(a: &ProgramRow, b: &ProgramRow) -> bool {
-    (&a.name, &a.exe, &a.dir) == (&b.name, &b.exe, &b.dir)
+    (&a.name, &a.exe, &a.dir, a.connected, &a.used) == (&b.name, &b.exe, &b.dir, b.connected, &b.used)
         && rows::same_rows(&a.folders, &b.folders)
         && rows::same_rows(&a.wake, &b.wake)
 }
@@ -147,7 +198,12 @@ mod tests {
         lamp["consents"] = json!(["notify"]);
         let phrases = json!({"phrases": [{"id": "w1", "phrase": "Hey Pilo", "apps": [listener, lamp]}]});
 
-        let rows = rows(&folders, Some(&phrases));
+        let plugin = json!({"name": "tool", "exe": r"C:\T\tool.exe", "modules": ["index", "embed"], "last_ms": 5, "connected": true});
+        let manager = json!({"name": crate::CLIENT_NAME, "exe": r"C:\P\Emberwick\emberwick-runtime-manager.exe", "modules": ["tts"], "last_ms": 6, "connected": true});
+        let status = json!({"programs": [manager, plugin]});
+        let used = users(Some(&status));
+        assert_eq!(used.len(), 1, "this window is no program of the page");
+        let rows = rows(&folders, Some(&phrases), &used);
         assert_eq!(
             rows.len(),
             4,
@@ -186,7 +242,11 @@ mod tests {
                 (r"C:\T\tool.exe".to_string(), String::new())
             ]
         );
+        let tool = rows.iter().find(|r| r.exe == r"C:\T\tool.exe").unwrap();
+        assert!(tool.connected);
+        assert!(tool.used.starts_with("Zuletzt genutzt: Notizsuche, Einbettungen · "), "{}", tool.used);
+        assert!(!rows[0].connected && rows[0].used.is_empty());
         // Unknown wake words: the folders still show.
-        assert_eq!(super::rows(&folders, None).len(), 3);
+        assert_eq!(super::rows(&folders, None, &[]).len(), 3);
     }
 }
