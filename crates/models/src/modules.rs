@@ -43,9 +43,59 @@ pub struct Module {
     /// dictation), so its switch only stops other programs and its models stay needed
     /// while those apps use them.
     pub in_process: bool,
+    /// Who may use it: every program, or only those the user approved (folders, wake words).
+    pub access: Access,
     enabled: fn(&Config) -> bool,
     idle_s: fn(&Config) -> u32,
     pub default_idle_s: u32,
+}
+
+/// Who may use a module.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    /// Every program of the user's account: the module only processes what the
+    /// program sends itself.
+    Open,
+    /// Only programs the user approved: the module reads the user's folders or listens to
+    /// the microphone.
+    Consent,
+}
+
+impl Access {
+    /// "Alle Programme" or "Nur mit Freigabe · 2 Programme", `programs` being those approved
+    /// (`None` while unknown).
+    pub fn label(self, programs: Option<usize>) -> String {
+        match (self, programs) {
+            (Access::Open, _) => tr!("Alle Programme", "All programs").to_string(),
+            (Access::Consent, None) => tr!("Nur mit Freigabe", "Approved programs only").to_string(),
+            (Access::Consent, Some(1)) => tr!(
+                "Nur mit Freigabe · 1 Programm",
+                "Approved programs only · 1"
+            )
+            .to_string(),
+            (Access::Consent, Some(n)) => tr!(
+                "Nur mit Freigabe · {n} Programme",
+                "Approved programs only · {n}",
+                n = n
+            ),
+        }
+    }
+
+    /// Why it is so, under the label.
+    pub fn help(self) -> String {
+        match self {
+            Access::Open => tr!(
+                "Jedes Programm deines Windows-Kontos kann es nutzen, solange es eingeschaltet ist. Es verarbeitet nur, was das Programm selbst mitschickt; deshalb fragt {runtime} nicht nach.",
+                "Any program in your Windows account can use it while it's on. It only processes what the program sends, so {runtime} doesn't ask.",
+                runtime = emberwick_core::app::RUNTIME_DISPLAY_NAME
+            ),
+            Access::Consent => tr!(
+                "Ein Programm fragt dich, bevor es einen Ordner oder ein Weckwort bekommt. Ändern unter „Programme“.",
+                "A program asks you before it gets a folder or a wake word. Change this under Programs."
+            )
+            .to_string(),
+        }
+    }
 }
 
 pub static MODULES: &[Module] = &[
@@ -63,6 +113,7 @@ pub static MODULES: &[Module] = &[
         optional: |_| Vec::new(),
         data: &["modules/ocr"],
         in_process: true,
+        access: Access::Open,
         enabled: |c| c.runtime.ocr.enabled,
         idle_s: |c| c.runtime.ocr.idle_s,
         default_idle_s: 60,
@@ -84,6 +135,7 @@ pub static MODULES: &[Module] = &[
         optional: |_| Vec::new(),
         data: &["modules/stt"],
         in_process: true,
+        access: Access::Open,
         enabled: |c| c.runtime.stt.enabled,
         idle_s: |c| c.runtime.stt.idle_s,
         default_idle_s: 120,
@@ -105,6 +157,7 @@ pub static MODULES: &[Module] = &[
         optional: |_| Vec::new(),
         data: &["modules/embed"],
         in_process: false,
+        access: Access::Open,
         enabled: |c| c.runtime.embed.enabled,
         idle_s: |c| c.runtime.embed.idle_s,
         default_idle_s: 180,
@@ -113,8 +166,8 @@ pub static MODULES: &[Module] = &[
     // `embed` module. Its data folder holds the databases and the folder approvals.
     Module {
         id: "index",
-        name_de: "Semantische Suche",
-        name_en: "Semantic search",
+        name_de: "Notizsuche",
+        name_en: "Note search",
         description_de: "Durchsucht Ordner mit Notizen, die du einem Programm freigibst, nach Bedeutung oder Stichwort; hält den Index im Hintergrund aktuell.",
         description_en: "Searches folders of notes you share with a program by meaning or keyword; keeps the index up to date in the background.",
         methods: &[
@@ -132,6 +185,7 @@ pub static MODULES: &[Module] = &[
         optional: |_| Vec::new(),
         data: &["index"],
         in_process: false,
+        access: Access::Consent,
         enabled: |c| c.runtime.index.enabled,
         idle_s: |c| c.runtime.index.idle_s,
         default_idle_s: 300,
@@ -153,6 +207,7 @@ pub static MODULES: &[Module] = &[
         optional: |_| Vec::new(),
         data: &["modules/photos"],
         in_process: false,
+        access: Access::Consent,
         enabled: |c| c.runtime.photos.enabled,
         idle_s: |c| c.runtime.photos.idle_s,
         default_idle_s: 180,
@@ -191,6 +246,7 @@ pub static MODULES: &[Module] = &[
         },
         data: &[],
         in_process: false,
+        access: Access::Open,
         enabled: |c| c.runtime.tts.enabled,
         idle_s: |c| c.runtime.tts.idle_s,
         default_idle_s: 30,
@@ -225,6 +281,7 @@ pub static MODULES: &[Module] = &[
         optional: |_| Vec::new(),
         data: &["modules/wakeword"],
         in_process: false,
+        access: Access::Consent,
         enabled: |c| c.runtime.wakeword.enabled,
         idle_s: |c| c.runtime.wakeword.idle_s,
         default_idle_s: 30,
@@ -335,6 +392,24 @@ impl Module {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_what_reads_the_users_data_needs_an_approval() {
+        let consent: Vec<&str> = MODULES
+            .iter()
+            .filter(|m| m.access == Access::Consent)
+            .map(|m| m.id)
+            .collect();
+        assert_eq!(consent, ["index", "photos", "wakeword"]);
+        let _l = emberwick_core::i18n::scoped(emberwick_core::i18n::Lang::De);
+        assert_eq!(Access::Consent.label(Some(1)), "Nur mit Freigabe · 1 Programm");
+        assert_eq!(Access::Consent.label(Some(2)), "Nur mit Freigabe · 2 Programme");
+        assert_eq!(Access::Consent.label(None), "Nur mit Freigabe");
+        assert!(Access::Open.help().contains(emberwick_core::app::RUNTIME_DISPLAY_NAME));
+        let _l = emberwick_core::i18n::scoped(emberwick_core::i18n::Lang::En);
+        assert_eq!(Access::Open.label(Some(3)), "All programs");
+        assert_eq!(Access::Consent.label(Some(0)), "Approved programs only · 0");
+    }
 
     #[test]
     fn every_switch_says_what_off_means() {

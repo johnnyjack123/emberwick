@@ -299,7 +299,7 @@ pub static PACKAGES: &[Package] = &[
     },
     Package {
         id: "embed-gemma",
-        name: Text::new("Semantische Suche: EmbeddingGemma 300M (4 Bit)", "Semantic search: EmbeddingGemma 300M (4-bit)"),
+        name: Text::new("Einbettungen: EmbeddingGemma 300M (4 Bit)", "Embeddings: EmbeddingGemma 300M (4-bit)"),
         purpose: Text::new(
             "Findet Notizen nach ihrer Bedeutung, auch wenn andere Wörter darin stehen, auf Deutsch, Englisch und über die Sprachen hinweg. Braucht beim Indexieren etwa 230 MB Arbeitsspeicher.",
             "Finds notes by their meaning, even when they use other words, in German, English and across languages. Uses about 230 MB of memory while indexing.",
@@ -322,7 +322,7 @@ pub static PACKAGES: &[Package] = &[
     },
     Package {
         id: "embed-e5",
-        name: Text::new("Semantische Suche: multilingual-e5-small (int8)", "Semantic search: multilingual-e5-small (int8)"),
+        name: Text::new("Einbettungen: multilingual-e5-small (int8)", "Embeddings: multilingual-e5-small (int8)"),
         purpose: Text::new(
             "Kleinere Alternative zu EmbeddingGemma: indexiert fünf- bis siebenmal schneller, findet etwas weniger, vor allem über Sprachgrenzen. Braucht etwa 400 MB Arbeitsspeicher.",
             "Smaller alternative to EmbeddingGemma: indexes five to seven times faster, finds a little less, especially across languages. Uses about 400 MB of memory.",

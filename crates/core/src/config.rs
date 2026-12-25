@@ -733,8 +733,8 @@ pub struct Runtime {
     /// Modul Einbettungen.
     /// en: Embeddings module.
     pub embed: RuntimeEmbed,
-    /// Modul Semantische Suche.
-    /// en: Semantic search module.
+    /// Modul Notizsuche.
+    /// en: Note search module.
     pub index: RuntimeIndex,
     /// Modul Sprachausgabe.
     /// en: Speech output module.
@@ -907,8 +907,8 @@ pub struct RuntimeEmbed {
     pub idle_s: u32,
 }
 
-/// Modul Semantische Suche.
-/// en: Semantic search module.
+/// Modul Notizsuche.
+/// en: Note search module.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RuntimeIndex {
