@@ -1673,6 +1673,12 @@ fn wakeword_phrases_belong_to_the_user_and_each_program_asks() {
     let r = manager.call("wakeword.subscribe", json!({ "id": rechner, "ask": false })).unwrap();
     assert_eq!(r["consents"], json!({ "notify": true, "audio": true }));
     manager.call("wakeword.unsubscribe", json!({})).unwrap();
+    // Testing on its wake word page asks nobody, not even for a phrase another
+    // program recorded: no dialog opens over the window the user is testing in.
+    let r = manager.call("wakeword.subscribe", json!({ "id": rechner, "test": true })).unwrap();
+    assert_eq!(r["consents"], json!({ "notify": true, "audio": true }));
+    manager.call("wakeword.unsubscribe", json!({})).unwrap();
+    assert_eq!(manager.call("runtime.consent.list", json!({})).unwrap()["requests"], json!([]));
     manager.call("wakeword.update", json!({ "id": rechner, "sensitivity": "sensitive" })).unwrap();
     assert_eq!(manager.call("wakeword.delete", json!({ "id": rechner })).unwrap()["deleted"], 1);
 
