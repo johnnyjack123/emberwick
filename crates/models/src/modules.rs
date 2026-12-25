@@ -349,6 +349,21 @@ impl Module {
         (self.enabled)(cfg)
     }
 
+    /// What the own apps show where they would use the module while it is turned off
+    /// (`docs/ui-plan.md`, B9); `None` while it is on. Off means off for every program,
+    /// so screen search and the assistant say why instead of failing silently.
+    pub fn off_hint(&self, cfg: &Config) -> Option<OffHint> {
+        (!self.enabled(cfg)).then(|| OffHint {
+            module: self.id,
+            text: tr!(
+                "{module} ist in {runtime} ausgeschaltet",
+                "{module} is turned off in {runtime}",
+                module = self.name(),
+                runtime = emberwick_core::app::RUNTIME_DISPLAY_NAME
+            ),
+        })
+    }
+
     /// How long the runtime keeps the model without requests.
     pub fn idle_unload(&self, cfg: &Config) -> Duration {
         Duration::from_secs((self.idle_s)(cfg).clamp(MIN_IDLE_S, 86_400) as u64)
@@ -400,6 +415,32 @@ impl Module {
             _ => "\u{E721}",
         }
     }
+}
+
+/// A module that is turned off, where an own app would use it: "Texterkennung ist in
+/// Emberwick Runtime ausgeschaltet", with a button to the module's page there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OffHint {
+    /// The module's id, which is also its page in the runtime manager.
+    pub module: &'static str,
+    pub text: String,
+}
+
+impl OffHint {
+    /// The label of the button.
+    pub fn action() -> &'static str {
+        tr!("Öffnen", "Open")
+    }
+
+    /// Arguments for the runtime manager that open the module's page, where its switch is.
+    pub fn manager_args(&self) -> String {
+        format!("{} {}", emberwick_core::app::ARG_PAGE, self.module)
+    }
+}
+
+/// [`Module::off_hint`] of module `id`; `None` for an unknown id.
+pub fn off_hint(cfg: &Config, id: &str) -> Option<OffHint> {
+    Module::by_id(id)?.off_hint(cfg)
 }
 
 /// Why the wake word is paused, from `wakeword.state` (`docs/runtime-api.md`), as the app
@@ -456,6 +497,38 @@ mod tests {
                 assert!(help.contains(emberwick_core::app::ASSISTANT.get()) || !matches!(m.id, "ocr" | "stt" | "tts"));
             }
         }
+    }
+
+    #[test]
+    fn a_module_that_is_off_says_where_to_turn_it_on() {
+        use emberwick_core::app::RUNTIME_DISPLAY_NAME;
+        use emberwick_core::i18n::{Lang, scoped};
+        let mut cfg = Config::default();
+        for m in MODULES {
+            assert_eq!(m.off_hint(&cfg), None, "{} is on by default", m.id);
+        }
+        cfg.runtime.ocr.enabled = false;
+        cfg.runtime.stt.enabled = false;
+        assert_eq!(off_hint(&cfg, "embed"), None, "only the module that is off");
+        assert_eq!(off_hint(&cfg, "nonsense"), None);
+        let _l = scoped(Lang::De);
+        let ocr = off_hint(&cfg, "ocr").unwrap();
+        assert_eq!(ocr.text, format!("Texterkennung ist in {RUNTIME_DISPLAY_NAME} ausgeschaltet"));
+        assert_eq!(ocr.manager_args(), "--page ocr");
+        assert_eq!(OffHint::action(), "Öffnen");
+        let stt = off_hint(&cfg, "stt").unwrap();
+        assert_eq!(stt.text, format!("Spracherkennung ist in {RUNTIME_DISPLAY_NAME} ausgeschaltet"));
+        assert_eq!(stt.manager_args(), "--page stt");
+        let _l = scoped(Lang::En);
+        assert_eq!(
+            off_hint(&cfg, "ocr").unwrap().text,
+            format!("Text recognition is turned off in {RUNTIME_DISPLAY_NAME}")
+        );
+        assert_eq!(
+            off_hint(&cfg, "stt").unwrap().text,
+            format!("Speech recognition is turned off in {RUNTIME_DISPLAY_NAME}")
+        );
+        assert_eq!(OffHint::action(), "Open");
     }
 
     #[test]
