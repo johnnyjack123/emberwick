@@ -630,9 +630,9 @@ impl Default for Speech {
 }
 
 /// Weckwort: der Assistent öffnet sich, wenn du eines deiner Weckwörter sagst. Er hört
-/// darauf wie jedes andere Programm, mit deiner Zustimmung in der Laufzeit-Verwaltung.
+/// darauf wie jedes andere Programm, mit deiner Zustimmung in der Laufzeit.
 /// en: Wake word: the assistant opens when you say one of your wake words. It listens for
-/// it like any other program, with your consent in the runtime manager.
+/// it like any other program, with your consent in the runtime.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WakeWord {
@@ -894,8 +894,8 @@ impl Default for RuntimeStt {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RuntimeEmbed {
-    /// Andere Programme dürfen Texte in Vektoren umwandeln lassen, die Grundlage der semantischen Suche.
-    /// en: Other programs may have texts turned into vectors, the basis of semantic search.
+    /// Andere Programme dürfen Texte in Vektoren umwandeln lassen, mit denen sie nach Bedeutung suchen.
+    /// en: Other programs may have texts turned into vectors, which they search by meaning with.
     pub enabled: bool,
     /// Einbettungsmodell. EmbeddingGemma findet mehr, auch über Sprachgrenzen hinweg; multilingual-e5
     /// braucht viel weniger Rechenzeit. Ein Wechsel baut die Suchindizes neu auf.

@@ -50,7 +50,7 @@ export struct ModelGroup {
 export global ModelsState {
     in property <string> models-dir;
     // Fixed order: 0 Texterkennung, 1 Spracherkennung, 2 Sprachausgabe, 3 Weckwort,
-    // 4 Semantische Suche, 5 Fotosuche (GROUPS in src/models_page.rs).
+    // 4 Einbettungen, 5 Fotosuche (GROUPS in src/models_page.rs).
     in property <[ModelGroup]> groups;
     in property <string> extra;
     in property <string> disk;
