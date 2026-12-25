@@ -333,6 +333,7 @@ export component ModulePage inherits ScrollView {
         HorizontalLayout {
             alignment: start;
             PageLink {
+                back: true;
                 text: @tr("Übersicht");
                 clicked => { ManagerState.go(ManagerState.page-overview); }
             }

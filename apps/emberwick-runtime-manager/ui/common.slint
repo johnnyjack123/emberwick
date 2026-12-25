@@ -36,6 +36,8 @@ export component PageIntro inherits VerticalLayout {
 // "Modelle ›": goes to another page.
 export component PageLink inherits Rectangle {
     in property <string> text;
+    // A way back: the chevron points left and comes first.
+    in property <bool> back;
     callback clicked();
     min-height: 28px;
     border-radius: Theme.radius;
@@ -66,12 +68,17 @@ export component PageLink inherits Rectangle {
         padding-left: 8px;
         padding-right: 6px;
         spacing: 4px;
+        if root.back: Icon {
+            glyph: Glyph.chevron-left;
+            font-size: 10px;
+            color: Theme.link;
+        }
         Text {
             text: root.text;
             color: Theme.link;
             vertical-alignment: center;
         }
-        Icon {
+        if !root.back: Icon {
             glyph: Glyph.chevron-right;
             font-size: 10px;
             color: Theme.link;
