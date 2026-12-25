@@ -87,7 +87,7 @@ pub fn init(ui: &ManagerWindow, demo: Option<Demo>) {
     state.set_llm_facts(
         tr!(
             "ca. 3,8 GB · über Foundry Local · Lizenz: MIT",
-            "about 3.8 GB · through Foundry Local · licence: MIT"
+            "about 3.8 GB · through Foundry Local · Licence: MIT"
         )
         .into(),
     );
