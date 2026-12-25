@@ -103,7 +103,7 @@ fn runtime_line(status: Option<&Result<Value, Error>>) -> (String, i32) {
 }
 
 /// What needs a look: modules that cannot load, languages without own voices.
-fn hints(status: Option<&Value>, dir: &std::path::Path, config: &Config) -> Vec<HintRow> {
+fn hints(status: Option<&Value>, scans: &Scans, config: &Config) -> Vec<HintRow> {
     let mut hints = Vec::new();
     for (i, id) in pages::MODULE_ORDER.iter().enumerate() {
         let Some(m) = Module::by_id(id) else { continue };
@@ -125,7 +125,7 @@ fn hints(status: Option<&Value>, dir: &std::path::Path, config: &Config) -> Vec<
         .iter()
         .filter(|l| config.runtime.speaks(l))
         .filter(|l| {
-            !emberwick_models::tts_package(l).is_some_and(|p| p.scan(dir).state == State::Complete)
+            !emberwick_models::tts_package(l).is_some_and(|p| scans.of(p).state == State::Complete)
         })
         .map(|l| language_name(l))
         .collect();
@@ -146,20 +146,20 @@ fn hints(status: Option<&Value>, dir: &std::path::Path, config: &Config) -> Vec<
 }
 
 /// The overview's lines; the version on Info once the runtime named its own.
-pub fn show_overview(ui: &ManagerWindow, status: Option<&Result<Value, Error>>, dir: &std::path::Path, config: &Config) {
+pub fn show_overview(ui: &ManagerWindow, status: Option<&Result<Value, Error>>, scans: &Scans, config: &Config) {
     let state = ui.global::<OverviewState>();
     let (line, tone) = runtime_line(status);
     state.set_runtime(line.into());
     state.set_runtime_tone(tone);
     let ok = status.and_then(|r| r.as_ref().ok());
-    let rows = hints(ok, dir, config);
+    let rows = hints(ok, scans, config);
     let model = state.get_hints();
     if model.row_count() != rows.len() || model.iter().zip(&rows).any(|(a, b)| a != *b) {
         state.set_hints(ModelRc::new(VecModel::from(rows)));
     }
-    let present: u64 = PACKAGES.iter().map(|p| p.scan(dir).present).sum();
+    let present: u64 = PACKAGES.iter().map(|p| scans.of(p).present).sum();
     let mut storage = tr!("Modelle {size}", "Models {size}", size = human_size(present));
-    if let Some(free) = emberwick_models::free_disk_space(dir) {
+    if let Some(free) = emberwick_models::free_disk_space(scans.dir()) {
         storage.push_str(&tr!(" · frei {size}", " · {size} free", size = human_size(free)));
     }
     state.set_storage(storage.into());

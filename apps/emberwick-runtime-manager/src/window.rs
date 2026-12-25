@@ -34,8 +34,11 @@ use crate::{
 mod about;
 mod folders;
 mod programs;
+mod scans;
 mod voices;
 mod wake;
+
+use scans::Scans;
 
 /// Tags the window, so a second start finds it and hands it its `--page`.
 fn property() -> String {
@@ -870,7 +873,7 @@ fn show_remote(ui: &ManagerWindow) {
     update_notice(ui);
     ui.global::<ModulesState>()
         .set_switch_label(Module::switch_label().into());
-    let dir = emberwick_core::paths::models_dir();
+    let scans = Scans::new(emberwick_core::paths::models_dir());
     let syncing = with(|c| {
         let status = c.snapshot.status.as_ref().and_then(|r| r.as_ref().ok());
         let folders: Vec<Value> = c
@@ -887,7 +890,7 @@ fn show_remote(ui: &ManagerWindow) {
             .filter_map(|id| Module::by_id(id))
             .map(|m| {
                 let seen = Seen { status: status.map(|s| &s["modules"][m.id]), folders: &folders, phrases, used: &used };
-                module_row(m, &seen, &dir, c)
+                module_row(m, &seen, &scans, c)
             })
             .collect();
         rows::update_eq(&c.modules, module_rows);
@@ -898,7 +901,7 @@ fn show_remote(ui: &ManagerWindow) {
         let syncing = folders::show(&c.notes, &c.photos, &folders);
         ui.global::<IndexState>().set_loaded(approvals_known);
         wake::show(ui, &c.wake_words, c.snapshot.wakeword.as_ref());
-        about::show_overview(ui, c.snapshot.status.as_ref(), &dir, &c.config);
+        about::show_overview(ui, c.snapshot.status.as_ref(), &scans, &c.config);
         syncing
     })
     .unwrap_or(false);
@@ -1015,7 +1018,7 @@ fn users(m: &Module, seen: &Seen) -> Vec<String> {
 
 /// The models of a module with these settings and whether they are there, one per line:
 /// "Parakeet TDT 0.6B v3 (int8) · installiert · 662 MB".
-fn model_text(m: &Module, config: &Config, dir: &std::path::Path, index_bytes: u64) -> String {
+fn model_text(m: &Module, config: &Config, scans: &Scans, index_bytes: u64) -> String {
     if m.id == "index" {
         let mut text = tr!(
             "Kein eigenes: sucht nach Stichworten und mit den Einbettungen nach Bedeutung",
@@ -1046,7 +1049,7 @@ fn model_text(m: &Module, config: &Config, dir: &std::path::Path, index_bytes: u
                 .find(|o| o.id != m.id && o.packages.contains(&p.id))
                 .map(|o| tr!(" (aus der {module})", " (from {module})", module = o.name()))
                 .unwrap_or_default();
-            let scan = p.scan(dir);
+            let scan = scans.of(p);
             let state = match scan.state {
                 State::Complete => tr!(
                     "installiert · {size}",
@@ -1098,7 +1101,7 @@ fn pause_reason(reason: &str) -> &'static str {
 
 /// The one main state of a module, its tone and what it means; the first that applies in
 /// the order of `docs/ui-plan.md` (5.2).
-fn main_state(m: &Module, seen: &Seen, missing: &[&Package], dir: &std::path::Path, c: &Ctl) -> (String, i32, String) {
+fn main_state(m: &Module, seen: &Seen, missing: &[&'static Package], scans: &Scans, c: &Ctl) -> (String, i32, String) {
     let s = seen.status;
     let state = s.and_then(|s| s["state"].as_str()).unwrap_or_default();
     let enabled = s
@@ -1122,9 +1125,9 @@ fn main_state(m: &Module, seen: &Seen, missing: &[&Package], dir: &std::path::Pa
     if !missing.is_empty() {
         let size: u64 = missing
             .iter()
-            .map(|p| p.incomplete_files(dir).iter().map(|f| f.size).sum::<u64>())
+            .map(|p| p.incomplete_files(scans.dir()).iter().map(|f| f.size).sum::<u64>())
             .sum();
-        if missing.iter().any(|p| p.scan(dir).state == State::Incomplete) {
+        if missing.iter().any(|p| scans.of(p).state == State::Incomplete) {
             return (
                 tr!("Unvollständig", "Incomplete").into(),
                 CAUTION,
@@ -1340,34 +1343,30 @@ fn idle_help(m: &Module) -> String {
     .to_string()
 }
 
-fn module_row(m: &Module, seen: &Seen, dir: &std::path::Path, c: &Ctl) -> ModuleRow {
+fn module_row(m: &Module, seen: &Seen, scans: &Scans, c: &Ctl) -> ModuleRow {
     // The runtime reads the same settings; what it reports is what holds.
     let enabled = seen
         .status
         .and_then(|s| s["enabled"].as_bool())
         .unwrap_or_else(|| m.enabled(&c.config));
     let followed = c.followed();
-    let missing: Vec<&Package> = m
-        .missing(&followed, dir)
-        .into_iter()
-        .map(|(p, _)| p)
-        .collect();
+    let missing = scans.missing(m, &followed);
     let installed = missing.is_empty();
     let present: u64 = m
         .packages
         .iter()
         .filter_map(|id| Package::by_id(id))
-        .map(|p| p.scan(dir).present)
+        .map(|p| scans.of(p).present)
         .sum();
     let index_bytes: u64 = if m.id == "index" {
         seen.folders.iter().filter_map(|f| f["db_bytes"].as_u64()).sum()
     } else {
         0
     };
-    let (status, tone, status_help) = main_state(m, seen, &missing, dir, c);
+    let (status, tone, status_help) = main_state(m, seen, &missing, scans, c);
     let missing_size: u64 = missing
         .iter()
-        .map(|p| p.incomplete_files(dir).iter().map(|f| f.size).sum::<u64>())
+        .map(|p| p.incomplete_files(scans.dir()).iter().map(|f| f.size).sum::<u64>())
         .sum();
     let busy = c.jobs.contains_key(m.id);
     let (progress, progress_text) = c.module_progress.get(m.id).cloned().unwrap_or_default();
@@ -1379,7 +1378,7 @@ fn module_row(m: &Module, seen: &Seen, dir: &std::path::Path, c: &Ctl) -> Module
         status: status.into(),
         tone,
         status_help: status_help.into(),
-        model: model_text(m, &followed, dir, index_bytes).into(),
+        model: model_text(m, &followed, scans, index_bytes).into(),
         access: m.access.label(approved_programs(m, seen)).into(),
         access_help: m.access.help().into(),
         users: users(m, seen).join(", ").into(),
