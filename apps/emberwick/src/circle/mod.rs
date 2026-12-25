@@ -406,7 +406,7 @@ fn carry_out(o: Outcome, gfx: &Gfx, shot: &mut Shot, cfg: &Config, ipc: &Ipc) {
             }
         }
         Outcome::OpenRuntime(hint) => {
-            let _ = crate::manager::open(&hint);
+            let _ = crate::manager::open(hint.module);
         }
         Outcome::TextSearch(t) => match handoff::text_search_url(&t) {
             Some(url) if emberwick_ui::clipboard::open_url(&url) => info!("Websuche geöffnet"),

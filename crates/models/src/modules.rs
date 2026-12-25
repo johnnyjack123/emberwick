@@ -431,11 +431,11 @@ impl OffHint {
     pub fn action() -> &'static str {
         tr!("Öffnen", "Open")
     }
+}
 
-    /// Arguments for the runtime manager that open the module's page, where its switch is.
-    pub fn manager_args(&self) -> String {
-        format!("{} {}", emberwick_core::app::ARG_PAGE, self.module)
-    }
+/// Arguments for the runtime manager that open the page of module `id`, where its switch is.
+pub fn manager_page(id: &str) -> String {
+    format!("{} {id}", emberwick_core::app::ARG_PAGE)
 }
 
 /// [`Module::off_hint`] of module `id`; `None` for an unknown id.
@@ -514,11 +514,11 @@ mod tests {
         let _l = scoped(Lang::De);
         let ocr = off_hint(&cfg, "ocr").unwrap();
         assert_eq!(ocr.text, format!("Texterkennung ist in {RUNTIME_DISPLAY_NAME} ausgeschaltet"));
-        assert_eq!(ocr.manager_args(), "--page ocr");
+        assert_eq!(manager_page(ocr.module), "--page ocr");
         assert_eq!(OffHint::action(), "Öffnen");
         let stt = off_hint(&cfg, "stt").unwrap();
         assert_eq!(stt.text, format!("Spracherkennung ist in {RUNTIME_DISPLAY_NAME} ausgeschaltet"));
-        assert_eq!(stt.manager_args(), "--page stt");
+        assert_eq!(manager_page(stt.module), "--page stt");
         let _l = scoped(Lang::En);
         assert_eq!(
             off_hint(&cfg, "ocr").unwrap().text,
