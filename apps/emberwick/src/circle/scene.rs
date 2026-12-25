@@ -10,6 +10,7 @@
 use std::sync::Arc;
 
 use emberwick_core::warn;
+use emberwick_models::modules::OffHint;
 use emberwick_ocr::{LineBox, LineResult, OcrEvent, OcrSession, RegionId};
 use emberwick_ui::acrylic::AcrylicSurface;
 use emberwick_ui::anim::{
@@ -62,6 +63,11 @@ const TEXT_LOCK_SECONDS: f64 = 0.4;
 /// decides: along the line selects text, up or down circles (DIPs).
 const DECIDE_DIST: f32 = 10.0;
 const CLOSE_SECONDS: f64 = 0.16;
+const HINT_H: f32 = 40.0;
+/// The hint with a button: room for a 32 DIP button, as in the bar.
+const OFF_HINT_H: f32 = 32.0 + BAR_PAD * 2.0;
+/// Between the hint's text and its button.
+const HINT_GAP: f32 = 16.0;
 /// The close buttons are icon-only; Esc closes the overlay anywhere.
 const TIP_CLOSE: emberwick_core::i18n::Text =
     emberwick_core::i18n::Text::new("Schließen (Esc)", "Close (Esc)");
@@ -75,6 +81,8 @@ pub enum Outcome {
         crop: Option<PxRect>,
         text: Option<String>,
     },
+    /// The runtime manager at the page of the module that is turned off.
+    OpenRuntime(OffHint),
 }
 
 /// Timings of one session, in ms since process start (UI thread view).
@@ -133,6 +141,7 @@ enum Act {
     Copy,
     Ask,
     Close,
+    OpenRuntime,
 }
 
 /// An edge segment: from, to, perimeter coordinates of both ends, cap style index.
@@ -209,6 +218,10 @@ pub struct Overlay<'a> {
     btn_ask: Button,
     btn_close: Button,
     btn_close_top: Button,
+    /// Text recognition is turned off in the runtime: the hint says so instead of
+    /// the usual one, with a button to the module's page there.
+    off_hint: Option<OffHint>,
+    btn_runtime: Button,
     toast: Option<(String, f64)>,
     d: Option<Deferred>,
     t_open: Option<f64>,
@@ -273,6 +286,10 @@ impl<'a> Overlay<'a> {
             btn_close_top: Button::icon(icon::CANCEL)
                 .with_corner(20.0)
                 .with_tooltip(TIP_CLOSE.get()),
+            off_hint: None,
+            btn_runtime: Button::new(OffHint::action())
+                .with_icon(icon::OPEN_IN_NEW)
+                .with_corner(BTN_RADIUS),
             toast: None,
             d: None,
             t_open: None,
@@ -293,6 +310,12 @@ impl<'a> Overlay<'a> {
 
     pub fn with_ipc(mut self, ipc: &'a crate::worker::Ipc) -> Self {
         self.ipc = Some(ipc);
+        self
+    }
+
+    /// Shown while text recognition is turned off in the runtime.
+    pub fn with_off_hint(mut self, hint: Option<OffHint>) -> Self {
+        self.off_hint = hint;
         self
     }
 
@@ -438,6 +461,12 @@ impl<'a> Overlay<'a> {
     fn act(&mut self, a: Act, now: f64) {
         match a {
             Act::Close => self.start_close(now, None),
+            Act::OpenRuntime => {
+                let hint = self.off_hint.clone();
+                if let Some(h) = hint {
+                    self.start_close(now, Some(Outcome::OpenRuntime(h)));
+                }
+            }
             Act::Copy => {
                 let t = self.selected_text();
                 if t.is_empty() {
@@ -622,6 +651,7 @@ impl<'a> Overlay<'a> {
     fn widgets(&mut self) -> (&mut Router, Vec<&mut dyn Widget>) {
         let bar = self.bar_visible();
         let copy = self.has_text();
+        let runtime = self.off_hint.is_some();
         let Overlay {
             router,
             btn_search,
@@ -629,9 +659,10 @@ impl<'a> Overlay<'a> {
             btn_ask,
             btn_close,
             btn_close_top,
+            btn_runtime,
             ..
         } = self;
-        let mut ws: Vec<&mut dyn Widget> = Vec::with_capacity(5);
+        let mut ws: Vec<&mut dyn Widget> = Vec::with_capacity(6);
         if bar {
             ws.push(btn_search);
             if copy {
@@ -639,6 +670,9 @@ impl<'a> Overlay<'a> {
             }
             ws.push(btn_ask);
             ws.push(btn_close);
+        }
+        if runtime {
+            ws.push(btn_runtime);
         }
         ws.push(btn_close_top);
         (router, ws)
@@ -947,13 +981,14 @@ impl<'a> Overlay<'a> {
             let hint = text::label(
                 gfx,
                 &dc.fonts.body,
-                emberwick_core::tr!(
-                    "Kreise etwas ein oder markiere Text",
-                    "Circle something or select text"
-                ),
+                match &self.off_hint {
+                    Some(h) => &h.text,
+                    None => emberwick_core::tr!(
+                        "Kreise etwas ein oder markiere Text",
+                        "Circle something or select text"
+                    ),
+                },
             )?;
-            let shadow =
-                gfx.make_shadow(hint.width + 56.0, 40.0, 20.0, 12.0, th.shadow, self.dpi)?;
             for b in [
                 &mut self.btn_search,
                 &mut self.btn_copy,
@@ -963,6 +998,19 @@ impl<'a> Overlay<'a> {
             ] {
                 b.preferred_size(gfx, dc.fonts)?;
             }
+            let button_w = match self.off_hint {
+                Some(_) => Some(self.btn_runtime.preferred_size(gfx, dc.fonts)?.0),
+                None => None,
+            };
+            let r = hint_rect(self.w, hint.width, button_w, 1.0);
+            let shadow = gfx.make_shadow(
+                r.width(),
+                r.height(),
+                r.height() / 2.0,
+                12.0,
+                th.shadow,
+                self.dpi,
+            )?;
             d.hint = Some((hint, shadow));
         }
         Ok(())
@@ -1566,12 +1614,44 @@ impl<'a> Overlay<'a> {
         }
     }
 
-    fn draw_hint(&self, dc: &DrawCx, d: &Deferred, now: f64) -> Result<()> {
+    fn hint_show(&self, now: f64) -> f32 {
         let t0 = self.t_open.unwrap_or(now);
-        let show = FLUENT_DECELERATE.eval(progress(now, t0 + 0.35, 0.45));
-        let hide = self
-            .t_hint_hide
-            .map_or(0.0, |t| ease_out_cubic(progress(now, t, 0.2)));
+        FLUENT_DECELERATE.eval(progress(now, t0 + 0.35, 0.45))
+    }
+
+    /// Where the button of the hint goes this frame; empty without one.
+    fn layout_hint_button(&mut self, cx: &Cx) {
+        let label_w = self
+            .d
+            .as_ref()
+            .and_then(|d| d.hint.as_ref())
+            .map(|(l, _)| l.width);
+        let r = match (label_w, self.off_hint.is_some()) {
+            (Some(label_w), true) => {
+                let bw = self
+                    .btn_runtime
+                    .preferred_size(cx.gfx, cx.fonts)
+                    .map_or(0.0, |s| s.0);
+                let r = hint_rect(self.w, label_w, Some(bw), self.hint_show(cx.now));
+                rect(
+                    r.right - BAR_PAD - bw,
+                    r.top + BAR_PAD,
+                    r.right - BAR_PAD,
+                    r.bottom - BAR_PAD,
+                )
+            }
+            _ => rect(0.0, 0.0, 0.0, 0.0),
+        };
+        self.btn_runtime.set_rect(r);
+    }
+
+    fn draw_hint(&mut self, dc: &DrawCx, d: &Deferred, now: f64) -> Result<()> {
+        let show = self.hint_show(now);
+        // A module that is off stays said, and its button within reach.
+        let hide = match (&self.off_hint, self.t_hint_hide) {
+            (None, Some(t)) => ease_out_cubic(progress(now, t, 0.2)),
+            _ => 0.0,
+        };
         let a = show * (1.0 - hide);
         let (Some(acrylic), Some((hint, hint_shadow))) = (&d.acrylic, &d.hint) else {
             return Ok(());
@@ -1580,11 +1660,12 @@ impl<'a> Overlay<'a> {
             return Ok(());
         }
         let gfx = dc.gfx;
-        let w = hint.width + 56.0;
-        let hh = 40.0;
-        let x = (self.w - w) / 2.0;
-        let y = 22.0 - (1.0 - show) * 10.0;
-        let r = rect(x, y, x + w, y + hh);
+        let button_w = self
+            .off_hint
+            .as_ref()
+            .map(|_| self.btn_runtime.bounds().width());
+        let r = hint_rect(self.w, hint.width, button_w, show);
+        let hh = r.height();
         hint_shadow.draw(gfx, r, 4.0, a);
         acrylic.begin(gfx, dc.theme, r, hh / 2.0, a)?;
         self.draw_flame(gfx, d, v2(r.left + 24.0, r.top + hh / 2.0), 8.0, 1.0);
@@ -1595,6 +1676,9 @@ impl<'a> Overlay<'a> {
                 gfx.solid(dc.theme.c.text_primary),
                 D2D1_DRAW_TEXT_OPTIONS_NONE,
             );
+        }
+        if self.off_hint.is_some() {
+            self.btn_runtime.draw(dc)?;
         }
         acrylic.end(gfx, dc.theme, r, hh / 2.0, a);
         Ok(())
@@ -1726,6 +1810,18 @@ impl<'a> Overlay<'a> {
     }
 }
 
+/// The hint at the top at `show` (0 to 1 of its entrance), for a text `label_w` wide and
+/// the button after it, if there is one.
+fn hint_rect(screen_w: f32, label_w: f32, button_w: Option<f32>, show: f32) -> Rect {
+    let (w, h) = match button_w {
+        Some(bw) => (40.0 + label_w + HINT_GAP + bw + BAR_PAD, OFF_HINT_H),
+        None => (label_w + 56.0, HINT_H),
+    };
+    let x = (screen_w - w) / 2.0;
+    let y = 22.0 - (1.0 - show) * 10.0;
+    rect(x, y, x + w, y + h)
+}
+
 /// Corner radius and arm length of the selection brackets for `r`.
 fn bracket_dims(r: Rect) -> (f32, f32) {
     let (w, h) = (r.width(), r.height());
@@ -1813,6 +1909,7 @@ impl Scene for Overlay<'_> {
                     (self.btn_ask.id(), Act::Ask),
                     (self.btn_close.id(), Act::Close),
                     (self.btn_close_top.id(), Act::Close),
+                    (self.btn_runtime.id(), Act::OpenRuntime),
                 ]
                 .into_iter()
                 .find(|(i, _)| *i == id)
@@ -1837,6 +1934,7 @@ impl Scene for Overlay<'_> {
                     Act::Copy => self.btn_copy.set_rect(r),
                     Act::Ask => self.btn_ask.set_rect(r),
                     Act::Close => self.btn_close.set_rect(r),
+                    Act::OpenRuntime => {}
                 }
             }
         }
@@ -1850,12 +1948,14 @@ impl Scene for Overlay<'_> {
         }
         let close_top = self.close_top_rect();
         self.btn_close_top.set_rect(close_top);
+        self.layout_hint_button(cx);
         for b in [
             &mut self.btn_search,
             &mut self.btn_copy,
             &mut self.btn_ask,
             &mut self.btn_close,
             &mut self.btn_close_top,
+            &mut self.btn_runtime,
         ] {
             b.update(cx);
         }
@@ -2082,5 +2182,23 @@ impl InkLayer {
                 None,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_hint_makes_room_for_its_button() {
+        let plain = hint_rect(1280.0, 200.0, None, 1.0);
+        let with = hint_rect(1280.0, 200.0, Some(90.0), 1.0);
+        assert_eq!((plain.height(), with.height()), (HINT_H, OFF_HINT_H));
+        // Centred, and the 32 DIP button fits inside with the bar's padding.
+        assert_eq!(with.left + with.right, 1280.0);
+        assert_eq!(with.height() - 2.0 * BAR_PAD, 32.0);
+        assert!(with.width() >= 40.0 + 200.0 + HINT_GAP + 90.0 + BAR_PAD);
+        // It slides in from above.
+        assert!(hint_rect(1280.0, 200.0, Some(90.0), 0.0).top < with.top);
     }
 }

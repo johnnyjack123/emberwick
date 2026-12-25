@@ -9,6 +9,8 @@ publish = false
 [dependencies]
 emberwick-core = { path = "../../crates/core" }
 emberwick-markdown = { path = "../../crates/markdown" }
+# The hint for a module that is off in the runtime; already in the graph through emberwick-runtime.
+emberwick-models = { path = "../../crates/models" }
 emberwick-net = { path = "../../crates/net" }
 emberwick-ocr = { path = "../../crates/ocr" }
 # The local AI runtime, so `emberwick.exe --runtime` works until it ships as its own exe.

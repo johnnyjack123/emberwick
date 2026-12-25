@@ -3,13 +3,15 @@
 //!
 //! OCR runs once for real; its results are then replayed at fixed times so
 //! every snapshot is deterministic. A tooltip, which lives in a window of
-//! its own, is drawn where it would appear.
+//! its own, is drawn where it would appear. The `ocr-off` states show the
+//! overlay while text recognition is turned off in the runtime.
 
 use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
+use emberwick_core::config::Config;
 use emberwick_core::error;
 use emberwick_ocr::{
     LineBox, LineResult, OcrEngine, OcrEvent, OcrSession, PaddleConfig, PaddleOcr, SessionOptions,
@@ -137,13 +139,31 @@ fn render(opts: &Options, dir: &Path) -> Result<(), Error> {
             vec![(1.0, Step::Move(At::Abs(v2(w - 40.0, 40.0))))],
         ),
     ];
+    // Without text: only circling, and the hint where to turn recognition on.
+    let off: Vec<Scenario> = vec![
+        ("11-ocr-off", 1.3, Vec::new()),
+        ("12-ocr-off-region", 3.0, lasso_steps(1.3, 0.5, c, rx, ry)),
+    ];
+    let mut cfg = Config::default();
+    cfg.runtime.ocr.enabled = false;
+    let off_hint = emberwick_models::modules::off_hint(&cfg, "ocr");
+    let all = scenarios
+        .iter()
+        .map(|s| (s, false))
+        .chain(off.iter().map(|s| (s, true)));
     for mode in [Mode::Dark, Mode::Light] {
         let theme = Theme::new(mode, AccentPalette::DEFAULT);
         let suffix = if mode == Mode::Dark { "dark" } else { "light" };
-        for (name, at, script) in &scenarios {
+        for ((name, at, script), ocr_off) in all.clone() {
             let t0 = Instant::now();
             let shot = Shot::from_pixels(&gfx, px.clone(), w)?;
-            let mut scene = Overlay::new(shot, OcrFeed::Scripted(feed.clone()), w, h, dpi)
+            let (ocr, hint) = if ocr_off {
+                (OcrFeed::Off, off_hint.clone())
+            } else {
+                (OcrFeed::Scripted(feed.clone()), None)
+            };
+            let mut scene = Overlay::new(shot, ocr, w, h, dpi)
+                .with_off_hint(hint)
                 .with_script(script.clone())
                 .without_clipboard();
             let off = render_offscreen(&gfx, &mut scene, &theme, (w, h), dpi, *at, 60.0)?;

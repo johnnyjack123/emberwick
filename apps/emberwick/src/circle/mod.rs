@@ -182,7 +182,13 @@ fn live(ipc: &Ipc, via: &str, opts: &Options) -> windows::core::Result<i32> {
     emberwick_core::i18n::init(&loaded.config);
     let cfg = loaded.config;
     let waker_slot: Arc<OnceLock<emberwick_ui::host::Waker>> = Arc::new(OnceLock::new());
-    let ocr = if opts.no_ocr {
+    // Turned off in the runtime means off here too (B9). The settings are loaded
+    // already, so the first frame waits for nothing.
+    let ocr_off = emberwick_models::modules::off_hint(&cfg, "ocr");
+    let ocr = if ocr_off.is_some() {
+        info!("Texterkennung ist in der Laufzeit-Verwaltung ausgeschaltet, Overlay ohne Text");
+        OcrFeed::Off
+    } else if opts.no_ocr {
         OcrFeed::Off
     } else {
         start_ocr(&cfg, waker_slot.clone())
@@ -234,7 +240,9 @@ fn live(ipc: &Ipc, via: &str, opts: &Options) -> windows::core::Result<i32> {
     ipc.on_command(move || waker.wake());
     let ms_window = ms_since_process_start();
 
-    let mut scene = Overlay::new(shot, ocr, w, h, mon.dpi as f32).with_ipc(ipc);
+    let mut scene = Overlay::new(shot, ocr, w, h, mon.dpi as f32)
+        .with_ipc(ipc)
+        .with_off_hint(ocr_off);
     if let Some(s) = opts.image_scale {
         scene = scene.with_ocr_scale(s);
     }
@@ -396,6 +404,9 @@ fn carry_out(o: Outcome, gfx: &Gfx, shot: &mut Shot, cfg: &Config, ipc: &Ipc) {
                 }
                 Err(e) => error!("Google Lens konnte nicht geöffnet werden: {e}"),
             }
+        }
+        Outcome::OpenRuntime(hint) => {
+            let _ = crate::manager::open(&hint);
         }
         Outcome::TextSearch(t) => match handoff::text_search_url(&t) {
             Some(url) if emberwick_ui::clipboard::open_url(&url) => info!("Websuche geöffnet"),

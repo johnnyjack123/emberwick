@@ -18,6 +18,7 @@ mod assist;
 mod circle;
 mod daemon;
 mod launcher;
+mod manager;
 mod process;
 mod win;
 mod worker;
