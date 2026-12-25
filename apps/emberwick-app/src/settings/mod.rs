@@ -9,7 +9,7 @@ pub mod schema;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use emberwick_core::config::{Config, Theme, Tts};
+use emberwick_core::config::{Assistant, Config, Theme};
 use emberwick_core::i18n::{self, Lang, Text};
 use emberwick_core::ipc::{self, Command, IpcError};
 use emberwick_core::tr;
@@ -563,25 +563,22 @@ fn update_flags(ui: &AppWindow) {
 /// Reads a sample sentence with the voice and rate currently in the form.
 fn preview_voice(ui: &AppWindow, key: &str) {
     let lang = match key {
-        "tts.voice_de" => Lang::De,
-        "tts.voice_en" => Lang::En,
+        "assistant.voice_de" => Lang::De,
+        "assistant.voice_en" => Lang::En,
         _ => return,
     };
     let Some((voice, rate)) = with(|c| {
         let voice = c.form.str_value(key).trim().to_string();
         let rate = c
             .form
-            .value("tts.rate")
+            .value("assistant.speech_rate")
             .and_then(|v| v.as_integer())
             .unwrap_or(100);
         (voice, rate)
     }) else {
         return;
     };
-    let tts = Tts {
-        rate: rate.clamp(Tts::MIN_RATE as i64, Tts::MAX_RATE as i64) as u32,
-        ..Tts::default()
-    };
+    let rate = Assistant::rate_factor(rate.clamp(0, u32::MAX as i64) as u32);
     // The local voices run only in the runtime; the default voice is one of them once
     // they are installed.
     let local = if voice.is_empty() {
@@ -598,7 +595,7 @@ fn preview_voice(ui: &AppWindow, key: &str) {
                 s.stop_all(emberwick_tts::Reason::Replaced);
             }
         });
-        preview_in_runtime(ui, SAMPLE.of(lang), &voice, lang, tts.rate_factor());
+        preview_in_runtime(ui, SAMPLE.of(lang), &voice, lang, rate);
         return;
     }
     let req = emberwick_tts::Request {
@@ -606,7 +603,7 @@ fn preview_voice(ui: &AppWindow, key: &str) {
         voice_de: Some(voice.clone()),
         voice_en: Some(voice),
         prosody: emberwick_tts::Prosody {
-            rate: tts.rate_factor(),
+            rate,
             volume: 1.0,
         },
         ..Default::default()

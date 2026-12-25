@@ -109,8 +109,12 @@ pub fn blocks(item: &Item) -> &'static [Block] {
         Item::ApiKey(_) | Item::Providers | Item::FoundrySetup => return &[Block::Assistant],
     };
     match key {
-        // When the assistant reads aloud: with the voices, not with the chat settings.
-        "assistant.read_aloud" => return &[Block::Tts],
+        // When and how the assistant reads aloud: on the speech output page until the
+        // assistant gets its own speech page.
+        "assistant.read_aloud"
+        | "assistant.voice_de"
+        | "assistant.voice_en"
+        | "assistant.speech_rate" => return &[Block::Tts],
         // A choice between models: next to the models on the Suche tab.
         "runtime.embed.model" => return &[Block::Search],
         // One setting for notes and photos, shown on both tabs.
@@ -187,8 +191,8 @@ mod tests {
         assert_eq!(at("launcher.hotkey"), [Block::Launcher]);
         assert_eq!(at("history.enabled"), [Block::Assistant]);
         assert_eq!(at("general.language"), [Block::General]);
-        // "tts" is not "tts_…" or "runtime.tts".
-        assert_eq!(at("tts.rate"), [Block::Tts]);
+        assert_eq!(at("assistant.speech_rate"), [Block::Tts]);
+        assert_eq!(at("assistant.voice_de"), [Block::Tts]);
         assert_eq!(at("assistant.read_aloud"), [Block::Tts]);
         assert_eq!(at("assistant.providers.#.model"), [Block::Assistant]);
         assert_eq!(at("assistant.web.engine"), [Block::Assistant]);

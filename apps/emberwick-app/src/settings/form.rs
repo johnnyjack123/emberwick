@@ -1014,20 +1014,20 @@ mod tests {
             labels,
             ["Standard (Katja)", "Hedda", "Katja", "Michael (de-AT)"]
         );
-        assert_eq!(form.row("tts.voice_de", &NoCatalog).choice, 0);
-        form.set_choice("tts.voice_de", 1);
-        assert_eq!(form.str_value("tts.voice_de"), "onecore:de-DE:Hedda");
-        assert_eq!(form.row("tts.voice_de", &NoCatalog).choice, 1);
-        form.set_choice("tts.voice_de", 0);
-        assert_eq!(form.str_value("tts.voice_de"), "");
+        assert_eq!(form.row("assistant.voice_de", &NoCatalog).choice, 0);
+        form.set_choice("assistant.voice_de", 1);
+        assert_eq!(form.str_value("assistant.voice_de"), "onecore:de-DE:Hedda");
+        assert_eq!(form.row("assistant.voice_de", &NoCatalog).choice, 1);
+        form.set_choice("assistant.voice_de", 0);
+        assert_eq!(form.str_value("assistant.voice_de"), "");
         assert!(!form.is_dirty());
 
-        form.set_text("tts.voice_de", "onecore:de-DE:Weg");
-        let row = form.row("tts.voice_de", &NoCatalog);
+        form.set_text("assistant.voice_de", "onecore:de-DE:Weg");
+        let row = form.row("assistant.voice_de", &NoCatalog);
         assert_eq!((row.choice, row.note_kind), (0, 2), "{row:?}");
 
         form.voices.list.clear();
-        let row = form.row("tts.voice_en", &NoCatalog);
+        let row = form.row("assistant.voice_en", &NoCatalog);
         assert_eq!(
             form.voices.options(Lang::En)[0].1,
             "Keine Stimme installiert"

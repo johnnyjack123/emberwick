@@ -6,7 +6,7 @@
 //! Add an entry only for a shorter label, limits, a unit or a special control.
 
 use emberwick_core::app::ASSISTANT;
-use emberwick_core::config::{AiService, LocalServer, Tts};
+use emberwick_core::config::{AiService, Assistant, LocalServer};
 use emberwick_core::i18n::{Lang, Text};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -627,14 +627,14 @@ pub fn field(path: &str) -> FieldOverride {
             glyph: SPEAKER,
             ..o()
         },
-        "tts.voice_de" => FieldOverride {
+        "assistant.voice_de" => FieldOverride {
             label: Some(t("Stimme für Deutsch", "Voice for German")),
             help: Some(NO_TEXT),
             glyph: SPEAKER,
             control: Some(Control::Voice(Lang::De)),
             ..o()
         },
-        "tts.voice_en" => FieldOverride {
+        "assistant.voice_en" => FieldOverride {
             label: Some(t("Stimme für Englisch", "Voice for English")),
             help: Some(t(
                 "Die Sprache wird Satz für Satz erkannt; die passende Stimme liest ihn vor. Eine \
@@ -646,7 +646,7 @@ pub fn field(path: &str) -> FieldOverride {
             control: Some(Control::Voice(Lang::En)),
             ..o()
         },
-        "tts.rate" => FieldOverride {
+        "assistant.speech_rate" => FieldOverride {
             label: Some(t("Sprechtempo", "Speaking rate")),
             help: Some(t(
                 "100 % ist normal. Bei den eigenen Stimmen ändert sich das Tempo, nicht die Tonhöhe.",
@@ -654,8 +654,8 @@ pub fn field(path: &str) -> FieldOverride {
             )),
             glyph: SPEED,
             control: Some(Control::Number {
-                min: Tts::MIN_RATE as i64,
-                max: Tts::MAX_RATE as i64,
+                min: Assistant::MIN_SPEECH_RATE as i64,
+                max: Assistant::MAX_SPEECH_RATE as i64,
                 unit: t("%", "%"),
             }),
             ..o()

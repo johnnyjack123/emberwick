@@ -269,7 +269,7 @@ impl Worker<'_> {
                 if via_runtime
                     && !self.silent
                     && !self.no_runtime
-                    && let Some(name) = self.speak_runtime(&text, open)
+                    && let Some(name) = self.speak_runtime(&text, open, &req)
                 {
                     self.live.push((id, Target::Runtime(name)));
                     return;
@@ -303,7 +303,7 @@ impl Worker<'_> {
     }
 
     /// Starts reading in the runtime; `None` to read locally instead.
-    fn speak_runtime(&mut self, text: &str, open: bool) -> Option<String> {
+    fn speak_runtime(&mut self, text: &str, open: bool, req: &Request) -> Option<String> {
         if self.client.is_none() {
             let t = Instant::now();
             // Starts the runtime if needed; its speech output loads while the answer
@@ -325,9 +325,7 @@ impl Worker<'_> {
             }
         }
         let client = self.client.as_mut()?;
-        // Voices, rate and the fallback language come from the same settings.
-        let params = json!({ "text": text, "final": !open, "queue": false });
-        match client.call(method::TTS_SPEAK, params) {
+        match client.call(method::TTS_SPEAK, speak_params(text, open, req)) {
             Ok(r) => r["utterance"].as_str().map(str::to_string),
             Err(e) => {
                 warn!("Vorlesen: Laufzeit liest nicht ({e}), lese mit Windows-Stimmen");
@@ -453,20 +451,32 @@ pub fn via_runtime(config: &Config) -> bool {
 
 /// How to read an answer to `question`: its language is detected from the
 /// answer, sentence by sentence; the question's (or else the interface's) language is
-/// the fallback.
+/// the fallback. Voices and rate are the assistant's own; the runtime has none.
 pub fn request(config: &Config, question: &str) -> Request {
-    let tts = &config.tts;
+    let a = &config.assistant;
     Request {
         lang: None,
         fallback: Some(emberwick_tts::lang::detect(question).unwrap_or_else(i18n::lang)),
-        voice_de: tts.voice(Lang::De).map(str::to_string),
-        voice_en: tts.voice(Lang::En).map(str::to_string),
+        voice_de: a.voice(Lang::De).map(str::to_string),
+        voice_en: a.voice(Lang::En).map(str::to_string),
         prosody: Prosody {
-            rate: tts.rate_factor(),
+            rate: a.speech_rate_factor(),
             volume: 1.0,
         },
         plain: false,
     }
+}
+
+/// `tts.speak` with the voices and rate of `req`, the same ones the Windows voices in this
+/// process read with. A voice left automatic goes as `null`, so the runtime chooses.
+fn speak_params(text: &str, open: bool, req: &Request) -> serde_json::Value {
+    json!({
+        "text": text,
+        "final": !open,
+        "queue": false,
+        "voices": { "de": req.voice_de, "en": req.voice_en },
+        "rate": req.prosody.rate,
+    })
 }
 
 #[cfg(test)]
@@ -476,14 +486,18 @@ mod tests {
     #[test]
     fn requests_follow_the_settings() {
         let mut config = Config::default();
-        config.tts.voice_en = "onecore:en-GB:Hazel".into();
-        config.tts.rate = 150;
+        config.assistant.voice_en = "onecore:en-GB:Hazel".into();
+        config.assistant.speech_rate = 150;
         let r = request(&config, "What is the weather like in Munich tomorrow?");
         assert_eq!(r.fallback, Some(Lang::En));
         assert_eq!(r.voice_de, None);
         assert_eq!(r.voice_en.as_deref(), Some("onecore:en-GB:Hazel"));
         assert_eq!(r.prosody.rate, 1.5);
         assert_eq!(r.lang, None);
+        // The runtime gets the same voices and rate.
+        let p = speak_params("Hello.", true, &r);
+        assert_eq!(p["voices"], json!({ "de": null, "en": "onecore:en-GB:Hazel" }));
+        assert_eq!((p["rate"].as_f64(), p["final"].as_bool()), (Some(1.5), Some(false)));
         let r = request(&config, "Wie wird das Wetter morgen in München?");
         assert_eq!(r.fallback, Some(Lang::De));
         config.runtime.tts.enabled = false;

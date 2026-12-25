@@ -18,7 +18,7 @@ use crate::i18n::{Lang, Text};
 use crate::tr;
 
 /// Bumped when a field changes meaning; [`migrate`] upgrades older files.
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;
 
 /// Alle Einstellungen der App.
 /// en: All settings of the app.
@@ -33,7 +33,6 @@ pub struct Config {
     pub assistant: Assistant,
     pub speech: Speech,
     pub wakeword: WakeWord,
-    pub tts: Tts,
     pub ocr: Ocr,
     pub circle: Circle,
     pub history: History,
@@ -51,7 +50,6 @@ impl Default for Config {
             assistant: Assistant::default(),
             speech: Speech::default(),
             wakeword: WakeWord::default(),
-            tts: Tts::default(),
             ocr: Ocr::default(),
             circle: Circle::default(),
             history: History::default(),
@@ -195,6 +193,15 @@ pub struct Assistant {
     /// Antworten vorlesen. Vorlesen lässt sich jederzeit mit Esc oder dem Lautsprecher-Knopf beenden.
     /// en: Read answers aloud. Reading stops any time with Esc or the speaker button.
     pub read_aloud: ReadAloud,
+    /// Stimme für deutsche Sätze. Leer = automatisch: die erste eigene Stimme, sonst die Standardstimme von Windows.
+    /// en: Voice for German sentences. Empty = automatic: the first own voice, otherwise the Windows default voice.
+    pub voice_de: String,
+    /// Stimme für englische Sätze. Leer = automatisch: die erste eigene Stimme, sonst die Standardstimme von Windows.
+    /// en: Voice for English sentences. Empty = automatic: the first own voice, otherwise the Windows default voice.
+    pub voice_en: String,
+    /// Sprechtempo beim Vorlesen in Prozent. 100 = normal.
+    /// en: Speaking rate when reading aloud, in percent. 100 = normal.
+    pub speech_rate: u32,
     /// Erweiterte Metadaten. Unter jeder Antwort auch Anbieter, Tarif und alle Token-Zahlen zeigen.
     /// en: Extended metadata. Also show provider, pricing and all token counts under every answer.
     pub extended_metadata: bool,
@@ -234,6 +241,9 @@ impl Default for Assistant {
             system_prompt: DEFAULT_SYSTEM_PROMPT.get().into(),
             screen_context: ScreenContext::Text,
             read_aloud: ReadAloud::Voice,
+            voice_de: String::new(),
+            voice_en: String::new(),
+            speech_rate: 100,
             extended_metadata: false,
             web: Web::default(),
         }
@@ -241,6 +251,28 @@ impl Default for Assistant {
 }
 
 impl Assistant {
+    pub const MIN_SPEECH_RATE: u32 = 50;
+    pub const MAX_SPEECH_RATE: u32 = 200;
+
+    /// A rate in percent as a factor of the voice's normal speed, within the limits.
+    pub fn rate_factor(percent: u32) -> f32 {
+        percent.clamp(Self::MIN_SPEECH_RATE, Self::MAX_SPEECH_RATE) as f32 / 100.0
+    }
+
+    /// [`Assistant::speech_rate`] as a factor of the voice's normal speed.
+    pub fn speech_rate_factor(&self) -> f32 {
+        Self::rate_factor(self.speech_rate)
+    }
+
+    /// The voice chosen for reading `lang` aloud; `None` = the automatic one.
+    pub fn voice(&self, lang: Lang) -> Option<&str> {
+        let v = match lang {
+            Lang::De => self.voice_de.trim(),
+            Lang::En => self.voice_en.trim(),
+        };
+        (!v.is_empty()).then_some(v)
+    }
+
     /// The system prompt to send: the built-in one in the current language while the
     /// user has not changed it, otherwise theirs.
     pub fn effective_system_prompt(&self) -> &str {
@@ -616,51 +648,6 @@ pub struct WakeWord {
     /// Nur zuhören, solange der Rechner am Netzteil hängt.
     /// en: Only listen while the PC is plugged in.
     pub only_on_ac: bool,
-}
-
-/// Sprachausgabe (läuft lokal, mit eigenen Stimmen oder denen von Windows).
-/// en: Speech output (runs locally, with its own voices or the Windows ones).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Tts {
-    /// Stimme für deutsche Texte. Leer = Standardstimme.
-    /// en: Voice for German text. Empty = default voice.
-    pub voice_de: String,
-    /// Stimme für englische Texte. Leer = Standardstimme.
-    /// en: Voice for English text. Empty = default voice.
-    pub voice_en: String,
-    /// Sprechtempo in Prozent. 100 = normal.
-    /// en: Speaking rate in percent. 100 = normal.
-    pub rate: u32,
-}
-
-impl Default for Tts {
-    fn default() -> Self {
-        Self {
-            voice_de: String::new(),
-            voice_en: String::new(),
-            rate: 100,
-        }
-    }
-}
-
-impl Tts {
-    pub const MIN_RATE: u32 = 50;
-    pub const MAX_RATE: u32 = 200;
-
-    /// The rate as a factor of the voice's normal speed.
-    pub fn rate_factor(&self) -> f32 {
-        self.rate.clamp(Self::MIN_RATE, Self::MAX_RATE) as f32 / 100.0
-    }
-
-    /// The chosen voice id for a language; `None` = the default voice.
-    pub fn voice(&self, lang: Lang) -> Option<&str> {
-        let v = match lang {
-            Lang::De => self.voice_de.trim(),
-            Lang::En => self.voice_en.trim(),
-        };
-        (!v.is_empty()).then_some(v)
-    }
 }
 
 /// Texterkennung (läuft lokal).
@@ -1359,7 +1346,6 @@ impl Config {
             assistant: section(&table, "assistant", &mut problems),
             speech: section(&table, "speech", &mut problems),
             wakeword: section(&table, "wakeword", &mut problems),
-            tts: section(&table, "tts", &mut problems),
             ocr: section(&table, "ocr", &mut problems),
             circle: section(&table, "circle", &mut problems),
             history: section(&table, "history", &mut problems),
@@ -1409,6 +1395,32 @@ fn problem(key: &str, message: impl Into<String>) -> ConfigProblem {
 fn migrate(table: &mut toml::Table, _from: u32) {
     if let Some(toml::Value::Table(assistant)) = table.get_mut("assistant") {
         migrate_to_provider_list(assistant);
+    }
+    migrate_voices_to_assistant(table);
+}
+
+/// Schema 2 kept the voices and the rate in `[tts]`, and the runtime read them aloud with
+/// them for every program. Only the assistant offered them, so they become its own
+/// (`[assistant] voice_de`, `voice_en`, `speech_rate`), which it sends with each request;
+/// the runtime chooses automatically for everyone else. Values already in `[assistant]`
+/// win. `[tts]` is dropped: nothing reads it, and the next save leaves it out.
+fn migrate_voices_to_assistant(table: &mut toml::Table) {
+    let Some(toml::Value::Table(tts)) = table.remove("tts") else {
+        return;
+    };
+    let assistant = table
+        .entry("assistant")
+        .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+    let toml::Value::Table(a) = assistant else {
+        // Broken; `section` reports it and uses the defaults.
+        return;
+    };
+    for (old, new) in [("voice_de", "voice_de"), ("voice_en", "voice_en"), ("rate", "speech_rate")] {
+        if let Some(v) = tts.get(old)
+            && !a.contains_key(new)
+        {
+            a.insert(new.into(), v.clone());
+        }
     }
 }
 
@@ -1593,7 +1605,7 @@ mod tests {
         assert_eq!(c.runtime.embed.model, EmbedModelKind::Gemma);
         assert_eq!((c.runtime.embed.idle_s, c.runtime.index.idle_s), (180, 300));
         assert_eq!(c.assistant.read_aloud, ReadAloud::Voice);
-        assert_eq!((c.tts.rate, c.tts.voice(Lang::De)), (100, None));
+        assert_eq!((c.assistant.speech_rate, c.assistant.voice(Lang::De)), (100, None));
         assert!(c.runtime.tts.enabled);
         assert_eq!(c.runtime.tts.idle_s, 30);
         assert!(c.runtime.photos.enabled && c.launcher.photos);
@@ -1603,13 +1615,54 @@ mod tests {
     #[test]
     fn read_aloud_settings_are_read() {
         let (c, problems) = Config::from_toml(
-            "[assistant]\nread_aloud = \"always\"\n[tts]\nvoice_en = \" onecore:en-US:Zira \"\nrate = 500\n",
+            "[assistant]\nread_aloud = \"always\"\nvoice_en = \" onecore:en-US:Zira \"\nspeech_rate = 500\n",
         );
         assert!(problems.is_empty(), "{problems:?}");
-        assert_eq!(c.assistant.read_aloud, ReadAloud::Always);
-        assert_eq!(c.tts.voice(Lang::En), Some("onecore:en-US:Zira"));
-        assert_eq!(c.tts.voice(Lang::De), None);
-        assert_eq!(c.tts.rate_factor(), 2.0, "clamped");
+        let a = &c.assistant;
+        assert_eq!(a.read_aloud, ReadAloud::Always);
+        assert_eq!(a.voice(Lang::En), Some("onecore:en-US:Zira"));
+        assert_eq!(a.voice(Lang::De), None);
+        assert_eq!(a.speech_rate_factor(), 2.0, "clamped");
+        assert_eq!(Assistant::rate_factor(10), 0.5, "clamped");
+    }
+
+    /// A file of schema 2 with the voices where the runtime read them for every program.
+    const SCHEMA_2: &str = "schema_version = 2\n\
+        [assistant]\nactive = \"openrouter\"\nread_aloud = \"always\"\n\
+        [[assistant.providers]]\nid = \"openrouter\"\nname = \"OpenRouter\"\nkind = \"openrouter\"\n\
+        [tts]\nvoice_de = \"pocket:de-DE:vera\"\nvoice_en = \"onecore:en-US:Zira\"\nrate = 120\n";
+
+    #[test]
+    fn the_voices_become_the_assistants() {
+        let (c, problems) = Config::from_toml(SCHEMA_2);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(c.schema_version, 3);
+        let a = &c.assistant;
+        assert_eq!(a.voice(Lang::De), Some("pocket:de-DE:vera"));
+        assert_eq!(a.voice(Lang::En), Some("onecore:en-US:Zira"));
+        assert_eq!((a.speech_rate, a.read_aloud), (120, ReadAloud::Always));
+        assert_eq!(a.providers.len(), 1, "the rest of the section stays");
+        // Saved again, `[tts]` is gone and the new shape loads as it is.
+        let text = c.to_toml();
+        assert!(!text.contains("[tts]"), "{text}");
+        let (again, problems) = Config::from_toml(&text);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(again, c);
+
+        // Values already in `[assistant]` win; a file without the section gets one.
+        let both = SCHEMA_2.replace("read_aloud", "speech_rate = 90\nread_aloud");
+        let (c, _) = Config::from_toml(&both);
+        assert_eq!(c.assistant.speech_rate, 90);
+        assert_eq!(c.assistant.voice(Lang::De), Some("pocket:de-DE:vera"));
+        let (c, problems) = Config::from_toml("[tts]\nrate = 80\n");
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!((c.assistant.speech_rate, c.assistant.voice(Lang::En)), (80, None));
+        // A broken value is reported under its new name and resets only itself.
+        let (c, problems) = Config::from_toml("[tts]\nrate = \"schnell\"\nvoice_de = \"onecore:de-DE:Katja\"\n");
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert_eq!(problems[0].key, "assistant.speech_rate");
+        assert_eq!(c.assistant.voice(Lang::De), Some("onecore:de-DE:Katja"));
+        assert_eq!(c.assistant.speech_rate, 100);
     }
 
     #[test]
