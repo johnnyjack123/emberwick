@@ -132,7 +132,8 @@ pub fn run(ipc: &Ipc, via: &str) -> i32 {
     let top = work.top + (top_dip * s).round() as i32;
     let mut spec = WindowSpec::popup(
         app::LAUNCHER_OVERLAY_CLASS,
-        "Launcher",
+        // Screen readers announce the title.
+        app::LAUNCHER.get(),
         RECT {
             left,
             top,
