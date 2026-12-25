@@ -289,6 +289,45 @@ mod tests {
         assert!(xml.contains(r#"<desktop5:ItemType Type="Directory\Background">"#));
     }
 
+    /// Windows starts the Explorer command's COM surrogate as the application that
+    /// declares the class. While emberwick.exe runs as that application, the start
+    /// fails and Windows ends every process of it, the daemon included. emberwick.exe
+    /// runs as the application its own manifest names, so the command must belong to
+    /// another one (packaging/check-explorer-command.ps1 shows both on Windows).
+    #[test]
+    fn the_explorer_command_runs_apart_from_emberwick_exe() {
+        let xml = include_str!("../../../packaging/AppxManifest.xml");
+        let exe = include_str!("../../emberwick/app.manifest");
+        let own = exe
+            .split("applicationId=\"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .expect("app.manifest names its application");
+        let apps: Vec<&str> = xml.split("<Application ").skip(1).collect();
+        let id = |app: &str| {
+            app.split("Id=\"")
+                .nth(1)
+                .and_then(|r| r.split('"').next())
+                .map(str::to_owned)
+        };
+        let exe_app = apps
+            .iter()
+            .find(|a| id(a).as_deref() == Some(own))
+            .expect("the manifest declares emberwick.exe's application");
+        assert!(
+            !exe_app.contains("com:Extension"),
+            "{own} serves the COM class"
+        );
+        assert!(!exe_app.contains("windows.fileExplorerContextMenus"));
+        let command = apps
+            .iter()
+            .find(|a| a.contains("com:Extension"))
+            .expect("an application serves the COM class");
+        assert_ne!(id(command).as_deref(), Some(own));
+        assert!(command.contains("windows.fileExplorerContextMenus"));
+        assert!(command.contains("AppListEntry=\"none\""));
+    }
+
     fn installed(version: &str, external: &str, dev_mode: bool) -> Installed {
         Installed {
             full_name: "Emberwick.App_x".into(),

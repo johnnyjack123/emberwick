@@ -72,6 +72,23 @@
             </uap3:Properties>
           </uap3:AppExtension>
         </uap3:Extension>
+      </Extensions>
+    </Application>
+    <!-- The Explorer command belongs to an application of its own. Windows runs its COM
+         surrogate as that application in a Desktop AppX container. Declared under "App",
+         activating it while emberwick.exe ran (daemon or runtime, also "App") failed with
+         E_ACCESSDENIED, and tearing the container down a second later ended every running
+         process of "App". Proven on GitHub's runners, see packaging/README.md
+         ("Vorfall 24.12.") and packaging/check-explorer-command.ps1. -->
+    <Application Id="ContextMenu" Executable="emberwick.exe" uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
+      <uap:VisualElements
+        DisplayName="Emberwick"
+        Description="Mit Emberwick durchsuchen"
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png"
+        AppListEntry="none" />
+      <Extensions>
         <!-- On a folder and on the background of an open folder; the class hides
              itself for several items, files and places that are no folder on disk. -->
         <desktop4:Extension Category="windows.fileExplorerContextMenus">
