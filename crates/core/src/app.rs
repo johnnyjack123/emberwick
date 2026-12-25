@@ -114,7 +114,7 @@ pub const ARG_ASSIST: &str = "--assist";
 pub const ARG_LAUNCHER: &str = "--launcher";
 /// With [`ARG_LAUNCHER`]: searches only this folder (`--folder <path>`).
 pub const ARG_FOLDER: &str = "--folder";
-/// The client app opens on this page (`--page suche`).
+/// The client app opens on this page (`--page schnellsuche`).
 pub const ARG_PAGE: &str = "--page";
 /// How a worker was triggered (`tap`, `hold`, `menu`, `hotkey`, `ipc`).
 pub const ARG_VIA: &str = "--via";

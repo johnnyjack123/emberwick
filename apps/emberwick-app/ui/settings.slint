@@ -674,8 +674,9 @@ export component SettingCard inherits Card {
                     spacing: 8px;
                     VerticalLayout {
                         alignment: center;
+                        // Wide enough for "Automatic (Windows: Zira)", the longest usual entry.
                         ComboBox {
-                            min-width: 200px;
+                            min-width: 250px;
                             model: entry.choices;
                             current-index: entry.choice;
                             selected(value) => { SettingsState.chosen(entry.key, self.current-index); }

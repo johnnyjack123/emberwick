@@ -838,10 +838,10 @@ pub fn field(path: &str) -> FieldOverride {
         "general.language" => FieldOverride {
             label: Some(t("Sprache", "Language")),
             help: Some(t(
-                "Gilt sofort für diese App, für Assistent und Bildschirmsuche beim nächsten \
-                 Öffnen.",
-                "Applies to this app right away, and to the assistant and screen search \
-                 the next time they open.",
+                "Gilt sofort für diese App, für Assistent, Bildschirmsuche und Schnellsuche \
+                 beim nächsten Öffnen.",
+                "Applies to this app right away, and to the assistant, screen search and \
+                 quick search the next time they open.",
             )),
             glyph: LANGUAGE,
             ..o()
