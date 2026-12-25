@@ -163,14 +163,7 @@ pub fn check_enabled(cfg: &Config) -> Result<(), RpcError> {
     if cfg.runtime.photos.enabled {
         return Ok(());
     }
-    Err(RpcError::new(
-        code::MODULE_DISABLED,
-        tr!(
-            "Das Modul „Fotosuche“ ist in den Einstellungen abgeschaltet (Lokale KI-Laufzeit).",
-            "The module \"Photo search\" is turned off in the settings (Local AI runtime)."
-        ),
-    )
-    .with_data(json!({ "module": "photos" })))
+    Err(modules::disabled(Module::by_id("photos").expect("photo search is a module")))
 }
 
 // ---------------------------------------------------------------------------

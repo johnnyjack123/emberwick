@@ -115,10 +115,10 @@ pub fn added(r: Result<Value, Error>) -> Result<String, String> {
                 app = app::DISPLAY_NAME
             ),
             code::MODULE_DISABLED => tr!(
-                "Die semantische Suche ist abgeschaltet (Einstellungen › Lokale KI-Laufzeit).",
-                "Semantic search is turned off (Settings › Local AI runtime)."
-            )
-            .into(),
+                "Die semantische Suche ist in {runtime} ausgeschaltet.",
+                "Semantic search is turned off in {runtime}.",
+                runtime = app::RUNTIME_DISPLAY_NAME
+            ),
             code::INVALID_PARAMS => tr!(
                 "Dieser Ordner lässt sich nicht durchsuchen: {message}",
                 "This folder can't be searched: {message}",

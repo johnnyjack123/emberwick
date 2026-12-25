@@ -69,9 +69,10 @@ impl fmt::Display for SpeechError {
                 detail = detail
             ),
             Self::ModelMissing(path) => tr!(
-                "Spracherkennungsmodell nicht gefunden: {path}. Bitte in der App herunterladen.",
-                "Speech recognition model not found: {path}. Please download it in the app.",
-                path = path.display()
+                "Spracherkennungsmodell nicht gefunden: {path}. Bitte in {runtime} unter „Modelle“ herunterladen.",
+                "Speech recognition model not found: {path}. Please download it in {runtime} under \"Models\".",
+                path = path.display(),
+                runtime = emberwick_core::app::RUNTIME_DISPLAY_NAME
             ),
             Self::RuntimeMissing { path, detail } => tr!(
                 "ONNX Runtime konnte nicht geladen werden ({path}): {detail}",

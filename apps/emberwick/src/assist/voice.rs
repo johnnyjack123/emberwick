@@ -239,10 +239,10 @@ pub fn join_words(a: &str, b: &str) -> String {
 pub fn start_error_text(e: &SpeechError) -> String {
     match e {
         SpeechError::ModelMissing(_) => emberwick_core::tr!(
-            "Die Spracherkennung ist nicht installiert. Du kannst tippen oder die Modelle in der App herunterladen.",
-            "Speech recognition isn't installed. You can type, or download the models in the app."
-        )
-        .into(),
+            "Die Spracherkennung ist nicht installiert. Du kannst tippen oder die Modelle in {runtime} unter „Modelle“ herunterladen.",
+            "Speech recognition isn't installed. You can type, or download the models in {runtime} under \"Models\".",
+            runtime = emberwick_core::app::RUNTIME_DISPLAY_NAME
+        ),
         SpeechError::RuntimeMissing { .. } => emberwick_core::tr!(
             "Die Spracherkennung kann nicht starten (ONNX Runtime fehlt). Du kannst tippen.",
             "Speech recognition can't start (ONNX Runtime is missing). You can type."

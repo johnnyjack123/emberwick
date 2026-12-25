@@ -230,9 +230,11 @@ fn ocr(p: &Pixels, dpi_scale: f32, charset: Charset) -> Result<String, String> {
         .into_iter()
         .any(|m| !emberwick_core::files::is_file(m));
     if missing {
-        return Err("Die Texterkennung ist nicht installiert. \
-             Die Modelle lassen sich in der App herunterladen."
-            .into());
+        return Err(emberwick_core::tr!(
+            "Die Texterkennung ist nicht installiert. Die Modelle lassen sich in {runtime} unter „Modelle“ herunterladen.",
+            "Text recognition isn't installed. You can download the models in {runtime} under \"Models\".",
+            runtime = emberwick_core::app::RUNTIME_DISPLAY_NAME
+        ));
     }
     let mut engine = PaddleOcr::new(&cfg).map_err(|e| e.to_string())?;
     let view = ImageView::bgra(&p.data, p.width, p.height, p.stride as usize)

@@ -63,8 +63,11 @@ fn speech_error(e: SpeechError) -> RpcError {
     match e {
         SpeechError::ModelMissing(path) => RpcError::new(
             code::MODEL_MISSING,
-            "Die Spracherkennung ist nicht installiert. Die Modelle lassen sich in der App \
-             unter „Modelle“ herunterladen.",
+            tr!(
+                "Die Spracherkennung ist nicht installiert. {hint}",
+                "Speech recognition isn't installed. {hint}",
+                hint = super::modules::install_hint()
+            ),
         )
         .with_data(json!({ "module": "stt", "missing": [path.display().to_string()] })),
         SpeechError::RuntimeMissing { .. } | SpeechError::EngineUnavailable(_) => {

@@ -206,7 +206,7 @@ Ein Modul ist ein Dienst mit eigenem Lebenszyklus:
 
 | Zustand | Bedeutung |
 |---|---|
-| nicht installiert | Modelle fehlen. Aufrufe enden mit `-32001` und dem Hinweis auf „Modelle“ in der App |
+| nicht installiert | Modelle fehlen. Aufrufe enden mit `-32001` und dem Hinweis auf die Seite „Modelle“ von „Emberwick Runtime“ |
 | installiert, eingeschaltet | nutzbar; das Modell lädt beim ersten Aufruf |
 | installiert, abgeschaltet | `[runtime.<id>] enabled = false` in den Einstellungen. Modelle und Daten bleiben, Aufrufe enden mit `-32008` |
 
@@ -327,7 +327,7 @@ Zustand der Laufzeit und ihrer Module. Lädt nichts.
 ```
 
 Fehlt ein Paket mit `"required":true`, ist das Modul `not_installed`, und `problem` sagt, was zu tun ist (z. B.
-„Das Modul „Spracherkennung“ ist nicht installiert. Die Modelle lassen sich in der App unter „Modelle“
+„Das Modul „Spracherkennung“ ist nicht installiert. Die Modelle lassen sich in Emberwick Runtime unter „Modelle“
 herunterladen.“). Ein Modul, das bereit ist, hat kein Feld `problem`.
 
 `state`:
@@ -345,8 +345,8 @@ herunterladen.“). Ein Modul, das bereit ist, hat kein Feld `problem`.
 `required` sagt, ob es mit den aktuellen Einstellungen gebraucht wird (Spracherkennung: Silero VAD und entweder
 Parakeet oder Whisper). `requires` nennt die Pakete, ohne die ein Paket nicht läuft: Parakeet, Whisper und das Weckwort
 brauchen Silero VAD (`vad`), die Stimmen je Sprache den gemeinsamen Audio-Decoder (`tts-pocket-mimi`). Ein
-Installationswerkzeug lädt sie zuerst und entfernt sie erst mit dem letzten Paket, das sie braucht. `state` meldet `loaded`/`loading` vorrangig: Ein gerade abgeschaltetes Modul kann noch kurz
-`loaded` sein.
+Installationswerkzeug lädt sie zuerst und entfernt sie erst mit dem letzten Paket, das sie braucht. `state` meldet
+`loaded`/`loading` vorrangig: Ein gerade abgeschaltetes Modul kann noch kurz `loaded` sein.
 
 ### `runtime.modules`
 
@@ -1203,14 +1203,14 @@ Was das nicht verhindert: Schadsoftware unter demselben Konto kann `folders.json
 | -32601 | Method not found | unbekannte Methode |
 | -32602 | Invalid params | Parameter fehlen, haben den falschen Typ oder liegen außerhalb der Grenzen; relativer Pfad |
 | -32603 | Internal error | Fehler in der Laufzeit |
-| -32001 | Model missing | Modelle des Moduls fehlen. `data`: `{"module":"stt","missing":[{"package":"parakeet","name":"…","problems":["…"]}]}`. Abhilfe: in der App unter „Modelle“ installieren |
+| -32001 | Model missing | Modelle des Moduls fehlen. `data`: `{"module":"stt","missing":[{"package":"parakeet","name":"…","problems":["…"]}]}`. Abhilfe: in Emberwick Runtime unter „Modelle“ installieren |
 | -32002 | Service unavailable | Modul kann nicht laden (z. B. ONNX Runtime fehlt oder ist beschädigt). `data`: `{"module":"ocr"}` |
 | -32003 | Invalid input | Datei fehlt oder ist nicht lesbar, Bild/Audio nicht dekodierbar, zu groß oder zu lang; `tts.*` mit einer Ausgabe, die nicht (mehr) läuft |
 | -32004 | Message too large | Zeile über 64 MiB; sie wird verworfen (`id` ist `null`), die Verbindung bleibt offen |
 | -32005 | Busy | mehr als 8 offene Modell-Anfragen auf dieser Verbindung |
 | -32006 | Processing failed | Erkennung ist fehlgeschlagen |
 | -32007 | Unsupported protocol | `runtime.hello` mit einer anderen Protokollversion. `data`: `{"protocol":1}` |
-| -32008 | Module disabled | Modul ist in den Einstellungen abgeschaltet. `data`: `{"module":"ocr"}` |
+| -32008 | Module disabled | Modul ist ausgeschaltet (in Emberwick Runtime, `[runtime.<id>] enabled = false`). `data`: `{"module":"ocr"}` |
 | -32009 | Not approved | Der Ordner oder das Weckwort (bzw. der Ton danach) ist diesem Programm nicht freigegeben; ein Weckwort, das ein anderes Programm aufgenommen hat, lässt sich nicht ändern |
 | -32010 | Consent denied | Der Nutzer hat die Freigabe abgelehnt |
 | -32011 | Consent timeout | Keine Antwort innerhalb von 2 Minuten (oder das Programm hat aufgelegt) |

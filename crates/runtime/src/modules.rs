@@ -5,7 +5,7 @@
 use serde_json::{Value, json};
 
 use emberwick_core::config::Config;
-use emberwick_core::tr;
+use emberwick_core::{app, tr};
 use emberwick_models::State as PackageState;
 use emberwick_models::modules::Module;
 use emberwick_runtime_client::protocol::code;
@@ -13,10 +13,29 @@ use emberwick_runtime_client::protocol::code;
 use super::rpc::RpcError;
 use super::service::{Service, State};
 
-const INSTALL_HINT: emberwick_core::i18n::Text = emberwick_core::i18n::Text::new(
-    "Die Modelle lassen sich in der App unter „Modelle“ herunterladen.",
-    "You can download the models in the app under \"Models\".",
-);
+/// Where the models come from; names the runtime, not an app, because any program
+/// may be the one asking.
+pub fn install_hint() -> String {
+    tr!(
+        "Die Modelle lassen sich in {runtime} unter „Modelle“ herunterladen.",
+        "You can download the models in {runtime} under \"Models\".",
+        runtime = app::RUNTIME_DISPLAY_NAME
+    )
+}
+
+/// The error of a call to a module that is switched off.
+pub fn disabled(module: &Module) -> RpcError {
+    RpcError::new(
+        code::MODULE_DISABLED,
+        tr!(
+            "Das Modul „{name}“ ist in {runtime} ausgeschaltet.",
+            "The module \"{name}\" is turned off in {runtime}.",
+            name = module.name(),
+            runtime = app::RUNTIME_DISPLAY_NAME
+        ),
+    )
+    .with_data(json!({ "module": module.id }))
+}
 
 /// Settings as this build follows them (e.g. the speech engine it really has).
 pub fn effective(cfg: &Config) -> Config {
@@ -27,15 +46,7 @@ pub fn effective(cfg: &Config) -> Config {
 pub fn check(module: &Module, cfg: &Config) -> Result<(), RpcError> {
     let cfg = effective(cfg);
     if !module.enabled(&cfg) {
-        return Err(RpcError::new(
-            code::MODULE_DISABLED,
-            tr!(
-                "Das Modul „{name}“ ist in den Einstellungen abgeschaltet (Lokale KI-Laufzeit).",
-                "The module \"{name}\" is turned off in the settings (Local AI runtime).",
-                name = module.name()
-            ),
-        )
-        .with_data(json!({ "module": module.id })));
+        return Err(disabled(module));
     }
     let missing = module.missing(&cfg, &emberwick_core::paths::models_dir());
     if !missing.is_empty() {
@@ -45,7 +56,7 @@ pub fn check(module: &Module, cfg: &Config) -> Result<(), RpcError> {
                 "Das Modul „{name}“ ist nicht installiert. {hint}",
                 "The module \"{name}\" isn't installed. {hint}",
                 name = module.name(),
-                hint = INSTALL_HINT
+                hint = install_hint()
             ),
         )
         .with_data(json!({

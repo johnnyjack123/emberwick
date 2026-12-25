@@ -207,14 +207,7 @@ pub(crate) fn check_enabled(cfg: &Config) -> Result<(), RpcError> {
     if cfg.runtime.index.enabled {
         return Ok(());
     }
-    Err(RpcError::new(
-        code::MODULE_DISABLED,
-        tr!(
-            "Das Modul „Semantische Suche“ ist in den Einstellungen abgeschaltet (Lokale KI-Laufzeit).",
-            "The module \"Semantic search\" is turned off in the settings (Local AI runtime)."
-        ),
-    )
-    .with_data(json!({ "module": "index" })))
+    Err(modules::disabled(Module::by_id("index").expect("the index is a module")))
 }
 
 /// The folder a request names, as an approved one of `app`'s: by `index` id or by
