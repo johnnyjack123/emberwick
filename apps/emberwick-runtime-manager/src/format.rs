@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use emberwick_core::time::LocalTime;
-use emberwick_core::tr;
+use emberwick_core::{app, tr};
 
 /// "1:54"
 pub fn countdown(left: Duration) -> String {
@@ -11,10 +11,17 @@ pub fn countdown(left: Duration) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
-/// The name a program gave in `runtime.hello`, or a stand-in when it gave none.
+/// The name a program gave in `runtime.hello`, or a stand-in when it gave none. Our own
+/// programs introduce themselves with technical names (older builds in lower case); they
+/// show under the names the user knows.
 pub fn app_name(name: &str) -> String {
-    if name.trim().is_empty() {
+    let name = name.trim();
+    if name.is_empty() {
         tr!("Ein Programm", "A program").to_string()
+    } else if name.eq_ignore_ascii_case(app::RUNTIME_CLIENT_NAME) {
+        app::DISPLAY_NAME.to_string()
+    } else if name.eq_ignore_ascii_case(app::RUNTIME_MANAGER_CLIENT_NAME) {
+        app::RUNTIME_DISPLAY_NAME.to_string()
     } else {
         name.to_string()
     }
@@ -47,5 +54,13 @@ mod tests {
         let _de = emberwick_core::i18n::scoped(emberwick_core::i18n::Lang::De);
         assert_eq!(app_name("  "), "Ein Programm");
         assert_eq!(app_name("obsidian"), "obsidian");
+    }
+
+    #[test]
+    fn own_programs_show_under_their_product_names() {
+        assert_eq!(app_name(app::RUNTIME_CLIENT_NAME), app::DISPLAY_NAME);
+        assert_eq!(app_name(&app::RUNTIME_CLIENT_NAME.to_lowercase()), app::DISPLAY_NAME);
+        assert_eq!(app_name(app::RUNTIME_MANAGER_CLIENT_NAME), app::RUNTIME_DISPLAY_NAME);
+        assert_eq!(app_name("emberwick-notes"), "emberwick-notes");
     }
 }

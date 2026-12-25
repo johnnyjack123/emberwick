@@ -104,8 +104,27 @@ fn runtime_line(status: Option<&Result<Value, Error>>) -> (String, i32) {
 }
 
 /// What needs a look: modules that cannot load, languages without own voices.
-fn hints(status: Option<&Value>, scans: &Scans, config: &Config) -> Vec<HintRow> {
+fn hints(status: Option<&Value>, scans: &Scans, config: &Config, mic: Option<&MicAccess>) -> Vec<HintRow> {
     let mut hints = Vec::new();
+    // Only while the wake word is on: then a blocked microphone keeps it from listening.
+    let wake_on = status
+        .and_then(|s| s["modules"]["wakeword"]["enabled"].as_bool())
+        .unwrap_or(config.runtime.wakeword.enabled);
+    if wake_on && let Some(MicAccess::Blocked(why)) = mic {
+        hints.push(HintRow {
+            text: tr!(
+                "Weckwort: Windows erlaubt das Mikrofon nicht. {why}",
+                "Wake word: Windows doesn't allow the microphone. {why}",
+                why = why
+            )
+            .into(),
+            severity: 2,
+            action: tr!("Windows-Einstellungen öffnen", "Open Windows Settings").into(),
+            // Not a page: ui/overview.slint opens the settings.
+            page: -1,
+            group: SharedString::new(),
+        });
+    }
     for (i, id) in pages::MODULE_ORDER.iter().enumerate() {
         let Some(m) = Module::by_id(id) else { continue };
         let s = status.map(|s| &s["modules"][m.id]);
@@ -149,13 +168,19 @@ fn hints(status: Option<&Value>, scans: &Scans, config: &Config) -> Vec<HintRow>
 }
 
 /// The overview's lines; the version on Info once the runtime named its own.
-pub fn show_overview(ui: &ManagerWindow, status: Option<&Result<Value, Error>>, scans: &Scans, config: &Config) {
+pub fn show_overview(
+    ui: &ManagerWindow,
+    status: Option<&Result<Value, Error>>,
+    scans: &Scans,
+    config: &Config,
+    mic: Option<&MicAccess>,
+) {
     let state = ui.global::<OverviewState>();
     let (line, tone) = runtime_line(status);
     state.set_runtime(line.into());
     state.set_runtime_tone(tone);
     let ok = status.and_then(|r| r.as_ref().ok());
-    let rows = hints(ok, scans, config);
+    let rows = hints(ok, scans, config, mic);
     let model = state.get_hints();
     if model.row_count() != rows.len() || model.iter().zip(&rows).any(|(a, b)| a != *b) {
         state.set_hints(ModelRc::new(VecModel::from(rows)));
@@ -194,5 +219,29 @@ mod tests {
         assert_eq!(runtime_line(s(2).as_ref()).0, "Läuft · 1 Programm verbunden · 640 MB im Arbeitsspeicher");
         assert_eq!(runtime_line(s(3).as_ref()).1, GOOD);
         assert_eq!(runtime_line(None).1, NEUTRAL);
+    }
+
+    #[test]
+    fn a_blocked_microphone_shows_on_the_overview_while_the_wake_word_is_on() {
+        let _l = emberwick_core::i18n::scoped(emberwick_core::i18n::Lang::De);
+        let dir = files::TestDir::new("manager-hints");
+        let scans = Scans::new(dir.path().to_path_buf());
+        let config = Config::default();
+        let blocked = MicAccess::Blocked("Der Schalter ist aus.".into());
+        let status = |on: bool| json!({ "modules": { "wakeword": { "enabled": on } } });
+        let mic_hints = |s: &Value, mic: Option<&MicAccess>| -> Vec<HintRow> {
+            hints(Some(s), &scans, &config, mic)
+                .into_iter()
+                .filter(|h| h.page < 0)
+                .collect()
+        };
+        let shown = mic_hints(&status(true), Some(&blocked));
+        assert_eq!(shown.len(), 1);
+        assert!(shown[0].text.starts_with("Weckwort: Windows erlaubt das Mikrofon nicht."), "{}", shown[0].text);
+        assert!(shown[0].text.contains("Der Schalter ist aus."));
+        assert_eq!(shown[0].severity, 2);
+        assert!(mic_hints(&status(false), Some(&blocked)).is_empty(), "the wake word is off");
+        assert!(mic_hints(&status(true), Some(&MicAccess::Allowed)).is_empty());
+        assert!(mic_hints(&status(true), None).is_empty());
     }
 }

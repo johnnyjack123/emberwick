@@ -16,8 +16,11 @@ emberwick-core = { path = "../../crates/core" }
 emberwick-fluent = { path = "../../crates/fluent" }
 emberwick-models = { path = "../../crates/models" }
 emberwick-runtime-client = { path = "../../crates/runtime-client" }
-# Only whether this build runs Whisper; the manager never transcribes.
+# Whether this build runs Whisper, and the microphone for recording a wake word; the
+# manager never transcribes. ONNX Runtime is loaded on demand only, so it costs nothing here.
 emberwick-speech = { path = "../../crates/speech" }
+# Plays a wake word take back ("Anhören"); without the `pocket` feature, so no ONNX Runtime.
+emberwick-tts = { path = "../../crates/tts" }
 emberwick-ui = { path = "../../crates/ui" }
 serde_json = "1"
 slint = { version = "1.19.1", default-features = false, features = [
@@ -34,6 +37,7 @@ slint = { version = "1.19.1", default-features = false, features = [
 version = "0.101"
 features = [
     "Win32_Foundation",
+    "Win32_System_IO",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ]

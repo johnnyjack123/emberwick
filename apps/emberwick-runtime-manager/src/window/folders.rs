@@ -184,6 +184,7 @@ mod tests {
         let p = row(&f, Kind::Photos);
         assert!(p.details.contains("40 Fotos") && p.details.contains("3 übersprungen"), "{}", p.details);
         assert!(p.details.contains("2 Fotos warten") && !p.details.contains("MB"), "{}", p.details);
-        assert_eq!(p.apps, "Programme: emberwick");
+        // Our own program under the name the user knows.
+        assert_eq!(p.apps, format!("Programme: {}", app::DISPLAY_NAME));
     }
 }

@@ -3,13 +3,16 @@
 //! a module, the models, the programs or the info (`pages::parse`), also in a window that
 //! is already open. `--install <name>` opens the page Models at a module, a package or the
 //! local language model and asks before it downloads (`install::Target`); apps link here
-//! instead of downloading themselves. The runtime starts it with `--consent <id>` when a
-//! program asks for a folder; then it only shows the consent dialog. It runs while a window
-//! is open.
+//! instead of downloading themselves. `--record` opens the wake word page with the form
+//! for a new phrase (the app links there). The runtime starts it with `--consent <id>`
+//! when a program asks for a folder; then it only shows the consent dialog. It runs while
+//! a window is open.
 //!
 //! Development options (`--demo` with sample data instead of the runtime, `--demo-llm`,
-//! `--group`, `--offscreen`, `--snapshot`, `--bench`, `--theme`, `--page`, `--for`) never
-//! apply to a real consent request: the dialog takes them only together with `--demo`.
+//! `--demo-mic allowed|ask|blocked` for Windows' microphone switches in the demo,
+//! `--group`, `--offscreen`, `--snapshot`, `--do` with synthetic input
+//! (`emberwick_fluent::script`), `--bench`, `--theme`, `--page`, `--for`) never apply to a
+//! real consent request: the dialog takes them only together with `--demo`.
 
 #![windows_subsystem = "windows"]
 
@@ -54,6 +57,12 @@ pub struct Options {
     pub demo_llm: Option<window::LlmDemo>,
     /// With `--demo`: the group of the page Models to scroll to, for snapshots.
     pub group: Option<String>,
+    /// `--record`: the wake word page with the form for a new phrase open.
+    pub record: bool,
+    /// `--demo-mic`: what the demo says Windows allows (`allowed`, `ask`, `blocked`).
+    pub demo_mic: Option<String>,
+    /// `--do`: clicks, typing and snapshots, then quit.
+    pub script: Vec<emberwick_fluent::script::Step>,
 }
 
 impl Options {
@@ -83,6 +92,13 @@ impl Options {
                 }
                 "--demo-llm" => o.demo_llm = args.next().and_then(|v| window::LlmDemo::parse(&v)),
                 "--group" => o.group = args.next(),
+                "--record" => o.record = true,
+                "--demo-mic" => o.demo_mic = args.next(),
+                "--do" => match args.next().map(|s| emberwick_fluent::script::parse(&s)) {
+                    Some(Ok(steps)) => o.script.extend(steps),
+                    Some(Err(e)) => emberwick_core::warn!("--do: {e}"),
+                    None => {}
+                },
                 // Read by `emberwick_core::i18n::init`.
                 emberwick_core::i18n::ARG_LANG => {
                     args.next();
@@ -98,7 +114,11 @@ impl Options {
                 ..Options::default()
             };
         }
-        if o.snapshot.is_some() || o.bench.is_some() {
+        // The form is on the wake word page, whatever `--page` says.
+        if o.record {
+            o.page = pages::module("wakeword");
+        }
+        if o.snapshot.is_some() || o.bench.is_some() || !o.script.is_empty() {
             o.offscreen = true;
             o.run_for.get_or_insert(20.0);
         }
@@ -189,6 +209,16 @@ pub fn finish_dev_run<C: ComponentHandle + 'static>(
     started: Instant,
     what: &'static str,
 ) -> Option<slint::Timer> {
+    if !options.script.is_empty() {
+        // The snapshot comes after the steps.
+        let mut steps = options.script.clone();
+        if let Some(path) = &options.snapshot {
+            steps.push(emberwick_fluent::script::Step::Wait(1500));
+            steps.push(emberwick_fluent::script::Step::Snap(path.clone()));
+        }
+        emberwick_fluent::script::run(ui, steps, emberwick_fluent::script::save_png);
+        return None;
+    }
     if options.snapshot.is_none() && options.bench.is_none() {
         return None;
     }
@@ -233,9 +263,14 @@ mod tests {
             "x.png",
             "--for",
             "1",
+            "--do",
+            "click:10,10",
+            "--demo-mic",
+            "blocked",
         ]);
         assert_eq!(o.consent.as_deref(), Some("abc"));
         assert!(!o.offscreen && o.snapshot.is_none() && o.run_for.is_none());
+        assert!(o.script.is_empty() && o.demo_mic.is_none());
         let o = parse(&[
             "--consent",
             "abc",
@@ -265,6 +300,18 @@ mod tests {
         let o = parse(&["--install", "nichts"]);
         assert_eq!((o.install, o.page), (None, Some(pages::MODELS)));
         assert!(parse(&["--demo", "--demo-llm", "missing"]).demo_llm.is_some());
+    }
+
+    #[test]
+    fn record_opens_the_wake_word_page() {
+        let o = parse(&["--record"]);
+        assert!(o.record && !o.offscreen);
+        assert_eq!(o.page, pages::module("wakeword"));
+        let o = parse(&["--page", "programme", "--record"]);
+        assert_eq!(o.page, pages::module("wakeword"));
+        let o = parse(&["--demo", "--do", "wait:10", "--demo-mic", "ask"]);
+        assert!(o.offscreen && o.script.len() == 1);
+        assert_eq!(o.demo_mic.as_deref(), Some("ask"));
     }
 
     #[test]

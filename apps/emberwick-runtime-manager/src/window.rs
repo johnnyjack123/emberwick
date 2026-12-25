@@ -21,6 +21,7 @@ use emberwick_speech::engine::{EngineKind, effective_config};
 use emberwick_models::{Languages, Package, State, human_size, language_name};
 use emberwick_runtime_client::Error;
 use emberwick_runtime_client::protocol::{code, method};
+use emberwick_runtime_client::wakeword::MicAccess;
 use serde_json::{Value, json};
 use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, SharedString, Timer, VecModel};
 
@@ -37,6 +38,7 @@ mod folders;
 mod llm;
 mod models;
 mod programs;
+mod record;
 mod scans;
 mod voices;
 mod wake;
@@ -49,6 +51,7 @@ use scans::Scans;
 fn property() -> String {
     format!("{}.RuntimeManager", app::APP_ID)
 }
+
 /// How often the window asks the runtime for news; faster while an index syncs.
 const REFRESH: Duration = Duration::from_secs(4);
 const REFRESH_SYNCING: Duration = Duration::from_secs(1);
@@ -144,6 +147,9 @@ pub fn run(options: &Options, started: Instant) -> i32 {
                 if let Some(page) = options.page {
                     instance::request_page(&property, page);
                 }
+                if options.record {
+                    instance::request(&property, RECORD, 1);
+                }
                 if let Some(target) = options.install {
                     instance::request(&property, INSTALL, target.code());
                 }
@@ -176,7 +182,7 @@ pub fn run(options: &Options, started: Instant) -> i32 {
     state.set_page_info(pages::INFO);
 
     let rpc: Box<dyn Rpc> = if options.demo {
-        Box::new(crate::demo::Runtime::default())
+        Box::new(crate::demo::Runtime::new(options.demo_mic.as_deref().unwrap_or("allowed")))
     } else {
         Box::new(Live::default())
     };
@@ -234,9 +240,19 @@ pub fn run(options: &Options, started: Instant) -> i32 {
         .demo
         .then(|| options.demo_llm.clone().unwrap_or(LlmDemo::State(emberwick_models::foundry::Local::NotInstalled)));
     llm::init(&ui, llm_demo);
+    // The demo's window records from a made-up voice and fakes Windows' switches.
+    let demo_mic = options.demo.then(|| match options.demo_mic.as_deref() {
+        Some("blocked") => MicAccess::Blocked(emberwick_core::privacy::Blocker::DesktopApps.message()),
+        Some("ask") => MicAccess::Ask,
+        _ => MicAccess::Allowed,
+    });
+    record::init(&ui, options.demo, demo_mic);
     if let Some(page) = options.page {
         ui.global::<ManagerState>().set_page(page);
         update_notice(&ui);
+    }
+    if options.record {
+        record::open_new(&ui);
     }
     show_local(&ui);
     // The first frame shows the modules from the settings; the runtime's answer follows.
@@ -283,8 +299,11 @@ pub fn run(options: &Options, started: Instant) -> i32 {
 fn wire(ui: &ManagerWindow) {
     let state = ui.global::<ManagerState>();
     let w = ui.as_weak();
-    state.on_page_changed(move |_| {
+    state.on_page_changed(move |page| {
         if let Some(ui) = w.upgrade() {
+            if pages::module_at(page) != Some("wakeword") {
+                record::page_hidden(&ui);
+            }
             update_notice(&ui);
             show_local(&ui);
             page_shown(&ui);
@@ -315,6 +334,21 @@ fn wire(ui: &ManagerWindow) {
             && let Some(url) = DIALOG_LINK.with(|l| l.borrow().clone())
         {
             models::open_link(&ui, &url);
+        }
+    });
+    let w = ui.as_weak();
+    state.on_open_microphone_settings(move || {
+        if !emberwick_ui::clipboard::open_microphone_settings()
+            && let Some(ui) = w.upgrade()
+        {
+            toast(
+                &ui,
+                tr!(
+                    "Die Windows-Einstellungen lassen sich nicht öffnen. Du findest es unter Datenschutz und Sicherheit › Mikrofon.",
+                    "Can't open Windows Settings. You'll find it under Privacy & security › Microphone."
+                ),
+                CAUTION,
+            );
         }
     });
 
@@ -665,19 +699,23 @@ fn refresh(ui: &ManagerWindow) {
 /// A page became visible: what it needs once, not on every refresh.
 fn page_shown(ui: &ManagerWindow) {
     let page = ui.global::<ManagerState>().get_page();
-    if pages::module_at(page) == Some("tts") {
-        voices::load(ui);
+    match pages::module_at(page) {
+        Some("tts") => voices::load(ui),
+        Some("wakeword") => wake::load_days(ui),
+        _ => {}
     }
     if page == pages::MODELS {
         llm::page_shown(ui);
     }
 }
 
-/// What a second start with `--install` leaves on the window (`instance::request`).
+/// What a second start with `--install` or `--record` leaves on the window
+/// (`instance::request`).
 const INSTALL: &str = "Install";
+const RECORD: &str = "Record";
 
-/// A second start with `--page` or `--install` leaves it on our window; it is taken when
-/// the window gets the focus.
+/// A second start with `--page`, `--install` or `--record` leaves it on our window; it is
+/// taken when the window gets the focus.
 fn follow_page_requests(ui: &ManagerWindow, property: String) {
     use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
     let weak = ui.as_weak();
@@ -690,6 +728,9 @@ fn follow_page_requests(ui: &ManagerWindow, property: String) {
                 && (pages::OVERVIEW..=pages::INFO).contains(&page)
             {
                 ui.global::<ManagerState>().invoke_go(page);
+            }
+            if instance::take_request(hwnd, &property, RECORD).is_some() {
+                record::open_new(&ui);
             }
             if let Some(target) = instance::take_request(hwnd, &property, INSTALL).and_then(Target::from_code) {
                 models::install_target(&ui, target);
@@ -883,11 +924,57 @@ fn show_remote(ui: &ManagerWindow) {
         let syncing = folders::show(&c.notes, &c.photos, &folders);
         ui.global::<IndexState>().set_loaded(approvals_known);
         wake::show(ui, &c.wake_words, c.snapshot.wakeword.as_ref());
-        about::show_overview(ui, c.snapshot.status.as_ref(), &scans, &c.config);
+        let mic = wake_microphone(status.map(|s| &s["modules"]["wakeword"]), c.demo);
+        about::show_overview(ui, c.snapshot.status.as_ref(), &scans, &c.config, mic.as_ref());
         syncing
     })
     .unwrap_or(false);
+    record::phrases_changed(ui);
+    wake::ask_days(ui);
     schedule_refresh(ui, syncing);
+}
+
+/// Whether Windows lets the runtime open the microphone for the wake word: as it reports,
+/// else as this window reads the switches for it (the runtime is not running, or it
+/// listens to a test source). The demo reads nothing of this machine.
+fn wake_microphone(status: Option<&Value>, demo: bool) -> Option<MicAccess> {
+    status
+        .and_then(|s| emberwick_runtime_client::wakeword::microphone(&s["listening"]))
+        .or_else(|| {
+            (!demo).then(|| {
+                let subject = emberwick_core::privacy::Subject::emberwick();
+                emberwick_core::privacy::microphone_for(&subject).into()
+            })
+        })
+}
+
+/// The microphone line of the wake word's page: state, tone, what it means and whether
+/// the button into Windows' settings shows.
+fn microphone_row(mic: Option<&MicAccess>) -> (String, i32, String, bool) {
+    match mic {
+        None => (String::new(), NEUTRAL, String::new(), false),
+        Some(MicAccess::Allowed) => (
+            tr!("Von Windows erlaubt", "Allowed by Windows").into(),
+            GOOD,
+            tr!(
+                "Solange ein Programm zuhört, ist das Mikrofon offen und Windows zeigt sein Symbol in der Taskleiste. Zugehört wird nur bei entsperrtem Bildschirm.",
+                "While a program listens, the microphone is open and Windows shows its icon in the taskbar. It only listens while the screen is unlocked."
+            )
+            .into(),
+            false,
+        ),
+        Some(MicAccess::Ask) => (
+            tr!("Windows fragt beim ersten Mal", "Windows asks the first time").into(),
+            NEUTRAL,
+            tr!(
+                "Hört zum ersten Mal ein Programm zu, fragt Windows, ob {app} das Mikrofon nutzen darf. Danach ist das Mikrofon offen, solange ein Programm zuhört.",
+                "When a program listens for the first time, Windows asks whether {app} may use the microphone. After that the microphone is open while a program listens.",
+                app = app::DISPLAY_NAME
+            ),
+            false,
+        ),
+        Some(MicAccess::Blocked(why)) => (tr!("Gesperrt", "Blocked").into(), CAUTION, why.clone(), true),
+    }
 }
 
 fn glyph(id: &str) -> &'static str {
@@ -1334,6 +1421,11 @@ fn module_row(m: &Module, seen: &Seen, scans: &Scans, c: &Ctl) -> ModuleRow {
     let plan_size = emberwick_models::groups::plan_size(&plan, scans);
     let busy = c.jobs.contains_key(m.id);
     let (progress, progress_text) = c.module_progress.get(m.id).cloned().unwrap_or_default();
+    let mic = if m.id == "wakeword" {
+        microphone_row(wake_microphone(seen.status, c.demo).as_ref())
+    } else {
+        microphone_row(None)
+    };
     ModuleRow {
         id: m.id.into(),
         name: m.name().into(),
@@ -1346,6 +1438,10 @@ fn module_row(m: &Module, seen: &Seen, scans: &Scans, c: &Ctl) -> ModuleRow {
         access: m.access.label(approved_programs(m, seen)).into(),
         access_help: m.access.help().into(),
         users: users(m, seen).join(", ").into(),
+        mic: mic.0.into(),
+        mic_tone: mic.1,
+        mic_help: mic.2.into(),
+        mic_blocked: mic.3,
         installed,
         enabled,
         switch_help: m.switch_help().into(),

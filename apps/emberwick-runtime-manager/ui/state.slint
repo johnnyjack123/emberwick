@@ -1,6 +1,6 @@
 // Rows and globals of the manager window, shared by its pages.
 
-// tone: 0 neutral, 1 success, 2 caution, 3 critical, 4 accent (information).
+// tone: 0 neutral, 1 success, 2 caution, 3 critical, 4 information.
 export struct ModuleRow {
     id: string,
     name: string,
@@ -18,6 +18,12 @@ export struct ModuleRow {
     access-help: string,
     // Who uses it; empty when nobody is known.
     users: string,
+    // Wake word only: whether Windows lets the runtime open the microphone, its tone,
+    // what that means, and whether the settings button shows. Empty for other modules.
+    mic: string,
+    mic-tone: int,
+    mic-help: string,
+    mic-blocked: bool,
     installed: bool,
     enabled: bool,
     // What "Aus" means for this module.
@@ -153,16 +159,30 @@ export struct WakeAppRow {
     app: string,
 }
 
+// A day of a wake word's triggers: "Heute" and "4× ausgelöst, 1× versehentlich".
+export struct WakeDay {
+    date: string,
+    text: string,
+}
+
 // One of the user's wake words.
 export struct WakeWordRow {
     id: string,
     name: string,
-    // "Aufgenommen mit „emberwick“ · 3 Aufnahmen"
+    // "Aufgenommen mit „Emberwick“ · 3 Aufnahmen"
     recorded: string,
     // "In den letzten 7 Tagen 9× ausgelöst, davon 2× vermutlich versehentlich"
     stats: string,
+    // The same week day by day, once `wakeword.stats` answered.
+    days: [WakeDay],
     sensitivity: int,
     apps: [WakeAppRow],
+}
+
+// state: 0 empty, 1 recording, 2 checking, 3 usable, 4 a problem (src/window/record.rs).
+export struct WakeTake {
+    state: int,
+    text: string,
 }
 
 // Something on the overview that needs a look, with the page that helps.
@@ -221,6 +241,8 @@ export global ManagerState {
     callback dialog-confirmed(string);
     callback dialog-cancelled();
     callback dialog-link-clicked(string);
+    // Windows' microphone settings (`ms-settings:privacy-microphone`).
+    callback open-microphone-settings();
 
     public function go(page: int) {
         self.page = page;
@@ -318,6 +340,45 @@ export global WakeWordsState {
     callback revoke(string, string, bool);
     callback set-sensitivity(string, int);
     callback delete(string);
+
+    // Recording: the form is open for a new phrase (recording-id empty) or for one of
+    // the user's again (its id and name).
+    in property <bool> recording-open;
+    in property <string> recording-id;
+    in property <string> recording-for;
+    in-out property <string> phrase;
+    // The length hint of the phrase; kind 2 is a warning.
+    in property <string> phrase-note;
+    in property <int> phrase-note-kind;
+    // Why this window can't record: Windows blocks its microphone.
+    in property <string> record-problem;
+    in property <[WakeTake]> takes;
+    // Level of the take being recorded, 0 to 1.
+    in property <float> level;
+    in property <bool> playing;
+    in property <bool> can-save;
+    // Recording, checking or saving: other buttons wait.
+    in property <bool> busy;
+    // That the takes sound like another of the user's wake words.
+    in property <string> similar;
+    callback start-recording(string);
+    callback cancel-recording();
+    callback phrase-edited(string);
+    callback record(int);
+    callback stop-recording();
+    callback play(int);
+    callback save-takes();
+
+    // The live test: the phrase being tested, how much the microphone sounds like it
+    // (with the mark it has to cross), the level, what is happening and a hit.
+    in property <string> testing;
+    in property <float> score;
+    in property <float> threshold: 0.5;
+    in property <float> test-level;
+    in property <string> test-text;
+    in property <bool> detected;
+    // Phrase id; true starts, false stops.
+    callback test(string, bool);
 }
 
 export global IndexState {

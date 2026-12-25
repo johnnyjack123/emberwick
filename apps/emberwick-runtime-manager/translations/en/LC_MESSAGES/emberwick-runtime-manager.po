@@ -106,17 +106,8 @@ msgstr "What it does with it is up to the program, including whether the audio l
 msgid "Weckwort"
 msgstr "Wake word"
 
-msgid "Noch hast du kein Weckwort aufgenommen. Das geht in Programmen, die Weckwörter anbieten."
-msgstr "You haven't recorded a wake word yet. You can do that in programs that offer wake words."
-
 msgid "Empfindlichkeit"
 msgstr "Sensitivity"
-
-msgid "Löschen"
-msgstr "Delete"
-
-msgid "Noch keinem Programm freigegeben."
-msgstr "Not shared with any program yet."
 
 msgid "hört gerade zu"
 msgstr "listening now"
@@ -306,3 +297,96 @@ msgstr "Open the source in the browser"
 
 msgid "Weitere Dateien im Modellordner"
 msgstr "Other files in the models folder"
+
+msgid "Mikrofon"
+msgstr "Microphone"
+
+msgid "Windows-Einstellungen öffnen"
+msgstr "Open Windows Settings"
+
+msgid "Mikrofon gesperrt"
+msgstr "Microphone blocked"
+
+msgid "Neues Weckwort aufnehmen"
+msgstr "Record a new wake word"
+
+msgid "„{}“ neu aufnehmen"
+msgstr "Record \"{}\" again"
+
+msgid "Aufgenommen wird mit dem Mikrofon dieses Fensters. Gespeichert werden nur Merkmale der Aufnahmen, keine Tonaufnahmen; geprüft wird auf diesem Gerät."
+msgstr "This window records with its microphone. Only features of the recordings are stored, no audio; they are checked on this device."
+
+msgid "Phrase"
+msgstr "Phrase"
+
+msgid "z. B. Hallo Rechner"
+msgstr "e.g. Hello Computer"
+
+msgid "Zwei Wörter mit mehreren Silben funktionieren am besten. Je kürzer die Phrase, desto öfter löst sie versehentlich aus."
+msgstr "Two words with several syllables work best. The shorter the phrase, the more often it triggers by mistake."
+
+msgid "Aufnahmen"
+msgstr "Recordings"
+
+msgid "Sprich die Phrase dreimal so, wie du sie später sagst: in normaler Lautstärke und Entfernung zum Mikrofon."
+msgstr "Say the phrase three times the way you'll say it later: at normal volume and distance from the microphone."
+
+msgid "Aufnahme {}"
+msgstr "Recording {}"
+
+msgid "Aufnehmen"
+msgstr "Record"
+
+msgid "Neu aufnehmen"
+msgstr "Record again"
+
+msgid "Stopp"
+msgstr "Stop"
+
+msgid "Anhören"
+msgstr "Play"
+
+msgid "Ähnlich wie ein anderes Weckwort"
+msgstr "Similar to another wake word"
+
+msgid "Aufnahmen übernehmen"
+msgstr "Save recordings"
+
+msgid "Noch keine Weckwörter."
+msgstr "No wake words yet."
+
+msgid "Gilt für jedes Programm, das auf dieses Weckwort hört. Empfindlich überhört es seltener, löst aber öfter versehentlich aus."
+msgstr "Applies to every program listening for this wake word. Sensitive misses it less often but triggers by mistake more often."
+
+msgid "Testen"
+msgstr "Test"
+
+msgid "Zeigt, wie sehr das Mikrofon gerade nach diesem Weckwort klingt. Kein Programm reagiert, solange der Test läuft."
+msgstr "Shows how much the microphone sounds like this wake word right now. No program responds while the test runs."
+
+msgid "Ähnlichkeit"
+msgstr "Similarity"
+
+msgid "Pegel"
+msgstr "Level"
+
+msgid "Test beenden"
+msgstr "Stop test"
+
+msgid "Test starten"
+msgstr "Start test"
+
+msgid "Auslösungen"
+msgstr "Triggers"
+
+msgid "Für alle Programme zusammen. Als versehentlich zählt, was ein Programm so meldet; der Assistent etwa, wenn du ihn danach ohne Frage schließt."
+msgstr "For all programs together. A mistake is what a program reports as one; the assistant, for example, when you close it without asking anything."
+
+msgid "Klappt es nicht zuverlässig, nimm die Phrase neu auf: Die neuen Aufnahmen ersetzen die alten, die Freigaben bleiben."
+msgstr "If it doesn't work reliably, record the phrase again: the new recordings replace the old ones, the consents stay."
+
+msgid "Noch keinem Programm freigegeben. Programme fragen dich, bevor sie es nutzen."
+msgstr "Not shared with any program yet. Programs ask you before they use it."
+
+msgid "Weckwort löschen"
+msgstr "Delete wake word"

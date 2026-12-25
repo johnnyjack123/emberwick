@@ -121,9 +121,14 @@ export component OverviewPage inherits ScrollView {
             severity: h.severity;
             message: h.text;
             action: h.action;
+            // A negative page: the hint points into Windows' settings, not to a page.
             action-clicked => {
-                ModelsState.focus = h.group;
-                ManagerState.go(h.page);
+                if h.page < 0 {
+                    ManagerState.open-microphone-settings();
+                } else {
+                    ModelsState.focus = h.group;
+                    ManagerState.go(h.page);
+                }
             }
         }
         SectionTitle {

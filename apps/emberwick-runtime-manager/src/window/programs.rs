@@ -8,9 +8,10 @@ use super::*;
 use crate::{FolderRow, ProgramWakeRow};
 
 /// One program: by name and program folder if the runtime names one, else by name and
-/// program file. Folder approvals and wake word consents carry the same fields.
+/// program file. Folder approvals and wake word consents carry the same fields. Names
+/// count without case, as the runtime compares them.
 pub fn key(a: &Value) -> String {
-    let name = a["name"].as_str().unwrap_or_default();
+    let name = a["name"].as_str().unwrap_or_default().to_lowercase();
     let dir = a["dir"].as_str().unwrap_or_default();
     let place = if dir.is_empty() {
         a["exe"].as_str().unwrap_or_default().to_string()

@@ -1,5 +1,6 @@
 // One page per module, all from the same template: head with the switch, the facts
-// (state, models, access, users), what only this module has, its settings, uninstalling.
+// (state, microphone for the wake word, models, access, users), what only this module
+// has, its settings, uninstalling.
 
 import { ScrollView, Button, Switch, ProgressIndicator, ComboBox, LineEdit } from "std-widgets.slint";
 import { Theme, Glyph } from "@fluent/theme.slint";
@@ -116,18 +117,187 @@ component FolderArea inherits VerticalLayout {
     }
 }
 
+// A level from 0 to 1, with the mark a similarity has to cross.
+component Bar inherits Rectangle {
+    in property <float> value;
+    in property <float> mark: -1;
+    in property <brush> fill: Theme.accent;
+    height: 8px;
+    border-radius: 4px;
+    background: Theme.layer-stroke;
+    Rectangle {
+        x: 0;
+        width: parent.width * clamp(root.value, 0, 1);
+        height: parent.height;
+        border-radius: 4px;
+        background: root.fill;
+    }
+    if root.mark >= 0: Rectangle {
+        x: parent.width * clamp(root.mark, 0, 1) - 1px;
+        y: -3px;
+        width: 2px;
+        height: parent.height + 6px;
+        background: Theme.text;
+    }
+}
+
+// Three takes of a new phrase, or of one of the user's again; each checked by the
+// runtime before anything is saved.
+component RecordForm inherits VerticalLayout {
+    spacing: 12px;
+    Text {
+        text: WakeWordsState.recording-for != ""
+            ? @tr("„{}“ neu aufnehmen", WakeWordsState.recording-for)
+            : @tr("Neues Weckwort aufnehmen");
+        color: Theme.text;
+        font-weight: 600;
+    }
+    Help {
+        text: @tr("Aufgenommen wird mit dem Mikrofon dieses Fensters. Gespeichert werden nur Merkmale der Aufnahmen, keine Tonaufnahmen; geprüft wird auf diesem Gerät.");
+    }
+    if WakeWordsState.record-problem != "": InfoBar {
+        severity: 2;
+        title: @tr("Mikrofon gesperrt");
+        message: WakeWordsState.record-problem;
+        action: @tr("Windows-Einstellungen öffnen");
+        action-clicked => { ManagerState.open-microphone-settings(); }
+    }
+    FactRow {
+        label: @tr("Phrase");
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 4px;
+            LineEdit {
+                text <=> WakeWordsState.phrase;
+                enabled: WakeWordsState.recording-for == "" && !WakeWordsState.busy;
+                placeholder-text: @tr("z. B. Hallo Rechner");
+                edited(text) => { WakeWordsState.phrase-edited(text); }
+                accessible-label: @tr("Phrase");
+            }
+            Help {
+                text: WakeWordsState.phrase-note != "" ? WakeWordsState.phrase-note
+                    : @tr("Zwei Wörter mit mehreren Silben funktionieren am besten. Je kürzer die Phrase, desto öfter löst sie versehentlich aus.");
+                color: WakeWordsState.phrase-note-kind == 2 ? Theme.caution : Theme.text-secondary;
+            }
+        }
+    }
+    FactRow {
+        label: @tr("Aufnahmen");
+        Help {
+            text: @tr("Sprich die Phrase dreimal so, wie du sie später sagst: in normaler Lautstärke und Entfernung zum Mikrofon.");
+            horizontal-stretch: 1;
+        }
+    }
+    for take[i] in WakeWordsState.takes: HorizontalLayout {
+        padding-left: 144px;
+        spacing: 12px;
+        Text {
+            text: @tr("Aufnahme {}", i + 1);
+            color: Theme.text;
+            min-width: 80px;
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 4px;
+            if take.state == 1: Bar {
+                value: WakeWordsState.level;
+            }
+            Text {
+                text: take.text;
+                font-size: 12px;
+                color: take.state == 3 ? Theme.success : take.state == 4 ? Theme.caution : Theme.text-secondary;
+                wrap: word-wrap;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            if take.state != 1: Button {
+                text: take.state == 0 ? @tr("Aufnehmen") : @tr("Neu aufnehmen");
+                enabled: !WakeWordsState.busy && WakeWordsState.testing == "" && WakeWordsState.record-problem == "";
+                clicked => { WakeWordsState.record(i); }
+            }
+            if take.state == 1: Button {
+                text: @tr("Stopp");
+                primary: true;
+                clicked => { WakeWordsState.stop-recording(); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                text: @tr("Anhören");
+                enabled: (take.state == 3 || take.state == 4) && !WakeWordsState.playing && !WakeWordsState.busy;
+                clicked => { WakeWordsState.play(i); }
+            }
+        }
+    }
+    if WakeWordsState.similar != "": HorizontalLayout {
+        padding-left: 144px;
+        InfoBar {
+            severity: 2;
+            title: @tr("Ähnlich wie ein anderes Weckwort");
+            message: WakeWordsState.similar;
+        }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: end;
+        Button {
+            text: @tr("Abbrechen");
+            enabled: !WakeWordsState.busy;
+            clicked => { WakeWordsState.cancel-recording(); }
+        }
+        Button {
+            text: @tr("Aufnahmen übernehmen");
+            primary: true;
+            enabled: WakeWordsState.can-save && !WakeWordsState.busy;
+            clicked => { WakeWordsState.save-takes(); }
+        }
+    }
+}
+
 component WakeArea inherits VerticalLayout {
     spacing: 8px;
-    SectionTitle {
-        text: @tr("Deine Weckwörter");
+    HorizontalLayout {
+        spacing: 8px;
+        SectionTitle {
+            text: @tr("Deine Weckwörter");
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+        }
+        if WakeWordsState.phrases.length > 0 && !(WakeWordsState.recording-open && WakeWordsState.recording-id == ""): Button {
+            text: @tr("Neues Weckwort aufnehmen");
+            horizontal-stretch: 0;
+            enabled: !WakeWordsState.busy;
+            clicked => { WakeWordsState.start-recording(""); }
+        }
     }
     Help {
         text: @tr("Jedes Programm braucht zwei Zustimmungen: eine, um zu erfahren, wann du ein Weckwort sagst, und eine für das, was du danach sagst. Jedes Weckwort wird für sich erkannt; versehentliche Auslösungen addieren sich deshalb ungefähr je Weckwort.");
     }
-    if WakeWordsState.loaded && WakeWordsState.phrases.length == 0: Text {
-        text: @tr("Noch hast du kein Weckwort aufgenommen. Das geht in Programmen, die Weckwörter anbieten.");
-        color: Theme.text-secondary;
-        wrap: word-wrap;
+    if WakeWordsState.recording-open && WakeWordsState.recording-id == "": Card {
+        RecordForm {
+            padding: 16px;
+        }
+    }
+    if WakeWordsState.loaded && WakeWordsState.phrases.length == 0 && !WakeWordsState.recording-open: Card {
+        HorizontalLayout {
+            padding: 16px;
+            spacing: 16px;
+            Text {
+                text: @tr("Noch keine Weckwörter.");
+                color: Theme.text-secondary;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Button {
+                text: @tr("Neues Weckwort aufnehmen");
+                primary: true;
+                clicked => { WakeWordsState.start-recording(""); }
+            }
+        }
     }
     for p in WakeWordsState.phrases: Card {
         VerticalLayout {
@@ -150,9 +320,15 @@ component WakeArea inherits VerticalLayout {
                     Help {
                         text: p.recorded;
                     }
-                    Help {
-                        text: p.stats;
-                    }
+                }
+            }
+            Divider { }
+            FactRow {
+                label: @tr("Empfindlichkeit");
+                Help {
+                    text: @tr("Gilt für jedes Programm, das auf dieses Weckwort hört. Empfindlich überhört es seltener, löst aber öfter versehentlich aus.");
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
                 }
                 VerticalLayout {
                     alignment: center;
@@ -164,75 +340,181 @@ component WakeArea inherits VerticalLayout {
                         accessible-label: @tr("Empfindlichkeit");
                     }
                 }
-                VerticalLayout {
-                    alignment: center;
-                    horizontal-stretch: 0;
-                    IconButton {
-                        glyph: Glyph.delete;
-                        text: @tr("Löschen");
-                        danger: true;
-                        clicked => { WakeWordsState.delete(p.id); }
-                    }
-                }
             }
-            if p.apps.length == 0: HorizontalLayout {
-                padding-left: 36px;
-                Help {
-                    text: @tr("Noch keinem Programm freigegeben.");
-                }
-            }
-            for a in p.apps: HorizontalLayout {
-                padding-left: 36px;
-                spacing: 12px;
-                Icon {
-                    glyph: Glyph.robot;
-                    width: 16px;
-                    font-size: 14px;
-                    color: Theme.text-secondary;
-                }
+            Divider { }
+            FactRow {
+                label: @tr("Testen");
                 VerticalLayout {
                     horizontal-stretch: 1;
-                    alignment: center;
-                    spacing: 2px;
-                    HorizontalLayout {
-                        spacing: 8px;
-                        alignment: start;
-                        Text {
-                            text: a.name;
-                            color: Theme.text;
-                        }
-                        if a.listening: Tone {
-                            text: @tr("hört gerade zu");
-                            tone: 4;
-                        }
-                    }
-                    Text {
-                        text: a.consents;
-                        font-size: 12px;
-                        color: a.audio ? Theme.caution : Theme.text-secondary;
-                        wrap: word-wrap;
-                    }
-                    Text {
-                        text: a.exe;
-                        font-size: 12px;
-                        color: Theme.text-secondary;
-                        wrap: char-wrap;
-                    }
+                    spacing: 6px;
                     Help {
-                        text: a.since;
+                        text: @tr("Zeigt, wie sehr das Mikrofon gerade nach diesem Weckwort klingt. Kein Programm reagiert, solange der Test läuft.");
+                    }
+                    if WakeWordsState.testing == p.id: VerticalLayout {
+                        spacing: 6px;
+                        HorizontalLayout {
+                            spacing: 12px;
+                            Help {
+                                text: @tr("Ähnlichkeit");
+                                min-width: 80px;
+                                horizontal-stretch: 0;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 1;
+                                Bar {
+                                    value: WakeWordsState.score;
+                                    mark: WakeWordsState.threshold;
+                                    fill: WakeWordsState.detected ? Theme.success : Theme.accent;
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 12px;
+                            Help {
+                                text: @tr("Pegel");
+                                min-width: 80px;
+                                horizontal-stretch: 0;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 1;
+                                Bar {
+                                    value: WakeWordsState.test-level;
+                                    fill: Theme.text-secondary;
+                                }
+                            }
+                        }
+                        Help {
+                            text: WakeWordsState.test-text;
+                            color: WakeWordsState.detected ? Theme.success : Theme.text-secondary;
+                        }
                     }
                 }
                 VerticalLayout {
-                    alignment: center;
-                    spacing: 6px;
-                    if a.audio: Button {
-                        text: @tr("Ton entziehen");
-                        clicked => { WakeWordsState.revoke(p.id, a.app, true); }
-                    }
+                    alignment: start;
                     Button {
-                        text: @tr("Widerrufen");
-                        clicked => { WakeWordsState.revoke(p.id, a.app, false); }
+                        text: WakeWordsState.testing == p.id ? @tr("Test beenden") : @tr("Test starten");
+                        enabled: !WakeWordsState.busy;
+                        clicked => { WakeWordsState.test(p.id, WakeWordsState.testing != p.id); }
                     }
+                }
+            }
+            Divider { }
+            FactRow {
+                label: @tr("Auslösungen");
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+                    Text {
+                        text: p.stats;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                    }
+                    for d in p.days: HorizontalLayout {
+                        spacing: 12px;
+                        Help {
+                            text: d.date;
+                            min-width: 80px;
+                            horizontal-stretch: 0;
+                        }
+                        Help {
+                            text: d.text;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                    Help {
+                        text: @tr("Für alle Programme zusammen. Als versehentlich zählt, was ein Programm so meldet; der Assistent etwa, wenn du ihn danach ohne Frage schließt.");
+                    }
+                }
+            }
+            Divider { }
+            FactRow {
+                label: @tr("Aufnahmen");
+                Help {
+                    text: @tr("Klappt es nicht zuverlässig, nimm die Phrase neu auf: Die neuen Aufnahmen ersetzen die alten, die Freigaben bleiben.");
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Button {
+                        text: @tr("Neu aufnehmen");
+                        enabled: !WakeWordsState.busy && !(WakeWordsState.recording-open && WakeWordsState.recording-id == p.id);
+                        clicked => { WakeWordsState.start-recording(p.id); }
+                    }
+                }
+            }
+            if WakeWordsState.recording-open && WakeWordsState.recording-id == p.id: RecordForm {
+                padding-left: 0px;
+            }
+            Divider { }
+            FactRow {
+                label: @tr("Programme");
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 12px;
+                    if p.apps.length == 0: Help {
+                        text: @tr("Noch keinem Programm freigegeben. Programme fragen dich, bevor sie es nutzen.");
+                    }
+                    for a in p.apps: HorizontalLayout {
+                        spacing: 12px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 2px;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                Text {
+                                    text: a.name;
+                                    color: Theme.text;
+                                }
+                                if a.listening: Tone {
+                                    text: @tr("hört gerade zu");
+                                    tone: 1;
+                                }
+                            }
+                            Text {
+                                text: a.consents;
+                                font-size: 12px;
+                                color: a.audio ? Theme.caution : Theme.text-secondary;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: a.exe;
+                                font-size: 12px;
+                                color: Theme.text-secondary;
+                                wrap: char-wrap;
+                            }
+                            Help {
+                                text: a.since;
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 6px;
+                            if a.audio: Button {
+                                text: @tr("Ton entziehen");
+                                clicked => { WakeWordsState.revoke(p.id, a.app, true); }
+                            }
+                            Button {
+                                text: @tr("Widerrufen");
+                                clicked => { WakeWordsState.revoke(p.id, a.app, false); }
+                            }
+                        }
+                    }
+                }
+            }
+            Divider { }
+            HorizontalLayout {
+                alignment: start;
+                IconButton {
+                    glyph: Glyph.delete;
+                    text: @tr("Weckwort löschen");
+                    danger: true;
+                    enabled: !WakeWordsState.busy;
+                    clicked => { WakeWordsState.delete(p.id); }
                 }
             }
         }
@@ -416,6 +698,31 @@ export component ModulePage inherits ScrollView {
                             text: m.install-text;
                             primary: !m.installed;
                             clicked => { ModulesState.install(m.id); }
+                        }
+                    }
+                }
+                if m.mic != "": Divider { }
+                if m.mic != "": FactRow {
+                    label: @tr("Mikrofon");
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 4px;
+                        HorizontalLayout {
+                            alignment: start;
+                            Tone {
+                                text: m.mic;
+                                tone: m.mic-tone;
+                            }
+                        }
+                        if m.mic-help != "": Help {
+                            text: m.mic-help;
+                        }
+                    }
+                    if m.mic-blocked: VerticalLayout {
+                        alignment: start;
+                        Button {
+                            text: @tr("Windows-Einstellungen öffnen");
+                            clicked => { ManagerState.open-microphone-settings(); }
                         }
                     }
                 }

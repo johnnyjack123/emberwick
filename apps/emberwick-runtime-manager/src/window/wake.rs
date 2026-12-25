@@ -1,13 +1,24 @@
-//! The wake words on the module page Weckwort: who recorded each, how often it triggered,
-//! and the programs it is shared with and with which consents; revoking either consent,
-//! the sensitivity and deleting a phrase. The manager may change every phrase. The page
-//! Programme shows the same consents per program.
+//! The wake words on the module page Weckwort: who recorded each, how often it triggered
+//! (the week, and day by day), and the programs it is shared with and with which consents;
+//! revoking either consent, the sensitivity and deleting a phrase. The manager may change
+//! every phrase. The page Programme shows the same consents per program. Recording and
+//! testing are in `record.rs`.
 
 use emberwick_core::config::WakeSensitivity;
 use slint::{Model, ModelRc, SharedString, VecModel};
 
 use super::*;
-use crate::{WakeAppRow, WakeWordRow, WakeWordsState};
+use crate::{WakeAppRow, WakeDay, WakeWordRow, WakeWordsState};
+
+/// The days shown per phrase.
+const STATS_DAYS: u32 = 7;
+
+thread_local! {
+    /// Each phrase's week day by day (`wakeword.stats`), asked for once per visit of the
+    /// page: the list refreshes every few seconds, the days need not.
+    static DAYS: RefCell<HashMap<String, Vec<WakeDay>>> = RefCell::default();
+    static ASKED: RefCell<HashSet<String>> = RefCell::default();
+}
 
 /// Pages that show wake words or count their programs: only there is the list worth
 /// asking for on every refresh.
@@ -56,11 +67,107 @@ pub fn show(ui: &ManagerWindow, model: &VecModel<WakeWordRow>, list: Option<&Res
         }
         return;
     };
-    rows::update(model, phrase_rows(v), |a, b| {
+    let rows = DAYS.with(|d| phrase_rows(v, &d.borrow()));
+    rows::update(model, rows, |a, b| {
         (&a.id, &a.name, &a.recorded, &a.stats, a.sensitivity) == (&b.id, &b.name, &b.recorded, &b.stats, b.sensitivity)
             && rows::same_rows(&a.apps, &b.apps)
+            && rows::same_rows(&a.days, &b.days)
     });
     state.set_loaded(true);
+}
+
+/// The page shows (or a phrase was saved): every phrase's days anew.
+pub fn load_days(ui: &ManagerWindow) {
+    ASKED.with(|a| a.borrow_mut().clear());
+    ask_days(ui);
+}
+
+/// Asks for the days of the phrases on the page that were not asked for yet. Not from
+/// inside `with`: it hands the requests to the worker.
+pub fn ask_days(ui: &ManagerWindow) {
+    if pages::module_at(ui.global::<ManagerState>().get_page()) != Some("wakeword") {
+        return;
+    }
+    let ids: Vec<String> = ui
+        .global::<WakeWordsState>()
+        .get_phrases()
+        .iter()
+        .map(|p| p.id.to_string())
+        .filter(|id| ASKED.with(|a| a.borrow_mut().insert(id.clone())))
+        .collect();
+    for id in ids {
+        let weak = ui.as_weak();
+        with(|c| {
+            c.worker.run(move |rpc| {
+                let r = rpc.call(method::WAKEWORD_STATS, json!({ "id": id, "days": STATS_DAYS }));
+                let _ = weak.upgrade_in_event_loop(move |ui| match r {
+                    Ok(v) => show_days(&ui, &id, day_rows(&v, emberwick_core::time::now_ms())),
+                    // Older phrases or a runtime without the method: the week's total stays.
+                    Err(e) => warn!("Weckwort-Statistik für {id} nicht lesbar: {e}"),
+                });
+            })
+        });
+    }
+}
+
+fn show_days(ui: &ManagerWindow, id: &str, days: Vec<WakeDay>) {
+    DAYS.with(|d| d.borrow_mut().insert(id.to_string(), days.clone()));
+    let phrases = ui.global::<WakeWordsState>().get_phrases();
+    if let Some(i) = phrases.iter().position(|p| p.id == id)
+        && let Some(mut row) = phrases.row_data(i)
+    {
+        row.days = ModelRc::new(VecModel::from(days));
+        phrases.set_row_data(i, row);
+    }
+}
+
+/// "Heute", "Gestern", else the day as people write it.
+fn day_label(date: &str, now_ms: i64) -> String {
+    let ymd = |t: &emberwick_core::time::LocalTime| format!("{:04}-{:02}-{:02}", t.year, t.month, t.day);
+    let at = |days: i64| ymd(&emberwick_core::time::LocalTime::from_unix_ms(now_ms - days * 86_400_000));
+    if date == at(0) {
+        return tr!("Heute", "Today").into();
+    }
+    if date == at(1) {
+        return tr!("Gestern", "Yesterday").into();
+    }
+    let mut parts = date.splitn(3, '-').map(|p| p.parse::<u32>().unwrap_or(0));
+    let (_, month, day) = (parts.next(), parts.next().unwrap_or(0), parts.next().unwrap_or(0));
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    match emberwick_core::i18n::lang() {
+        emberwick_core::i18n::Lang::De => format!("{day}.{month}."),
+        emberwick_core::i18n::Lang::En => format!(
+            "{} {day}",
+            MONTHS.get(month.saturating_sub(1) as usize).copied().unwrap_or_default()
+        ),
+    }
+}
+
+/// The days of `wakeword.stats`, the latest first, as the runtime sends them.
+fn day_rows(v: &Value, now_ms: i64) -> Vec<WakeDay> {
+    v["days"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|d| {
+            let n = d["detections"].as_u64().unwrap_or(0);
+            let f = d["false_triggers"].as_u64().unwrap_or(0);
+            WakeDay {
+                date: day_label(d["date"].as_str().unwrap_or_default(), now_ms).into(),
+                text: if f == 0 {
+                    tr!("{n}× ausgelöst", "triggered {n} times", n = n)
+                } else {
+                    tr!(
+                        "{n}× ausgelöst, davon {f}× versehentlich",
+                        "triggered {n} times, {f} of them by mistake",
+                        n = n,
+                        f = f
+                    )
+                }
+                .into(),
+            }
+        })
+        .collect()
 }
 
 fn sensitivity_index(s: &str) -> i32 {
@@ -109,7 +216,7 @@ pub fn since(a: &Value) -> String {
     }
 }
 
-fn phrase_rows(v: &Value) -> Vec<WakeWordRow> {
+fn phrase_rows(v: &Value, days: &HashMap<String, Vec<WakeDay>>) -> Vec<WakeWordRow> {
     v["phrases"]
         .as_array()
         .into_iter()
@@ -162,11 +269,13 @@ fn phrase_rows(v: &Value) -> Vec<WakeWordRow> {
                     }
                 })
                 .collect();
+            let id = p["id"].as_str().unwrap_or_default();
             WakeWordRow {
-                id: p["id"].as_str().unwrap_or_default().into(),
+                id: id.into(),
                 name: p["phrase"].as_str().unwrap_or_default().into(),
                 recorded: recorded.into(),
                 stats: stats.into(),
+                days: ModelRc::new(VecModel::from(days.get(id).cloned().unwrap_or_default())),
                 sensitivity: sensitivity_index(d["sensitivity"].as_str().unwrap_or("normal")),
                 apps: ModelRc::new(VecModel::from(apps)),
             }
@@ -326,17 +435,42 @@ mod tests {
                  "via": "consent", "consents": ["notify"], "listening": false},
             ],
         }]});
-        let rows = phrase_rows(&v);
+        let days = HashMap::from([("3f2a91c0".to_string(), vec![WakeDay { date: "Heute".into(), text: "4× ausgelöst".into() }])]);
+        let rows = phrase_rows(&v, &days);
         assert_eq!(rows.len(), 1);
         let p = &rows[0];
         assert_eq!(p.sensitivity, 2);
-        assert!(p.recorded.contains("emberwick") && p.recorded.contains('3'), "{}", p.recorded);
+        // Our own program under the name the user knows.
+        assert!(p.recorded.contains(app::DISPLAY_NAME) && p.recorded.contains('3'), "{}", p.recorded);
+        assert_eq!(p.days.row_count(), 1);
         assert!(p.stats.contains('9') && p.stats.contains('2'), "{}", p.stats);
         let apps: Vec<WakeAppRow> = p.apps.iter().collect();
         assert!(apps[0].audio && apps[0].listening);
+        assert_eq!(apps[0].name, app::DISPLAY_NAME);
         assert!(!apps[1].audio && apps[1].name == "Ein Programm");
         // Only what identifies the program goes back to the runtime.
         let id: Value = serde_json::from_str(&apps[0].app).unwrap();
         assert_eq!(id, json!({"name": "emberwick", "exe": r"C:\P\emberwick.exe"}));
+    }
+
+    #[test]
+    fn days_read_like_a_calendar() {
+        let _l = emberwick_core::i18n::scoped(emberwick_core::i18n::Lang::De);
+        let now = emberwick_core::time::now_ms();
+        let today = emberwick_core::time::LocalTime::from_unix_ms(now);
+        let ymd = |t: &emberwick_core::time::LocalTime| format!("{:04}-{:02}-{:02}", t.year, t.month, t.day);
+        let yesterday = emberwick_core::time::LocalTime::from_unix_ms(now - 86_400_000);
+        let v = json!({ "days": [
+            { "date": ymd(&today), "detections": 4, "false_triggers": 1 },
+            { "date": ymd(&yesterday), "detections": 2, "false_triggers": 0 },
+            { "date": "2026-03-07", "detections": 1, "false_triggers": 0 },
+        ]});
+        let rows = day_rows(&v, now);
+        assert_eq!((rows[0].date.as_str(), rows[0].text.as_str()), ("Heute", "4× ausgelöst, davon 1× versehentlich"));
+        assert_eq!((rows[1].date.as_str(), rows[1].text.as_str()), ("Gestern", "2× ausgelöst"));
+        assert_eq!(rows[2].date, "7.3.");
+        let _l = emberwick_core::i18n::scoped(emberwick_core::i18n::Lang::En);
+        assert_eq!(day_rows(&v, now)[2].date, "Mar 7");
+        assert!(day_rows(&json!({}), now).is_empty());
     }
 }

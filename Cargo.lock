@@ -1542,6 +1542,7 @@ dependencies = [
  "emberwick-models",
  "emberwick-runtime-client",
  "emberwick-speech",
+ "emberwick-tts",
  "emberwick-ui",
  "serde_json",
  "slint",
