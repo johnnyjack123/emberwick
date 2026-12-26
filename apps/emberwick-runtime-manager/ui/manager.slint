@@ -1,11 +1,13 @@
-// Main window of the runtime: the overview, one page per module, models, programs and info.
+// Main window of the runtime: the overview, one page per module, the local language model,
+// models, programs and info.
 
 import { Palette, ScrollView } from "std-widgets.slint";
 import { Theme, Glyph } from "@fluent/theme.slint";
 import { NavItem, ConfirmDialog, Toast } from "@fluent/widgets.slint";
-import { ManagerState, ModulesState } from "state.slint";
+import { ManagerState, ModulesState, LlmState } from "state.slint";
 import { OverviewPage } from "overview.slint";
 import { ModulePage } from "module.slint";
+import { LlmPage } from "llm.slint";
 import { ModelsPage } from "models.slint";
 import { ProgramsPage } from "programs.slint";
 import { InfoPage } from "info.slint";
@@ -40,7 +42,7 @@ export component ManagerWindow inherits Window {
                     vertical-alignment: center;
                 }
             }
-            // Eleven entries do not fit a small window.
+            // Twelve entries do not fit a small window.
             ScrollView {
                 vertical-stretch: 1;
                 VerticalLayout {
@@ -69,6 +71,12 @@ export component ManagerWindow inherits Window {
                         text: m.name;
                         selected: ManagerState.page == i + 1;
                         clicked => { ManagerState.go(i + 1); }
+                    }
+                    NavItem {
+                        glyph: Glyph.robot;
+                        text: LlmState.row.name;
+                        selected: ManagerState.page == ManagerState.page-llm;
+                        clicked => { ManagerState.go(ManagerState.page-llm); }
                     }
                     Rectangle {
                         height: 8px;
@@ -126,6 +134,7 @@ export component ManagerWindow inherits Window {
             if ManagerState.page == 7: ModulePage {
                 m: ModulesState.modules[6];
             }
+            if ManagerState.page == ManagerState.page-llm: LlmPage { }
             if ManagerState.page == ManagerState.page-models: ModelsPage { }
             if ManagerState.page == ManagerState.page-programs: ProgramsPage { }
             if ManagerState.page == ManagerState.page-info: InfoPage { }

@@ -4,13 +4,14 @@
 import { ScrollView, Button } from "std-widgets.slint";
 import { Theme, Glyph } from "@fluent/theme.slint";
 import { Icon, Card, InfoBar, SectionTitle } from "@fluent/widgets.slint";
-import { ManagerState, OverviewState, ModulesState, ModelsState, ModuleRow } from "state.slint";
+import { ManagerState, OverviewState, ModulesState, ModelsState, LlmState, ModuleRow } from "state.slint";
 import { Tone, PageIntro, PageLink } from "common.slint";
 
 component ModuleLine inherits Rectangle {
     in property <ModuleRow> m;
     in property <bool> last;
     callback open();
+    callback install();
     background: touch.pressed ? Theme.subtle-pressed : touch.has-hover ? Theme.subtle-hover : transparent;
     accessible-role: button;
     accessible-label: m.name + ", " + m.status;
@@ -82,7 +83,7 @@ component ModuleLine inherits Rectangle {
                 alignment: start;
                 Button {
                     text: m.install-text;
-                    clicked => { ModulesState.install(m.id); }
+                    clicked => { root.install(); }
                 }
             }
         }
@@ -146,9 +147,20 @@ export component OverviewPage inherits ScrollView {
             VerticalLayout {
                 for m[i] in ModulesState.modules: ModuleLine {
                     m: m;
-                    last: i == ModulesState.modules.length - 1;
                     // Module pages follow the overview in the order of the list.
                     open => { ManagerState.go(i + 1); }
+                    install => { ModulesState.install(m.id); }
+                }
+                // The local language model last, as in the sidebar.
+                ModuleLine {
+                    m: LlmState.row;
+                    last: true;
+                    open => { ManagerState.go(ManagerState.page-llm); }
+                    install => {
+                        ModelsState.focus = "llm";
+                        ManagerState.go(ManagerState.page-models);
+                        ModelsState.llm-setup();
+                    }
                 }
             }
         }

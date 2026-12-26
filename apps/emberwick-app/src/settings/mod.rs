@@ -715,7 +715,7 @@ fn preview_theme(ui: &AppWindow) {
 
 fn save(ui: &AppWindow) {
     let state = ui.global::<SettingsState>();
-    let result = with(|c| -> Result<(Config, Vec<String>), String> {
+    let result = with(|c| -> Result<(Config, Vec<String>, Config), String> {
         if c.form.has_errors(&c.catalog) {
             return Err(tr!(
                 "Bitte zuerst die markierten Eingaben korrigieren.",
@@ -725,13 +725,15 @@ fn save(ui: &AppWindow) {
         }
         let config = c.form.config()?;
         let removed = c.form.removed_providers();
+        let before = Config::load().config;
         save_config(&config)?;
         c.form.mark_saved();
         c.saved_theme = config.ui.theme;
-        Ok((config, removed))
+        Ok((config, removed, before))
     });
     match result {
-        Some(Ok((config, removed))) => {
+        Some(Ok((config, removed, before))) => {
+            crate::local_model::config_saved(ui, &before, &config);
             for id in removed {
                 crate::apikey::forget_provider(&id);
             }

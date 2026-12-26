@@ -745,6 +745,9 @@ pub struct Runtime {
     /// Modul Fotosuche.
     /// en: Photo search module.
     pub photos: RuntimePhotos,
+    /// Lokales Sprachmodell (Foundry Local).
+    /// en: Local language model (Foundry Local).
+    pub llm: RuntimeLlm,
 }
 
 impl Default for Runtime {
@@ -759,6 +762,7 @@ impl Default for Runtime {
             tts: RuntimeTts::default(),
             wakeword: RuntimeWakeword::default(),
             photos: RuntimePhotos::default(),
+            llm: RuntimeLlm::default(),
         }
     }
 }
@@ -846,6 +850,25 @@ pub struct RuntimePhotos {
     /// Das Modell wird nach so vielen Sekunden ohne Anfrage aus dem Arbeitsspeicher entfernt.
     /// en: The model is removed from memory after this many seconds without a request.
     pub idle_s: u32,
+}
+
+/// Lokales Sprachmodell (Foundry Local).
+/// en: Local language model (Foundry Local).
+// Not a runtime module yet: Foundry Local serves it, and the assistant starts it. The
+// table sits under `[runtime]` because that is where it belongs once it is one.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RuntimeLlm {
+    /// Foundry Local beendet sich nach so vielen Sekunden ohne Anfrage und gibt den Arbeitsspeicher frei (auf ganze Minuten aufgerundet).
+    /// en: Foundry Local stops after this many seconds without a request and frees the memory (rounded up to whole minutes).
+    pub idle_s: u32,
+}
+
+impl Default for RuntimeLlm {
+    fn default() -> Self {
+        // Loading takes ~8 s and holds ~4 GB: a conversation's follow-ups come within minutes.
+        Self { idle_s: 600 }
+    }
 }
 
 impl Default for RuntimePhotos {
@@ -1610,6 +1633,7 @@ mod tests {
         assert_eq!(c.runtime.tts.idle_s, 30);
         assert!(c.runtime.photos.enabled && c.launcher.photos);
         assert_eq!(c.runtime.photos.idle_s, 180);
+        assert_eq!(c.runtime.llm.idle_s, 600);
     }
 
     #[test]

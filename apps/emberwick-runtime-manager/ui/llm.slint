@@ -1,0 +1,190 @@
+// Sprachmodell: the local language model (Foundry Local) as a page like a module's, so it
+// keeps its place once the runtime serves it. Its download stays on the page Models; here
+// is whether it holds memory, unloading it now, and when Foundry Local unloads by itself.
+
+import { ScrollView, Button, ProgressIndicator, LineEdit } from "std-widgets.slint";
+import { Theme, Glyph } from "@fluent/theme.slint";
+import { IconButton, Card, SectionTitle, PageTitle } from "@fluent/widgets.slint";
+import { ManagerState, ModelsState, LlmState } from "state.slint";
+import { Tone, PageLink, FactRow } from "common.slint";
+import { Divider, Help, SettingLine } from "module.slint";
+
+export component LlmPage inherits ScrollView {
+    property <bool> busy: LlmState.unloading || LlmState.row.busy;
+    VerticalLayout {
+        padding: 32px;
+        padding-top: 16px;
+        spacing: 8px;
+        alignment: start;
+        HorizontalLayout {
+            alignment: start;
+            PageLink {
+                back: true;
+                text: @tr("Übersicht");
+                clicked => { ManagerState.go(ManagerState.page-overview); }
+            }
+        }
+        PageTitle {
+            text: LlmState.row.name;
+            wrap: word-wrap;
+        }
+        Text {
+            text: LlmState.row.description;
+            color: Theme.text-secondary;
+            wrap: word-wrap;
+        }
+        Card {
+            VerticalLayout {
+                padding: 16px;
+                spacing: 12px;
+                FactRow {
+                    label: @tr("Zustand");
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 4px;
+                        HorizontalLayout {
+                            alignment: start;
+                            Tone {
+                                text: LlmState.row.status;
+                                tone: LlmState.row.tone;
+                            }
+                        }
+                        if LlmState.row.status-help != "": Help {
+                            text: LlmState.row.status-help;
+                        }
+                        if root.busy: ProgressIndicator {
+                            height: 4px;
+                            indeterminate: true;
+                        }
+                    }
+                    if !root.busy && LlmState.can-unload: VerticalLayout {
+                        alignment: start;
+                        Button {
+                            text: @tr("Jetzt entladen");
+                            clicked => { LlmState.unload(); }
+                        }
+                    }
+                    // The download is on the page Models, with its confirmation.
+                    if !root.busy && LlmState.row.downloadable: VerticalLayout {
+                        alignment: start;
+                        Button {
+                            text: LlmState.row.install-text;
+                            primary: true;
+                            clicked => {
+                                ModelsState.focus = "llm";
+                                ManagerState.go(ManagerState.page-models);
+                                ModelsState.llm-setup();
+                            }
+                        }
+                    }
+                }
+                Divider { }
+                FactRow {
+                    label: @tr("Modell");
+                    Text {
+                        text: LlmState.row.model;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        horizontal-stretch: 1;
+                    }
+                    VerticalLayout {
+                        alignment: start;
+                        PageLink {
+                            text: @tr("Modelle");
+                            clicked => {
+                                ModelsState.focus = "llm";
+                                ManagerState.go(ManagerState.page-models);
+                            }
+                        }
+                    }
+                }
+                Divider { }
+                FactRow {
+                    label: @tr("Zugriff");
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 2px;
+                        Text {
+                            text: LlmState.row.access;
+                            color: Theme.text;
+                            wrap: word-wrap;
+                        }
+                        Help {
+                            text: LlmState.row.access-help;
+                        }
+                    }
+                }
+                if LlmState.row.users != "": Divider { }
+                if LlmState.row.users != "": FactRow {
+                    label: @tr("Genutzt von");
+                    Text {
+                        text: LlmState.row.users;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        horizontal-stretch: 1;
+                    }
+                }
+            }
+        }
+
+        SectionTitle {
+            text: @tr("Einstellungen");
+        }
+        Card {
+            VerticalLayout {
+                padding: 16px;
+                SettingLine {
+                    label: @tr("Aus dem Arbeitsspeicher nehmen nach");
+                    help: LlmState.idle-help;
+                    HorizontalLayout {
+                        horizontal-stretch: 0;
+                        spacing: 8px;
+                        VerticalLayout {
+                            alignment: center;
+                            LineEdit {
+                                width: 96px;
+                                text: LlmState.idle-min;
+                                input-type: number;
+                                horizontal-alignment: right;
+                                edited(text) => { LlmState.set-idle(text); }
+                                accessible-label: @tr("Aus dem Arbeitsspeicher nehmen nach");
+                            }
+                        }
+                        Text {
+                            text: @tr("min");
+                            width: 24px;
+                            color: Theme.text-secondary;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+
+        if LlmState.row.removable: SectionTitle {
+            text: @tr("Deinstallieren");
+        }
+        if LlmState.row.removable: Card {
+            HorizontalLayout {
+                padding: 16px;
+                spacing: 16px;
+                Help {
+                    text: LlmState.row.uninstall-text;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 0;
+                    IconButton {
+                        glyph: Glyph.delete;
+                        text: @tr("Deinstallieren …");
+                        danger: true;
+                        enabled: !root.busy;
+                        clicked => { ModelsState.llm-remove(); }
+                    }
+                }
+            }
+        }
+    }
+}

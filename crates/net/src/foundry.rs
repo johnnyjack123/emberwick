@@ -1,6 +1,7 @@
 //! Foundry Local on demand: the server starts when the assistant needs it
-//! and stops by itself after [`IDLE_MINUTES`] without requests. Only that
-//! stop frees the model's memory (Phi-4-mini holds about 3.6 GB; the daemon
+//! and stops by itself after `[runtime.llm] idle_s` without requests, in whole
+//! minutes ([`idle_minutes`]), or when the user unloads it. Only that stop frees
+//! the model's memory (Phi-4-mini holds about 3.6 GB; the daemon
 //! alone about 30 MB): `foundry model unload` keeps it, and loading again
 //! takes another 3.6 GB.
 //!
@@ -14,29 +15,15 @@
 //!
 //! Installing Foundry and downloading the model is `emberwick_models::foundry`.
 
-use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
 use emberwick_core::tr;
-use emberwick_models::foundry::{Cli, FOUNDRY, FoundryCli, IDLE_MINUTES, find_model};
+use emberwick_models::foundry::{Cli, FOUNDRY, FoundryCli, find_model, idle_minutes, listening};
+pub use emberwick_models::foundry::loopback_port;
 use serde::Deserialize;
 
 use crate::error::Error;
 use crate::session::{Prepare, Prepared, Progress};
-
-/// The port of a loopback base URL; Foundry is only started for these.
-pub fn loopback_port(base_url: &str) -> Option<u16> {
-    let rest = base_url.trim().strip_prefix("http://")?;
-    let authority = rest.split('/').next()?;
-    let (host, port) = authority.rsplit_once(':')?;
-    let port: u16 = port.parse().ok()?;
-    matches!(host, "127.0.0.1" | "localhost" | "[::1]").then_some(port)
-}
-
-fn listening(port: u16) -> bool {
-    let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    TcpStream::connect_timeout(&addr, Duration::from_millis(400)).is_ok()
-}
 
 #[derive(Deserialize)]
 struct Started {
@@ -44,9 +31,10 @@ struct Started {
     port: Option<u16>,
 }
 
-/// Starts Foundry on `port` if nothing listens there, loads `model` if it is
-/// not loaded, and returns the id the API expects.
-pub fn ensure(cli: &dyn Cli, port: u16, model: &str, progress: &Progress) -> Result<String, Error> {
+/// Starts Foundry on `port` with `idle_minutes` if nothing listens there, loads `model` if
+/// it is not loaded, and returns the id the API expects. A server that runs already
+/// keeps the idle time it was started with.
+pub fn ensure(cli: &dyn Cli, port: u16, idle_minutes: u32, model: &str, progress: &Progress) -> Result<String, Error> {
     let cancel = || progress.is_cancelled();
     let model = model.trim();
     if model.is_empty() {
@@ -57,7 +45,7 @@ pub fn ensure(cli: &dyn Cli, port: u16, model: &str, progress: &Progress) -> Res
     if !listening(port) {
         progress.status(tr!("Foundry Local wird gestartet …", "Starting Foundry Local …"));
         let started = Instant::now();
-        let (p, idle) = (port.to_string(), IDLE_MINUTES.to_string());
+        let (p, idle) = (port.to_string(), idle_minutes.to_string());
         let args = ["server", "start", "--port", &p, "--idle-timeout", &idle, "-o", "json"];
         let out = cli.run(FOUNDRY, &args, Duration::from_secs(60), &cancel)?;
         // Already running on another port (started by hand with `auto`): this
@@ -96,7 +84,9 @@ pub fn prepare(base_url: &str, model: &str) -> Option<Prepare> {
     let port = loopback_port(base_url)?;
     let model = model.to_string();
     Some(Box::new(move |p: &Progress| {
-        let id = ensure(&FoundryCli, port, &model, p)?;
+        // Read per question: the runtime manager changes it while the pill may run.
+        let idle = idle_minutes(emberwick_core::config::Config::load().config.runtime.llm.idle_s);
+        let id = ensure(&FoundryCli, port, idle, &model, p)?;
         Ok(Prepared { client: None, model: Some(id) })
     }))
 }
@@ -149,12 +139,12 @@ mod tests {
     fn a_stopped_server_is_started_and_the_model_loaded() {
         let port = free_port();
         let cli = FakeCli::new(false, port);
-        let id = crate::session::test_progress(|p| ensure(&cli, port, "phi-4-mini", p)).unwrap();
+        let id = crate::session::test_progress(|p| ensure(&cli, port, 3, "phi-4-mini", p)).unwrap();
         assert_eq!(id, "Phi-4-mini-instruct-generic-gpu:5");
         assert_eq!(
             *cli.calls.lock().unwrap(),
             [
-                format!("server start --port {port} --idle-timeout 10 -o json"),
+                format!("server start --port {port} --idle-timeout 3 -o json"),
                 "model list --loaded -o json".into(),
                 "model load phi-4-mini -o json".into(),
                 "model list --loaded -o json".into(),
@@ -167,7 +157,7 @@ mod tests {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
         let cli = FakeCli::new(true, port);
-        let id = crate::session::test_progress(|p| ensure(&cli, port, "Phi-4-mini-instruct-generic-gpu:5", p)).unwrap();
+        let id = crate::session::test_progress(|p| ensure(&cli, port, 10, "Phi-4-mini-instruct-generic-gpu:5", p)).unwrap();
         assert_eq!(id, "Phi-4-mini-instruct-generic-gpu:5");
         assert_eq!(*cli.calls.lock().unwrap(), ["model list --loaded -o json"]);
     }
@@ -176,7 +166,7 @@ mod tests {
     fn a_server_on_another_port_is_reported() {
         let port = free_port();
         let cli = FakeCli::new(true, 62799);
-        let e = crate::session::test_progress(|p| ensure(&cli, port, "phi-4-mini", p)).unwrap_err();
+        let e = crate::session::test_progress(|p| ensure(&cli, port, 10, "phi-4-mini", p)).unwrap_err();
         assert!(e.to_string().contains("62799"), "{e}");
     }
 
@@ -189,7 +179,7 @@ mod tests {
             }
         }
         let port = free_port();
-        let e = crate::session::test_progress(|p| ensure(&Missing, port, "phi-4-mini", p)).unwrap_err();
+        let e = crate::session::test_progress(|p| ensure(&Missing, port, 10, "phi-4-mini", p)).unwrap_err();
         assert!(matches!(&e, Error::LocalServer(t) if t == "fehlt"), "{e:?}");
         assert!(matches!(Error::from(foundry::Error::Cancelled), Error::Cancelled));
     }

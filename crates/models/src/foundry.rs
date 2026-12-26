@@ -1,8 +1,9 @@
 //! Foundry Local, Microsoft's local model server, through its command line: installing it
 //! through winget, setting its port and idle time, downloading a model into its cache and
-//! removing it again. The user sees the model in the runtime manager on the page Models
-//! (group "Lokales Sprachmodell"); that it runs through Foundry is a detail. Starting
-//! Foundry and loading the model when the assistant asks stays with the assistant
+//! removing it again, and whether it holds the model and stopping it. The user sees the
+//! model in the runtime manager on the page Models (group "Lokales Sprachmodell") and on
+//! its page Sprachmodell; that it runs through Foundry is a detail. Starting Foundry and
+//! loading the model when the assistant asks stays with the assistant
 //! (`emberwick_net::foundry::ensure`).
 //!
 //! [`setup`] runs the same commands a user would type, with fixed arguments and no shell,
@@ -11,6 +12,7 @@
 
 use std::fmt;
 use std::io::Read;
+use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -18,9 +20,27 @@ use std::time::{Duration, Instant};
 use emberwick_core::tr;
 use serde::Deserialize;
 
-/// Minutes without requests until Foundry stops; [`setup`] writes the same
-/// into Foundry's own settings.
-pub const IDLE_MINUTES: u32 = 10;
+/// The whole minutes Foundry gets for `[runtime.llm] idle_s`: it counts in minutes, and 0
+/// would keep it running for good.
+pub fn idle_minutes(idle_s: u32) -> u32 {
+    idle_s.div_ceil(60).clamp(1, 24 * 60)
+}
+
+/// The port of a loopback base URL; Foundry is only started and stopped for these.
+pub fn loopback_port(base_url: &str) -> Option<u16> {
+    let rest = base_url.trim().strip_prefix("http://")?;
+    let authority = rest.split('/').next()?;
+    let (host, port) = authority.rsplit_once(':')?;
+    let port: u16 = port.parse().ok()?;
+    matches!(host, "127.0.0.1" | "localhost" | "[::1]").then_some(port)
+}
+
+/// Whether something listens on `port` on this computer: Foundry's server, if it is
+/// its port. Cheaper than any command, and it starts nothing.
+pub fn listening(port: u16) -> bool {
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    TcpStream::connect_timeout(&addr, Duration::from_millis(400)).is_ok()
+}
 
 /// Foundry Local's command.
 pub const FOUNDRY: &str = "foundry";
@@ -229,6 +249,21 @@ pub fn remove(cli: &dyn Cli, model: &str, cancel: &dyn Fn() -> bool) -> Result<(
     result
 }
 
+/// Whether the running server holds `model` (alias or id). Ask only while it runs
+/// ([`listening`]): the question would start it otherwise.
+pub fn loaded(cli: &dyn Cli, model: &str, cancel: &dyn Fn() -> bool) -> Result<bool, Error> {
+    let list = cli.run(FOUNDRY, &["model", "list", "--loaded", "-o", "json"], Duration::from_secs(30), cancel)?;
+    Ok(find_model(&list, model).is_some())
+}
+
+/// Stops Foundry's server, which is the only way to free the model's memory:
+/// `foundry model unload` keeps it (see `emberwick_net::foundry`). The next question
+/// of the assistant starts it again.
+pub fn stop(cli: &dyn Cli) -> Result<(), Error> {
+    cli.run(FOUNDRY, &["server", "stop"], Duration::from_secs(60), &|| false)
+        .map(|_| emberwick_core::info!("Foundry Local beendet"))
+}
+
 /// Whether Foundry's service runs; listing or removing starts it.
 fn running(cli: &dyn Cli, cancel: &dyn Fn() -> bool) -> bool {
     cli.run(FOUNDRY, &["server", "status", "-o", "json"], Duration::from_secs(60), cancel)
@@ -352,13 +387,14 @@ const INSTALL: &[&str] = &[
     "--disable-interactivity",
 ];
 
-/// Installs Foundry Local, gives it `port` and [`IDLE_MINUTES`], and downloads
-/// `model`; steps already done are skipped. `free_bytes` says how much room
+/// Installs Foundry Local, gives it `port` and `idle_minutes` ([`idle_minutes`]), and
+/// downloads `model`; steps already done are skipped. `free_bytes` says how much room
 /// the model cache has (checked before a download, `None` = unknown). A
 /// Foundry service this started is stopped again at the end.
 pub fn setup(
     cli: &dyn Cli,
     port: u16,
+    idle_minutes: u32,
     model: &str,
     free_bytes: &dyn Fn() -> Option<u64>,
     step: &dyn Fn(SetupStep),
@@ -389,7 +425,7 @@ pub fn setup(
     let shown = cli.run(FOUNDRY, &["config", "show", "-o", "json"], quick, cancel)?;
     let current: Vec<Setting> = serde_json::from_str::<Settings>(shown.trim()).map(|s| s.settings).unwrap_or_default();
     let value = |key: &str| current.iter().find(|s| s.key == key).map(|s| s.value.trim().to_string());
-    let wanted = [("port", port.to_string()), ("idle-timeout-minutes", IDLE_MINUTES.to_string())];
+    let wanted = [("port", port.to_string()), ("idle-timeout-minutes", idle_minutes.to_string())];
     let changes: Vec<&(&str, String)> = wanted.iter().filter(|(k, v)| value(k).as_deref() != Some(v.as_str())).collect();
     report.configured_before = changes.is_empty();
     if !changes.is_empty() {
@@ -507,7 +543,7 @@ mod tests {
 
     fn run_setup(m: &Machine, free: Option<u64>) -> (Result<SetupReport, Error>, Vec<SetupStep>) {
         let steps = Mutex::new(Vec::new());
-        let r = setup(m, 5273, "phi-4-mini", &|| free, &|s| steps.lock().unwrap().push(s), &|| false);
+        let r = setup(m, 5273, 10, "phi-4-mini", &|| free, &|s| steps.lock().unwrap().push(s), &|| false);
         (r, steps.into_inner().unwrap())
     }
 
@@ -656,6 +692,63 @@ mod tests {
     }
 
     #[test]
+    fn the_idle_time_becomes_whole_minutes_and_never_zero() {
+        assert_eq!(idle_minutes(600), 10);
+        assert_eq!(idle_minutes(61), 2, "rounded up, never sooner than asked");
+        assert_eq!(idle_minutes(0), 1, "0 would keep Foundry running for good");
+        assert_eq!(idle_minutes(30), 1);
+        assert_eq!(idle_minutes(u32::MAX), 24 * 60);
+    }
+
+    #[test]
+    fn only_loopback_addresses_count_as_this_computer() {
+        assert_eq!(loopback_port("http://127.0.0.1:5273/v1"), Some(5273));
+        assert_eq!(loopback_port("http://localhost:5273"), Some(5273));
+        assert_eq!(loopback_port("https://127.0.0.1:5273/v1"), None);
+        assert_eq!(loopback_port("http://192.168.0.5:5273/v1"), None);
+        assert_eq!(loopback_port("http://127.0.0.1/v1"), None);
+    }
+
+    #[test]
+    fn a_listening_port_is_seen_without_a_command() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        assert!(listening(port));
+        drop(l);
+        assert!(!listening(port));
+    }
+
+    #[test]
+    fn loaded_asks_the_running_server_and_stop_ends_it() {
+        struct Server(Mutex<Vec<String>>);
+        impl Cli for Server {
+            fn run(&self, program: &str, args: &[&str], _: Duration, _: &dyn Fn() -> bool) -> Result<String, Error> {
+                self.0.lock().unwrap().push(format!("{program} {}", args.join(" ")));
+                Ok(match args {
+                    ["model", "list", "--loaded", ..] => {
+                        r#"{"models":[{"alias":"phi-4-mini","id":"Phi-4-mini-instruct-generic-gpu:5"}]}"#.into()
+                    }
+                    _ => String::new(),
+                })
+            }
+        }
+        let s = Server(Mutex::default());
+        assert_eq!(loaded(&s, "phi-4-mini", &|| false), Ok(true));
+        assert_eq!(loaded(&s, "qwen2.5-0.5b", &|| false), Ok(false));
+        assert_eq!(stop(&s), Ok(()));
+        assert_eq!(
+            *s.0.lock().unwrap(),
+            [
+                "foundry model list --loaded -o json",
+                "foundry model list --loaded -o json",
+                "foundry server stop",
+            ]
+        );
+        let e = stop(&Machine::default()).unwrap_err().to_string();
+        assert!(e.contains(emberwick_core::app::RUNTIME_DISPLAY_NAME), "without Foundry: {e}");
+    }
+
+    #[test]
     fn foundry_and_its_cache_give_one_state() {
         assert_eq!(local(false, false), Local::NotInstalled);
         assert_eq!(local(true, false), Local::FoundryOnly);
@@ -693,7 +786,7 @@ mod tests {
             config: Mutex::new(("5273".into(), "10".into())),
             ..Machine::default()
         });
-        let r = setup(&m, 5273, "phi-4-mini", &|| None, &|_| {}, &|| false);
+        let r = setup(&m, 5273, 10, "phi-4-mini", &|| None, &|_| {}, &|| false);
         assert_eq!(r, Err(Error::Cancelled));
         let calls = m.0.calls.lock().unwrap();
         assert_eq!(calls.last().map(String::as_str), Some("foundry server stop"));

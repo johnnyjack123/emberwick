@@ -359,7 +359,9 @@ unverändert.
 │   │                   (hier ohne Zustimmungsdialog) gehören deshalb zum Modul.
 │   ├── Einbettungen
 │   ├── Notizsuche      bisher „Semantische Suche“/„Index“; die Ordner aller Programme.
-│   └── Fotosuche
+│   ├── Fotosuche
+│   └── Sprachmodell    Foundry Local: Zustand, „Jetzt entladen“, Leerlaufzeit (7.7). Steht schon bei den
+│                       Modulen, weil es eines wird, sobald die Laufzeit es bedient (Q3).
 ├── Modelle             Der einzige Ort für Download, Prüfen, Entfernen und die Wahl von Varianten und Sprachen,
 │                       auch für das lokale Sprachmodell.
 ├── Programme           Wer die Laufzeit nutzt und was er darf (Ordner, Weckwörter); ersetzt „Freigaben“ und die
@@ -929,7 +931,8 @@ zum Download auf.
 - **Bestätigung „Phi-4-mini herunterladen?“**:
   - Beim ersten Mal wird Foundry Local von Microsoft installiert (winget, Link „Lizenz lesen“, `LICENSE_URL`).
   - Danach wird das Modell geladen (ca. 3,8 GB; Platzprüfung wie `MODEL_SPACE`).
-  - Foundry ist danach unter 127.0.0.1:5273 erreichbar und beendet sich nach 10 Minuten ohne Anfrage.
+  - Foundry ist danach unter 127.0.0.1:5273 erreichbar und beendet sich nach der eingestellten Leerlaufzeit
+    (`[runtime.llm] idle_s`, Standard 10 Minuten; 7.7).
 - **Fortschritt:** Die Schritte aus `SetupStep` (`emberwick_models::foundry`) erscheinen als Zustandszeile.
   Wenn möglich kommen Prozente aus der Ausgabe von `foundry model download` dazu.
 - **Zustände:**
@@ -945,6 +948,35 @@ zum Download auf.
   installiert [In {Runtime} laden ↗]“). Die SetupCard und `foundry_setup.rs` entfallen.
 - **Später, optional (Q3):** ein Laufzeit-Modul „Textgenerierung“ mit `llm.endpoint`, damit auch das Obsidian-Plugin
   das lokale Modell bekommt und die Laufzeit Foundry startet statt jeder Client selbst.
+
+### 7.7 Seite „Sprachmodell“ in {Runtime} (Nachtrag 26.12.)
+Nach dem e2e-Test: Man konnte nicht einstellen, wann Foundry Local entladen wird, und nicht von Hand entladen. Beim
+Wechsel auf einen anderen Anbieter blieb das Modell bis zum Leerlauf im Speicher.
+- **Wo:** eine eigene Seite „Sprachmodell“, in der Seitenleiste unter den Modulen, und eine Zeile am Ende der
+  Modulliste auf der Übersicht. Es ist noch kein Laufzeit-Modul (Foundry bedient es, der Assistent startet es), soll
+  aber eines werden (Q3); die Seite muss dann nicht umziehen. Herunterladen und Entfernen bleiben unter Modelle (7.5),
+  die Seite verlinkt dorthin.
+- **Aufbau wie eine Modulseite**, ohne Schalter (Foundry fragt nicht nach Freigaben, jedes Programm erreicht es):
+  Zustand mit „Jetzt entladen“, Modell, Zugriff „Alle Programme“, Genutzt von (der Assistent, wenn er darüber
+  antwortet), Einstellung „Aus dem Arbeitsspeicher nehmen nach … min“, Deinstallieren.
+- **Wörter wie bei den Modulen:** „Bereit“ (läuft nicht, lädt mit der nächsten Frage, rund 8 s), „Aktiv · im
+  Arbeitsspeicher“ (Foundry läuft und hält Phi-4-mini, rund 4 GB), „Wird entladen …“; solange es fehlt, die Zustände
+  aus 7.5 mit „Herunterladen …“.
+- **Erkennen:** eine Verbindung zum Port 5273 alle 4 s, solange die Seite oder die Übersicht offen ist; nur ein
+  laufender Server wird nach seinen Modellen gefragt (`foundry model list --loaded`), höchstens alle 10 s, mit Modell
+  alle 60 s. Nichts davon startet Foundry.
+- **Entladen** heißt `foundry server stop`: `foundry model unload` gibt den Speicher nicht frei (gemessen, siehe
+  `crates/net/src/foundry.rs`). Ohne Rückfrage, die nächste Frage lädt es wieder.
+- **Leerlaufzeit** `[runtime.llm] idle_s` (Standard 600). Foundry rechnet in ganzen Minuten (aufgerundet, mindestens
+  1), deshalb zeigt die Seite Minuten. Sie gilt ab dem nächsten Start (`foundry server start --idle-timeout`); das
+  Einrichten schreibt sie auch in Foundrys eigene Einstellungen.
+- **Sofort entladen beim Wechsel:** Speichert {App} einen Wechsel des aktiven Anbieters weg von Foundry Local (auch
+  durch Löschen), beendet sie Foundry, wenn es läuft (`local_model::config_saved`). Entwicklungsläufe rufen Foundry
+  nie auf.
+- **In {App}:** Die Zeile „Lokales Sprachmodell“ unter Antworten öffnet diese Seite (`--page sprachmodell`) und nennt
+  die eingestellte Zeit.
+- **Später (Q3):** Bedient die Laufzeit das Modell selbst, wird die Seite zur Modulseite mit Schalter; die Leerlaufzeit
+  kann dann sekundengenau werden, weil die Laufzeit Foundry selbst beendet.
 
 ### 7.6 Aus {App} heraus installieren
 - „Installieren …“ in einer Modulzeile der App startet {Runtime} mit `--install <modul>`. Ein offenes Fenster bekommt

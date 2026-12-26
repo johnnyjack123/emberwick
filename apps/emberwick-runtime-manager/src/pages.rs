@@ -1,16 +1,20 @@
 //! The pages of the manager window and the names `--page` takes for them.
 //!
 //! `ManagerState.page` in ui/state.slint holds the code: 0 the overview, 1 to 7 the
-//! module pages in the order of [`MODULE_ORDER`], then Modelle, Programme and Info.
+//! module pages in the order of [`MODULE_ORDER`], the local language model (listed with
+//! the modules, which it becomes once the runtime serves it), then Modelle, Programme
+//! and Info.
 
 /// The modules in the order of the sidebar: what a program does with your voice and
 /// text first, the searches last.
 pub const MODULE_ORDER: [&str; 7] = ["ocr", "stt", "tts", "wakeword", "embed", "index", "photos"];
 
 pub const OVERVIEW: i32 = 0;
-pub const MODELS: i32 = 8;
-pub const PROGRAMS: i32 = 9;
-pub const INFO: i32 = 10;
+/// Sprachmodell: Foundry Local's state, unloading it and its idle time.
+pub const LLM: i32 = 8;
+pub const MODELS: i32 = 9;
+pub const PROGRAMS: i32 = 10;
+pub const INFO: i32 = 11;
 
 /// The page of module `id`.
 pub fn module(id: &str) -> Option<i32> {
@@ -34,6 +38,7 @@ pub fn parse(name: &str) -> Option<i32> {
     let key = key(name.trim());
     let page = match key.as_str() {
         "uebersicht" | "overview" => OVERVIEW,
+        "sprachmodell" | "lokales-sprachmodell" | "language-model" | "local-language-model" | "llm" => LLM,
         "modelle" | "models" => MODELS,
         "programme" | "programs" | "apps" => PROGRAMS,
         "info" | "about" => INFO,
@@ -75,8 +80,9 @@ mod tests {
         for m in emberwick_models::modules::MODULES {
             let page = module(m.id).unwrap_or_else(|| panic!("{} has no page", m.id));
             assert_eq!(module_at(page), Some(m.id));
-            assert!(page > OVERVIEW && page < MODELS);
+            assert!(page > OVERVIEW && page < LLM);
         }
+        const { assert!(LLM < MODELS, "listed with the modules") };
         assert_eq!(MODULE_ORDER.len(), emberwick_models::modules::MODULES.len());
         assert_eq!(module_at(OVERVIEW), None);
         assert_eq!(module_at(MODELS), None);
@@ -105,6 +111,9 @@ mod tests {
         assert_eq!(parse("overview"), Some(OVERVIEW));
         assert_eq!(parse("Programme"), Some(PROGRAMS));
         assert_eq!(parse("info"), Some(INFO));
+        assert_eq!(parse("Sprachmodell"), Some(LLM));
+        assert_eq!(parse("Language model"), Some(LLM));
+        assert_eq!(parse("llm"), Some(LLM));
         assert_eq!(parse("notizsuche"), module("index"));
         assert_eq!(parse("Note search"), module("index"));
         assert_eq!(parse("fotosuche"), module("photos"));

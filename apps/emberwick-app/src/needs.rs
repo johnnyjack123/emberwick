@@ -100,7 +100,7 @@ pub fn init(ui: &AppWindow, ask_runtime: bool) {
     let w = ui.as_weak();
     state.on_open(move |id| {
         if let Some(ui) = w.upgrade() {
-            let page = if id == crate::local_model::ID { "modelle" } else { id.as_str() };
+            let page = if id == crate::local_model::ID { "sprachmodell" } else { id.as_str() };
             crate::info::open_runtime_manager(&ui, &format!("--page {page}"));
         }
     });

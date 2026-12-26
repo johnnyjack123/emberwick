@@ -1,4 +1,5 @@
-//! The main window: the overview, a page per module, models, programs and info.
+//! The main window: the overview, a page per module, the local language model, models,
+//! programs and info.
 //!
 //! What the runtime knows (state of the modules, approvals, indexes) comes over the pipe
 //! every few seconds; what the manager does itself (switches and the embedding model in
@@ -177,6 +178,7 @@ pub fn run(options: &Options, started: Instant) -> i32 {
     state.set_screen_search(app::SCREEN_SEARCH.get().into());
     state.set_page_overview(pages::OVERVIEW);
     state.set_page_notes(pages::module("index").unwrap_or_default());
+    state.set_page_llm(pages::LLM);
     state.set_page_models(pages::MODELS);
     state.set_page_programs(pages::PROGRAMS);
     state.set_page_info(pages::INFO);
@@ -374,8 +376,10 @@ fn wire(ui: &ManagerWindow) {
     });
     let w = ui.as_weak();
     modules.on_set_idle(move |id, text| {
-        if let Some(ui) = w.upgrade() {
-            set_idle_soon(&ui, &id, &text);
+        if let Some(ui) = w.upgrade()
+            && let Some(seconds) = idle_seconds(&text)
+        {
+            set_idle_soon(&ui, &id, seconds);
         }
     });
     let w = ui.as_weak();
@@ -681,6 +685,10 @@ fn refresh(ui: &ManagerWindow) {
                 None
             };
             let _ = weak.upgrade_in_event_loop(move |ui| {
+                // Foundry Local is no part of the runtime; it is asked on its own.
+                if matches!(ui.global::<ManagerState>().get_page(), pages::LLM | pages::OVERVIEW) {
+                    llm::poll(&ui);
+                }
                 with(|c| {
                     let running = status.is_ok();
                     c.snapshot.status = Some(status);
@@ -704,8 +712,11 @@ fn page_shown(ui: &ManagerWindow) {
         Some("wakeword") => wake::load_days(ui),
         _ => {}
     }
-    if page == pages::MODELS {
+    if matches!(page, pages::MODELS | pages::LLM | pages::OVERVIEW) {
         llm::page_shown(ui);
+    }
+    if matches!(page, pages::LLM | pages::OVERVIEW) {
+        llm::poll(ui);
     }
 }
 
@@ -1539,6 +1550,7 @@ fn module_idle<'a>(config: &'a mut Config, id: &str) -> Option<&'a mut u32> {
         "tts" => &mut r.tts.idle_s,
         "wakeword" => &mut r.wakeword.idle_s,
         "photos" => &mut r.photos.idle_s,
+        llm::ID => &mut r.llm.idle_s,
         _ => return None,
     })
 }
@@ -1552,8 +1564,7 @@ fn idle_seconds(text: &str) -> Option<u32> {
 }
 
 /// Writes a typed idle time once the typing stops; every key would rewrite the file.
-fn set_idle_soon(ui: &ManagerWindow, id: &str, text: &str) {
-    let Some(seconds) = idle_seconds(text) else { return };
+fn set_idle_soon(ui: &ManagerWindow, id: &str, seconds: u32) {
     let id = id.to_string();
     let weak = ui.as_weak();
     with(|c| {
@@ -2240,6 +2251,7 @@ mod tests {
             assert_eq!(idle, m.default_idle_s, "{}", m.id);
             assert!(!idle_help(m).is_empty(), "{}", m.id);
         }
+        assert_eq!(*module_idle(&mut config, llm::ID).unwrap(), 600, "the language model's too");
         assert_eq!(idle_seconds(" 120 "), Some(120));
         assert_eq!(idle_seconds("2"), None);
         assert_eq!(idle_seconds("zwei"), None);

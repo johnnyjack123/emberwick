@@ -212,15 +212,16 @@ export struct InfoFolder {
 }
 
 export global ManagerState {
-    // 0 Übersicht, 1 to 7 the modules (src/pages.rs: MODULE_ORDER), 8 Modelle,
-    // 9 Programme, 10 Info.
+    // 0 Übersicht, 1 to 7 the modules (src/pages.rs: MODULE_ORDER), 8 Sprachmodell,
+    // 9 Modelle, 10 Programme, 11 Info.
     in-out property <int> page;
     // The pages by name, set from src/pages.rs.
     in property <int> page-overview: 0;
     in property <int> page-notes: 6;
-    in property <int> page-models: 8;
-    in property <int> page-programs: 9;
-    in property <int> page-info: 10;
+    in property <int> page-llm: 8;
+    in property <int> page-models: 9;
+    in property <int> page-programs: 10;
+    in property <int> page-info: 11;
     in property <string> app-name;
     in property <string> screen-search;
     // Problem with the runtime connection or the rights of this program, for every page.
@@ -323,6 +324,22 @@ export global ModelsState {
     callback llm-cancel();
     callback llm-check();
     callback llm-remove();
+}
+
+// The local language model (Foundry Local): its page, its line in the sidebar and on the
+// overview. Not a runtime module yet, so it has no switch; Foundry serves every program.
+export global LlmState {
+    // Name, state ("Geladen", "Nicht geladen"), what that means, model, access and users,
+    // as a module's; `installed`, `downloadable` and `removable` say which buttons show.
+    in property <ModuleRow> row;
+    // Foundry Local runs: "Jetzt entladen" shows.
+    in property <bool> can-unload;
+    in property <bool> unloading;
+    // Minutes without a request until Foundry Local stops, and what that frees.
+    in property <int> idle-min;
+    in property <string> idle-help;
+    callback unload();
+    callback set-idle(string);
 }
 
 export global ProgramsState {

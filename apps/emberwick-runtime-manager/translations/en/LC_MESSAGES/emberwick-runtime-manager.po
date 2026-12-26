@@ -390,3 +390,9 @@ msgstr "Not shared with any program yet. Programs ask you before they use it."
 
 msgid "Weckwort löschen"
 msgstr "Delete wake word"
+
+msgid "Jetzt entladen"
+msgstr "Unload now"
+
+msgid "min"
+msgstr "min"
