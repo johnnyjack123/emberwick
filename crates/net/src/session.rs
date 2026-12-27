@@ -49,7 +49,7 @@ pub enum ChatEvent {
     /// session waits (a cancel or two minutes count as "no").
     Confirm { id: u64, url: String },
     /// The tool calls of a round and their results, in order, to keep in
-    /// the conversation before the answer.
+    /// the conversation before the answer ([`Message::portable`]).
     ToolTurn(Vec<Message>),
     /// Something went wrong; text received so far stays valid. More than one
     /// may arrive (a provider error, then the truncated stream).
@@ -340,7 +340,7 @@ impl Worker {
             {
                 t.push_str("\n\nNo more tool calls are possible. Answer now with what you have.");
             }
-            self.emit(ChatEvent::ToolTurn(turn.clone()));
+            self.emit(ChatEvent::ToolTurn(turn.iter().cloned().map(Message::portable).collect()));
             req.messages.extend(turn);
         }
     }
@@ -375,7 +375,9 @@ impl Worker {
                 c
             })
             .collect();
-        turn.push(Message::assistant_tool_calls(summary.content.clone(), calls.clone()));
+        let mut asked = Message::assistant_tool_calls(summary.content.clone(), calls.clone());
+        asked.native = summary.native_turn.clone();
+        turn.push(asked);
         for call in &calls {
             let out = tools.run(call, progress);
             turn.push(Message::tool_result(&call.id, out));
@@ -776,6 +778,41 @@ mod tests {
                 let u = sum.usage.as_ref().unwrap();
                 assert_eq!((u.prompt_tokens, u.completion_tokens), (Some(250), Some(15)), "both rounds count");
             }
+            e => panic!("{e:?}"),
+        }
+    }
+
+    #[test]
+    fn claude_gets_its_signed_turn_back_but_later_questions_do_not() {
+        let (base, reqs) = server(2, |i, _, s| {
+            sse_head(s);
+            let stream = match i {
+                0 => crate::anthropic::tests::TOOL_STREAM.to_string(),
+                _ => crate::anthropic::tests::CLAUDE_STREAM.to_string(),
+            };
+            chunk(s, stream.as_bytes());
+            chunk(s, b"");
+        });
+        let mut cfg = ClientConfig::for_service(
+            crate::provider::ProviderKind::Anthropic,
+            &base,
+            crate::client::ApiKey::new("k"),
+        );
+        cfg.idle_timeout = Duration::from_secs(5);
+        let session = ChatSession::start_with(&Client::new(cfg), request_with_system(), with_tools(), None);
+        let events = drain(&session);
+        let first = reqs.recv().unwrap();
+        let second = reqs.recv().unwrap();
+        assert!(first.contains(r#""input_schema""#) && !first.contains(r#""type":"function""#), "{first}");
+        assert!(second.contains(r#""signature":"EqQBCkYI""#), "the thinking goes back within the answer: {second}");
+        assert!(second.contains(r#""tool_use_id":"toolu_01","type":"tool_result""#), "{second}");
+        let turn = events.iter().find_map(|e| if let ChatEvent::ToolTurn(t) = e { Some(t) } else { None }).unwrap();
+        assert_eq!(turn[0].tool_calls[0].id, "toolu_01");
+        assert!(turn.iter().all(|m| m.native.is_none()), "kept for later questions without it");
+        let text: String = events.iter().filter_map(|e| if let ChatEvent::Content(c) = e { Some(c.as_str()) } else { None }).collect();
+        assert_eq!(text, "Ich suche kurz.\n\nDie Größe beträgt 42 cm – schön übersichtlich. 🙂");
+        match events.last() {
+            Some(ChatEvent::Done(sum)) => assert!(sum.is_success(), "{sum:?}"),
             e => panic!("{e:?}"),
         }
     }

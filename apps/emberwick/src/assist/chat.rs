@@ -224,11 +224,11 @@ pub fn web_tools(web: &Web, lang: i18n::Lang, local: bool, allowed: &[&str]) -> 
     tools
 }
 
-/// How the model gets its tools: Anthropic's body here has none, and
-/// OpenRouter says which models take them.
+/// How the model gets its tools: the API's own, unless OpenRouter says the
+/// model takes none. A server that refuses them anyway gets the text protocol
+/// (see `emberwick_net::session`).
 pub fn tool_mode(provider: &Provider, support: Option<&ImageSupport>) -> ToolMode {
     match provider.kind {
-        AiService::Anthropic => ToolMode::Text,
         AiService::OpenRouter if support.and_then(|s| s.tools) == Some(false) => ToolMode::Text,
         _ => ToolMode::Native,
     }
@@ -800,7 +800,8 @@ mod tests {
         assert_eq!(tool_mode(&p, None), ToolMode::Native);
         assert_eq!(tool_mode(&p, Some(&no_tools)), ToolMode::Text);
         p.kind = AiService::Anthropic;
-        assert_eq!(tool_mode(&p, None), ToolMode::Text);
+        assert_eq!(tool_mode(&p, None), ToolMode::Native);
+        assert_eq!(tool_mode(&p, Some(&no_tools)), ToolMode::Native, "OpenRouter's list says nothing about Claude");
         assert_eq!(question_lang("What is the capital of Australia?"), i18n::Lang::En);
         assert_eq!(question_lang("Wie heißt die Hauptstadt von Australien?"), i18n::Lang::De);
     }

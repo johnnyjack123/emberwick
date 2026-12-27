@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::chat::{
     ApiError, ChatRequest, Part, PromptTokensDetails, Role, StreamDecoder, StreamEnd, StreamEvent,
-    StreamSummary, Usage, report_error,
+    StreamSummary, ToolCall, Usage, report_error,
 };
 use crate::sse::{SseDecoder, SseError, SseItem};
 
@@ -26,6 +26,11 @@ pub const DEFAULT_MAX_TOKENS: u32 = 32_000;
 /// setting maps to adaptive thinking with summarized reasoning, so the pill
 /// can show "thinking" text; "none" sends neither, which every model
 /// accepts. `temperature` is never sent: API version 2026-10-21 rejects it.
+///
+/// Tools are the API's own: a tool call is a `tool_use` block, its results go
+/// back as `tool_result` blocks in one user turn. Within an answer the turn
+/// that asked is sent back as it came ([`Message::native`]), signed thinking
+/// included, which the API requires before a tool result.
 pub fn body(req: &ChatRequest) -> Vec<u8> {
     let system: Vec<String> = req
         .messages
@@ -37,35 +42,41 @@ pub fn body(req: &ChatRequest) -> Vec<u8> {
             Part::ImageUrl(_) => None,
         })
         .collect();
-    let messages: Vec<Value> = req
-        .messages
-        .iter()
-        // Tool turns only exist with native tool calling, which this body does
-        // not offer; a turn without text would be rejected.
-        .filter(|m| m.role != Role::System && !m.parts.is_empty())
-        .map(|m| {
-            let role = if m.role == Role::Assistant {
-                "assistant"
-            } else {
-                "user"
-            };
-            let content = match m.parts.as_slice() {
-                [Part::Text(t)] => json!(t),
-                parts => {
-                    let images = parts.iter().filter_map(|p| match p {
-                        Part::ImageUrl(u) => Some(image_block(u)),
-                        Part::Text(_) => None,
-                    });
-                    let texts = parts.iter().filter_map(|p| match p {
-                        Part::Text(t) => Some(json!({"type": "text", "text": t})),
-                        Part::ImageUrl(_) => None,
-                    });
-                    Value::Array(images.chain(texts).collect())
-                }
-            };
-            json!({"role": role, "content": content})
-        })
-        .collect();
+    let tools = !req.tools.is_empty();
+    let mut messages: Vec<Value> = Vec::new();
+    for m in req.messages.iter().filter(|m| m.role != Role::System) {
+        // The API refuses tool blocks in a request without tools (web search
+        // switched off for a follow-up question, or the text protocol); the
+        // answer after them still says what they found.
+        if !tools && (m.role == Role::Tool || !m.tool_calls.is_empty()) {
+            continue;
+        }
+        match m.role {
+            Role::Tool => push_result(&mut messages, m),
+            Role::Assistant if m.native.is_some() => {
+                messages.push(json!({"role": "assistant", "content": m.native}));
+            }
+            Role::Assistant if !m.tool_calls.is_empty() => {
+                let text = m.plain_text();
+                let text = (!text.is_empty()).then(|| json!({"type": "text", "text": text}));
+                let calls = m.tool_calls.iter().map(|c| {
+                    json!({"type": "tool_use", "id": c.id, "name": c.name, "input": input(&c.arguments)})
+                });
+                let content: Vec<Value> = text.into_iter().chain(calls).collect();
+                messages.push(json!({"role": "assistant", "content": content}));
+            }
+            // A turn without text would be rejected.
+            _ if m.parts.is_empty() => {}
+            role => {
+                let role = if role == Role::Assistant {
+                    "assistant"
+                } else {
+                    "user"
+                };
+                messages.push(json!({"role": role, "content": content(&m.parts)}));
+            }
+        }
+    }
 
     let mut body = json!({
         "model": req.model,
@@ -75,6 +86,21 @@ pub fn body(req: &ChatRequest) -> Vec<u8> {
     });
     if !system.is_empty() {
         body["system"] = json!(system.join("\n\n"));
+    }
+    if tools {
+        // No `eager_input_streaming`: the inputs are a short query or address,
+        // so the API's buffering costs nothing, and it validates them, which
+        // keeps every `tool_use` input a JSON object to send back as it came.
+        let specs: Vec<Value> = req
+            .tools
+            .iter()
+            .map(|t| json!({"name": t.name, "description": t.description, "input_schema": t.parameters}))
+            .collect();
+        body["tools"] = json!(specs);
+        // Only "auto" and "none": several current models refuse forced tool use.
+        if let Some(choice @ ("auto" | "none")) = req.tool_choice.as_deref() {
+            body["tool_choice"] = json!({"type": choice});
+        }
     }
     if let Some(effort) = req
         .reasoning
@@ -86,6 +112,52 @@ pub fn body(req: &ChatRequest) -> Vec<u8> {
         body["output_config"] = json!({"effort": effort});
     }
     serde_json::to_vec(&body).expect("request serialization cannot fail")
+}
+
+/// Text alone as a string, otherwise blocks with the images first.
+fn content(parts: &[Part]) -> Value {
+    match parts {
+        [Part::Text(t)] => json!(t),
+        parts => {
+            let images = parts.iter().filter_map(|p| match p {
+                Part::ImageUrl(u) => Some(image_block(u)),
+                Part::Text(_) => None,
+            });
+            let texts = parts.iter().filter_map(|p| match p {
+                Part::Text(t) => Some(json!({"type": "text", "text": t})),
+                Part::ImageUrl(_) => None,
+            });
+            Value::Array(images.chain(texts).collect())
+        }
+    }
+}
+
+/// A tool result; the results of one round share one user turn, as the API
+/// requires.
+fn push_result(messages: &mut Vec<Value>, m: &crate::chat::Message) {
+    let block = json!({
+        "type": "tool_result",
+        "tool_use_id": m.tool_call_id.as_deref().unwrap_or_default(),
+        "content": m.plain_text(),
+    });
+    if let Some(Value::Array(blocks)) = messages
+        .last_mut()
+        .filter(|last| last["role"] == "user")
+        .map(|last| &mut last["content"])
+        && blocks.iter().all(|b| b["type"] == "tool_result")
+    {
+        blocks.push(block);
+        return;
+    }
+    messages.push(json!({"role": "user", "content": [block]}));
+}
+
+/// A call's arguments as the `input` object; `{}` where they are no object.
+fn input(arguments: &str) -> Value {
+    serde_json::from_str::<Value>(arguments)
+        .ok()
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}))
 }
 
 /// OpenRouter's effort names on Anthropic's scale; `None` for "no thinking".
@@ -189,8 +261,22 @@ enum Block {
     Thinking {
         #[serde(default)]
         thinking: String,
+        #[serde(default)]
+        signature: String,
     },
-    RedactedThinking,
+    RedactedThinking {
+        #[serde(default)]
+        data: String,
+    },
+    ToolUse {
+        #[serde(default)]
+        id: String,
+        #[serde(default)]
+        name: String,
+        /// `{}` when streamed; the input follows as `input_json_delta`.
+        #[serde(default)]
+        input: Value,
+    },
     #[serde(other)]
     Other,
 }
@@ -202,8 +288,63 @@ enum Delta {
     Text { text: String },
     #[serde(rename = "thinking_delta")]
     Thinking { thinking: String },
+    #[serde(rename = "signature_delta")]
+    Signature { signature: String },
+    #[serde(rename = "input_json_delta")]
+    InputJson { partial_json: String },
     #[serde(other)]
     Other,
+}
+
+/// A content block of the answer as it grows. With tool calls, the blocks
+/// become the assistant turn sent back with the results.
+#[derive(Debug)]
+enum Piece {
+    Text(String),
+    Thinking { thinking: String, signature: String },
+    Redacted(String),
+    ToolUse { id: String, name: String, start: Value, input: String },
+    Other,
+}
+
+impl Piece {
+    fn new(block: Block) -> Self {
+        match block {
+            Block::Text { text } => Piece::Text(text),
+            Block::Thinking { thinking, signature } => Piece::Thinking { thinking, signature },
+            Block::RedactedThinking { data } => Piece::Redacted(data),
+            Block::ToolUse { id, name, input } => Piece::ToolUse { id, name, start: input, input: String::new() },
+            Block::Other => Piece::Other,
+        }
+    }
+
+    /// The block for the request; `None` for empty text, which the API
+    /// refuses, and for blocks this decoder does not know.
+    fn block(&self) -> Option<Value> {
+        Some(match self {
+            Piece::Text(t) if t.is_empty() => return None,
+            Piece::Text(t) => json!({"type": "text", "text": t}),
+            Piece::Thinking { thinking, signature } => {
+                json!({"type": "thinking", "thinking": thinking, "signature": signature})
+            }
+            Piece::Redacted(data) => json!({"type": "redacted_thinking", "data": data}),
+            Piece::ToolUse { id, name, .. } => {
+                json!({"type": "tool_use", "id": id, "name": name, "input": input(&self.arguments()?)})
+            }
+            Piece::Other => return None,
+        })
+    }
+
+    /// A tool call's input as JSON text: the streamed pieces, else the input
+    /// the block started with.
+    fn arguments(&self) -> Option<String> {
+        match self {
+            Piece::ToolUse { input, .. } if !input.trim().is_empty() => Some(input.clone()),
+            Piece::ToolUse { start: Value::Null, .. } => Some("{}".into()),
+            Piece::ToolUse { start, .. } => Some(start.to_string()),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -219,9 +360,13 @@ enum Event {
         message: MessageStart,
     },
     ContentBlockStart {
+        #[serde(default)]
+        index: usize,
         content_block: Block,
     },
     ContentBlockDelta {
+        #[serde(default)]
+        index: usize,
         delta: Delta,
     },
     MessageDelta {
@@ -245,6 +390,8 @@ enum Event {
 pub struct AnthropicDecoder {
     sse: SseDecoder,
     usage: AnthropicUsage,
+    /// By the stream's block index.
+    pieces: Vec<Piece>,
     pub summary: StreamSummary,
 }
 
@@ -287,17 +434,40 @@ impl AnthropicDecoder {
                     out(StreamEvent::Usage(usage));
                 }
             }
-            Event::ContentBlockStart { content_block } => match content_block {
-                Block::Text { text } => emit_text(text, sum, out),
-                Block::Thinking { thinking } => emit_thinking(thinking, sum, out),
-                Block::RedactedThinking => sum.encrypted_reasoning_parts += 1,
-                Block::Other => {}
-            },
-            Event::ContentBlockDelta { delta } => match delta {
-                Delta::Text { text } => emit_text(text, sum, out),
-                Delta::Thinking { thinking } => emit_thinking(thinking, sum, out),
-                Delta::Other => {}
-            },
+            Event::ContentBlockStart { index, content_block } => {
+                match &content_block {
+                    Block::Text { text } => emit_text(text, sum, out),
+                    Block::Thinking { thinking, .. } => emit_thinking(thinking, sum, out),
+                    Block::RedactedThinking { .. } => sum.encrypted_reasoning_parts += 1,
+                    Block::ToolUse { .. } | Block::Other => {}
+                }
+                // Indexes count up from 0; a gap would only come from a
+                // block this decoder missed.
+                while self.pieces.len() <= index {
+                    self.pieces.push(Piece::Other);
+                }
+                self.pieces[index] = Piece::new(content_block);
+            }
+            Event::ContentBlockDelta { index, delta } => {
+                match &delta {
+                    Delta::Text { text } => emit_text(text, sum, out),
+                    Delta::Thinking { thinking } => emit_thinking(thinking, sum, out),
+                    _ => {}
+                }
+                match (self.pieces.get_mut(index), delta) {
+                    (Some(Piece::Text(t)), Delta::Text { text }) => t.push_str(&text),
+                    (Some(Piece::Thinking { thinking, .. }), Delta::Thinking { thinking: more }) => {
+                        thinking.push_str(&more)
+                    }
+                    (Some(Piece::Thinking { signature, .. }), Delta::Signature { signature: more }) => {
+                        signature.push_str(&more)
+                    }
+                    (Some(Piece::ToolUse { input, .. }), Delta::InputJson { partial_json }) => {
+                        input.push_str(&partial_json)
+                    }
+                    _ => {}
+                }
+            }
             Event::MessageDelta { delta, usage } => {
                 if let Some(u) = usage {
                     self.usage.merge(&u);
@@ -325,7 +495,8 @@ impl AnthropicDecoder {
                 }
             }
             Event::MessageStop => {
-                sum.end = StreamEnd::Done;
+                self.conclude();
+                self.summary.end = StreamEnd::Done;
                 out(StreamEvent::Done);
             }
             Event::Ping => {
@@ -338,17 +509,47 @@ impl AnthropicDecoder {
     }
 }
 
-fn emit_text(text: String, sum: &mut StreamSummary, out: &mut dyn FnMut(StreamEvent)) {
-    if !text.is_empty() {
-        sum.content_chars += text.chars().count();
-        out(StreamEvent::Content(text));
+impl AnthropicDecoder {
+    /// Tool calls only from an answer that stopped to call them: one cut off
+    /// at `max_tokens` may carry a truncated input, and a refusal can end a
+    /// call midway; neither runs.
+    fn conclude(&mut self) {
+        if self.summary.finish_reason.as_deref() != Some("tool_use") {
+            return;
+        }
+        let calls: Vec<ToolCall> = self
+            .pieces
+            .iter()
+            .filter_map(|p| match p {
+                Piece::ToolUse { id, name, .. } => Some(ToolCall {
+                    id: id.clone(),
+                    name: name.clone(),
+                    arguments: p.arguments().unwrap_or_default(),
+                }),
+                _ => None,
+            })
+            .collect();
+        if calls.is_empty() {
+            return;
+        }
+        let blocks: Vec<Value> = self.pieces.iter().filter_map(Piece::block).collect();
+        self.summary.native_turn = Some(Value::Array(blocks));
+        self.summary.tool_calls = calls;
     }
 }
 
-fn emit_thinking(text: String, sum: &mut StreamSummary, out: &mut dyn FnMut(StreamEvent)) {
+fn emit_text(text: &str, sum: &mut StreamSummary, out: &mut dyn FnMut(StreamEvent)) {
+    if !text.is_empty() {
+        sum.content_chars += text.chars().count();
+        sum.content.push_str(text);
+        out(StreamEvent::Content(text.to_string()));
+    }
+}
+
+fn emit_thinking(text: &str, sum: &mut StreamSummary, out: &mut dyn FnMut(StreamEvent)) {
     if !text.is_empty() {
         sum.reasoning_chars += text.chars().count();
-        out(StreamEvent::Reasoning(text));
+        out(StreamEvent::Reasoning(text.to_string()));
     }
 }
 
@@ -517,6 +718,164 @@ pub(crate) mod tests {
         let (c, sum) = run(&[s.as_bytes()]);
         assert!(c.done);
         assert_eq!(sum.malformed, 1);
+    }
+
+    /// A round that stops to search: summarized thinking with its signature,
+    /// a sentence, then a `tool_use` whose input arrives in pieces.
+    pub(crate) const TOOL_STREAM: &str = concat!(
+        r#"data: {"type":"message_start","message":{"id":"msg_03","model":"claude-opus-5-6","usage":{"input_tokens":900,"output_tokens":1}}}"#,
+        "\n\n",
+        r#"data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}"#,
+        "\n\n",
+        r#"data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Aktuelle Daten nötig."}}"#,
+        "\n\n",
+        r#"data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"EqQBCkYI"}}"#,
+        "\n\n",
+        r#"data: {"type":"content_block_stop","index":0}"#,
+        "\n\n",
+        r#"data: {"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}"#,
+        "\n\n",
+        r#"data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"Ich suche kurz."}}"#,
+        "\n\n",
+        r#"data: {"type":"content_block_stop","index":1}"#,
+        "\n\n",
+        r#"data: {"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"toolu_01","name":"web_search","input":{}}}"#,
+        "\n\n",
+        r#"data: {"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":""}}"#,
+        "\n\n",
+        r#"data: {"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\"query\": \"Hauptstadt "}}"#,
+        "\n\n",
+        r#"data: {"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"Australien\"}"}}"#,
+        "\n\n",
+        r#"data: {"type":"content_block_stop","index":2}"#,
+        "\n\n",
+        r#"data: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":40}}"#,
+        "\n\n",
+        r#"data: {"type":"message_stop"}"#,
+        "\n\n",
+    );
+
+    fn decode(stream: &str) -> StreamSummary {
+        let mut d = AnthropicDecoder::new();
+        StreamDecoder::feed(&mut d, stream.as_bytes(), &mut |_| {}).unwrap();
+        StreamDecoder::finish(&mut d, &mut |_| {});
+        d.summary
+    }
+
+    #[test]
+    fn a_tool_use_becomes_a_call_and_the_turn_is_kept_as_sent() {
+        let b = TOOL_STREAM.as_bytes();
+        let sum = decode(TOOL_STREAM);
+        assert!(sum.is_success(), "{sum:?}");
+        assert_eq!(sum.finish_reason.as_deref(), Some("tool_use"));
+        assert_eq!(
+            sum.tool_calls,
+            vec![ToolCall {
+                id: "toolu_01".into(),
+                name: "web_search".into(),
+                arguments: r#"{"query": "Hauptstadt Australien"}"#.into(),
+            }]
+        );
+        assert_eq!(sum.content, "Ich suche kurz.");
+        let turn = sum.native_turn.clone().unwrap();
+        assert_eq!(
+            turn,
+            json!([
+                {"type": "thinking", "thinking": "Aktuelle Daten nötig.", "signature": "EqQBCkYI"},
+                {"type": "text", "text": "Ich suche kurz."},
+                {"type": "tool_use", "id": "toolu_01", "name": "web_search", "input": {"query": "Hauptstadt Australien"}},
+            ])
+        );
+        for i in 0..=b.len() {
+            let mut d = AnthropicDecoder::new();
+            StreamDecoder::feed(&mut d, &b[..i], &mut |_| {}).unwrap();
+            StreamDecoder::feed(&mut d, &b[i..], &mut |_| {}).unwrap();
+            StreamDecoder::finish(&mut d, &mut |_| {});
+            assert_eq!(d.summary.tool_calls, sum.tool_calls, "split at byte {i}");
+            assert_eq!(d.summary.native_turn, sum.native_turn, "split at byte {i}");
+        }
+    }
+
+    #[test]
+    fn calls_run_only_when_the_answer_stopped_for_them() {
+        for reason in ["max_tokens", "refusal", "end_turn"] {
+            let s = TOOL_STREAM.replace(r#""stop_reason":"tool_use""#, &format!(r#""stop_reason":"{reason}""#));
+            let sum = decode(&s);
+            assert!(sum.tool_calls.is_empty() && sum.native_turn.is_none(), "{reason}");
+        }
+        // An answer without a call keeps the plain fields only.
+        assert!(decode(CLAUDE_STREAM).native_turn.is_none());
+        // A call with no input at all is an empty object.
+        let s = TOOL_STREAM
+            .replace(r#"{\"query\": \"Hauptstadt "#, "")
+            .replace(r#"Australien\"}"#, "");
+        assert_eq!(decode(&s).tool_calls[0].arguments, "{}");
+    }
+
+    fn tools_request() -> ChatRequest {
+        let mut r = ChatRequest::new("claude-opus-5-6");
+        r.messages.push(Message::system("kurz"));
+        r.messages.push(Message::user("Hauptstadt von Australien?"));
+        r.tools = vec![crate::chat::ToolSpec {
+            name: "web_search".into(),
+            description: "Sucht im Web.".into(),
+            parameters: json!({"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}),
+        }];
+        r
+    }
+
+    #[test]
+    fn tools_and_their_turns_take_the_messages_api_shape() {
+        let sum = decode(TOOL_STREAM);
+        let mut r = tools_request();
+        let mut asked = Message::assistant_tool_calls(sum.content.clone(), sum.tool_calls.clone());
+        asked.native = sum.native_turn.clone();
+        r.messages.push(asked.clone());
+        r.messages.push(Message::tool_result("toolu_01", "Canberra ist die Hauptstadt."));
+        r.messages.push(Message::tool_result("toolu_02", "Zweites Ergebnis."));
+        r.tool_choice = Some("none".into());
+        let v: Value = serde_json::from_slice(&body(&r)).unwrap();
+        assert_eq!(
+            v["tools"],
+            json!([{"name": "web_search", "description": "Sucht im Web.",
+                    "input_schema": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}}])
+        );
+        assert_eq!(v["tool_choice"], json!({"type": "none"}));
+        let m = v["messages"].as_array().unwrap();
+        assert_eq!(m.len(), 3, "{m:?}");
+        assert_eq!(m[1]["role"], "assistant");
+        assert_eq!(m[1]["content"], sum.native_turn.unwrap(), "sent back as it came, signature included");
+        assert_eq!(m[2]["role"], "user");
+        assert_eq!(
+            m[2]["content"],
+            json!([
+                {"type": "tool_result", "tool_use_id": "toolu_01", "content": "Canberra ist die Hauptstadt."},
+                {"type": "tool_result", "tool_use_id": "toolu_02", "content": "Zweites Ergebnis."},
+            ]),
+            "the results of a round share one user turn"
+        );
+
+        // A later question replays the turn without the signed blocks.
+        r.messages[2] = asked.portable();
+        r.tool_choice = None;
+        let v: Value = serde_json::from_slice(&body(&r)).unwrap();
+        assert!(v.get("tool_choice").is_none());
+        assert_eq!(
+            v["messages"][1]["content"],
+            json!([
+                {"type": "text", "text": "Ich suche kurz."},
+                {"type": "tool_use", "id": "toolu_01", "name": "web_search", "input": {"query": "Hauptstadt Australien"}},
+            ])
+        );
+
+        // Without tools in the request, the tool turns stay out.
+        r.tools.clear();
+        r.messages.push(Message::assistant("Canberra."));
+        r.messages.push(Message::user("Und Neuseeland?"));
+        let v: Value = serde_json::from_slice(&body(&r)).unwrap();
+        assert!(v.get("tools").is_none());
+        let roles: Vec<&str> = v["messages"].as_array().unwrap().iter().map(|m| m["role"].as_str().unwrap()).collect();
+        assert_eq!(roles, ["user", "assistant", "user"]);
     }
 
     #[test]

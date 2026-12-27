@@ -73,23 +73,28 @@ pub struct Message {
     pub tool_calls: Vec<ToolCall>,
     /// Tool turns: the call this result answers.
     pub tool_call_id: Option<String>,
+    /// Assistant turns: the content exactly as the service sent it, for services
+    /// that want it back unchanged within the same answer (Anthropic's signed
+    /// thinking blocks before a tool call). Bound to that answer's request, so
+    /// turns kept for later questions drop it ([`Message::portable`]).
+    pub native: Option<serde_json::Value>,
 }
 
 impl Message {
     pub fn text(role: Role, text: impl Into<String>) -> Self {
-        Message { role, parts: vec![Part::Text(text.into())], tool_calls: Vec::new(), tool_call_id: None }
+        Message { role, parts: vec![Part::Text(text.into())], tool_calls: Vec::new(), tool_call_id: None, native: None }
     }
 
     /// The assistant turn that asked for `calls`, with any text it wrote first.
     pub fn assistant_tool_calls(text: impl Into<String>, calls: Vec<ToolCall>) -> Self {
         let text = text.into();
         let parts = if text.is_empty() { Vec::new() } else { vec![Part::Text(text)] };
-        Message { role: Role::Assistant, parts, tool_calls: calls, tool_call_id: None }
+        Message { role: Role::Assistant, parts, tool_calls: calls, tool_call_id: None, native: None }
     }
 
     /// The result of the call `id`.
     pub fn tool_result(id: impl Into<String>, text: impl Into<String>) -> Self {
-        Message { role: Role::Tool, parts: vec![Part::Text(text.into())], tool_calls: Vec::new(), tool_call_id: Some(id.into()) }
+        Message { role: Role::Tool, parts: vec![Part::Text(text.into())], tool_calls: Vec::new(), tool_call_id: Some(id.into()), native: None }
     }
 
     /// The text parts, joined.
@@ -131,7 +136,16 @@ impl Message {
             parts: vec![Part::Text(text.into()), Part::ImageUrl(image_url)],
             tool_calls: Vec::new(),
             tool_call_id: None,
+            native: None,
         }
+    }
+
+    /// The turn as a later question may replay it: without [`native`](Self::native)
+    /// content. Anthropic checks a signed thinking block against the request it
+    /// came from, and a later question's request differs (system prompt, tools).
+    pub fn portable(mut self) -> Self {
+        self.native = None;
+        self
     }
 
     pub fn has_image(&self) -> bool {
@@ -628,6 +642,9 @@ pub struct StreamSummary {
     /// The answer text of this stream: when the model also asked for tools,
     /// it belongs into the assistant turn that carries the calls.
     pub content: String,
+    /// With tool calls, the assistant turn as the service wants it back
+    /// ([`Message::native`]); `None` where the plain fields say everything.
+    pub native_turn: Option<serde_json::Value>,
 }
 
 impl StreamSummary {
