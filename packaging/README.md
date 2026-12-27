@@ -331,9 +331,10 @@ Alles für den angemeldeten Nutzer und ohne Adminrechte, außer dem Zertifikat (
    Copilot-Taste registriert es das Paket nur, wenn das Zertifikat schon vertraut ist (ohne Rückfrage, für das
    Explorer-Kontextmenü), sonst entfernt es ein eigenes; danach richtet es den Explorer-Eintrag ein (Paket oder
    statischer Eintrag, siehe „Explorer-Kontextmenü“),
-5. schreibt `general.autostart`, `hotkeys.copilot_key` und, ohne Copilot-Taste, ein freies
-   Tastenkürzel (`Strg+Alt+Leertaste`, sonst die nächste Alternative aus `DEFAULT_EXTRA_HOTKEYS`;
-   ein vorhandenes bleibt) in `%APPDATA%\Emberwick\config.toml`,
+5. schreibt `general.autostart` und die Tastenkürzel von Assistent und Bildschirmsuche in
+   `%APPDATA%\Emberwick\config.toml`: mit Copilot-Taste diese (halten für den Assistenten, kurz für die
+   Bildschirmsuche), ohne sie ein freies Kürzel (`Strg+Alt+Leertaste`, sonst die nächste Alternative aus
+   `DEFAULT_EXTRA_HOTKEYS`) für beide; vorhandene Kürzel bleiben,
 6. setzt den Autostart `HKCU\…\Run\Emberwick` (derselbe Wert, den `emberwick.exe` selbst schreibt), trägt die
    KI-Laufzeit unter `HKCU\Software\Emberwick\Runtime` ein (`Path` = `emberwick-runtime.exe`, `Pipe`, `Manager` =
    `emberwick-runtime-manager.exe`, die einzige Verwaltung, die Freigaben erteilen darf), registriert den Link

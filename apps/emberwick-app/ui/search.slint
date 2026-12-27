@@ -6,7 +6,7 @@ import { Theme, Glyph } from "@fluent/theme.slint";
 import { Icon, IconButton, InfoBar, Card } from "@fluent/widgets.slint";
 import { SettingsState, SettingsList } from "settings.slint";
 import { NeededModules } from "needs.slint";
-import { FeaturePage, Names, Heading, OpenWith, LauncherWarning } from "features.slint";
+import { FeaturePage, Names, Heading } from "features.slint";
 
 // tone: 0 up to date, 1 sync queued or running, 2 waiting (power, model).
 export struct FolderRow {
@@ -213,8 +213,10 @@ export component SearchPage inherits VerticalLayout {
     FeaturePage {
         title: Names.launcher;
         intro: @tr("Findet Apps, Dateien, Notizen und Fotos von überall: Tastenkürzel drücken, tippen, mit der Eingabetaste öffnen.");
-        open-with: OpenWith.launcher;
-        if OpenWith.launcher-warning != "": LauncherWarning { }
+        SettingsList {
+            padding-top: 12px;
+            rows: SettingsState.launcher-head-rows;
+        }
         HorizontalLayout {
             padding-top: 8px;
             spacing: 8px;

@@ -1363,18 +1363,17 @@ Bibliothek `crates/assist` (`emberwick-assist`); Pille und App nutzen sie beide.
 ### 14.7 Vorausschau
 
 - Eine weitere App (etwa ein Diktat) bekommt denselben Kopf: Schalter, Tastenkürzel, Auslösen.
-- Ein zweites Kürzel je App passt später als Liste in denselben Kopf; die Einstellung wäre dann eine Liste von
-  Kürzeln, das Feld bleibt gleich.
+- Ein zweites Kürzel je App passt als Liste in denselben Kopf (gebaut, siehe 14.11).
 - Weitere Arten des Auslösens (Doppeltippen) wären weitere Werte von „Auslösen“.
 
 ### 14.8 Zuordnung alt → neu
 
 | Alt | Neu | Warum |
 |---|---|---|
-| `hotkeys.copilot_key`, `tap_action`, `hold_action` | `assistant.shortcut`, `circle.shortcut` mit `keys = "Copilot"` und `press` | Kürzel gehören der App |
+| `hotkeys.copilot_key`, `tap_action`, `hold_action` | Einträge in `assistant.shortcuts`, `circle.shortcuts` mit `keys = "copilot"` und `press` | Kürzel gehören der App |
 | `hotkeys.extra_hotkey`, `extra_hotkey_action` | Kürzel der Apps, die es auslöste | ebenso |
 | `hotkeys.hook_fallback` | bleibt, Allgemein › Hintergrund | gilt für die Taste, nicht für eine App |
-| `launcher.hotkey` | `launcher.shortcut` (`press = "tap"`) | einheitlich |
+| `launcher.hotkey` | Eintrag in `launcher.shortcuts` (`press = "tap"`) | einheitlich |
 | `launcher.enabled` | bleibt, Kopf der Schnellsuche | – |
 | – | `assistant.enabled`, `circle.enabled` | neue Schalter |
 | – | `assistant.offline_provider` | neu |
@@ -1408,6 +1407,25 @@ und Bildschirmsuche (kurz) dasselbe.
 2. Köpfe der drei Apps, Allgemein ohne Tastenkürzel, Tray, „Assistent fragen“, Explorer-Eintrag.
 3. `crates/assist`, Verlauf fortsetzen, Verlauf live.
 4. Verbindung testen, Quellen, lokales Modell ohne Internet.
+
+### 14.11 Gebaut (28.12.)
+
+Alle vier Phasen sind gebaut; Schnappschüsse in de/en von Antworten, Bildschirmsuche, Schnellsuche, Allgemein, einem
+Konflikt, der Aufnahme und dem Verlauf mit ausgeschaltetem Assistenten.
+
+- Abweichend von 14.7 ist jedes Kürzel gleich eine Liste (`shortcuts`): die erste Zeile heißt „Tastenkürzel“, jede
+  weitere „Weiteres Tastenkürzel“, darunter „Hinzufügen“. Leere Einträge werden nicht gespeichert; ohne Eintrag
+  bleibt eine leere Zeile zum Aufnehmen.
+- Die Copilot-Taste wählt man während der Aufnahme mit dem Knopf „Copilot-Taste“ (Windows gibt sie keinem Fenster).
+  Solange aufgenommen wird, lässt der Hintergrundprozess die Kürzel durch (`PauseShortcuts`, nach 30 s von selbst
+  wieder an), sonst öffnete Alt+Leertaste die Schnellsuche, statt aufgenommen zu werden.
+- Konflikte (gleiche Tasten und gleiche Art, auch bei ausgeschalteten Apps) stehen rot an beiden Feldern und
+  sperren das Speichern; die Speicherleiste nennt die Seiten. Hinweise am Feld: was die andere Art öffnet, beim
+  Assistenten mit „kurz drücken“ und einer haltenden App, dass Zuhören beim Halten so nicht geht; bei der
+  Copilot-Taste der Weg in die Windows-Einstellungen.
+- „Belegt“ fragt die App nach dem Start, beim Öffnen einer App-Seite und nach dem Speichern je App ab
+  (`QueryShortcuts`); es gilt für die gespeicherten Kürzel.
+- Offen: Doppeltippen (14.7) und eine eigene Seite je weiterer App.
 
 ---
 

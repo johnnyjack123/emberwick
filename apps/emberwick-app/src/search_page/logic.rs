@@ -1,6 +1,6 @@
 //! What the search page shows, from the runtime's answers and the local settings,
 //! without any UI: the folders for the notes and the photo search with their state,
-//! the messages for every outcome, the models and the launcher hotkey. Tests drive it
+//! the messages for every outcome and the models. Tests drive it
 //! with a fake runtime.
 
 use std::path::Path;
@@ -8,7 +8,6 @@ use std::path::Path;
 use emberwick_core::app::{DISPLAY_NAME, RUNTIME_DISPLAY_NAME};
 use emberwick_core::config::Config;
 use emberwick_core::i18n::int;
-use emberwick_core::ipc::HotkeyState;
 use emberwick_core::time::LocalTime;
 use emberwick_core::tr;
 use emberwick_runtime_client::protocol::{code, method};
@@ -658,18 +657,6 @@ pub fn photo_model_state(config: &Config, models_dir: &Path) -> ModelState {
     }
 }
 
-/// A warning when the background process could not register the launcher hotkey.
-pub fn hotkey_warning(hotkey: &str, enabled: bool, state: Option<HotkeyState>) -> String {
-    if !enabled || hotkey.trim().is_empty() || state != Some(HotkeyState::Taken) {
-        return String::new();
-    }
-    tr!(
-        "{keys} ist schon von einem anderen Programm belegt, etwa von PowerToys Run. Bitte ein anderes Kürzel wählen oder es dort freigeben.",
-        "{keys} is already taken by another program, for example PowerToys Run. Please choose another shortcut or free it there.",
-        keys = emberwick_core::hotkey::display(hotkey)
-    )
-}
-
 /// A runtime for `--search-demo` and the snapshots: a few folders in every state,
 /// kept for the life of the process, never a real folder.
 pub mod demo {
@@ -1026,20 +1013,6 @@ mod tests {
         assert!(missing.text.starts_with("Nicht installiert"));
         config.runtime.photos.enabled = false;
         assert_eq!(photo_model_state(&config, dir.path()).state, 2);
-    }
-
-    #[test]
-    fn a_taken_hotkey_is_named() {
-        let _l = scoped(Lang::De);
-        let taken = Some(HotkeyState::Taken);
-        let text = hotkey_warning("Alt+Leertaste", true, taken);
-        assert!(text.starts_with("Alt+Leertaste ist schon"), "{text}");
-        assert!(hotkey_warning("Alt+Leertaste", false, taken).is_empty());
-        assert!(hotkey_warning("", true, taken).is_empty());
-        assert!(hotkey_warning("Alt+Leertaste", true, Some(HotkeyState::Registered)).is_empty());
-        assert!(hotkey_warning("Alt+Leertaste", true, None).is_empty(), "daemon not running");
-        let _l = scoped(Lang::En);
-        assert!(hotkey_warning("Alt+Leertaste", true, taken).starts_with("Alt+Space is already taken"));
     }
 
     #[test]

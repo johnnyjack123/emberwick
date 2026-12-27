@@ -2,12 +2,11 @@
 //! one thread, one hidden window, a tray icon, and nothing loaded that it does not need.
 //!
 //! Everything arrives as a window message: the Copilot key (shell fast path or the
-//! hook fallback), IPC (`WM_COPYDATA`), the tray, hotkeys and timers. The extra
-//! hotkey can stand in for the Copilot key: tap and hold map to the same actions; the
-//! launcher hotkey toggles the search window. The window
-//! procedure only queues [`Event`]s; the loop handles them after dispatch, so the
-//! handlers may freely call APIs that pump messages (menus, cross-process sends)
-//! without re-entering themselves.
+//! hook fallback), IPC (`WM_COPYDATA`), the tray, hotkeys and timers. Each app that is
+//! switched on has its shortcuts; a key shared by two apps opens one on a tap and the
+//! other on a hold (`emberwick_core::shortcut`). The window procedure only queues
+//! [`Event`]s; the loop handles them after dispatch, so the handlers may freely call APIs
+//! that pump messages (menus, cross-process sends) without re-entering themselves.
 
 mod autostart;
 mod copilot;
@@ -20,7 +19,7 @@ mod workers;
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use windows::Win32::Foundation::{
     ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, WAIT_OBJECT_0, WPARAM,
@@ -43,9 +42,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::w;
 
 use emberwick_core::app::{self, WM_COPILOT_KEY};
-use emberwick_core::config::{Config, HotkeyAction, KeyAction};
+use emberwick_core::config::{App, Config};
 use emberwick_core::hotkey::Chord;
-use emberwick_core::ipc::{self, Command, HotkeyState, WorkerMode};
+use emberwick_core::ipc::{self, Command, Taken, WorkerMode};
+use emberwick_core::shortcut::{self, Key, Targets};
 use emberwick_core::{error, info, warn};
 
 use crate::win::{self, OwnedHandle};
@@ -66,11 +66,15 @@ const TIMER_EXIT: usize = 1;
 const TIMER_MEMORY: usize = 2;
 const TIMER_HOLD_POLL: usize = 3;
 const TIMER_HOTKEY_POLL: usize = 4;
+/// Ends a pause the settings forgot to end (closed while recording a shortcut).
+const TIMER_PAUSE: usize = 5;
+const PAUSE_MS: u32 = 30_000;
 const MEMORY_REPORT_MS: u32 = 10_000;
 /// Key release shows up within a frame; the timer is idle outside a hold.
 const HOLD_POLL_MS: u32 = 15;
-const HOTKEY_ID: i32 = 1;
-const LAUNCHER_HOTKEY_ID: i32 = 2;
+/// `RegisterHotKey` ids of the combinations: this plus their index.
+const FIRST_HOTKEY_ID: i32 = 1;
+const MAX_HOTKEYS: i32 = 64;
 /// NIN_SELECT | NINF_KEY: the icon was activated with the keyboard.
 const NIN_KEYSELECT: u32 = NIN_SELECT | 0x1;
 
@@ -86,8 +90,7 @@ enum Event {
     },
     TaskbarCreated,
     Timer(usize),
-    Hotkey,
-    LauncherHotkey,
+    Hotkey(i32),
     /// A question for the assistant (from the launcher).
     Ask(String),
     Wake,
@@ -101,9 +104,14 @@ thread_local! {
 /// Registered message the shell broadcasts when Explorer (and the taskbar) restarts.
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 
-/// How the launcher hotkey is registered ([`HotkeyState::to_result`]); the window
-/// procedure answers the app's query from it without waiting for the event loop.
-static LAUNCHER_HOTKEY: AtomicUsize = AtomicUsize::new(3);
+/// Per app (in the order of [`App::ALL`]): which of its shortcuts another program holds
+/// ([`Taken`]). The window procedure answers the app's query from it without waiting for
+/// the event loop.
+static TAKEN: [AtomicU32; 3] = [const { AtomicU32::new(0) }; 3];
+
+fn app_index(app: App) -> usize {
+    App::ALL.iter().position(|a| *a == app).unwrap_or(0)
+}
 
 fn push(event: Event) {
     EVENTS.with(|q| q.borrow_mut().push_back(event));
@@ -180,9 +188,10 @@ pub fn run(opts: Options) -> i32 {
         workers: workers::Workers::default(),
         hold_target: None,
         hold_watch: None,
-        hotkey: None,
-        hotkey_press: None,
-        launcher_hotkey: None,
+        copilot: Targets::default(),
+        chords: Vec::new(),
+        chord_press: None,
+        paused: false,
         wake: None,
         dev_run: opts.run_for.is_some(),
     };
@@ -249,13 +258,16 @@ struct Daemon {
     hold_target: Option<WorkerMode>,
     /// Physical key state during the current hold (see `held`).
     hold_watch: Option<held::Watch>,
-    /// The registered extra hotkey and its action.
-    hotkey: Option<(Chord, HotkeyAction)>,
-    /// A press of the extra hotkey that is still being told apart (tap or hold),
-    /// or a hold of it that has not ended yet.
-    hotkey_press: Option<HotkeyPress>,
-    /// The registered launcher hotkey.
-    launcher_hotkey: Option<Chord>,
+    /// The apps the Copilot key opens.
+    copilot: Targets,
+    /// The registered combinations and the apps they open.
+    chords: Vec<Bound>,
+    /// A press of a combination that is still being told apart (tap or hold), or a hold
+    /// of it that has not ended yet.
+    chord_press: Option<ChordPress>,
+    /// The settings record a shortcut: combinations are unregistered, the Copilot key
+    /// opens nothing.
+    paused: bool,
     /// The wake word subscription, while it is switched on.
     wake: Option<wake::Listener>,
     /// Started with `--for` (measurements, tests): leaves the autostart value alone,
@@ -263,12 +275,18 @@ struct Daemon {
     dev_run: bool,
 }
 
-/// Keeps chord and action of the press, so a config reload in the middle of a
-/// hold still ends it properly.
-struct HotkeyPress {
+struct Bound {
+    id: i32,
+    chord: Chord,
+    targets: Targets,
+}
+
+/// Keeps chord and targets of the press, so a config reload in the middle of a hold
+/// still ends it properly.
+struct ChordPress {
     press: press::Press,
     chord: Chord,
-    action: HotkeyAction,
+    targets: Targets,
 }
 
 impl Daemon {
@@ -313,7 +331,8 @@ impl Daemon {
         match event {
             Event::Command { cmd, sender, via } => self.on_command(cmd, sender, via),
             Event::TrayMenu { x, y } => {
-                let cmd = match tray::show_menu(self.hwnd, x, y) {
+                let (circle, assist) = (self.config.circle.enabled, self.config.assistant.enabled);
+                let cmd = match tray::show_menu(self.hwnd, x, y, circle, assist) {
                     Some(tray::MenuChoice::Circle) => Command::OpenCircle,
                     Some(tray::MenuChoice::Assist) => Command::OpenAssist,
                     Some(tray::MenuChoice::App) => Command::ShowApp,
@@ -339,12 +358,14 @@ impl Daemon {
             }
             Event::Timer(TIMER_HOLD_POLL) => self.poll_hold(),
             Event::Timer(TIMER_HOTKEY_POLL) => self.poll_hotkey(),
+            Event::Timer(TIMER_PAUSE) => {
+                info!("Aufnahme eines Tastenkürzels nicht beendet, Tastenkürzel wieder aktiv");
+                self.resume();
+            }
             Event::Timer(_) => {}
-            Event::Hotkey => self.on_hotkey(),
-            Event::LauncherHotkey => {
-                if self.launcher_hotkey.is_some() {
-                    self.trigger(WorkerMode::Launcher, Command::OpenLauncher, Via::Hotkey);
-                }
+            Event::Hotkey(id) => self.on_hotkey(id),
+            Event::Ask(_) if !self.config.assistant.enabled => {
+                info!("Frage verworfen: der Assistent ist ausgeschaltet");
             }
             Event::Ask(text) => {
                 info!("Frage an den Assistenten ({} Zeichen)", text.chars().count());
@@ -352,7 +373,11 @@ impl Daemon {
                 let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
                 self.workers.ask(text, self.hwnd);
             }
-            Event::Wake => self.trigger(WorkerMode::Assist, Command::OpenAssist, Via::Wake),
+            Event::Wake => {
+                if self.config.assistant.enabled {
+                    self.trigger(WorkerMode::Assist, Command::OpenAssist, Via::Wake);
+                }
+            }
             Event::EndSession => self.shutdown(),
         }
     }
@@ -363,19 +388,39 @@ impl Daemon {
             cmd,
             Command::CopilotTap | Command::CopilotHoldStart | Command::CopilotHoldStop
         );
-        if copilot && !self.config.hotkeys.copilot_key {
-            info!("Copilot-Taste ist in den Einstellungen ausgeschaltet");
+        // A stop still ends a hold that began before the pause or the change.
+        if copilot && cmd != Command::CopilotHoldStop {
+            if self.paused {
+                info!("Copilot-Taste ignoriert: ein Tastenkürzel wird aufgenommen");
+                return;
+            }
+            if self.copilot == Targets::default() {
+                info!("Copilot-Taste ignoriert: keine eingeschaltete App nutzt sie");
+                return;
+            }
+        }
+        let opens = match cmd {
+            Command::OpenCircle => Some(App::Circle),
+            Command::OpenAssist | Command::AskAbout => Some(App::Assistant),
+            Command::OpenLauncher => Some(App::Launcher),
+            _ => None,
+        };
+        if let Some(app) = opens
+            && !self.config.enabled(app)
+        {
+            let name = app.name().of(emberwick_core::i18n::Lang::De);
+            info!("{cmd:?} ignoriert: {name} ist ausgeschaltet");
             return;
         }
         match cmd {
-            Command::CopilotTap => self.key_tap(),
+            Command::CopilotTap => self.tap(self.copilot, Via::Tap),
             Command::CopilotHoldStart => {
                 let keys = held::Keys::now();
                 info!("Halten beginnt, gedrückt: {keys}");
                 self.hold_watch = Some(held::Watch::start(keys));
                 // SAFETY: own window; replaces a running timer with the same id.
                 unsafe { SetTimer(Some(self.hwnd), TIMER_HOLD_POLL, HOLD_POLL_MS, None) };
-                self.start_hold(self.config.hotkeys.hold_action);
+                self.hold(self.copilot, Via::Hold);
             }
             Command::CopilotHoldStop => {
                 let keys = held::Keys::now();
@@ -394,7 +439,9 @@ impl Daemon {
             Command::OpenAssist | Command::AskAbout => self.trigger(WorkerMode::Assist, cmd, via),
             Command::OpenLauncher => self.trigger(WorkerMode::Launcher, cmd, via),
             // Answered in the window procedure.
-            Command::QueryLauncherHotkey => {}
+            Command::QueryShortcuts(_) => {}
+            Command::PauseShortcuts => self.pause(),
+            Command::ResumeShortcuts => self.resume(),
             Command::ConfigChanged => self.reload_config(),
             Command::ShowApp => workers::launch_client(),
             Command::Quit => self.quit(),
@@ -438,18 +485,33 @@ impl Daemon {
         self.release_hold();
     }
 
-    /// A tap of the Copilot key, or of the extra hotkey acting like it.
-    fn key_tap(&mut self) {
-        if let Some(mode) = mode_for(self.config.hotkeys.tap_action) {
-            self.trigger(mode, Command::CopilotTap, Via::Tap);
+    /// Opens `app` for a press that has no hold of its own: the assistant like a tap of
+    /// the Copilot key (a second one closes it), the others with their open command.
+    fn open(&mut self, app: App, via: Via) {
+        match app {
+            App::Assistant => self.trigger(WorkerMode::Assist, Command::CopilotTap, via),
+            App::Circle => self.trigger(WorkerMode::Circle, Command::OpenCircle, via),
+            App::Launcher => self.trigger(WorkerMode::Launcher, Command::OpenLauncher, via),
         }
     }
 
-    /// Starts the hold action; the worker gets the stop on release.
-    fn start_hold(&mut self, action: KeyAction) {
-        self.hold_target = mode_for(action);
-        if let Some(mode) = self.hold_target {
-            self.trigger(mode, Command::CopilotHoldStart, Via::Hold);
+    fn tap(&mut self, targets: Targets, via: Via) {
+        if let Some(app) = targets.on_tap() {
+            self.open(app, via);
+        }
+    }
+
+    /// The assistant listens until the key is released and gets the stop; the other apps
+    /// just open.
+    fn hold(&mut self, targets: Targets, via: Via) {
+        self.hold_target = None;
+        match targets.on_hold() {
+            Some(App::Assistant) => {
+                self.hold_target = Some(WorkerMode::Assist);
+                self.trigger(WorkerMode::Assist, Command::CopilotHoldStart, Via::Hold);
+            }
+            Some(app) => self.open(app, via),
+            None => {}
         }
     }
 
@@ -462,38 +524,44 @@ impl Daemon {
         }
     }
 
-    fn on_hotkey(&mut self) {
-        let Some((chord, action)) = self.hotkey else {
+    fn on_hotkey(&mut self, id: i32) {
+        if self.paused {
+            return;
+        }
+        let Some((chord, targets)) = self
+            .chords
+            .iter()
+            .find(|b| b.id == id)
+            .map(|b| (b.chord, b.targets))
+        else {
             return;
         };
-        match action {
-            HotkeyAction::None => {}
-            // The screen search does the same for tap and hold, so it need not wait.
-            HotkeyAction::Circle => {
-                self.trigger(WorkerMode::Circle, Command::OpenCircle, Via::Hotkey)
-            }
-            HotkeyAction::Assistant | HotkeyAction::LikeCopilot => {
-                if self.hotkey_press.is_some() {
-                    return;
-                }
-                self.hotkey_press = Some(HotkeyPress {
-                    press: press::Press::start(),
-                    chord,
-                    action,
-                });
-                // SAFETY: own window; replaces a running timer with the same id.
-                unsafe { SetTimer(Some(self.hwnd), TIMER_HOTKEY_POLL, HOLD_POLL_MS, None) };
-            }
+        // Screen search and quick search do the same for tap and hold: no need to wait.
+        if let Some(app) = targets.single()
+            && app != App::Assistant
+        {
+            self.open(app, Via::Hotkey);
+            return;
         }
+        if self.chord_press.is_some() {
+            return;
+        }
+        self.chord_press = Some(ChordPress {
+            press: press::Press::start(),
+            chord,
+            targets,
+        });
+        // SAFETY: own window; replaces a running timer with the same id.
+        unsafe { SetTimer(Some(self.hwnd), TIMER_HOTKEY_POLL, HOLD_POLL_MS, None) };
     }
 
     fn poll_hotkey(&mut self) {
-        let Some(p) = self.hotkey_press.as_mut() else {
+        let Some(p) = self.chord_press.as_mut() else {
             // SAFETY: own timer.
             let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_HOTKEY_POLL) };
             return;
         };
-        let (chord, action) = (p.chord, p.action);
+        let (chord, targets) = (p.chord, p.targets);
         let step = p.press.on_poll(press::key_down(chord.vk));
         let elapsed = p.press.elapsed_ms();
         match step {
@@ -501,22 +569,11 @@ impl Daemon {
             press::Step::Tap => {
                 self.stop_hotkey_poll();
                 info!("Tastenkürzel {chord} getippt ({elapsed} ms)");
-                match action {
-                    HotkeyAction::LikeCopilot => self.key_tap(),
-                    HotkeyAction::Assistant => {
-                        self.trigger(WorkerMode::Assist, Command::OpenAssist, Via::Hotkey)
-                    }
-                    HotkeyAction::Circle | HotkeyAction::None => {}
-                }
+                self.tap(targets, Via::Hotkey);
             }
             press::Step::HoldStart => {
                 info!("Tastenkürzel {chord} gehalten: Halten beginnt");
-                let hold = match action {
-                    HotkeyAction::LikeCopilot => self.config.hotkeys.hold_action,
-                    HotkeyAction::Assistant => KeyAction::Assistant,
-                    HotkeyAction::Circle | HotkeyAction::None => KeyAction::None,
-                };
-                self.start_hold(hold);
+                self.hold(targets, Via::Hotkey);
             }
             press::Step::HoldEnd(why) => {
                 self.stop_hotkey_poll();
@@ -527,7 +584,7 @@ impl Daemon {
     }
 
     fn stop_hotkey_poll(&mut self) {
-        self.hotkey_press = None;
+        self.chord_press = None;
         // SAFETY: own timer.
         let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_HOTKEY_POLL) };
     }
@@ -553,10 +610,15 @@ impl Daemon {
         info!("Einstellungen neu geladen");
     }
 
-    /// Brings hook, hotkey and autostart in line with the config.
+    /// Brings hook, shortcuts, wake word and autostart in line with the config.
     fn apply_config(&mut self) {
-        let keys = self.config.hotkeys.clone();
-        let want_hook = keys.copilot_key && keys.hook_fallback;
+        let keys = shortcut::keymap(&self.config);
+        self.copilot = keys
+            .iter()
+            .find(|(k, _)| *k == Key::Copilot)
+            .map(|(_, t)| *t)
+            .unwrap_or_default();
+        let want_hook = self.copilot != Targets::default() && self.config.hotkeys.hook_fallback;
         if want_hook && !hook::installed() {
             match hook::install(self.hwnd) {
                 Ok(()) => info!("Tastatur-Hook für die Copilot-Taste aktiv"),
@@ -567,81 +629,91 @@ impl Daemon {
             info!("Tastatur-Hook entfernt");
         }
 
-        self.unregister_hotkey();
-        let text = keys.extra_hotkey.trim();
-        if !text.is_empty() && keys.extra_hotkey_action != HotkeyAction::None {
-            match Chord::parse(text) {
-                Ok(chord) => {
-                    // SAFETY: own window; MOD_NOREPEAT stops auto-repeat from re-triggering.
-                    let mods = HOT_KEY_MODIFIERS(chord.modifiers) | MOD_NOREPEAT;
-                    match unsafe { RegisterHotKey(Some(self.hwnd), HOTKEY_ID, mods, chord.vk) } {
-                        Ok(()) => {
-                            info!("Tastenkürzel {chord} aktiv");
-                            self.hotkey = Some((chord, keys.extra_hotkey_action));
-                        }
-                        Err(e) => warn!("Tastenkürzel {chord} ist bereits belegt: {e}"),
-                    }
-                }
-                Err(e) => warn!("Tastenkürzel ungültig: {e}"),
-            }
+        self.unregister_chords();
+        if !self.paused {
+            self.register_chords();
         }
-
-        self.register_launcher_hotkey();
         if !self.dev_run {
             autostart::sync(self.config.general.autostart);
         }
 
-        let same = self
-            .wake
-            .as_ref()
-            .is_some_and(|w| w.matches(&self.config.wakeword));
+        // Off means nothing listens for the assistant, the microphone included.
+        let mut wake = self.config.wakeword.clone();
+        wake.enabled &= self.config.assistant.enabled;
+        let same = self.wake.as_ref().is_some_and(|w| w.matches(&wake));
         if !same {
             self.wake = None;
-            self.wake = wake::Listener::start(&self.config.wakeword, self.hwnd, WM_WAKE);
+            self.wake = wake::Listener::start(&wake, self.hwnd, WM_WAKE);
         }
     }
 
-    /// After the extra hotkey, which keeps its combination if both are the same.
-    fn register_launcher_hotkey(&mut self) {
-        let l = &self.config.launcher;
-        let state = if !l.enabled || l.hotkey.trim().is_empty() {
-            HotkeyState::Off
-        } else {
-            match Chord::parse(l.hotkey.trim()) {
-                Ok(chord) => {
-                    let mods = HOT_KEY_MODIFIERS(chord.modifiers) | MOD_NOREPEAT;
-                    // SAFETY: own window.
-                    match unsafe { RegisterHotKey(Some(self.hwnd), LAUNCHER_HOTKEY_ID, mods, chord.vk) } {
-                        Ok(()) => {
-                            info!("Launcher auf {chord} aktiv");
-                            self.launcher_hotkey = Some(chord);
-                            HotkeyState::Registered
-                        }
-                        Err(e) => {
-                            warn!("Launcher-Tastenkürzel {chord} ist bereits belegt: {e}");
-                            HotkeyState::Taken
-                        }
-                    }
+    /// Registers every combination of the apps that are switched on, once per combination,
+    /// and notes which of their entries another program holds.
+    fn register_chords(&mut self) {
+        let mut taken: Vec<Chord> = Vec::new();
+        for (key, targets) in shortcut::keymap(&self.config) {
+            let Key::Chord(chord) = key else {
+                continue;
+            };
+            let id = FIRST_HOTKEY_ID + self.chords.len() as i32 + taken.len() as i32;
+            if id >= FIRST_HOTKEY_ID + MAX_HOTKEYS {
+                warn!("Zu viele Tastenkürzel, {chord} wird nicht registriert");
+                continue;
+            }
+            // MOD_NOREPEAT stops auto-repeat from re-triggering.
+            let mods = HOT_KEY_MODIFIERS(chord.modifiers) | MOD_NOREPEAT;
+            // SAFETY: own window.
+            match unsafe { RegisterHotKey(Some(self.hwnd), id, mods, chord.vk) } {
+                Ok(()) => {
+                    info!("Tastenkürzel {chord} aktiv ({targets:?})");
+                    self.chords.push(Bound { id, chord, targets });
                 }
                 Err(e) => {
-                    warn!("Launcher-Tastenkürzel ungültig: {e}");
-                    HotkeyState::Off
+                    warn!("Tastenkürzel {chord} ist bereits belegt: {e}");
+                    taken.push(chord);
                 }
             }
-        };
-        LAUNCHER_HOTKEY.store(state.to_result(), Ordering::Relaxed);
+        }
+        for app in App::ALL {
+            let mut mask = 0u32;
+            if self.config.enabled(app) {
+                for (i, s) in self.config.shortcuts(app).iter().enumerate().take(32) {
+                    if matches!(Key::of(s), Some(Key::Chord(c)) if taken.contains(&c)) {
+                        mask |= 1 << i;
+                    }
+                }
+            }
+            TAKEN[app_index(app)].store(mask, Ordering::Relaxed);
+        }
     }
 
-    fn unregister_hotkey(&mut self) {
-        if self.hotkey.take().is_some() {
+    /// Keeps what [`TAKEN`] says: a pause does not free a combination of another program.
+    fn unregister_chords(&mut self) {
+        for b in self.chords.drain(..) {
             // SAFETY: registered on this window above.
-            let _ = unsafe { UnregisterHotKey(Some(self.hwnd), HOTKEY_ID) };
+            let _ = unsafe { UnregisterHotKey(Some(self.hwnd), b.id) };
         }
-        if self.launcher_hotkey.take().is_some() {
-            // SAFETY: registered on this window above.
-            let _ = unsafe { UnregisterHotKey(Some(self.hwnd), LAUNCHER_HOTKEY_ID) };
+    }
+
+    fn pause(&mut self) {
+        if !self.paused {
+            info!("Tastenkürzel pausiert: die Einstellungen nehmen eines auf");
         }
-        LAUNCHER_HOTKEY.store(HotkeyState::Off.to_result(), Ordering::Relaxed);
+        self.paused = true;
+        self.unregister_chords();
+        // SAFETY: own window; a second pause restarts the timer.
+        unsafe { SetTimer(Some(self.hwnd), TIMER_PAUSE, PAUSE_MS, None) };
+    }
+
+    fn resume(&mut self) {
+        // SAFETY: own timer.
+        let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_PAUSE) };
+        if !std::mem::replace(&mut self.paused, false) {
+            return;
+        }
+        info!("Tastenkürzel wieder aktiv");
+        self.unregister_chords();
+        self.register_chords();
     }
 
     fn quit(&mut self) {
@@ -656,7 +728,7 @@ impl Daemon {
         if hook::installed() {
             hook::uninstall();
         }
-        self.unregister_hotkey();
+        self.unregister_chords();
         self.wake = None;
     }
 }
@@ -684,14 +756,6 @@ fn end_reason(lparam: LPARAM) -> String {
     format!("{}, lParam {:#x}", parts.join(", "), lparam.0)
 }
 
-fn mode_for(action: KeyAction) -> Option<WorkerMode> {
-    match action {
-        KeyAction::Assistant => Some(WorkerMode::Assist),
-        KeyAction::Circle => Some(WorkerMode::Circle),
-        KeyAction::None => None,
-    }
-}
-
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         WM_COPILOT_KEY => {
@@ -713,7 +777,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             // SAFETY: lparam belongs to the WM_COPYDATA being handled.
             let sender = (wparam.0 != 0).then_some(HWND(wparam.0 as *mut _));
             match unsafe { ipc::decode_copydata(lparam) } {
-                Some(Command::QueryLauncherHotkey) => LRESULT(LAUNCHER_HOTKEY.load(Ordering::Relaxed) as isize),
+                Some(Command::QueryShortcuts(app)) => {
+                    let taken = Taken(TAKEN[app_index(app)].load(Ordering::Relaxed));
+                    LRESULT(taken.to_result() as isize)
+                }
                 Some(cmd) => {
                     push(Event::Command {
                         cmd,
@@ -742,10 +809,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             LRESULT(0)
         }
         WM_HOTKEY => {
-            match wparam.0 as i32 {
-                HOTKEY_ID => push(Event::Hotkey),
-                LAUNCHER_HOTKEY_ID => push(Event::LauncherHotkey),
-                _ => {}
+            let id = wparam.0 as i32;
+            if (FIRST_HOTKEY_ID..FIRST_HOTKEY_ID + MAX_HOTKEYS).contains(&id) {
+                push(Event::Hotkey(id));
             }
             LRESULT(0)
         }

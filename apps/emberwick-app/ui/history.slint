@@ -6,7 +6,7 @@ import { Theme, Glyph } from "@fluent/theme.slint";
 import { Icon, IconButton, InfoBar } from "@fluent/widgets.slint";
 import { MarkdownView, MdBlock } from "markdown.slint";
 import { SettingsState, SettingsList, SaveBar } from "settings.slint";
-import { Names, PageHeading } from "features.slint";
+import { Names, PageHeading, AppsState, AssistantOffBar } from "features.slint";
 
 // kind: 0 date header, 1 conversation, 2 "load more".
 export struct ConvRow {
@@ -246,6 +246,14 @@ export component HistoryPage inherits VerticalLayout {
                 height: 36px;
                 clicked => { HistoryState.clear-all(); }
             }
+        }
+    }
+    if AppsState.assistant-off: VerticalLayout {
+        padding-left: 24px;
+        padding-right: 24px;
+        padding-bottom: 12px;
+        AssistantOffBar {
+            padding-top: 0;
         }
     }
     if HistoryState.settings-open: VerticalLayout {

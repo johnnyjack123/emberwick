@@ -143,7 +143,8 @@ fn load_icon() -> HICON {
 }
 
 /// Shows the context menu at the given point and returns the choice.
-pub fn show_menu(hwnd: HWND, x: i32, y: i32) -> Option<MenuChoice> {
+/// `circle` and `assist`: whether those apps are switched on; an app that is off has no entry.
+pub fn show_menu(hwnd: HWND, x: i32, y: i32, circle: bool, assist: bool) -> Option<MenuChoice> {
     static DARK_MENUS: Once = Once::new();
     DARK_MENUS.call_once(allow_dark_menus);
 
@@ -158,8 +159,12 @@ pub fn show_menu(hwnd: HWND, x: i32, y: i32) -> Option<MenuChoice> {
     // the item texts outlive it.
     unsafe {
         let menu = CreatePopupMenu().ok()?;
-        let _ = AppendMenuW(menu, MF_STRING, ID_CIRCLE, &items[0]);
-        let _ = AppendMenuW(menu, MF_STRING, ID_ASSIST, &items[1]);
+        if circle {
+            let _ = AppendMenuW(menu, MF_STRING, ID_CIRCLE, &items[0]);
+        }
+        if assist {
+            let _ = AppendMenuW(menu, MF_STRING, ID_ASSIST, &items[1]);
+        }
         let _ = AppendMenuW(menu, MF_STRING, ID_APP, &items[2]);
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(menu, MF_STRING, ID_QUIT, &items[3]);

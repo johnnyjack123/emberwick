@@ -16,13 +16,12 @@ use std::time::Duration;
 
 use emberwick_core::app;
 use emberwick_core::config::Config;
-use emberwick_core::ipc::{self, Command, HotkeyState};
 use emberwick_core::tr;
 use emberwick_fluent::rows;
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, VecModel};
 
 use crate::ui::{self, Severity};
-use crate::{AppWindow, FolderRow, OpenWith, SearchState};
+use crate::{AppWindow, FolderRow, SearchState};
 use logic::{Failure, Folder, Kind, Op, Runtime};
 
 
@@ -102,11 +101,10 @@ pub fn init(ui: &AppWindow, demo: bool) {
     state.on_reload(move || load(&w.unwrap()));
 }
 
-/// Schnellsuche became visible: list the folders, check the models and the hotkey.
+/// Schnellsuche became visible: list the folders and check the models.
 pub fn page_shown(ui: &AppWindow) {
     with(|c| c.visible = true);
     show_model(ui);
-    refresh_hotkey(ui, Duration::ZERO);
     load(ui);
 }
 
@@ -131,14 +129,11 @@ fn close(link: &Link) {
 pub fn relabel(ui: &AppWindow) {
     show_rows();
     show_model(ui);
-    refresh_hotkey(ui, Duration::ZERO);
 }
 
-/// After the settings were saved: the background process registers the hotkey anew.
+/// After the settings were saved: the models may have been switched on or off.
 pub fn config_saved(ui: &AppWindow) {
     show_model(ui);
-    // The daemon applies the settings after it has answered `ConfigChanged`.
-    refresh_hotkey(ui, Duration::from_millis(600));
 }
 
 /// Opens a connection: the runtime, started if needed, or the demo.
@@ -275,33 +270,6 @@ fn show_model(ui: &AppWindow) {
     state.set_photo_model_name(p.name.into());
     state.set_photo_model_status(p.text.into());
     state.set_photo_model_state(p.state);
-}
-
-/// Allgemein became visible: its shortcuts say whether the launcher's is taken.
-pub fn hotkey_shown(ui: &AppWindow) {
-    refresh_hotkey(ui, Duration::ZERO);
-}
-
-/// Asks the background process how it registered the launcher hotkey.
-fn refresh_hotkey(ui: &AppWindow, after: Duration) {
-    let demo = with(|c| c.demo).unwrap_or(false);
-    let weak = ui.as_weak();
-    std::thread::spawn(move || {
-        std::thread::sleep(after);
-        let answer = if demo {
-            Some(HotkeyState::Taken)
-        } else {
-            ipc::find_daemon()
-                .and_then(|hwnd| ipc::query(hwnd, None, Command::QueryLauncherHotkey).ok())
-                .and_then(HotkeyState::from_result)
-        };
-        let _ = weak.upgrade_in_event_loop(move |ui| {
-            // The saved settings: the daemon registers those, not unsaved edits.
-            let launcher = Config::load().config.launcher;
-            let text = logic::hotkey_warning(&launcher.hotkey, launcher.enabled, answer);
-            ui.global::<OpenWith>().set_launcher_warning(text.into());
-        });
-    });
 }
 
 fn add_folder(ui: &AppWindow, kind: Kind) {

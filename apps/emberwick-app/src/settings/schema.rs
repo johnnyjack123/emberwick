@@ -1,6 +1,7 @@
 //! The settings page's field list, derived from the config source (see `build.rs`)
 //! plus the hand-written refinements in [`super::overrides`], in the current language.
 
+use emberwick_core::config::App;
 use emberwick_core::i18n::{Lang, Text};
 
 use super::overrides::{self, Control};
@@ -82,6 +83,10 @@ pub enum Item {
     LocalModel,
     /// "Verbindung testen" below the search engine's fields.
     WebTest,
+    /// An app's shortcuts: a row per entry, then "Weiteres Tastenkürzel".
+    Shortcuts(App),
+    /// Below the assistant's shortcuts: what the wake word does, with a link to its page.
+    WakeLine,
 }
 
 pub fn find_struct(name: &str) -> Option<&'static StructDef> {
@@ -149,6 +154,16 @@ fn push_fields(def: &StructDef, prefix: &str, out: &mut Vec<Item>) {
             });
             out.push(Item::ApiKey(KeyCard::Provider));
             push_fields(entry, PROVIDER, out);
+            continue;
+        }
+        if let Some(app) = App::ALL
+            .into_iter()
+            .find(|a| path == format!("{}.shortcuts", a.section()))
+        {
+            out.push(Item::Shortcuts(app));
+            if app == App::Assistant {
+                out.push(Item::WakeLine);
+            }
             continue;
         }
         if let Some(nested) = find_struct(f.ty) {
@@ -322,7 +337,6 @@ mod tests {
                 Control::Number { .. } => value.is_integer(),
                 Control::Choice(_)
                 | Control::Text { .. }
-                | Control::Hotkey
                 | Control::Model { .. }
                 | Control::Language
                 | Control::Price
@@ -370,8 +384,15 @@ mod tests {
         }
         let mut all = Vec::new();
         walk("", &table, &mut all);
+        let items = items();
+        let listed = |path: &str| {
+            items.iter().any(|i| {
+                matches!(i, Item::Shortcuts(app) if path.starts_with(&format!("{}.shortcuts.", app.section())))
+            })
+        };
         for path in all.iter().filter(|p| p.contains('.')) {
             let hidden = overrides::field(path).hidden
+                || listed(path)
                 || OWN_PAGE.iter().any(|s| path.starts_with(&format!("{s}.")));
             assert!(
                 hidden || paths.contains(path),
@@ -392,20 +413,11 @@ mod tests {
                 "{name}: labels from emberwick_core::config::choice_options"
             );
         }
-        check(
-            "KeyAction",
-            config::KeyAction::ALL,
-            config::KeyAction::as_str,
-        );
+        check("Press", config::Press::ALL, config::Press::as_str);
         check(
             "AiService",
             config::AiService::ALL,
             config::AiService::as_str,
-        );
-        check(
-            "HotkeyAction",
-            config::HotkeyAction::ALL,
-            config::HotkeyAction::as_str,
         );
         check(
             "ReasoningEffort",
@@ -479,7 +491,7 @@ mod tests {
             config::SearxngAuth::ALL,
             config::SearxngAuth::as_str,
         );
-        assert_eq!(CHOICES.len(), 19, "a new choice needs a check here");
+        assert_eq!(CHOICES.len(), 18, "a new choice needs a check here");
     }
 
     #[test]
@@ -527,7 +539,12 @@ mod tests {
             Item::Section { title, help, .. } => (title.clone(), help.clone()),
             Item::SubSection { title, .. } => (title.clone(), String::new()),
             Item::Field(f) => (f.label.clone(), f.help.clone()),
-            Item::ApiKey(_) | Item::Providers | Item::LocalModel | Item::WebTest => (String::new(), String::new()),
+            Item::ApiKey(_)
+            | Item::Providers
+            | Item::LocalModel
+            | Item::WebTest
+            | Item::Shortcuts(_)
+            | Item::WakeLine => (String::new(), String::new()),
         };
         let mut same = Vec::new();
         for (d, e) in de.iter().zip(&en) {

@@ -6,7 +6,8 @@ use std::thread::JoinHandle;
 use windows::Win32::Foundation::HWND;
 
 use emberwick_core::app::DISPLAY_NAME;
-use emberwick_core::config::{Config, HotkeyAction, KeyAction};
+use emberwick_core::config::{App, Config};
+use emberwick_core::shortcut::{self, Key};
 use emberwick_core::{info, tr, warn};
 use emberwick_models::Package;
 use emberwick_setup::names;
@@ -460,10 +461,10 @@ impl Wizard {
                 }
                 if let Some(chord) = &out.hotkey {
                     lines.push(tr!(
-                        "Dein Tastenkürzel ist {chord}: {effect}. Ändern kannst du es in der App unter Tastenkürzel.",
-                        "Your shortcut is {chord}: {effect}. You can change it in the app under Keyboard shortcuts.",
+                        "Dein Tastenkürzel ist {chord}: {effect}. Ändern kannst du es in der App, auf der Seite der jeweiligen App.",
+                        "Your shortcut is {chord}: {effect}. You can change it in the app, on each app's page.",
                         chord = emberwick_core::hotkey::display(chord),
-                        effect = hotkey_effect(&config)
+                        effect = hotkey_effect(&config, chord)
                     ));
                 }
                 if out.explorer.new {
@@ -771,25 +772,43 @@ fn log_line() -> Option<String> {
 }
 
 /// What a key does, as the end of a sentence.
-fn effect(action: KeyAction, hold: bool) -> Option<&'static str> {
-    match action {
-        KeyAction::None => None,
-        KeyAction::Circle => Some(tr!("startet die Bildschirmsuche", "starts screen search")),
+fn effect(app: App, hold: bool) -> &'static str {
+    match app {
+        App::Circle => tr!("startet die Bildschirmsuche", "starts screen search"),
         // Holding starts push-to-talk (see assist/mod.rs).
-        KeyAction::Assistant if hold => Some(tr!(
+        App::Assistant if hold => tr!(
             "öffnet den Assistenten, der zuhört, solange du hältst",
             "opens the assistant, which listens until you let go"
-        )),
-        KeyAction::Assistant => Some(tr!("öffnet den Assistenten", "opens the assistant")),
+        ),
+        App::Assistant => tr!("öffnet den Assistenten", "opens the assistant"),
+        App::Launcher => tr!("öffnet die Schnellsuche", "opens the quick search"),
     }
 }
 
-fn like_copilot(c: &Config) -> String {
+/// What `key` does with these settings: an app alone on it gets tap and hold.
+fn key_effect(c: &Config, key: Key) -> String {
+    let targets = shortcut::keymap(c)
+        .into_iter()
+        .find(|(k, _)| *k == key)
+        .map(|(_, t)| t)
+        .unwrap_or_default();
+    if let Some(app) = targets.single() {
+        return match app {
+            App::Assistant => tr!(
+                "öffnet den Assistenten, gehalten hört er zu, solange du hältst",
+                "opens the assistant; held, it listens until you let go"
+            )
+            .into(),
+            other => effect(other, false).into(),
+        };
+    }
     let parts: Vec<String> = [
-        effect(c.hotkeys.tap_action, false)
-            .map(|e| tr!("kurz drücken {e}", "a short press {e}", e = e)),
-        effect(c.hotkeys.hold_action, true)
-            .map(|e| tr!("gedrückt halten {e}", "pressing and holding {e}", e = e)),
+        targets
+            .tap
+            .map(|a| tr!("kurz drücken {e}", "a short press {e}", e = effect(a, false))),
+        targets
+            .hold
+            .map(|a| tr!("gedrückt halten {e}", "pressing and holding {e}", e = effect(a, true))),
     ]
     .into_iter()
     .flatten()
@@ -801,14 +820,17 @@ fn like_copilot(c: &Config) -> String {
     }
 }
 
-fn hotkey_effect(c: &Config) -> String {
-    match c.hotkeys.extra_hotkey_action {
-        HotkeyAction::LikeCopilot => like_copilot(c),
-        HotkeyAction::Assistant => effect(KeyAction::Assistant, false)
-            .unwrap_or_default()
-            .into(),
-        HotkeyAction::Circle => effect(KeyAction::Circle, false).unwrap_or_default().into(),
-        HotkeyAction::None => tr!("derzeit ohne Aktion", "currently does nothing").into(),
+/// What the Copilot key will do once the setup gave it to the apps.
+fn like_copilot(c: &Config) -> String {
+    let mut c = c.clone();
+    crate::install::apply_trigger(&mut c, true, || None);
+    key_effect(&c, Key::Copilot)
+}
+
+fn hotkey_effect(c: &Config, chord: &str) -> String {
+    match emberwick_core::hotkey::Chord::parse(chord) {
+        Ok(chord) => key_effect(c, Key::Chord(chord)),
+        Err(_) => tr!("derzeit ohne Aktion", "currently does nothing").into(),
     }
 }
 
@@ -874,12 +896,21 @@ mod tests {
                  which listens until you let go."
             );
         }
-        c.hotkeys.hold_action = KeyAction::None;
+        // Alone on the key, the screen search opens on any press.
+        c.assistant.shortcuts.clear();
+        c.circle.shortcuts = vec![emberwick_core::config::Shortcut::copilot(emberwick_core::config::Press::Tap)];
+        assert_eq!(capitalize(&like_copilot(&c)), "Startet die Bildschirmsuche.");
+        let mut chord = Config::default();
+        crate::install::apply_trigger(&mut chord, false, || Some("Strg+Alt+K".into()));
         assert_eq!(
-            capitalize(&like_copilot(&c)),
-            "Kurz drücken startet die Bildschirmsuche."
+            hotkey_effect(&chord, "Strg+Alt+K"),
+            "kurz drücken startet die Bildschirmsuche, gedrückt halten öffnet den Assistenten, \
+             der zuhört, solange du hältst"
         );
-        c.hotkeys.extra_hotkey_action = HotkeyAction::Assistant;
-        assert_eq!(hotkey_effect(&c), "öffnet den Assistenten");
+        chord.circle.enabled = false;
+        assert_eq!(
+            hotkey_effect(&chord, "Strg+Alt+K"),
+            "öffnet den Assistenten, gehalten hört er zu, solange du hältst"
+        );
     }
 }

@@ -9,15 +9,16 @@ pub mod schema;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use emberwick_core::config::{Assistant, Config, Theme};
+use emberwick_core::config::{App, Assistant, Config, Press, Shortcut, Theme};
 use emberwick_core::i18n::{self, Lang, Text};
-use emberwick_core::ipc::{self, Command, IpcError};
+use emberwick_core::ipc::{self, Command, IpcError, Taken};
+use emberwick_core::shortcut::Key;
 use emberwick_core::tr;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::catalog::Catalog;
 use crate::ui::{self, Severity};
-use crate::{AppWindow, ListEntry, ModelRow, SettingRow, SettingsState};
+use crate::{AppWindow, AppsState, ListEntry, ModelRow, SettingRow, SettingsState};
 use form::{Form, ModelInfo, NewProvider, Voices};
 use layout::Block;
 use overrides::Control;
@@ -39,6 +40,9 @@ struct Ctl {
     /// "Verbindung testen": running, and what the last test said (text, note kind).
     web_testing: bool,
     web_test: Option<(String, i32)>,
+    /// Per app: the saved shortcuts and which of them another program holds, as the
+    /// background process last said.
+    taken: Vec<(App, Vec<Shortcut>, Taken)>,
 }
 
 thread_local! {
@@ -91,9 +95,12 @@ pub fn init(ui: &AppWindow, loaded: &emberwick_core::config::Loaded, ask_runtime
             reading_voices: false,
             web_testing: false,
             web_test: None,
+            taken: Vec::new(),
         })
     });
     rebuild(ui);
+    show_assistant_state(ui, &loaded.config);
+    refresh_taken(ui, std::time::Duration::from_millis(500));
     // Off the UI thread: listing Windows' voices takes a moment the first frame needn't wait for.
     reread_voices(ui);
 
@@ -116,9 +123,26 @@ pub fn init(ui: &AppWindow, loaded: &emberwick_core::config::Loaded, ask_runtime
     });
     let w = ui.as_weak();
     state.on_action(move |key| {
+        let ui = w.unwrap();
         if key == WEB_TEST {
-            test_web(&w.unwrap());
+            test_web(&ui);
+        } else if key == WAKE_LINE {
+            ui.global::<crate::AppState>().set_page(crate::page::WAKEWORD);
+            crate::page_changed(&ui, crate::page::WAKEWORD);
+        } else if let Some(app) = App::ALL
+            .into_iter()
+            .find(|a| key == format!("{}.shortcuts.add", a.section()))
+        {
+            with(|c| c.form.add_shortcut(app));
+            refresh(&ui);
         }
+    });
+    state.on_recording(pause_shortcuts);
+    let w = ui.as_weak();
+    ui.global::<AppsState>().on_turn_on_assistant(move || {
+        let ui = w.unwrap();
+        ui.global::<crate::AppState>().set_page(crate::page::ANSWERS);
+        crate::page_changed(&ui, crate::page::ANSWERS);
     });
     let w = ui.as_weak();
     state.on_chosen(move |key, index| {
@@ -198,6 +222,176 @@ pub fn init(ui: &AppWindow, loaded: &emberwick_core::config::Loaded, ask_runtime
 
 /// Key of the "Verbindung testen" row.
 const WEB_TEST: &str = "assistant.web.test";
+/// Key of the wake word's line below the assistant's shortcuts.
+const WAKE_LINE: &str = "wakeword.open";
+
+/// While the settings record a shortcut, the background process lets the keys through;
+/// otherwise Alt+Space would open the quick search instead of being recorded.
+fn pause_shortcuts(on: bool) {
+    if !crate::daemon::ours() {
+        return;
+    }
+    let cmd = if on {
+        Command::PauseShortcuts
+    } else {
+        Command::ResumeShortcuts
+    };
+    std::thread::spawn(move || {
+        if let Err(e) = ipc::send_to_daemon(cmd) {
+            emberwick_core::info!("{cmd:?} nicht zugestellt: {e}");
+        }
+    });
+}
+
+/// Asks the background process which shortcuts another program holds, after `after`
+/// (it reloads its settings after a save first).
+fn refresh_taken(ui: &AppWindow, after: std::time::Duration) {
+    if !crate::daemon::ours() {
+        return;
+    }
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        std::thread::sleep(after);
+        let saved = Config::load().config;
+        let answers: Vec<(App, Vec<Shortcut>, Taken)> = match ipc::find_daemon() {
+            Some(hwnd) => App::ALL
+                .into_iter()
+                .filter_map(|app| {
+                    let taken = ipc::query(hwnd, None, Command::QueryShortcuts(app))
+                        .ok()
+                        .and_then(Taken::from_result)?;
+                    Some((app, saved.shortcuts(app).to_vec(), taken))
+                })
+                .collect(),
+            None => Vec::new(),
+        };
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            with(|c| c.taken = answers);
+            refresh(&ui);
+        });
+    });
+}
+
+/// An app's page became visible: another program may have taken a shortcut meanwhile.
+pub fn shortcuts_shown(ui: &AppWindow) {
+    refresh_taken(ui, std::time::Duration::ZERO);
+}
+
+/// Whether another program holds `entry` of `app`, as far as the background process knows
+/// (it registers the saved shortcuts, so an unsaved change shows nothing).
+fn is_taken(c: &Ctl, app: App, entry: &Shortcut) -> bool {
+    let Some(key) = Key::of(entry) else {
+        return false;
+    };
+    c.taken.iter().any(|(a, saved, taken)| {
+        *a == app
+            && saved
+                .iter()
+                .enumerate()
+                .any(|(i, s)| taken.has(i) && Key::of(s) == Some(key))
+    })
+}
+
+/// The pages of the assistant say when it is switched off (the saved state: that is what
+/// the background process does).
+fn show_assistant_state(ui: &AppWindow, config: &Config) {
+    ui.global::<AppsState>()
+        .set_assistant_off(!config.assistant.enabled);
+}
+
+/// The rows of an app's shortcuts (kind 15) and "Weiteres Tastenkürzel" (kind 14).
+fn shortcut_rows(app: App, c: &Ctl) -> Vec<SettingRow> {
+    let presses: Vec<SharedString> = Press::ALL.iter().map(|p| p.label().into()).collect();
+    let list = c.form.shortcuts(app);
+    let mut out: Vec<SettingRow> = c
+        .form
+        .shortcut_rows(app)
+        .into_iter()
+        .map(|r| {
+            let mut row = SettingRow {
+                kind: 15,
+                key: format!("{}.shortcuts.{}", app.section(), r.index).into(),
+                label: if r.index == 0 {
+                    tr!("Tastenkürzel", "Shortcut")
+                } else {
+                    tr!("Weiteres Tastenkürzel", "Another shortcut")
+                }
+                .into(),
+                glyph: if r.index == 0 { overrides::KEYBOARD } else { "" }.into(),
+                text: r.text.as_str().into(),
+                choice: Press::ALL.iter().position(|p| *p == r.press).unwrap_or(0) as i32,
+                choices: ModelRc::new(VecModel::from(presses.clone())),
+                error: r.error.as_str().into(),
+                note: r.note.as_str().into(),
+                checked: r.copilot,
+                ..Default::default()
+            };
+            if r.error.is_empty()
+                && let Some(entry) = list.get(r.index)
+                && is_taken(c, app, entry)
+            {
+                row.note = tr!(
+                    "Ein anderes Programm nutzt dieses Tastenkürzel schon, so öffnet es nichts. Bitte ein anderes wählen.",
+                    "Another program already uses this shortcut, so it opens nothing. Please choose another one."
+                )
+                .into();
+                row.note_kind = 2;
+            }
+            row
+        })
+        .collect();
+    let has_empty = list.is_empty() || list.last().is_some_and(|s| s.keys.trim().is_empty());
+    if !has_empty {
+        out.push(SettingRow {
+            kind: 14,
+            key: format!("{}.shortcuts.add", app.section()).into(),
+            label: tr!("Weiteres Tastenkürzel", "Another shortcut").into(),
+            help: tr!(
+                "Noch ein Tastenkürzel, das {app} öffnet.",
+                "One more shortcut that opens {app}.",
+                app = app.name().get()
+            )
+            .into(),
+            text: tr!("Hinzufügen", "Add").into(),
+            ..Default::default()
+        });
+    }
+    out
+}
+
+/// Below the assistant's shortcuts: the wake word opens it too.
+fn wake_line(c: &Ctl) -> SettingRow {
+    let on = c.form.value("wakeword.enabled").and_then(toml::Value::as_bool) == Some(true);
+    let phrase = c.form.str_value("wakeword.phrase").trim().to_string();
+    let help = if on && !phrase.is_empty() {
+        tr!(
+            "Außerdem öffnet ihn das Weckwort „{phrase}“.",
+            "The wake word \"{phrase}\" opens it too.",
+            phrase = phrase
+        )
+    } else {
+        tr!(
+            "Aus. Mit einem Weckwort öffnest du ihn, ohne eine Taste zu drücken.",
+            "Off. With a wake word, you open it without pressing a key."
+        )
+        .to_string()
+    };
+    SettingRow {
+        kind: 14,
+        key: WAKE_LINE.into(),
+        label: tr!("Weckwort", "Wake word").into(),
+        help: help.into(),
+        // The bell of the wake word page.
+        glyph: "\u{EA8F}".into(),
+        text: if on {
+            tr!("Ändern", "Change")
+        } else {
+            tr!("Einrichten", "Set up")
+        }
+        .into(),
+        ..Default::default()
+    }
+}
 
 /// A result is about the values it was found with.
 fn forget_web_test(c: &mut Ctl, key: &str) {
@@ -284,8 +478,10 @@ fn bind(state: &SettingsState, block: Block, rows: ModelRc<SettingRow>) {
         Block::Screen => state.set_screen_rows(rows),
         Block::Sources => state.set_sources_rows(rows),
         Block::Background => state.set_background_rows(rows),
-        Block::Shortcuts => state.set_shortcuts_rows(rows),
         Block::Look => state.set_look_rows(rows),
+        Block::Head(App::Assistant) => state.set_assistant_head_rows(rows),
+        Block::Head(App::Circle) => state.set_screen_head_rows(rows),
+        Block::Head(App::Launcher) => state.set_launcher_head_rows(rows),
     }
 }
 
@@ -370,6 +566,10 @@ fn reshapes(key: &str) -> bool {
         key,
         "assistant.web.enabled" | "assistant.web.engine" | "assistant.web.searxng_auth"
     ) || form::template(key) == "assistant.providers.#.local_server"
+}
+
+fn is_head(block: Block) -> bool {
+    matches!(block, Block::Head(_))
 }
 
 /// The provider with `id` as currently edited, for its key card.
@@ -466,6 +666,9 @@ fn row_for(item: &Item, c: &Ctl) -> SettingRow {
         // The line itself is `NeedsState.llm` (local_model.rs).
         Item::LocalModel => row.kind = 13,
         Item::WebTest => web_test_row(&mut row, c),
+        Item::WakeLine => row = wake_line(c),
+        // Several rows: see `rows_for`.
+        Item::Shortcuts(_) => {}
         Item::Field(field) => {
             let field = &form.field(&form.concrete(&field.path)).unwrap_or_else(|| field.clone());
             row.key = form.concrete(&field.path).into();
@@ -493,7 +696,6 @@ fn row_for(item: &Item, c: &Ctl) -> SettingRow {
                     row.kind = 5;
                     row.unit = unit.get().into();
                 }
-                Control::Hotkey => row.kind = 6,
                 Control::Model { vision } => {
                     row.kind = 7;
                     row.unit = if *vision {
@@ -598,7 +800,10 @@ fn block_rows(block: Block, c: &Ctl) -> Vec<SettingRow> {
         .items
         .iter()
         .filter(|item| c.form.is_shown(item) && layout::blocks(item).contains(&block))
-        .map(|item| row_for(item, c))
+        .flat_map(|item| match item {
+            Item::Shortcuts(app) => shortcut_rows(*app, c),
+            other => vec![row_for(other, c)],
+        })
         .collect()
 }
 
@@ -616,7 +821,13 @@ fn rebuild(ui: &AppWindow) {
 /// Updates errors and notes in place, touching only rows that changed.
 fn refresh(ui: &AppWindow) {
     with(|c| {
-        for (_, rows) in &c.lists {
+        for (block, rows) in &c.lists {
+            // Switches, shortcut rows and buttons only: no text field to lose, and the
+            // rows change in number when an entry comes or goes.
+            if is_head(*block) {
+                emberwick_fluent::rows::update_eq(rows, block_rows(*block, c));
+                continue;
+            }
             for i in 0..rows.row_count() {
                 let Some(mut row) = rows.row_data(i) else {
                     continue;
@@ -639,16 +850,18 @@ fn refresh(ui: &AppWindow) {
 }
 
 fn update_flags(ui: &AppWindow) {
-    let (dirty, errors) =
-        with(|c| (c.form.is_dirty(), c.form.has_errors(&c.catalog))).unwrap_or((false, false));
+    let (dirty, errors, summary) = with(|c| {
+        (
+            c.form.is_dirty(),
+            c.form.has_errors(&c.catalog),
+            c.form.shortcut_summary().unwrap_or_default(),
+        )
+    })
+    .unwrap_or_default();
     let state = ui.global::<SettingsState>();
     state.set_dirty(dirty);
     state.set_has_errors(errors);
-    // "Öffnen mit" follows the form, unsaved edits included; with an invalid entry it
-    // keeps what it said.
-    if let Some(Ok(config)) = with(|c| c.form.config()) {
-        crate::open_with::show(ui, &config);
-    }
+    state.set_error_summary(summary.into());
 }
 
 /// Reads a sample sentence with the voice and rate currently in the form.
@@ -849,6 +1062,8 @@ fn save(ui: &AppWindow) {
                 crate::ui::set_language(ui, lang);
             }
             notify_daemon(ui);
+            show_assistant_state(ui, &config);
+            refresh_taken(ui, std::time::Duration::from_millis(800));
             crate::history::set_enabled(ui, config.history.enabled);
             crate::history::set_extended(ui, config.assistant.extended_metadata);
             crate::reply::blocked(ui);

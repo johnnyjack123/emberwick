@@ -1,7 +1,7 @@
 // The pages of the assistant (Antworten, Sprache), the screen search and Allgemein
-// (docs/ui-plan.md, 4.3). An app's page starts with title, intro, "Öffnen mit" and the
-// runtime modules it needs (their models are in {Runtime}); Allgemein holds what belongs
-// to every app.
+// (docs/ui-plan.md, 4.3 and 14.3). An app's page starts with title, intro, its head (switch
+// and shortcuts) and the runtime modules it needs (their models are in {Runtime});
+// Allgemein holds what belongs to every app.
 
 import { ScrollView, Button } from "std-widgets.slint";
 import { Theme, Glyph } from "@fluent/theme.slint";
@@ -22,15 +22,11 @@ export global Names {
     in property <string> explorer-command;
 }
 
-// "Öffnen mit: …" of each app (src/open_with.rs); the shortcuts themselves are on Allgemein.
-export global OpenWith {
-    in property <string> assistant;
-    in property <string> screen;
-    in property <string> launcher;
-    // The background process couldn't register the quick search's shortcut.
-    in property <string> launcher-warning;
-    // "Ändern": to Allgemein, where the shortcuts are.
-    callback change();
+// Whether the apps are switched on, as saved; the assistant's sub-pages say when it is off.
+export global AppsState {
+    in property <bool> assistant-off;
+    // "Einschalten ›": to the assistant's switch on Antworten.
+    callback turn-on-assistant();
 }
 
 // A section of a page: title and an optional line under it.
@@ -81,39 +77,11 @@ export component PageHeading inherits HorizontalLayout {
     }
 }
 
-// "Öffnen mit: Copilot-Taste (kurz drücken)  ·  Ändern ›"
-component OpenWithLine inherits HorizontalLayout {
-    in property <string> text;
-    padding-top: 8px;
-    spacing: 8px;
-    Icon {
-        glyph: Glyph.keyboard;
-        width: 20px;
-        color: Theme.text-secondary;
-    }
-    Text {
-        text: root.text;
-        color: Theme.text;
-        wrap: word-wrap;
-        vertical-alignment: center;
-        horizontal-stretch: 1;
-    }
-    VerticalLayout {
-        alignment: center;
-        horizontal-stretch: 0;
-        RuntimeLink {
-            text: @tr("Ändern");
-            clicked => { OpenWith.change(); }
-        }
-    }
-}
-
 // Title, intro and save bar of a page; the content goes in between.
 export component FeaturePage inherits VerticalLayout {
     in property <string> parent;
     in property <string> title;
     in property <string> intro;
-    in property <string> open-with;
     ScrollView {
         vertical-stretch: 1;
         VerticalLayout {
@@ -131,9 +99,6 @@ export component FeaturePage inherits VerticalLayout {
                 color: Theme.text-secondary;
                 wrap: word-wrap;
             }
-            if root.open-with != "": OpenWithLine {
-                text: root.open-with;
-            }
             if SettingsState.problems != "": VerticalLayout {
                 padding-top: 12px;
                 InfoBar {
@@ -149,14 +114,15 @@ export component FeaturePage inherits VerticalLayout {
     if SettingsState.dirty || SettingsState.save-error != "": SaveBar { }
 }
 
-// The shortcut of the quick search is taken by another program: said on Schnellsuche and
-// next to the shortcuts.
-export component LauncherWarning inherits VerticalLayout {
+// On the assistant's sub-pages while it is switched off.
+export component AssistantOffBar inherits VerticalLayout {
     padding-top: 12px;
     InfoBar {
         severity: 2;
-        title: @tr("Tastenkürzel belegt");
-        message: OpenWith.launcher-warning;
+        title: @tr("Der Assistent ist ausgeschaltet.");
+        message: @tr("Nichts öffnet ihn, bis du ihn wieder einschaltest.");
+        action: @tr("Einschalten ›");
+        action-clicked => { AppsState.turn-on-assistant(); }
     }
 }
 
@@ -165,7 +131,10 @@ export component AnswersPage inherits VerticalLayout {
         parent: Names.assistant;
         title: @tr("Antworten");
         intro: @tr("Der Assistent beantwortet Fragen, auf Wunsch zu dem, was auf dem Bildschirm ist. Die Antworten kommen von einem Sprachmodell: über OpenRouter, direkt bei Anthropic, von einem Dienst mit OpenAI-kompatibler Schnittstelle oder auf diesem Gerät.");
-        open-with: OpenWith.assistant;
+        SettingsList {
+            padding-top: 12px;
+            rows: SettingsState.assistant-head-rows;
+        }
         NeededModules {
             top: 16px;
             modules: [1, 2, 3, 0];
@@ -182,6 +151,7 @@ export component SpeechPage inherits VerticalLayout {
         parent: Names.assistant;
         title: @tr("Sprache");
         intro: @tr("Was der Assistent hört und wie er dir antwortet. Erkannt und vorgelesen wird auf diesem Gerät; deine Stimme verlässt es nicht.");
+        if AppsState.assistant-off: AssistantOffBar { }
         Heading {
             title: @tr("Spracheingabe");
         }
@@ -211,7 +181,10 @@ export component ScreenPage inherits VerticalLayout {
     FeaturePage {
         title: Names.screen-search;
         intro: @tr("Markiere etwas auf dem Bildschirm, um seinen Text zu übernehmen oder danach zu suchen. Der Text wird auf diesem Gerät erkannt.");
-        open-with: OpenWith.screen;
+        SettingsList {
+            padding-top: 12px;
+            rows: SettingsState.screen-head-rows;
+        }
         NeededModules {
             top: 16px;
             modules: [0];
@@ -241,7 +214,7 @@ export component GeneralPage inherits VerticalLayout {
         title: @tr("Allgemein");
         intro: @tr("Was für alle Apps von {} gilt.", Names.app);
 
-        // Hotkeys, the Copilot key and the wake word live in the background process; if
+        // Shortcuts, the Copilot key and the wake word live in the background process; if
         // it is gone, this says so and starts it again.
         Heading {
             title: @tr("Hintergrund");
@@ -286,15 +259,6 @@ export component GeneralPage inherits VerticalLayout {
         }
         SettingsList {
             rows: SettingsState.background-rows;
-        }
-
-        Heading {
-            title: @tr("Tastenkürzel");
-            help: @tr("Womit du {}, {} und {} öffnest. Jede dieser Seiten zeigt unter „Öffnen mit“, was hier eingestellt ist.", Names.assistant, Names.screen-search, Names.launcher);
-        }
-        if OpenWith.launcher-warning != "": LauncherWarning { }
-        SettingsList {
-            rows: SettingsState.shortcuts-rows;
         }
 
         Heading {

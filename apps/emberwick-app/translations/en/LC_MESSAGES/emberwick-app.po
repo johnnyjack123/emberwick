@@ -220,9 +220,6 @@ msgstr "Open in File Explorer"
 msgid "Aus der Notizsuche entfernen"
 msgstr "Remove from the notes search"
 
-msgid "Tastenkürzel belegt"
-msgstr "Shortcut taken"
-
 msgid "Beim Einbetten zählt der Fortschritt Textabschnitte, nicht Notizen: Jede Notiz wird in Abschnitte geteilt, und jeder bekommt einen eigenen Vektor. Darum sind es mehr Abschnitte als Notizen."
 msgstr "While embedding, the progress counts text sections, not notes: each note is split into sections, and each gets a vector of its own. That's why there are more sections than notes."
 
@@ -326,9 +323,6 @@ msgstr "Answers"
 msgid "Sprache"
 msgstr "Speech"
 
-msgid "Ändern"
-msgstr "Change"
-
 msgid "Der Assistent beantwortet Fragen, auf Wunsch zu dem, was auf dem Bildschirm ist. Die Antworten kommen von einem Sprachmodell: über OpenRouter, direkt bei Anthropic, von einem Dienst mit OpenAI-kompatibler Schnittstelle oder auf diesem Gerät."
 msgstr "The assistant answers questions, if you like about what's on the screen. The answers come from a language model: through OpenRouter, directly from Anthropic, from a service with an OpenAI-compatible API, or on this device."
 
@@ -343,12 +337,6 @@ msgstr "Reading aloud"
 
 msgid "Was für alle Apps von {} gilt."
 msgstr "What applies to all apps of {}."
-
-msgid "Tastenkürzel"
-msgstr "Keyboard shortcuts"
-
-msgid "Womit du {}, {} und {} öffnest. Jede dieser Seiten zeigt unter „Öffnen mit“, was hier eingestellt ist."
-msgstr "What opens {}, {} and {}. Each of these pages shows what's set here under \"Open with\"."
 
 msgid "Darstellung"
 msgstr "Appearance"
@@ -385,3 +373,18 @@ msgstr "Quick search finds photos in these folders by what they show (\"dog on t
 
 msgid "Läuft …"
 msgstr "Running…"
+
+msgid "Copilot-Taste"
+msgstr "Copilot key"
+
+msgid "Auslösen"
+msgstr "Press"
+
+msgid "Der Assistent ist ausgeschaltet."
+msgstr "The assistant is off."
+
+msgid "Nichts öffnet ihn, bis du ihn wieder einschaltest."
+msgstr "Nothing opens it until you switch it back on."
+
+msgid "Einschalten ›"
+msgstr "Switch on ›"

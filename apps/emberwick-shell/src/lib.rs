@@ -174,7 +174,7 @@ impl IClassFactory_Impl for Factory_Impl {
 #[implement(IExplorerCommand, IObjectWithSite, Agile = false)]
 struct SearchFolder {
     site: Site,
-    lang: OnceLock<Lang>,
+    settings: OnceLock<MenuSettings>,
     _counted: Counted,
 }
 
@@ -193,14 +193,18 @@ impl SearchFolder {
     fn new() -> SearchFolder {
         SearchFolder {
             site: Site(Mutex::new(None)),
-            lang: OnceLock::new(),
+            settings: OnceLock::new(),
             _counted: Counted::new(),
         }
     }
 
     /// Read once per menu: Explorer asks for the title more than once.
+    fn settings(&self) -> MenuSettings {
+        *self.settings.get_or_init(menu_settings)
+    }
+
     fn lang(&self) -> Lang {
-        *self.lang.get_or_init(settings_lang)
+        self.settings().lang
     }
 
     fn site(&self) -> Option<IUnknown> {
@@ -291,7 +295,13 @@ impl IExplorerCommand_Impl for SearchFolder_Impl {
     }
 
     fn GetState(&self, items: Ref<IShellItemArray>, _ok_to_be_slow: BOOL) -> Result<u32> {
-        guard(|| Ok(state(items.as_ref()).0 as u32))
+        guard(|| {
+            // The quick search switched off: nothing opens it, this entry neither.
+            if !self.settings().launcher {
+                return Ok(ECS_HIDDEN.0 as u32);
+            }
+            Ok(state(items.as_ref()).0 as u32)
+        })
     }
 
     fn Invoke(&self, items: Ref<IShellItemArray>, _bind: Ref<IBindCtx>) -> Result<()> {
@@ -383,11 +393,22 @@ pub fn title(lang: Lang) -> String {
     app::explorer_command_title()
 }
 
-/// The language the settings choose (`general.language`; `auto` follows Windows).
-fn settings_lang() -> Lang {
+#[derive(Clone, Copy, Debug)]
+struct MenuSettings {
+    /// `general.language`; `auto` follows Windows.
+    lang: Lang,
+    /// The quick search is switched on.
+    launcher: bool,
+}
+
+fn menu_settings() -> MenuSettings {
     static INIT: Once = Once::new();
     INIT.call_once(|| files::init(files::Role::Shell));
-    i18n::resolve(Config::load().config.general.language)
+    let config = Config::load().config;
+    MenuSettings {
+        lang: i18n::resolve(config.general.language),
+        launcher: config.launcher.enabled,
+    }
 }
 
 /// The icon of `emberwick.exe` next to the DLL (resource 1, `apps/emberwick/res/emberwick.rc`).

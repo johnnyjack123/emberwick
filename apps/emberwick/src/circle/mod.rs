@@ -242,7 +242,8 @@ fn live(ipc: &Ipc, via: &str, opts: &Options) -> windows::core::Result<i32> {
 
     let mut scene = Overlay::new(shot, ocr, w, h, mon.dpi as f32)
         .with_ipc(ipc)
-        .with_off_hint(ocr_off);
+        .with_off_hint(ocr_off)
+        .with_ask(cfg.assistant.enabled);
     if let Some(s) = opts.image_scale {
         scene = scene.with_ocr_scale(s);
     }

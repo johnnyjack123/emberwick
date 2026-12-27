@@ -446,9 +446,23 @@ fn show(ui: &AppWindow) {
         state.set_asking(p.asking.is_some());
         state.set_assistant_phrase(v.choice.map_or(-1, |i| i as i32));
         state.set_only_on_ac(p.wake.only_on_ac);
-        state.set_state(v.state.as_str().into());
-        state.set_state_tone(v.tone);
-        state.set_state_help(v.help.as_str().into());
+        // Off means nothing listens for the assistant (the background process does not
+        // subscribe), whatever the runtime last said.
+        if v.switch && ui.global::<crate::AppsState>().get_assistant_off() {
+            state.set_state(tr!("Aus, weil der Assistent ausgeschaltet ist", "Off because the assistant is off").into());
+            state.set_state_tone(NEUTRAL);
+            state.set_state_help(
+                tr!(
+                    "Schalte ihn unter Antworten wieder ein, dann hört das Weckwort zu.",
+                    "Switch it back on under Answers, and the wake word listens."
+                )
+                .into(),
+            );
+        } else {
+            state.set_state(v.state.as_str().into());
+            state.set_state_tone(v.tone);
+            state.set_state_help(v.help.as_str().into());
+        }
         state.set_state_action(v.action as i32);
         let (mic, tone, help, blocked) = microphone_row(p.mic.as_ref());
         state.set_mic(mic.into());

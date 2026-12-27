@@ -156,7 +156,7 @@ pub fn run(ipc: &Ipc, via: &str) -> i32 {
     let font = text::format(&gfx, text::FONT_TEXT, 20.0, DWRITE_FONT_WEIGHT_NORMAL).ok();
     let mut launcher = Launcher::new(Setup {
         ipc: Some(ipc),
-        settings: config.launcher.clone(),
+        settings: view::settings_of(&config),
         folder,
         sources,
         wake: Some(wake.shared()),

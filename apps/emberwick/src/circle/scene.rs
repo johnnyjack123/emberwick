@@ -236,6 +236,8 @@ pub struct Overlay<'a> {
     ipc: Option<&'a crate::worker::Ipc>,
     seen_open_command: bool,
     use_clipboard: bool,
+    /// "Assistent fragen" only while the assistant is switched on.
+    can_ask: bool,
     pub stats: Stats,
     bar_rect: Option<Rect>,
 }
@@ -303,9 +305,16 @@ impl<'a> Overlay<'a> {
             ipc: None,
             seen_open_command: false,
             use_clipboard: true,
+            can_ask: true,
             stats: Stats::default(),
             bar_rect: None,
         }
+    }
+
+    /// Without the assistant (switched off), the bar has no "Assistent fragen".
+    pub fn with_ask(mut self, on: bool) -> Self {
+        self.can_ask = on;
+        self
     }
 
     pub fn with_ipc(mut self, ipc: &'a crate::worker::Ipc) -> Self {
@@ -652,6 +661,7 @@ impl<'a> Overlay<'a> {
         let bar = self.bar_visible();
         let copy = self.has_text();
         let runtime = self.off_hint.is_some();
+        let ask = self.can_ask;
         let Overlay {
             router,
             btn_search,
@@ -668,7 +678,9 @@ impl<'a> Overlay<'a> {
             if copy {
                 ws.push(btn_copy);
             }
-            ws.push(btn_ask);
+            if ask {
+                ws.push(btn_ask);
+            }
             ws.push(btn_close);
         }
         if runtime {
@@ -1032,7 +1044,7 @@ impl<'a> Overlay<'a> {
             (Act::Ask, &mut self.btn_ask),
             (Act::Close, &mut self.btn_close),
         ] {
-            if a == Act::Copy && !copy {
+            if (a == Act::Copy && !copy) || (a == Act::Ask && !self.can_ask) {
                 continue;
             }
             let (bw, _) = b.preferred_size(cx.gfx, cx.fonts).ok()?;
@@ -1940,6 +1952,9 @@ impl Scene for Overlay<'_> {
         }
         if !self.bar_visible() || !self.has_text() {
             self.btn_copy.set_rect(rect(0.0, 0.0, 0.0, 0.0));
+        }
+        if !self.can_ask {
+            self.btn_ask.set_rect(rect(0.0, 0.0, 0.0, 0.0));
         }
         if !self.bar_visible() {
             for b in [&mut self.btn_search, &mut self.btn_ask, &mut self.btn_close] {

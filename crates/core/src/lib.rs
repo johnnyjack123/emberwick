@@ -14,6 +14,7 @@ pub mod log;
 pub mod paths;
 pub mod privacy;
 pub mod sched;
+pub mod shortcut;
 pub mod test_assets;
 pub mod time;
 pub mod user;

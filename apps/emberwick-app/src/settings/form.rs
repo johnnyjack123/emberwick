@@ -8,9 +8,11 @@
 use std::collections::BTreeMap;
 
 use emberwick_core::config::{
-    AiService, Config, LocalServer, Preset, Provider, SearchEngine, SearxngAuth,
+    AiService, App, COPILOT_KEYS, Config, LocalServer, Preset, Press, Provider, SearchEngine,
+    SearxngAuth, Shortcut,
 };
-use emberwick_core::hotkey::{self, Chord};
+use emberwick_core::hotkey::Chord;
+use emberwick_core::shortcut::{self, Key};
 use emberwick_core::i18n::{self, Lang};
 use emberwick_core::tr;
 
@@ -209,6 +211,53 @@ pub struct RowState {
     pub note: String,
     /// 0 neutral, 1 good, 2 warning.
     pub note_kind: i32,
+}
+
+/// One entry of an app's shortcut list as its row shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShortcutRow {
+    /// Index in the list; a list without entries shows one empty row with index 0.
+    pub index: usize,
+    /// The keys in the UI language, or what was typed if it is no valid combination.
+    pub text: String,
+    pub press: Press,
+    pub copilot: bool,
+    pub error: String,
+    pub note: String,
+}
+
+impl ShortcutRow {
+    fn new(index: usize, entry: &Shortcut) -> Self {
+        ShortcutRow {
+            index,
+            text: shortcut::display(entry),
+            press: entry.press,
+            copilot: entry.is_copilot(),
+            error: String::new(),
+            note: String::new(),
+        }
+    }
+}
+
+/// `assistant.shortcuts.2` (also with `.keys` or `.press`) → the app and the index.
+pub fn shortcut_ref(path: &str) -> Option<(App, usize)> {
+    App::ALL.into_iter().find_map(|app| {
+        let rest = path.strip_prefix(app.section())?.strip_prefix(".shortcuts.")?;
+        let index = rest.split('.').next()?.parse().ok()?;
+        Some((app, index))
+    })
+}
+
+fn shortcuts_path(app: App) -> String {
+    format!("{}.shortcuts", app.section())
+}
+
+/// Where an app's switch and shortcuts are, for messages that name another page.
+fn head_page(app: App) -> String {
+    match app {
+        App::Assistant => format!("{} › {}", app.name().get(), tr!("Antworten", "Answers")),
+        other => other.name().get().to_string(),
+    }
 }
 
 fn to_table(config: &Config) -> toml::Table {
@@ -472,6 +521,10 @@ impl Form {
 
     /// Picks option `index` of a choice field.
     pub fn set_choice(&mut self, path: &str, index: usize) {
+        if let Some((app, i)) = shortcut_ref(path) {
+            self.set_shortcut_press(app, i, index);
+            return;
+        }
         match self.field(path).map(|f| f.control.clone()) {
             Some(Control::Choice(name)) => {
                 if let Some(toml) = schema::find_choice(name).and_then(|c| c.values.get(index)) {
@@ -507,6 +560,10 @@ impl Form {
 
     /// Applies typed text. Invalid input is remembered with its error instead.
     pub fn set_text(&mut self, path: &str, text: &str) {
+        if let Some((app, i)) = shortcut_ref(path) {
+            self.set_shortcut_keys(app, i, text);
+            return;
+        }
         let Some(control) = self.field(path).map(|f| f.control.clone()) else {
             return;
         };
@@ -520,22 +577,6 @@ impl Form {
                     self.raw.insert(path.to_string(), text.to_string());
                 }
             },
-            Control::Hotkey => {
-                let trimmed = text.trim();
-                match Chord::parse(trimmed) {
-                    _ if trimmed.is_empty() => {
-                        self.raw.remove(path);
-                        set(&mut self.work, path, toml::Value::String(String::new()));
-                    }
-                    Ok(chord) => {
-                        self.raw.remove(path);
-                        set(&mut self.work, path, toml::Value::String(chord.canonical()));
-                    }
-                    Err(_) => {
-                        self.raw.insert(path.to_string(), text.to_string());
-                    }
-                }
-            }
             _ => {
                 if text_error(&template(path), &control, text).is_some() {
                     self.raw.insert(path.to_string(), text.to_string());
@@ -551,11 +592,213 @@ impl Form {
         }
     }
 
+    /// The shortcuts of `app` in the working copy.
+    pub fn shortcuts(&self, app: App) -> Vec<Shortcut> {
+        get(&self.work, &shortcuts_path(app))
+            .and_then(toml::Value::as_array)
+            .map(|list| {
+                list.iter()
+                    .map(|v| v.clone().try_into::<Shortcut>().unwrap_or_default())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn put_shortcuts(&mut self, app: App, list: &[Shortcut]) {
+        if let Ok(value) = toml::Value::try_from(list) {
+            set(&mut self.work, &shortcuts_path(app), value);
+        }
+    }
+
+    /// Text typed for entries of `app` that is no valid combination; indices move when an
+    /// entry goes, so it is dropped then.
+    fn forget_raw_shortcuts(&mut self, app: App) {
+        let prefix = format!("{}.", shortcuts_path(app));
+        self.raw.retain(|k, _| !k.starts_with(&prefix));
+    }
+
+    /// Recorded keys for entry `index` (one past the end adds an entry): `copilot`, a
+    /// combination in either language, or nothing to remove the entry.
+    pub fn set_shortcut_keys(&mut self, app: App, index: usize, text: &str) {
+        let mut list = self.shortcuts(app);
+        let text = text.trim();
+        if text.is_empty() {
+            if index < list.len() {
+                list.remove(index);
+            }
+            self.forget_raw_shortcuts(app);
+            self.put_shortcuts(app, &list);
+            return;
+        }
+        let raw_key = format!("{}.{index}", shortcuts_path(app));
+        let keys = if text.eq_ignore_ascii_case(COPILOT_KEYS) {
+            COPILOT_KEYS.to_string()
+        } else {
+            match Chord::parse(text) {
+                Ok(chord) => chord.canonical(),
+                Err(_) => {
+                    self.raw.insert(raw_key, text.to_string());
+                    return;
+                }
+            }
+        };
+        self.raw.remove(&raw_key);
+        match list.get_mut(index) {
+            Some(entry) => entry.keys = keys,
+            None => list.push(Shortcut::new(&keys, Press::Tap)),
+        }
+        self.put_shortcuts(app, &list);
+    }
+
+    /// Option `press` of [`Press::ALL`] for entry `index`.
+    pub fn set_shortcut_press(&mut self, app: App, index: usize, press: usize) {
+        let mut list = self.shortcuts(app);
+        if let (Some(entry), Some(press)) = (list.get_mut(index), Press::ALL.get(press)) {
+            entry.press = *press;
+            self.put_shortcuts(app, &list);
+        }
+    }
+
+    /// "Weiteres Tastenkürzel": an empty entry to record into; empty ones are not saved.
+    pub fn add_shortcut(&mut self, app: App) {
+        let mut list = self.shortcuts(app);
+        if list.last().is_some_and(|s| s.keys.trim().is_empty()) {
+            return;
+        }
+        list.push(Shortcut::default());
+        self.put_shortcuts(app, &list);
+    }
+
+    /// Entries with the same keys and press: (app, index) → the message for its row.
+    fn shortcut_clashes(&self) -> Vec<((App, usize), String)> {
+        let entries: Vec<(App, usize, Key, Press)> = App::ALL
+            .into_iter()
+            .flat_map(|app| {
+                self.shortcuts(app)
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(move |(i, s)| Key::of(&s).map(|k| (app, i, k, s.press)))
+            })
+            .collect();
+        let mut out = Vec::new();
+        for (a_app, a_i, key, press) in &entries {
+            for (b_app, b_i, other_key, other_press) in &entries {
+                if (a_app, a_i) == (b_app, b_i) || key != other_key || press != other_press {
+                    continue;
+                }
+                let message = if a_app == b_app {
+                    tr!("Doppelt eingetragen.", "Entered twice.").to_string()
+                } else {
+                    let other = match press {
+                        Press::Tap => Press::Hold,
+                        Press::Hold => Press::Tap,
+                    };
+                    tr!(
+                        "Schon für „{app}“ vergeben. Eine andere Taste oder „{other}“ wählen.",
+                        "Already used for \"{app}\". Choose another key or \"{other}\".",
+                        app = b_app.name().get(),
+                        other = other.label()
+                    )
+                };
+                out.push(((*a_app, *a_i), message));
+                break;
+            }
+        }
+        out
+    }
+
+    /// For the save bar, which may be on another page than the clash: what clashes where.
+    pub fn shortcut_summary(&self) -> Option<String> {
+        let ((app, index), _) = self.shortcut_clashes().into_iter().next()?;
+        let entry = self.shortcuts(app).get(index)?.clone();
+        let key = Key::of(&entry)?;
+        let mut pages: Vec<String> = Vec::new();
+        for other in App::ALL {
+            let hits = self
+                .shortcuts(other)
+                .iter()
+                .filter(|s| Key::of(s) == Some(key) && s.press == entry.press)
+                .count();
+            for _ in 0..hits {
+                pages.push(head_page(other));
+            }
+        }
+        Some(tr!(
+            "„{keys}“ ({press}) ist doppelt vergeben: {pages}.",
+            "\"{keys}\" ({press}) is used twice: {pages}.",
+            keys = key.display(),
+            press = entry.press.label(),
+            pages = pages.join(tr!(" und ", " and "))
+        ))
+    }
+
+    /// The rows of an app's shortcut list; notes say what the background process cannot
+    /// know from the row alone (the other app on the key, the Windows setting for the
+    /// Copilot key). Whether another program holds a combination is added by the caller.
+    pub fn shortcut_rows(&self, app: App) -> Vec<ShortcutRow> {
+        let list = self.shortcuts(app);
+        let clashes = self.shortcut_clashes();
+        let config = self.config().ok();
+        let count = list.len().max(1);
+        (0..count)
+            .map(|index| {
+                let entry = list.get(index).cloned().unwrap_or_default();
+                let raw = self.raw.get(&format!("{}.{index}", shortcuts_path(app)));
+                let mut row = ShortcutRow::new(index, &entry);
+                if let Some(raw) = raw {
+                    row.text = raw.clone();
+                    row.error = match Chord::parse(raw.trim()) {
+                        Err(e) => format!("{e}."),
+                        Ok(_) => String::new(),
+                    };
+                    return row;
+                }
+                if let Some((_, message)) = clashes.iter().find(|(at, _)| *at == (app, index)) {
+                    row.error = message.clone();
+                    return row;
+                }
+                let mut notes: Vec<String> = Vec::new();
+                if let Some(c) = &config
+                    && c.enabled(app)
+                    && let Some(other) = shortcut::partner(c, app, &entry)
+                {
+                    let other = other.name().get();
+                    notes.push(match (app, entry.press) {
+                        (App::Assistant, Press::Tap) => tr!(
+                            "Gedrückt halten öffnet „{other}“; Zuhören, solange du hältst, gibt es so nicht.",
+                            "Holding opens \"{other}\"; listening while you hold isn't available this way.",
+                            other = other
+                        ),
+                        (_, Press::Tap) => tr!(
+                            "Gedrückt halten öffnet „{other}“.",
+                            "Holding opens \"{other}\".",
+                            other = other
+                        ),
+                        (_, Press::Hold) => tr!(
+                            "Kurz drücken öffnet „{other}“.",
+                            "Tapping opens \"{other}\".",
+                            other = other
+                        ),
+                    });
+                }
+                if entry.is_copilot() {
+                    notes.push(tr!(
+                        "Dafür muss {app} in den Windows-Einstellungen als App für die Copilot-Taste gewählt sein (Bluetooth und Geräte › Tastatur). Geht das nicht, hilft „Copilot-Taste direkt abfangen“ unter Allgemein.",
+                        "For this, {app} must be chosen as the app for the Copilot key in the Windows settings (Bluetooth & devices › Keyboard). If that isn't possible, turn on \"Catch the Copilot key directly\" under General.",
+                        app = emberwick_core::app::DISPLAY_NAME
+                    ));
+                }
+                row.note = notes.join(" ");
+                row
+            })
+            .collect()
+    }
+
     /// Settings that do not apply are hidden: those of another kind of provider,
     /// and those of a search engine that is not chosen.
     pub fn is_shown(&self, item: &Item) -> bool {
         let key = match item {
-            Item::Section { .. } | Item::Providers => return true,
+            Item::Section { .. } | Item::Providers | Item::Shortcuts(_) | Item::WakeLine => return true,
             Item::WebTest => {
                 return self.value("assistant.web.enabled").and_then(toml::Value::as_bool) == Some(true);
             }
@@ -625,6 +868,9 @@ impl Form {
             })
             .collect();
         paths.iter().any(|p| !self.row(p, models).error.is_empty())
+            || App::ALL
+                .into_iter()
+                .any(|app| self.shortcut_rows(app).iter().any(|r| !r.error.is_empty()))
     }
 
     /// Derived state of the row for `path`.
@@ -685,9 +931,6 @@ impl Form {
                 return row;
             }
             Control::Switch => {}
-            Control::Hotkey => {
-                row.text = hotkey::display(value.and_then(|v| v.as_str()).unwrap_or(""))
-            }
             _ => row.text = value.and_then(|v| v.as_str()).unwrap_or("").to_string(),
         }
         if let Some(raw) = self.raw.get(path) {
@@ -730,27 +973,6 @@ impl Form {
                         "Must be at least as long as \"{label}\" ({silence} ms).",
                         label = super::overrides::SENTENCE_END.get(),
                         silence = silence
-                    )
-                })
-            }
-            "launcher.hotkey" | "hotkeys.extra_hotkey" => {
-                // Both registered at once: the second registration would fail.
-                if self.value("launcher.enabled").and_then(toml::Value::as_bool) == Some(false) {
-                    return None;
-                }
-                let other = if path == "launcher.hotkey" {
-                    "hotkeys.extra_hotkey"
-                } else {
-                    "launcher.hotkey"
-                };
-                let mine = Chord::parse(self.str_value(path).trim()).ok()?;
-                let theirs = Chord::parse(self.str_value(other).trim()).ok()?;
-                let label = self.field(other).map(|f| f.label.clone()).unwrap_or_default();
-                (mine == theirs).then(|| {
-                    tr!(
-                        "Dasselbe Kürzel wie „{label}“. Bitte ein anderes wählen.",
-                        "Same shortcut as \"{label}\". Please choose another one.",
-                        label = label
                     )
                 })
             }
@@ -893,8 +1115,9 @@ impl Form {
     }
 
     /// The config to save, or a message for the user if the table does not form one.
+    /// Shortcut entries nothing was recorded into are left out.
     pub fn config(&self) -> Result<Config, String> {
-        toml::Value::Table(self.work.clone())
+        let mut config = toml::Value::Table(self.work.clone())
             .try_into::<Config>()
             .map_err(|e| {
                 tr!(
@@ -902,7 +1125,11 @@ impl Form {
                     "The settings don't fit together: {e}",
                     e = e
                 )
-            })
+            })?;
+        for app in App::ALL {
+            config.shortcuts_mut(app).retain(|s| !s.keys.trim().is_empty());
+        }
+        Ok(config)
     }
 
     pub fn mark_saved(&mut self) {
@@ -959,10 +1186,6 @@ fn raw_error(control: &Control, path: &str, raw: &str) -> String {
                 unit = unit
             )
         }
-        Control::Hotkey => match Chord::parse(raw.trim()) {
-            Err(e) => format!("{e}."),
-            Ok(_) => String::new(),
-        },
         other => text_error(path, other, raw).unwrap_or_default(),
     }
 }
@@ -1189,13 +1412,13 @@ mod tests {
         form.set_bool("history.enabled", false);
         form.set_choice("ui.theme", 2);
         form.set_text("speech.silence_ms", "800");
-        form.set_text("hotkeys.extra_hotkey", "ctrl+alt+k");
+        form.set_text("launcher.shortcuts.0", "ctrl+alt+k");
         assert!(form.is_dirty());
         let c = form.config().unwrap();
         assert!(!c.history.enabled);
         assert_eq!(c.ui.theme, emberwick_core::config::Theme::Dark);
         assert_eq!(c.speech.silence_ms, 800);
-        assert_eq!(c.hotkeys.extra_hotkey, "Strg+Alt+K");
+        assert_eq!(c.launcher.shortcuts, [Shortcut::new("Strg+Alt+K", Press::Tap)]);
         form.mark_saved();
         assert!(!form.is_dirty());
     }
@@ -1213,12 +1436,12 @@ mod tests {
         form.set_text("history.retention_days", "30");
         assert!(!form.has_errors(&NoCatalog));
 
-        form.set_text("hotkeys.extra_hotkey", "Strg+Hyper");
-        assert!(
-            form.row("hotkeys.extra_hotkey", &NoCatalog)
-                .error
-                .contains("Hyper")
-        );
+        form.set_text("circle.shortcuts.0", "Strg+Hyper");
+        assert!(form.shortcut_rows(App::Circle)[0].error.contains("Hyper"));
+        assert_eq!(form.shortcut_rows(App::Circle)[0].text, "Strg+Hyper");
+        assert_eq!(form.config().unwrap().circle.shortcuts, Config::default().circle.shortcuts);
+        form.set_text("circle.shortcuts.0", "copilot");
+        assert!(form.shortcut_rows(App::Circle)[0].error.is_empty());
         // The only language field is hidden in builds without Whisper.
         assert!(text_error("speech.language", &Control::Language, "Deutsch").is_some());
         assert!(text_error("speech.language", &Control::Language, "de").is_none());
@@ -1245,30 +1468,64 @@ mod tests {
     }
 
     #[test]
-    fn the_launcher_hotkey_may_not_be_the_additional_one() {
+    fn shortcuts_are_lists_with_a_press_each() {
         let _l = i18n::scoped(Lang::De);
         let mut form = Form::new(&Config::default());
-        assert!(form.field("launcher.hotkey").is_some_and(|f| f.control == Control::Hotkey));
-        assert_eq!(form.str_value("launcher.hotkey"), "Alt+Leertaste");
         assert!(!form.has_errors(&NoCatalog));
-        // Typed in another spelling, still the same keys.
-        form.set_text("hotkeys.extra_hotkey", "alt+space");
-        for path in ["launcher.hotkey", "hotkeys.extra_hotkey"] {
-            let error = form.row(path, &NoCatalog).error;
-            assert!(error.starts_with("Dasselbe Kürzel wie „"), "{path}: {error}");
-        }
+        let rows = form.shortcut_rows(App::Assistant);
+        assert_eq!(rows.len(), 1);
+        assert_eq!((rows[0].text.as_str(), rows[0].press, rows[0].copilot), ("Copilot-Taste", Press::Hold, true));
+        assert!(rows[0].note.starts_with("Kurz drücken öffnet „Bildschirmsuche“."), "{}", rows[0].note);
+        assert!(rows[0].note.contains("Copilot-Taste direkt abfangen"));
+
+        // Another entry: recorded in another spelling, stored in German.
+        form.add_shortcut(App::Assistant);
+        form.add_shortcut(App::Assistant);
+        assert_eq!(form.shortcuts(App::Assistant).len(), 2, "one empty entry at a time");
+        form.set_text("assistant.shortcuts.1", "Ctrl+Shift+Space");
+        form.set_choice("assistant.shortcuts.1.press", 1);
+        assert_eq!(
+            form.config().unwrap().assistant.shortcuts[1],
+            Shortcut::new("Strg+Umschalt+Leertaste", Press::Hold)
+        );
+        // An empty entry is not saved.
+        form.add_shortcut(App::Assistant);
+        assert_eq!(form.config().unwrap().assistant.shortcuts.len(), 2);
+        form.set_text("assistant.shortcuts.2", "");
+
+        // The same key and press for two apps: an error at both, and the save bar says where.
+        form.set_choice("assistant.shortcuts.0.press", 0);
+        let a = form.shortcut_rows(App::Assistant)[0].error.clone();
+        let c = form.shortcut_rows(App::Circle)[0].error.clone();
+        assert_eq!(a, "Schon für „Bildschirmsuche“ vergeben. Eine andere Taste oder „Gedrückt halten“ wählen.");
+        assert!(c.starts_with("Schon für „Assistent“"), "{c}");
         assert!(form.has_errors(&NoCatalog));
-        // A launcher that is off holds no hotkey.
-        form.set_bool("launcher.enabled", false);
+        assert_eq!(
+            form.shortcut_summary().as_deref(),
+            Some("„Copilot-Taste“ (Kurz drücken) ist doppelt vergeben: Assistent › Antworten und Bildschirmsuche.")
+        );
+        // Also when the other app is off: switching it on must not clash.
+        form.set_bool("circle.enabled", false);
+        assert!(form.has_errors(&NoCatalog));
+        form.set_bool("circle.enabled", true);
+
+        // Removing the entry fixes it; with none left, one empty row stays.
+        form.set_text("circle.shortcuts.0", "");
         assert!(!form.has_errors(&NoCatalog));
-        form.set_bool("launcher.enabled", true);
-        form.set_text("launcher.hotkey", "Strg+Leertaste");
-        assert!(!form.has_errors(&NoCatalog));
-        assert_eq!(form.config().unwrap().launcher.hotkey, "Strg+Leertaste");
+        let rows = form.shortcut_rows(App::Circle);
+        assert_eq!((rows.len(), rows[0].text.as_str()), (1, ""));
+        assert!(form.config().unwrap().circle.shortcuts.is_empty());
+        // Tapping now opens the assistant; it listens only when nobody holds the key.
+        assert!(form.shortcut_rows(App::Assistant)[0].note.starts_with("Dafür muss"));
+        form.set_text("circle.shortcuts.0", "copilot");
+        form.set_choice("circle.shortcuts.0.press", 1);
+        assert!(form.shortcut_rows(App::Assistant)[0]
+            .note
+            .starts_with("Gedrückt halten öffnet „Bildschirmsuche“; Zuhören"));
     }
 
     #[test]
-    fn launcher_settings_go_to_quick_search_and_its_shortcut_to_general() {
+    fn launcher_settings_go_to_quick_search_and_its_head() {
         use crate::settings::layout::{Block, blocks};
         let form = Form::new(&Config::default());
         let in_block = |block: Block| -> Vec<&str> {
@@ -1292,7 +1549,8 @@ mod tests {
                 "launcher.web_search"
             ]
         );
-        assert_eq!(in_block(Block::Shortcuts), ["launcher.enabled", "launcher.hotkey"]);
+        assert_eq!(in_block(Block::Head(App::Launcher)), ["launcher.enabled"]);
+        assert!(form.items.iter().any(|i| matches!(i, Item::Shortcuts(App::Launcher))));
     }
 
     #[test]
@@ -1491,15 +1749,13 @@ mod tests {
     fn english_ui_shows_english_chords_and_stores_german_ones() {
         let _en = i18n::scoped(Lang::En);
         let mut form = Form::new(&Config::default());
-        form.set_text("hotkeys.extra_hotkey", "Ctrl+Shift+Space");
+        form.set_text("launcher.shortcuts.0", "Ctrl+Shift+Space");
         assert_eq!(
-            form.config().unwrap().hotkeys.extra_hotkey,
+            form.config().unwrap().launcher.shortcuts[0].keys,
             "Strg+Umschalt+Leertaste"
         );
-        assert_eq!(
-            form.row("hotkeys.extra_hotkey", &NoCatalog).text,
-            "Ctrl+Shift+Space"
-        );
+        assert_eq!(form.shortcut_rows(App::Launcher)[0].text, "Ctrl+Shift+Space");
+        assert_eq!(form.shortcut_rows(App::Assistant)[0].text, "Copilot key");
         assert_eq!(
             chord_from_key(" ", true, false, true, false),
             "Ctrl+Shift+Space"

@@ -70,7 +70,13 @@ pub fn init(ui: &AppWindow) {
 /// Why the open conversation can't be continued, or empty: shown above the field.
 pub fn blocked(ui: &AppWindow) {
     let cfg = Config::load().config;
-    let why = if !cfg.history.enabled {
+    let why = if !cfg.assistant.enabled {
+        tr!(
+            "Der Assistent ist ausgeschaltet. Unter Antworten schaltest du ihn wieder ein.",
+            "The assistant is off. You switch it back on under Answers."
+        )
+        .to_string()
+    } else if !cfg.history.enabled {
         tr!(
             "Der Verlauf ist ausgeschaltet: Eine Fortsetzung würde nicht gespeichert.",
             "The history is off: a continuation wouldn't be saved."
@@ -103,7 +109,7 @@ fn send(ui: &AppWindow, text: &str) {
         return;
     };
     let cfg = Config::load().config;
-    if !cfg.history.enabled {
+    if !cfg.history.enabled || !cfg.assistant.enabled {
         blocked(ui);
         return;
     }

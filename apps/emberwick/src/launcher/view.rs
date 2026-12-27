@@ -108,6 +108,14 @@ pub enum Meaning {
 /// Wakes the window from a background thread.
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
+/// The launcher's settings as it uses them: "Assistent fragen" only while the assistant
+/// is switched on.
+pub fn settings_of(config: &emberwick_core::config::Config) -> Settings {
+    let mut s = config.launcher.clone();
+    s.ask_assistant &= config.assistant.enabled;
+    s
+}
+
 pub struct Setup<'a> {
     pub ipc: Option<&'a Ipc>,
     pub settings: Settings,
@@ -274,7 +282,7 @@ impl<'a> Launcher<'a> {
             Command::Quit => self.close(cx, "Befehl"),
             Command::ConfigChanged => {
                 let loaded = emberwick_core::config::Config::load();
-                self.settings = loaded.config.launcher;
+                self.settings = settings_of(&loaded.config);
                 self.rebuild(false);
             }
             _ => {}

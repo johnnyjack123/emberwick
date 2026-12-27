@@ -18,7 +18,7 @@ use crate::i18n::{Lang, Text};
 use crate::tr;
 
 /// Bumped when a field changes meaning; [`migrate`] upgrades older files.
-pub const SCHEMA_VERSION: u32 = 3;
+pub const SCHEMA_VERSION: u32 = 4;
 
 /// Alle Einstellungen der App.
 /// en: All settings of the app.
@@ -64,35 +64,84 @@ impl Default for Config {
 // Sections
 // ---------------------------------------------------------------------------
 
-/// Tastenkürzel.
-/// en: Keyboard shortcuts.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// Copilot-Taste.
+/// en: Copilot key.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Hotkeys {
-    /// Die Copilot-Taste startet den Assistenten bzw. die Bildschirmsuche.
-    /// Dafür muss die App in den Windows-Einstellungen als Anbieter der Copilot-Taste
-    /// ausgewählt sein (Einstellungen › Bluetooth und Geräte › Tastatur).
-    /// en: The Copilot key starts the assistant or screen search. The app must be
-    /// chosen as the Copilot key provider in Windows (Settings › Bluetooth & devices ›
-    /// Keyboard).
-    pub copilot_key: bool,
-    /// Was beim kurzen Tippen auf die Copilot-Taste passiert.
-    /// en: What a short tap on the Copilot key does.
-    pub tap_action: KeyAction,
-    /// Was beim Gedrückthalten der Copilot-Taste passiert.
-    /// en: What holding down the Copilot key does.
-    pub hold_action: KeyAction,
     /// Notlösung: Die Copilot-Taste direkt abfangen (Tastatur-Hook), falls die App in
     /// den Windows-Einstellungen nicht als Anbieter auswählbar ist.
     /// en: Workaround: catch the Copilot key directly (keyboard hook) if the app
     /// cannot be chosen as its provider in Windows.
     pub hook_fallback: bool,
-    /// Zusätzliches Tastenkürzel, z. B. „Strg+Alt+Leertaste“. Leer = aus.
-    /// en: Additional shortcut, for example "Ctrl+Alt+Space". Empty = off.
-    pub extra_hotkey: String,
-    /// Was das zusätzliche Tastenkürzel startet.
-    /// en: What the additional shortcut starts.
-    pub extra_hotkey_action: HotkeyAction,
+}
+
+/// Ein Tastenkürzel, das eine App öffnet.
+/// en: A shortcut that opens an app.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Shortcut {
+    /// Die Taste oder Kombination: `copilot` für die Copilot-Taste, sonst z. B. „Alt+Leertaste“.
+    /// en: The key or combination: `copilot` for the Copilot key, else e.g. "Alt+Space".
+    pub keys: String,
+    /// Kurz drücken oder gedrückt halten.
+    /// en: Tap or hold.
+    pub press: Press,
+}
+
+/// How the Copilot key is written in [`Shortcut::keys`].
+pub const COPILOT_KEYS: &str = "copilot";
+
+impl Shortcut {
+    pub fn new(keys: &str, press: Press) -> Shortcut {
+        Shortcut {
+            keys: keys.into(),
+            press,
+        }
+    }
+
+    pub fn copilot(press: Press) -> Shortcut {
+        Shortcut::new(COPILOT_KEYS, press)
+    }
+
+    pub fn is_copilot(&self) -> bool {
+        self.keys.trim().eq_ignore_ascii_case(COPILOT_KEYS)
+    }
+}
+
+impl Default for Shortcut {
+    fn default() -> Self {
+        Shortcut::new("", Press::Tap)
+    }
+}
+
+/// The apps that can be switched on and off, each with its own shortcuts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum App {
+    Assistant,
+    Circle,
+    Launcher,
+}
+
+impl App {
+    pub const ALL: [App; 3] = [App::Assistant, App::Circle, App::Launcher];
+
+    /// Its section in the config file.
+    pub fn section(self) -> &'static str {
+        match self {
+            App::Assistant => "assistant",
+            App::Circle => "circle",
+            App::Launcher => "launcher",
+        }
+    }
+
+    pub fn name(self) -> Text {
+        match self {
+            App::Assistant => crate::app::ASSISTANT,
+            App::Circle => crate::app::SCREEN_SEARCH,
+            App::Launcher => crate::app::LAUNCHER,
+        }
+    }
 }
 
 /// Launcher: ein Suchfenster für Apps, Dateien und Notizen.
@@ -100,12 +149,12 @@ pub struct Hotkeys {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Launcher {
-    /// Launcher mit dem Tastenkürzel öffnen.
-    /// en: Open the launcher with the shortcut.
+    /// Schnellsuche einschalten. Aus öffnet sie nichts mehr.
+    /// en: Switch the quick search on. When off, nothing opens it.
     pub enabled: bool,
-    /// Tastenkürzel für den Launcher. Ein zweiter Druck schließt ihn wieder.
-    /// en: Shortcut for the launcher. Pressing it again closes it.
-    pub hotkey: String,
+    /// Tastenkürzel der Schnellsuche. Ein zweiter Druck schließt sie wieder.
+    /// en: Shortcuts of the quick search. Pressing one again closes it.
+    pub shortcuts: Vec<Shortcut>,
     /// Apps aus dem Startmenü finden.
     /// en: Find apps from the Start menu.
     pub apps: bool,
@@ -133,7 +182,7 @@ impl Default for Launcher {
     fn default() -> Self {
         Self {
             enabled: true,
-            hotkey: DEFAULT_LAUNCHER_HOTKEY.into(),
+            shortcuts: vec![Shortcut::new(DEFAULT_LAUNCHER_HOTKEY, Press::Tap)],
             apps: true,
             files: true,
             notes: true,
@@ -144,8 +193,9 @@ impl Default for Launcher {
     }
 }
 
-/// Suggested extra hotkeys for keyboards without a Copilot key, best first. The
-/// installer takes the first one no other program has registered.
+/// Suggested shortcuts for keyboards without a Copilot key, best first. The installer
+/// gives the first one no other program has registered to the assistant (hold) and the
+/// screen search (tap).
 pub const DEFAULT_EXTRA_HOTKEYS: &[&str] = &[
     // The example the settings page has always shown; Windows itself does not use it.
     "Strg+Alt+Leertaste",
@@ -153,25 +203,17 @@ pub const DEFAULT_EXTRA_HOTKEYS: &[&str] = &[
     "Strg+Alt+C",
 ];
 
-impl Default for Hotkeys {
-    fn default() -> Self {
-        Self {
-            copilot_key: true,
-            tap_action: KeyAction::Circle,
-            // Holding the key is push-to-talk: the pill sends when the key is released.
-            hold_action: KeyAction::Assistant,
-            hook_fallback: false,
-            extra_hotkey: String::new(),
-            extra_hotkey_action: HotkeyAction::LikeCopilot,
-        }
-    }
-}
-
 /// Assistent (Pille).
 /// en: Assistant (pill).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Assistant {
+    /// Assistent einschalten. Aus öffnet ihn nichts mehr, und das Weckwort hört nicht zu.
+    /// en: Switch the assistant on. When off, nothing opens it and the wake word doesn't listen.
+    pub enabled: bool,
+    /// Tastenkürzel des Assistenten.
+    /// en: Shortcuts of the assistant.
+    pub shortcuts: Vec<Shortcut>,
     /// Kennung des KI-Anbieters, der gerade antwortet. Wird in der Liste gewählt.
     /// en: ID of the AI provider that answers. Chosen in the list.
     pub active: String,
@@ -237,6 +279,9 @@ impl Default for Assistant {
     fn default() -> Self {
         let openrouter = Provider::new(AiService::OpenRouter, AiService::OpenRouter.as_str());
         Self {
+            enabled: true,
+            // Holding the key is push-to-talk: the pill sends when the key is released.
+            shortcuts: vec![Shortcut::copilot(Press::Hold)],
             active: openrouter.id.clone(),
             providers: vec![openrouter],
             provider: ProviderPrivacy::default(),
@@ -681,6 +726,12 @@ impl Default for Ocr {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Circle {
+    /// Bildschirmsuche einschalten. Aus öffnet sie nichts mehr.
+    /// en: Switch the screen search on. When off, nothing opens it.
+    pub enabled: bool,
+    /// Tastenkürzel der Bildschirmsuche.
+    /// en: Shortcuts of the screen search.
+    pub shortcuts: Vec<Shortcut>,
     /// Wie der Ausschnitt an Google Lens übergeben wird.
     /// en: How the selection is handed to Google Lens.
     pub lens_handoff: LensHandoff,
@@ -689,6 +740,8 @@ pub struct Circle {
 impl Default for Circle {
     fn default() -> Self {
         Self {
+            enabled: true,
+            shortcuts: vec![Shortcut::copilot(Press::Tap)],
             lens_handoff: LensHandoff::File,
         }
     }
@@ -1070,9 +1123,8 @@ macro_rules! choice {
 /// TOML values and labels of the choice enum named `name` (its type name).
 pub fn choice_options(name: &str) -> Option<&'static [(&'static str, Text)]> {
     Some(match name {
-        "KeyAction" => KeyAction::OPTIONS,
+        "Press" => Press::OPTIONS,
         "AiService" => AiService::OPTIONS,
-        "HotkeyAction" => HotkeyAction::OPTIONS,
         "ReasoningEffort" => ReasoningEffort::OPTIONS,
         "ScreenContext" => ScreenContext::OPTIONS,
         "DataCollection" => DataCollection::OPTIONS,
@@ -1093,14 +1145,12 @@ pub fn choice_options(name: &str) -> Option<&'static [(&'static str, Text)]> {
     })
 }
 
-const NOTHING: Text = Text::new("Nichts", "Nothing");
-
 choice!(
-    /// What a key does.
-    KeyAction {
-        Assistant = "assistant" / crate::app::ASSISTANT,
-        Circle = "circle" / crate::app::SCREEN_SEARCH,
-        None = "none" / NOTHING,
+    /// How a shortcut is pressed. When two apps share a key, it decides which one opens;
+    /// an app alone on a key gets both (the assistant listens while it is held).
+    Press {
+        Tap = "tap" / Text::new("Kurz drücken", "Tap"),
+        Hold = "hold" / Text::new("Gedrückt halten", "Press and hold"),
     }
 );
 
@@ -1137,20 +1187,6 @@ choice!(
         None = "none" / Text::new("Keine", "None"),
         Basic = "basic" / Text::new("Benutzername und Passwort", "User name and password"),
         Header = "header" / Text::new("Schlüssel in einem Header", "Key in a header"),
-    }
-);
-
-choice!(
-    /// What the extra shortcut does. Tapping and holding are told apart, so the assistant
-    /// listens while the shortcut is held even without a Copilot key.
-    HotkeyAction {
-        LikeCopilot = "copilot" / Text::new(
-            "Wie die Copilot-Taste (tippen oder halten)",
-            "Like the Copilot key (tap or hold)",
-        ),
-        Assistant = "assistant" / crate::app::ASSISTANT,
-        Circle = "circle" / crate::app::SCREEN_SEARCH,
-        None = "none" / NOTHING,
     }
 );
 
@@ -1306,6 +1342,38 @@ pub struct Loaded {
 }
 
 impl Config {
+    pub fn enabled(&self, app: App) -> bool {
+        match app {
+            App::Assistant => self.assistant.enabled,
+            App::Circle => self.circle.enabled,
+            App::Launcher => self.launcher.enabled,
+        }
+    }
+
+    pub fn shortcuts(&self, app: App) -> &[Shortcut] {
+        match app {
+            App::Assistant => &self.assistant.shortcuts,
+            App::Circle => &self.circle.shortcuts,
+            App::Launcher => &self.launcher.shortcuts,
+        }
+    }
+
+    pub fn shortcuts_mut(&mut self, app: App) -> &mut Vec<Shortcut> {
+        match app {
+            App::Assistant => &mut self.assistant.shortcuts,
+            App::Circle => &mut self.circle.shortcuts,
+            App::Launcher => &mut self.launcher.shortcuts,
+        }
+    }
+
+    /// An app that is switched on opens with the Copilot key, so the background process
+    /// needs it (and the hook, if wanted).
+    pub fn uses_copilot_key(&self) -> bool {
+        App::ALL
+            .into_iter()
+            .any(|a| self.enabled(a) && self.shortcuts(a).iter().any(Shortcut::is_copilot))
+    }
+
     /// Loads the user's config file.
     pub fn load() -> Loaded {
         Self::load_from(&crate::paths::config_file())
@@ -1430,6 +1498,115 @@ fn migrate(table: &mut toml::Table, _from: u32) {
         migrate_to_provider_list(assistant);
     }
     migrate_voices_to_assistant(table);
+    migrate_to_app_shortcuts(table);
+}
+
+/// Schema 3 kept the shortcuts in `[hotkeys]`: the Copilot key with an action for tap and
+/// one for hold, an extra shortcut with its own action, and `[launcher] hotkey`. They
+/// become the `shortcuts` of the apps they opened, without losing one: an app the Copilot
+/// key opened on tap and on hold gets it once, for holding (alone on a key it gets both
+/// anyway); the extra shortcut "like the Copilot key" follows the Copilot key's actions.
+/// A list already in the new place wins. Missing old values count with their old defaults.
+fn migrate_to_app_shortcuts(table: &mut toml::Table) {
+    const OLD: [&str; 5] = [
+        "copilot_key",
+        "tap_action",
+        "hold_action",
+        "extra_hotkey",
+        "extra_hotkey_action",
+    ];
+    let old_launcher = table
+        .get("launcher")
+        .and_then(toml::Value::as_table)
+        .is_some_and(|l| l.contains_key("hotkey"));
+    let hotkeys = match table.get_mut("hotkeys") {
+        Some(toml::Value::Table(h)) => Some(h),
+        _ => None,
+    };
+    let mut old = toml::Table::new();
+    if let Some(h) = hotkeys {
+        for key in OLD {
+            if let Some(v) = h.remove(key) {
+                old.insert(key.into(), v);
+            }
+        }
+    }
+    if old.is_empty() && !old_launcher {
+        return;
+    }
+    let text = |key: &str, default: &str| -> String {
+        old.get(key)
+            .and_then(toml::Value::as_str)
+            .unwrap_or(default)
+            .trim()
+            .to_string()
+    };
+    let copilot = old.get("copilot_key").and_then(toml::Value::as_bool).unwrap_or(true);
+    let (tap, hold) = (text("tap_action", "circle"), text("hold_action", "assistant"));
+    let (extra, extra_action) = (text("extra_hotkey", ""), text("extra_hotkey_action", "copilot"));
+    // How the Copilot key opened `app`: holding first, since alone on a key it gets both.
+    let like_copilot = |app: &str| {
+        if hold == app {
+            Some(Press::Hold)
+        } else if tap == app {
+            Some(Press::Tap)
+        } else {
+            None
+        }
+    };
+    let mut lists: Vec<(&str, Vec<Shortcut>)> = Vec::new();
+    if !old.is_empty() {
+        for app in ["assistant", "circle"] {
+            let mut list = Vec::new();
+            if copilot && let Some(press) = like_copilot(app) {
+                list.push(Shortcut::copilot(press));
+            }
+            if !extra.is_empty() {
+                let press = match (extra_action.as_str(), app) {
+                    ("copilot", _) => like_copilot(app),
+                    ("assistant", "assistant") => Some(Press::Hold),
+                    ("circle", "circle") => Some(Press::Tap),
+                    _ => None,
+                };
+                if let Some(press) = press {
+                    list.push(Shortcut::new(&extra, press));
+                }
+            }
+            lists.push((app, list));
+        }
+    }
+    let launcher_keys = table
+        .get_mut("launcher")
+        .and_then(toml::Value::as_table_mut)
+        .and_then(|l| l.remove("hotkey"));
+    if old_launcher {
+        let keys = launcher_keys
+            .as_ref()
+            .and_then(toml::Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let list = if keys.is_empty() {
+            Vec::new()
+        } else {
+            vec![Shortcut::new(&keys, Press::Tap)]
+        };
+        lists.push(("launcher", list));
+    }
+    for (section, list) in lists {
+        let entry = table
+            .entry(section)
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+        let toml::Value::Table(t) = entry else {
+            continue;
+        };
+        if t.contains_key("shortcuts") {
+            continue;
+        }
+        if let Ok(value) = toml::Value::try_from(&list) {
+            t.insert("shortcuts".into(), value);
+        }
+    }
 }
 
 /// Schema 2 kept the voices and the rate in `[tts]`, and the runtime read them aloud with
@@ -1609,11 +1786,12 @@ mod tests {
     fn defaults_match_the_plan() {
         let c = Config::default();
         assert_eq!(c.schema_version, SCHEMA_VERSION);
-        assert!(c.hotkeys.copilot_key);
-        assert_eq!(c.hotkeys.tap_action, KeyAction::Circle);
-        assert_eq!(c.hotkeys.hold_action, KeyAction::Assistant);
+        assert!(c.assistant.enabled && c.circle.enabled && c.launcher.enabled);
+        assert_eq!(c.assistant.shortcuts, [Shortcut::copilot(Press::Hold)]);
+        assert_eq!(c.circle.shortcuts, [Shortcut::copilot(Press::Tap)]);
+        assert_eq!(c.launcher.shortcuts, [Shortcut::new("Alt+Leertaste", Press::Tap)]);
+        assert!(c.uses_copilot_key());
         assert!(!c.hotkeys.hook_fallback);
-        assert_eq!(c.hotkeys.extra_hotkey_action, HotkeyAction::LikeCopilot);
         let p = c.assistant.active_provider().unwrap();
         assert_eq!((p.id.as_str(), p.kind), ("openrouter", AiService::OpenRouter));
         assert_eq!(p.model, "deepseek/deepseek-v4.1-flash");
@@ -1671,7 +1849,7 @@ mod tests {
     fn the_voices_become_the_assistants() {
         let (c, problems) = Config::from_toml(SCHEMA_2);
         assert!(problems.is_empty(), "{problems:?}");
-        assert_eq!(c.schema_version, 3);
+        assert_eq!(c.schema_version, SCHEMA_VERSION);
         let a = &c.assistant;
         assert_eq!(a.voice(Lang::De), Some("pocket:de-DE:vera"));
         assert_eq!(a.voice(Lang::En), Some("onecore:en-US:Zira"));
@@ -1703,7 +1881,7 @@ mod tests {
     #[test]
     fn round_trips_through_toml() {
         let mut c = Config::default();
-        c.hotkeys.extra_hotkey = "Strg+Alt+Leertaste".into();
+        c.assistant.shortcuts.push(Shortcut::new("Strg+Alt+Leertaste", Press::Hold));
         c.assistant.providers[0].vision_model = "some/vision".into();
         let mut local = Provider::new(AiService::OpenAi, "openai");
         local.base_url = "http://localhost:1234/v1".into();
@@ -1745,7 +1923,8 @@ mod tests {
         ] {
             assert!(text.contains(header), "{header} missing");
         }
-        assert!(text.contains("tap_action = \"circle\""));
+        assert!(text.contains("keys = \"copilot\""));
+        assert!(text.contains("press = \"hold\""));
     }
 
     #[test]
@@ -1777,16 +1956,15 @@ mod tests {
 
     #[test]
     fn a_bad_value_only_resets_itself() {
-        let text = "[hotkeys]\ntap_action = \"explode\"\nhold_action = \"none\"\nhook_fallback = true\n\
+        let text = "[ui]\ntheme = \"explode\"\n[hotkeys]\nhook_fallback = true\n\
                     [speech]\nsilence_ms = \"lang\"\nsend_after_ms = 2000\n";
         let (c, problems) = Config::from_toml(text);
-        assert_eq!(c.hotkeys.tap_action, KeyAction::Circle);
-        assert_eq!(c.hotkeys.hold_action, KeyAction::None);
+        assert_eq!(c.ui.theme, Ui::default().theme);
         assert!(c.hotkeys.hook_fallback);
         assert_eq!(c.speech.silence_ms, 600);
         assert_eq!(c.speech.send_after_ms, 2000);
         let keys: Vec<_> = problems.iter().map(|p| p.key.as_str()).collect();
-        assert_eq!(keys, ["hotkeys.tap_action", "speech.silence_ms"]);
+        assert_eq!(keys, ["speech.silence_ms", "ui.theme"]);
     }
 
     #[test]
@@ -1845,12 +2023,48 @@ mod tests {
     }
 
     #[test]
-    fn older_hotkey_actions_still_load() {
-        let text =
-            "[hotkeys]\nextra_hotkey = \"Strg+Alt+K\"\nextra_hotkey_action = \"assistant\"\n";
-        let (c, problems) = Config::from_toml(text);
-        assert!(problems.is_empty(), "{problems:?}");
-        assert_eq!(c.hotkeys.extra_hotkey_action, HotkeyAction::Assistant);
+    fn schema_3_shortcuts_move_to_their_apps() {
+        let load = |text: &str| {
+            let (c, problems) = Config::from_toml(text);
+            assert!(problems.is_empty(), "{problems:?}");
+            c
+        };
+        let tap = |k: &str| Shortcut::new(k, Press::Tap);
+        let hold = |k: &str| Shortcut::new(k, Press::Hold);
+
+        // The old defaults written out give the new defaults.
+        let c = load("schema_version = 3\n[hotkeys]\ncopilot_key = true\ntap_action = \"circle\"\n\
+                      hold_action = \"assistant\"\nhook_fallback = true\nextra_hotkey = \"\"\n\
+                      extra_hotkey_action = \"copilot\"\n[launcher]\nhotkey = \"Alt+Leertaste\"\n");
+        assert_eq!(c.assistant.shortcuts, [Shortcut::copilot(Press::Hold)]);
+        assert_eq!(c.circle.shortcuts, [Shortcut::copilot(Press::Tap)]);
+        assert_eq!(c.launcher.shortcuts, [tap("Alt+Leertaste")]);
+        assert!(c.hotkeys.hook_fallback, "the hook setting stays");
+
+        // Without a Copilot key, the extra shortcut "like the Copilot key" takes its place.
+        let c = load("[hotkeys]\ncopilot_key = false\nextra_hotkey = \"Strg+Alt+Leertaste\"\n");
+        assert_eq!(c.assistant.shortcuts, [hold("Strg+Alt+Leertaste")]);
+        assert_eq!(c.circle.shortcuts, [tap("Strg+Alt+Leertaste")]);
+        assert_eq!(c.launcher.shortcuts, Launcher::default().shortcuts, "untouched");
+
+        // Both actions on one app: once, held; the other app gets nothing.
+        let c = load("[hotkeys]\ntap_action = \"assistant\"\nhold_action = \"assistant\"\n\
+                      extra_hotkey = \"Strg+Alt+K\"\nextra_hotkey_action = \"circle\"\n");
+        assert_eq!(c.assistant.shortcuts, [Shortcut::copilot(Press::Hold)]);
+        assert_eq!(c.circle.shortcuts, [tap("Strg+Alt+K")]);
+
+        let c = load("[hotkeys]\ntap_action = \"none\"\nextra_hotkey = \"Strg+Alt+K\"\n\
+                      extra_hotkey_action = \"assistant\"\n[launcher]\nhotkey = \"\"\n");
+        assert_eq!(c.assistant.shortcuts, [Shortcut::copilot(Press::Hold), hold("Strg+Alt+K")]);
+        assert!(c.circle.shortcuts.is_empty());
+        assert!(c.launcher.shortcuts.is_empty(), "an empty shortcut stays off");
+
+        // A list in the new place wins; the old keys are dropped either way.
+        let c = load("[hotkeys]\ncopilot_key = false\n[circle]\nshortcuts = [{ keys = \"F9\", press = \"tap\" }]\n");
+        assert_eq!(c.circle.shortcuts, [tap("F9")]);
+        assert!(c.assistant.shortcuts.is_empty());
+        assert!(!c.to_toml().contains("copilot_key"));
+        assert!(!c.to_toml().contains("hotkey ="));
     }
 
     #[test]
@@ -1858,10 +2072,10 @@ mod tests {
         let (c, problems) = Config::from_toml("");
         assert!(problems.is_empty());
         assert!(c.launcher.enabled && c.launcher.notes);
-        assert!(crate::hotkey::Chord::parse(&c.launcher.hotkey).is_ok());
+        assert!(crate::hotkey::Chord::parse(&c.launcher.shortcuts[0].keys).is_ok());
         let (c, problems) =
             Config::from_toml("[launcher]\nhotkey = \"Strg+Leertaste\"\nfiles = false\nenabled = 3\n");
-        assert_eq!(c.launcher.hotkey, "Strg+Leertaste");
+        assert_eq!(c.launcher.shortcuts, [Shortcut::new("Strg+Leertaste", Press::Tap)]);
         assert!(!c.launcher.files);
         assert!(c.launcher.enabled, "a broken value falls back to its default");
         assert_eq!(problems.len(), 1);
@@ -1995,15 +2209,14 @@ mod tests {
 
     #[test]
     fn choices_expose_toml_names_and_labels() {
-        assert_eq!(KeyAction::ALL.len(), 3);
-        assert_eq!(HotkeyAction::LikeCopilot.as_str(), "copilot");
-        assert_eq!(KeyAction::Circle.as_str(), "circle");
+        assert_eq!(Press::ALL.len(), 2);
+        assert_eq!(Press::Hold.as_str(), "hold");
         assert_eq!(Theme::Dark.label(), "Dunkel");
         assert_eq!(ReasoningEffort::XHigh.as_str(), "xhigh");
         assert_eq!(UiLanguage::En.as_str(), "en");
         let _en = crate::i18n::scoped(Lang::En);
         assert_eq!(Theme::Dark.label(), "Dark");
-        assert_eq!(KeyAction::Circle.to_string(), crate::app::SCREEN_SEARCH.en);
+        assert_eq!(Press::Tap.to_string(), "Tap");
         assert_eq!(
             UiLanguage::De.label(),
             "Deutsch",
@@ -2014,9 +2227,8 @@ mod tests {
     #[test]
     fn every_choice_is_registered_with_labels_in_both_languages() {
         let names = [
-            "KeyAction",
+            "Press",
             "AiService",
-            "HotkeyAction",
             "ReasoningEffort",
             "ScreenContext",
             "DataCollection",

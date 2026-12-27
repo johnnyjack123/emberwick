@@ -2,6 +2,8 @@
 //! exactly one home: a block of rows on one page of the app, a page of the app with its
 //! own controls, or a page of {Runtime}.
 
+use emberwick_core::config::App;
+
 use super::schema::Item;
 use crate::page;
 
@@ -9,6 +11,9 @@ use crate::page;
 /// (`SettingsState.*-rows`); the headings between them are part of the page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Block {
+    /// The top of an app's page: its switch and its shortcuts (the assistant's on Antworten,
+    /// with a line about the wake word). A new app gets the same head.
+    Head(App),
     /// Assistent › Verlauf: the collapsed section "Einstellungen".
     History,
     /// Assistent › Antworten: providers, web search, privacy, system prompt.
@@ -21,16 +26,17 @@ pub enum Block {
     Screen,
     /// Schnellsuche: "Was gefunden wird".
     Sources,
-    /// Allgemein: "Hintergrund".
+    /// Allgemein: "Hintergrund", with the Copilot key's hook.
     Background,
-    /// Allgemein: "Tastenkürzel", for every app at once since conflicts only show there.
-    Shortcuts,
     /// Allgemein: "Darstellung".
     Look,
 }
 
 impl Block {
-    pub const ALL: [Block; 9] = [
+    pub const ALL: [Block; 11] = [
+        Block::Head(App::Assistant),
+        Block::Head(App::Circle),
+        Block::Head(App::Launcher),
         Block::History,
         Block::Answers,
         Block::Dictation,
@@ -38,7 +44,6 @@ impl Block {
         Block::Screen,
         Block::Sources,
         Block::Background,
-        Block::Shortcuts,
         Block::Look,
     ];
 
@@ -46,12 +51,15 @@ impl Block {
     #[cfg(test)]
     pub fn page(self) -> i32 {
         match self {
+            Block::Head(App::Assistant) => page::ANSWERS,
+            Block::Head(App::Circle) => page::SCREEN,
+            Block::Head(App::Launcher) => page::SEARCH,
             Block::History => page::HISTORY,
             Block::Answers => page::ANSWERS,
             Block::Dictation | Block::ReadAloud => page::SPEECH,
             Block::Screen => page::SCREEN,
             Block::Sources => page::SEARCH,
-            Block::Background | Block::Shortcuts | Block::Look => page::GENERAL,
+            Block::Background | Block::Look => page::GENERAL,
         }
     }
 }
@@ -96,8 +104,14 @@ pub fn home(path: &str) -> Home {
         "runtime.llm" | "runtime.llm.enabled" | "runtime.llm.idle_s" => return Home::Runtime("sprachmodell"),
         "general.autostart" => return Home::Block(Block::Background),
         "general.language" | "ui.theme" => return Home::Block(Block::Look),
-        "launcher.enabled" | "launcher.hotkey" => return Home::Block(Block::Shortcuts),
         _ => {}
+    }
+    for app in App::ALL {
+        let s = app.section();
+        let list = format!("{s}.shortcuts");
+        if path == format!("{s}.enabled") || path == list || path.starts_with(&format!("{list}.")) {
+            return Home::Block(Block::Head(app));
+        }
     }
     // Every module's switch and idle time: on its page in {Runtime}, one switch for all
     // programs (5.3).
@@ -114,7 +128,7 @@ pub fn home(path: &str) -> Home {
                 .is_some_and(|rest| rest.starts_with('.'))
     };
     const TABLE: &[(&str, Home)] = &[
-        ("hotkeys", Home::Block(Block::Shortcuts)),
+        ("hotkeys", Home::Block(Block::Background)),
         ("launcher", Home::Block(Block::Sources)),
         ("assistant", Home::Block(Block::Answers)),
         ("history", Home::Block(Block::History)),
@@ -136,6 +150,8 @@ pub fn blocks(item: &Item) -> &'static [Block] {
         Item::SubSection { key, .. } => key.as_str(),
         Item::Field(f) => f.path.as_str(),
         Item::ApiKey(_) | Item::Providers | Item::LocalModel | Item::WebTest => return &[Block::Answers],
+        Item::Shortcuts(app) => return block_slice(Block::Head(*app)),
+        Item::WakeLine => return block_slice(Block::Head(App::Assistant)),
     };
     match home(key) {
         Home::Block(block) => block_slice(block),
@@ -196,7 +212,12 @@ mod tests {
             assert_ne!(home, Home::None, "{path} has no page");
             let shown_in: Vec<Block> = items
                 .iter()
-                .filter(|i| matches!(i, Item::Field(f) if f.path == template(path)))
+                .filter(|i| match i {
+                    Item::Field(f) => f.path == template(path),
+                    // The list shows every value of its entries.
+                    Item::Shortcuts(app) => path.starts_with(&format!("{}.shortcuts.", app.section())),
+                    _ => false,
+                })
                 .flat_map(|i| blocks(i).iter().copied())
                 .collect();
             match home {
@@ -231,8 +252,12 @@ mod tests {
         assert_eq!(at("ocr.engine"), Home::Block(Block::Screen));
         assert_eq!(at("circle.lens_handoff"), Home::Block(Block::Screen));
         assert_eq!(at("launcher.photos"), Home::Block(Block::Sources));
-        assert_eq!(at("launcher.hotkey"), Home::Block(Block::Shortcuts));
-        assert_eq!(at("hotkeys.extra_hotkey"), Home::Block(Block::Shortcuts));
+        assert_eq!(at("assistant.enabled"), Home::Block(Block::Head(App::Assistant)));
+        assert_eq!(at("circle.enabled"), Home::Block(Block::Head(App::Circle)));
+        assert_eq!(at("launcher.shortcuts.#.press"), Home::Block(Block::Head(App::Launcher)));
+        assert_eq!(at("hotkeys.hook_fallback"), Home::Block(Block::Background));
+        assert_eq!(blocks(&Item::Shortcuts(App::Circle)), [Block::Head(App::Circle)]);
+        assert_eq!(Block::Head(App::Launcher).page(), page::SEARCH);
         assert_eq!(at("general.autostart"), Home::Block(Block::Background));
         assert_eq!(at("ui.theme"), Home::Block(Block::Look));
         assert_eq!(at("wakeword.only_on_ac"), Home::Page(page::WAKEWORD));

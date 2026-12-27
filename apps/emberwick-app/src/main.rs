@@ -17,7 +17,6 @@ mod local_model;
 mod markdown;
 mod needs;
 mod reply;
-mod open_with;
 mod script;
 mod search_page;
 mod settings;
@@ -328,7 +327,6 @@ fn main() {
     info::init(&ui, &renderer);
     wakeword_page::init(&ui, &config, options.wake_demo);
     local_model::init(&ui, options.llm_demo, !options.development());
-    open_with::init(&ui);
     wire_app_state(&ui);
 
     if let Some(page) = shown_page {
@@ -449,6 +447,9 @@ pub(crate) fn page_changed(ui: &AppWindow, shown: i32) {
     if shown != page::HISTORY && shown != page::GENERAL {
         needs::refresh(ui);
     }
+    if matches!(shown, page::ANSWERS | page::SCREEN | page::SEARCH) {
+        settings::shortcuts_shown(ui);
+    }
     match shown {
         page::ANSWERS => {
             settings::page_shown(ui);
@@ -458,10 +459,7 @@ pub(crate) fn page_changed(ui: &AppWindow, shown: i32) {
             wakeword_page::microphone_shown(ui);
             settings::reread_voices(ui);
         }
-        page::GENERAL => {
-            info::refresh(ui);
-            search_page::hotkey_shown(ui);
-        }
+        page::GENERAL => info::refresh(ui),
         page::SEARCH => search_page::page_shown(ui),
         page::WAKEWORD => wakeword_page::page_shown(ui),
         _ => {}

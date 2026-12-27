@@ -13,7 +13,7 @@ use emberwick_core::app::{
     APP_ID, CLIENT_EXE_NAME, DISPLAY_NAME, MANAGER_EXE_NAME, RUNTIME_REG_KEY, RUNTIME_REG_MANAGER,
     RUNTIME_REG_PATH, RUNTIME_REG_PIPE,
 };
-use emberwick_core::config::{Config, DEFAULT_EXTRA_HOTKEYS, HotkeyAction};
+use emberwick_core::config::{App, Config, DEFAULT_EXTRA_HOTKEYS, Press, Shortcut};
 use emberwick_core::hotkey::Chord;
 use emberwick_core::ipc::{self, Command, IpcError};
 use emberwick_core::time::LocalTime;
@@ -579,8 +579,52 @@ pub fn choose_hotkey(candidates: &[&str], is_free: impl Fn(&Chord) -> bool) -> O
         .map(|c| c.to_string())
 }
 
-/// Writes autostart and the trigger into the config; returns the active extra
-/// hotkey. A hotkey the user picked earlier is kept.
+/// Puts the trigger into the shortcuts of assistant and screen search. With the Copilot
+/// key: the defaults (hold for the assistant, tap for the screen search) if no app has it
+/// yet. Without: the Copilot key goes, and if neither app has a combination left, `free`
+/// gives one for both, split the same way. Combinations the user chose earlier stay.
+pub fn apply_trigger(c: &mut Config, copilot: bool, free: impl FnOnce() -> Option<String>) {
+    let main = [(App::Assistant, Press::Hold), (App::Circle, Press::Tap)];
+    if copilot {
+        if !App::ALL.iter().any(|a| c.shortcuts(*a).iter().any(Shortcut::is_copilot)) {
+            for (app, press) in main {
+                c.shortcuts_mut(app).insert(0, Shortcut::copilot(press));
+            }
+        }
+        return;
+    }
+    for app in App::ALL {
+        c.shortcuts_mut(app).retain(|s| !s.is_copilot());
+    }
+    let has_chord = main
+        .iter()
+        .any(|(app, _)| c.shortcuts(*app).iter().any(|s| !s.keys.trim().is_empty()));
+    if has_chord {
+        return;
+    }
+    match free() {
+        Some(chord) => {
+            info!("Tastenkürzel statt Copilot-Taste: {chord}");
+            for (app, press) in main {
+                c.shortcuts_mut(app).push(Shortcut::new(&chord, press));
+            }
+        }
+        None => warn!("Alle vorgeschlagenen Tastenkürzel sind belegt"),
+    }
+}
+
+/// The combination that opens the assistant or the screen search, if any.
+pub fn main_chord(c: &Config) -> Option<String> {
+    [App::Assistant, App::Circle]
+        .into_iter()
+        .filter(|a| c.enabled(*a))
+        .flat_map(|a| c.shortcuts(a))
+        .find(|s| !s.is_copilot() && Chord::parse(s.keys.trim()).is_ok())
+        .map(|s| s.keys.trim().to_string())
+}
+
+/// Writes autostart and the trigger into the config; returns the combination that opens
+/// assistant or screen search, if one does.
 fn write_config(env: &Env, autostart: bool, copilot: bool) -> Result<Option<String>, String> {
     let loaded = Config::load_from(&env.config_source);
     for p in &loaded.problems {
@@ -588,26 +632,16 @@ fn write_config(env: &Env, autostart: bool, copilot: bool) -> Result<Option<Stri
     }
     let mut c = loaded.config;
     c.general.autostart = autostart;
-    c.hotkeys.copilot_key = copilot;
-    if !copilot && c.hotkeys.extra_hotkey.trim().is_empty() {
-        match choose_hotkey(DEFAULT_EXTRA_HOTKEYS, system::hotkey_is_free) {
-            Some(chord) => {
-                info!("Tastenkürzel statt Copilot-Taste: {chord}");
-                c.hotkeys.extra_hotkey = chord;
-                c.hotkeys.extra_hotkey_action = HotkeyAction::LikeCopilot;
-            }
-            None => warn!("Alle vorgeschlagenen Tastenkürzel sind belegt"),
-        }
-    }
+    apply_trigger(&mut c, copilot, || {
+        choose_hotkey(DEFAULT_EXTRA_HOTKEYS, system::hotkey_is_free)
+            .and_then(|shown| Chord::parse(&shown).ok())
+            .map(|chord| chord.canonical())
+    });
     let path = env.layout.config_file();
     c.save_to(&path)
         .map_err(|e| format!("{}: {e}", path.display()))?;
     info!("Einstellungen geschrieben: {}", path.display());
-    let k = &c.hotkeys;
-    Ok(
-        (!k.extra_hotkey.trim().is_empty() && k.extra_hotkey_action != HotkeyAction::None)
-            .then(|| k.extra_hotkey.clone()),
-    )
+    Ok(main_chord(&c))
 }
 
 fn set_autostart(env: &Env, on: bool) -> Result<(), String> {
@@ -816,6 +850,36 @@ mod tests {
             Some("Strg+Alt+C")
         );
         assert_eq!(choose_hotkey(DEFAULT_EXTRA_HOTKEYS, |_| false), None);
+    }
+
+    #[test]
+    fn the_trigger_lands_in_the_apps_shortcuts() {
+        let hold = |k: &str| Shortcut::new(k, Press::Hold);
+        let tap = |k: &str| Shortcut::new(k, Press::Tap);
+        // Without a Copilot key: one free combination, held for the assistant.
+        let mut c = Config::default();
+        apply_trigger(&mut c, false, || Some("Strg+Alt+Leertaste".into()));
+        assert_eq!(c.assistant.shortcuts, [hold("Strg+Alt+Leertaste")]);
+        assert_eq!(c.circle.shortcuts, [tap("Strg+Alt+Leertaste")]);
+        assert_eq!(main_chord(&c).as_deref(), Some("Strg+Alt+Leertaste"));
+        // A combination chosen earlier stays, and none is added.
+        let mut again = c.clone();
+        apply_trigger(&mut again, false, || panic!("not asked"));
+        assert_eq!(again, c);
+        // With the key: the defaults come back first, the combinations stay behind them.
+        apply_trigger(&mut c, true, || None);
+        assert_eq!(c.assistant.shortcuts, [Shortcut::copilot(Press::Hold), hold("Strg+Alt+Leertaste")]);
+        assert_eq!(c.circle.shortcuts[0], Shortcut::copilot(Press::Tap));
+        // A Copilot key the user moved elsewhere is not doubled.
+        let mut moved = Config::default();
+        moved.circle.shortcuts.clear();
+        apply_trigger(&mut moved, true, || None);
+        assert!(moved.circle.shortcuts.is_empty());
+        // Nothing free: no shortcut, no panic.
+        let mut none = Config::default();
+        apply_trigger(&mut none, false, || None);
+        assert!(none.assistant.shortcuts.is_empty() && main_chord(&none).is_none());
+        assert_eq!(none.launcher.shortcuts, Config::default().launcher.shortcuts);
     }
 
     #[test]

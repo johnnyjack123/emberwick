@@ -37,7 +37,7 @@ sich vorher nach `%LOCALAPPDATA%\Emberwick\models\` verschieben).
 | Overlay + Pille | eigenes UI mit Direct2D / DirectWrite / DirectComposition, kein UI-Framework |
 | Markdown | Parser `pulldown-cmark`, eigenes Layout (DirectWrite) für die Pille |
 | Client-App | Slint (Fluent-Stil) mit dem Software-Renderer (gemessen, siehe Erkenntnisse); kein Mica, weil der Software-Renderer eine undurchsichtige Fläche zeigt, stattdessen der helle bzw. dunkle Fluent-Hintergrund mit passend gefärbter Titelleiste. Markdown dort über Slint-Elemente bzw. `StyledText` |
-| Auslöser | Copilot-Taste, bevorzugt über die offizielle Schnittstelle „Copilot hardware key provider“ (Sparse-Paket, Tippen / Halten-Start / Halten-Ende als Fenstermeldung an den laufenden Hintergrundprozess); Rückfallebene: Low-Level-Hook auf LWin+LShift+F23. Standard: Tippen = Bildschirmsuche, Halten = Assistent mit Push-to-Talk (schickt beim Loslassen ab); in den Einstellungen tauschbar |
+| Auslöser | Copilot-Taste, bevorzugt über die offizielle Schnittstelle „Copilot hardware key provider“ (Sparse-Paket, Tippen / Halten-Start / Halten-Ende als Fenstermeldung an den laufenden Hintergrundprozess); Rückfallebene: Low-Level-Hook auf LWin+LShift+F23. Standard: Tippen = Bildschirmsuche, Halten = Assistent mit Push-to-Talk (schickt beim Loslassen ab). Seit Schema 4 hat jede App einen Schalter und eine eigene Liste von Tastenkürzeln (`{assistant,circle,launcher}.shortcuts`, je Eintrag Tasten oder `copilot` und „kurz drücken“/„gedrückt halten“); die Art des Drückens entscheidet nur zwischen zwei Apps auf derselben Taste (`emberwick_core::shortcut`, `docs/ui-plan.md` §14) |
 | OCR | PaddleOCR PP-OCRv5 (Erkennung + Latin-Modell für Deutsch) über ONNX Runtime auf der CPU; austauschbar (`OcrEngine`) |
 | OCR-Ablauf | einmal den ganzen Screenshot erkennen, danach markiert man Text direkt im Screenshot (Wortauswahl) |
 | Handschrift | nicht lokal; Aktion „Mit KI lesen“ schickt den Ausschnitt an ein Bildmodell (DeepSeek V4.1 Flash, vom Nutzer getestet: stark) |
@@ -56,13 +56,16 @@ sich vorher nach `%LOCALAPPDATA%\Emberwick\models\` verschieben).
 emberwick.exe            läuft dauerhaft (< 5 MB): Hook, Tray, startet die anderen
 emberwick.exe --circle   Bildschirmsuche: Overlay, PaddleOCR, Lens    → beendet sich danach
 emberwick.exe --assist   Pille: Spracherkennung, KI-Dienst, Markdown  → beendet sich danach
-emberwick-app.exe        Client-App (Slint): Verlauf und je Funktion ein Tab mit Einstellungen, Modellen, Modul
+emberwick-app.exe        Client-App (Slint): Verlauf (fortsetzbar) und je Funktion eine Seite mit Schalter, Kürzeln, Einstellungen
 emberwick-runtime.exe    Emberwick Runtime: lokale KI-Laufzeit für andere Programme (auch `emberwick.exe --runtime`)
                           → startet bei Bedarf, beendet sich ohne Clients und geladene Modelle
 
 Austauschbar:  OcrEngine (Paddle | Windows)   SpeechEngine (Whisper | Parakeet)   LLM-Anbieter (OpenRouter | OpenAI-kompatibel | Anthropic)
                Websuche (Wikipedia | SearXNG | Brave | Tavily)
 ```
+
+Pille und Client-App teilen sich das Backend des Assistenten (`crates/assist`, `emberwick-assist`): Anbieterwahl (ohne
+Internet auf Wunsch der lokale Anbieter, `assistant.offline_provider`), Websuche, Anfrage, Kosten, Quellen und Verlauf.
 
 Der Arbeitsprozess beendet sich nach jeder Nutzung. So gibt Windows garantiert allen Speicher zurück
 (Grafik, Screenshot-Puffer, Modelle).
@@ -552,10 +555,10 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
 
 Ein Suchfenster wie Spotlight: Alt+Leertaste öffnet es, ein zweiter Druck, Esc oder ein Klick daneben schließt es.
 
-- **Prozess:** Der Hintergrundprozess registriert nur das Tastenkürzel (`launcher.hotkey`, Standard Alt+Leertaste,
-  aufgenommen wie die anderen) und startet `emberwick.exe --launcher` als Worker wie die Pille; danach beendet sich
-  das Fenster. Ist die Kombination belegt (etwa von PowerToys Run), steht das im Protokoll und auf der Seite „Suche“
-  (der Hintergrundprozess beantwortet `QueryLauncherHotkey`). `--launcher --folder <Pfad>` sucht nur in einem
+- **Prozess:** Der Hintergrundprozess registriert nur die Tastenkürzel (`launcher.shortcuts`, Standard Alt+Leertaste,
+  aufgenommen wie die der anderen Apps) und startet `emberwick.exe --launcher` als Worker wie die Pille; danach
+  beendet sich das Fenster. Ist eine Kombination belegt (etwa von PowerToys Run), steht das im Protokoll und am Feld
+  des Kürzels (der Hintergrundprozess beantwortet `QueryShortcuts` je App). `--launcher --folder <Pfad>` sucht nur in einem
   Ordner (Explorer-Kontextmenü, siehe Phase 7).
 - **Quellen**, in Abschnitten nach ihrem besten Treffer geordnet, Aktionen immer zuletzt:
   - Apps aus `FOLDERID_AppsFolder` (Startmenü inklusive Store-Apps), unscharfe Suche mit Präfix, Wortanfängen,

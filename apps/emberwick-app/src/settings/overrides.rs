@@ -23,8 +23,6 @@ pub enum Control {
         max: i64,
         unit: Text,
     },
-    /// Key chord recorder (`emberwick_core::hotkey::Chord`).
-    Hotkey,
     /// OpenRouter model id with a picker; `vision` lists image models only.
     Model {
         vision: bool,
@@ -59,7 +57,7 @@ fn whisper_built() -> bool {
 }
 
 // Segoe Fluent Icons, as in ui/theme.slint.
-const KEYBOARD: &str = "\u{E765}";
+pub const KEYBOARD: &str = "\u{E765}";
 const ROBOT: &str = "\u{E99A}";
 const IMAGE: &str = "\u{E91B}";
 const MIC: &str = "\u{E720}";
@@ -108,7 +106,7 @@ pub fn section(path: &str) -> Option<(Text, Text)> {
     Some(match path {
         // The pages bring their own headings (`layout`); these titles are what the items
         // carry.
-        "hotkeys" => (t("Tastenkürzel", "Keyboard shortcuts"), NO_TEXT),
+        "hotkeys" => (t("Copilot-Taste", "Copilot key"), NO_TEXT),
         "launcher" => (app::LAUNCHER, NO_TEXT),
         "assistant" => (
             ASSISTANT,
@@ -141,42 +139,24 @@ pub fn section(path: &str) -> Option<(Text, Text)> {
 pub fn field(path: &str) -> FieldOverride {
     let o = FieldOverride::default;
     match path {
-        "hotkeys.copilot_key" => FieldOverride {
-            label: Some(t("Copilot-Taste verwenden", "Use the Copilot key")),
+        "assistant.enabled" => FieldOverride {
+            label: Some(ASSISTANT),
             help: Some(t(
-                "Dafür muss die App in Windows als Anbieter der Copilot-Taste ausgewählt sein: \
-                 Einstellungen › Bluetooth und Geräte › Tastatur › „Copilot-Taste auf der \
-                 Tastatur anpassen“ (in älteren Windows-Versionen unter Personalisierung › \
-                 Texteingabe).",
-                "The app must be chosen as the Copilot key provider in Windows: Settings › \
-                 Bluetooth & devices › Keyboard › \"Customize Copilot key on keyboard\" (in \
-                 older versions of Windows under Personalization › Text input).",
+                "Aus: Kein Tastenkürzel öffnet ihn, das Weckwort hört nicht zu, und im Verlauf \
+                 lassen sich Unterhaltungen nicht fortsetzen. Die Einstellungen bleiben.",
+                "Off: no shortcut opens it, the wake word doesn't listen, and conversations in the \
+                 history can't be continued. The settings stay.",
             )),
-            glyph: KEYBOARD,
+            glyph: POWER,
             ..o()
         },
-        "hotkeys.tap_action" => FieldOverride {
-            label: Some(t("Kurz tippen", "Tap")),
+        "circle.enabled" => FieldOverride {
+            label: Some(app::SCREEN_SEARCH),
             help: Some(t(
-                "Was beim kurzen Tippen auf die Copilot-Taste passiert. Gilt auch für das \
-                 zusätzliche Kürzel, wenn es wie die Copilot-Taste arbeitet.",
-                "What a short tap on the Copilot key does. Also applies to the additional \
-                 shortcut when it works like the Copilot key.",
+                "Aus: Kein Tastenkürzel öffnet sie. Die Einstellungen bleiben.",
+                "Off: no shortcut opens it. The settings stay.",
             )),
-            glyph: KEYBOARD,
-            ..o()
-        },
-        "hotkeys.hold_action" => FieldOverride {
-            label: Some(t("Gedrückt halten", "Press and hold")),
-            help: Some(t(
-                "Was beim Gedrückthalten der Copilot-Taste passiert. Der Assistent hört zu, \
-                 solange die Taste gedrückt ist. Gilt auch für das zusätzliche Kürzel, wenn es \
-                 wie die Copilot-Taste arbeitet.",
-                "What holding down the Copilot key does. The assistant listens while the key \
-                 is held. Also applies to the additional shortcut when it works like the \
-                 Copilot key.",
-            )),
-            glyph: KEYBOARD,
+            glyph: POWER,
             ..o()
         },
         "hotkeys.hook_fallback" => FieldOverride {
@@ -185,34 +165,12 @@ pub fn field(path: &str) -> FieldOverride {
                 "Catch the Copilot key directly",
             )),
             help: Some(t(
-                "Notlösung, falls die App in den Windows-Einstellungen nicht als Anbieter \
-                 der Copilot-Taste auswählbar ist.",
-                "Workaround if the app cannot be chosen as the Copilot key provider in the \
-                 Windows settings.",
-            )),
-            glyph: KEYBOARD,
-            ..o()
-        },
-        "hotkeys.extra_hotkey" => FieldOverride {
-            label: Some(t("Zusätzliches Tastenkürzel", "Additional shortcut")),
-            help: Some(t(
-                "Auf „Aufnehmen“ klicken und die Tasten drücken, z. B. Strg+Alt+Leertaste.",
-                "Select \"Record\" and press the keys, for example Ctrl+Alt+Space.",
-            )),
-            glyph: KEYBOARD,
-            control: Some(Control::Hotkey),
-            ..o()
-        },
-        "hotkeys.extra_hotkey_action" => FieldOverride {
-            label: Some(t(
-                "Aktion des zusätzlichen Kürzels",
-                "Additional shortcut does",
-            )),
-            help: Some(t(
-                "„Wie die Copilot-Taste“: kurz drücken und gedrückt halten wie oben eingestellt. \
-                 Beim Assistenten gilt: Solange das Kürzel gedrückt ist, hört er zu.",
-                "\"Like the Copilot key\": tap and hold work as set above. The assistant \
-                 listens while the shortcut is held.",
+                "Notlösung, falls die App in den Windows-Einstellungen nicht als App für die \
+                 Copilot-Taste auswählbar ist. Gilt, solange eine eingeschaltete App die \
+                 Copilot-Taste als Tastenkürzel hat.",
+                "Workaround if the app can't be chosen as the app for the Copilot key in the \
+                 Windows settings. Applies while an app that is on has the Copilot key as its \
+                 shortcut.",
             )),
             glyph: KEYBOARD,
             ..o()
@@ -220,24 +178,11 @@ pub fn field(path: &str) -> FieldOverride {
         "launcher.enabled" => FieldOverride {
             label: Some(app::LAUNCHER),
             help: Some(t(
-                "Ein Suchfenster in der Bildschirmmitte: tippen, mit den Pfeiltasten wählen, mit \
-                 der Eingabetaste öffnen. Strg+Eingabe öffnet den Ordner, Esc schließt.",
-                "A search window in the middle of the screen: type, pick with the arrow keys, \
-                 open with Enter. Ctrl+Enter opens the folder, Esc closes it.",
+                "Aus: Weder ein Tastenkürzel noch der Eintrag im Explorer öffnet sie. Die \
+                 Einstellungen bleiben.",
+                "Off: neither a shortcut nor the Explorer entry opens it. The settings stay.",
             )),
-            glyph: SEARCH,
-            ..o()
-        },
-        "launcher.hotkey" => FieldOverride {
-            label: Some(t("Tastenkürzel der Schnellsuche", "Quick search shortcut")),
-            help: Some(t(
-                "Öffnet die Schnellsuche; ein zweiter Druck schließt sie. Auf „Aufnehmen“ klicken \
-                 und die Tasten drücken, z. B. Alt+Leertaste.",
-                "Opens quick search; pressing it again closes it. Select \"Record\" and press the \
-                 keys, for example Alt+Space.",
-            )),
-            glyph: KEYBOARD,
-            control: Some(Control::Hotkey),
+            glyph: POWER,
             ..o()
         },
         "launcher.apps" => FieldOverride {

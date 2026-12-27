@@ -18,6 +18,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::PCWSTR;
 
 use crate::app;
+use crate::config::App;
 
 /// Arbitrary tag that rejects stray `WM_COPYDATA` from other programs.
 pub const MAGIC: usize = 0x7A3C_9E01;
@@ -81,34 +82,37 @@ impl WorkerMode {
     }
 }
 
-/// The launcher hotkey as the daemon registered it; the answer to
-/// [`Command::QueryLauncherHotkey`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HotkeyState {
-    Registered,
-    /// Another program holds the combination.
-    Taken,
-    /// The launcher or its hotkey is switched off, or the setting is invalid.
-    Off,
+/// Which shortcuts of an app the daemon could not register because another program holds
+/// them: bit `i` stands for entry `i` of the app's saved list. The answer to
+/// [`Command::QueryShortcuts`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Taken(pub u32);
+
+impl Taken {
+    pub fn to_result(self) -> usize {
+        // 0 means "not handled", so the mask is shifted past a set bit.
+        1 | ((self.0 as usize) << 1)
+    }
+
+    pub fn from_result(r: usize) -> Option<Taken> {
+        (r & 1 == 1).then_some(Taken((r >> 1) as u32))
+    }
+
+    pub fn has(self, index: usize) -> bool {
+        index < 32 && self.0 & (1 << index) != 0
+    }
 }
 
-impl HotkeyState {
-    pub fn to_result(self) -> usize {
-        match self {
-            HotkeyState::Registered => 1,
-            HotkeyState::Taken => 2,
-            HotkeyState::Off => 3,
-        }
+fn app_code(app: App) -> u8 {
+    match app {
+        App::Assistant => 0,
+        App::Circle => 1,
+        App::Launcher => 2,
     }
+}
 
-    pub fn from_result(r: usize) -> Option<HotkeyState> {
-        match r {
-            1 => Some(HotkeyState::Registered),
-            2 => Some(HotkeyState::Taken),
-            3 => Some(HotkeyState::Off),
-            _ => None,
-        }
-    }
+fn app_from_code(code: u8) -> Option<App> {
+    App::ALL.into_iter().find(|a| app_code(*a) == code)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,9 +145,13 @@ pub enum Command {
     AskAbout,
     /// Start the launcher, or close it if it is open (the hotkey toggles it).
     OpenLauncher,
-    /// App → daemon: how the launcher hotkey is registered. The answer is the
-    /// message result ([`HotkeyState`], see [`query`]).
-    QueryLauncherHotkey,
+    /// App → daemon: which shortcuts of the app another program holds. The answer is the
+    /// message result ([`Taken`], see [`query`]).
+    QueryShortcuts(App),
+    /// App → daemon: the settings record a shortcut; let the keys through until
+    /// [`Command::ResumeShortcuts`] (or half a minute).
+    PauseShortcuts,
+    ResumeShortcuts,
 }
 
 impl Command {
@@ -161,7 +169,9 @@ impl Command {
             Command::AskAbout => (10, 0),
             Command::WorkerLeaving(m) => (11, m.code()),
             Command::OpenLauncher => (12, 0),
-            Command::QueryLauncherHotkey => (13, 0),
+            Command::QueryShortcuts(a) => (14, app_code(a)),
+            Command::PauseShortcuts => (15, 0),
+            Command::ResumeShortcuts => (16, 0),
         };
         [PROTOCOL_VERSION, code, arg]
     }
@@ -187,7 +197,9 @@ impl Command {
             10 => Command::AskAbout,
             11 => Command::WorkerLeaving(WorkerMode::from_code(arg)?),
             12 => Command::OpenLauncher,
-            13 => Command::QueryLauncherHotkey,
+            14 => Command::QueryShortcuts(app_from_code(arg)?),
+            15 => Command::PauseShortcuts,
+            16 => Command::ResumeShortcuts,
             _ => return None,
         })
     }
@@ -396,10 +408,14 @@ mod tests {
     };
     use windows::core::w;
 
-    const ALL: [Command; 17] = [
+    const ALL: [Command; 21] = [
         Command::AskAbout,
         Command::OpenLauncher,
-        Command::QueryLauncherHotkey,
+        Command::QueryShortcuts(App::Assistant),
+        Command::QueryShortcuts(App::Circle),
+        Command::QueryShortcuts(App::Launcher),
+        Command::PauseShortcuts,
+        Command::ResumeShortcuts,
         Command::WorkerReady(WorkerMode::Launcher),
         Command::WorkerLeaving(WorkerMode::Launcher),
         Command::OpenCircle,
@@ -444,10 +460,11 @@ mod tests {
         let cut = truncate_utf8(&long, MAX_ASK_BYTES);
         assert_eq!(cut.len(), MAX_ASK_BYTES);
         assert_eq!(truncate_utf8("aä", 2), "a");
-        for s in [HotkeyState::Registered, HotkeyState::Taken, HotkeyState::Off] {
-            assert_eq!(HotkeyState::from_result(s.to_result()), Some(s));
+        for t in [Taken(0), Taken(0b101), Taken(u32::MAX >> 1)] {
+            assert_eq!(Taken::from_result(t.to_result()), Some(t));
         }
-        assert_eq!(HotkeyState::from_result(0), None);
+        assert_eq!(Taken::from_result(0), None);
+        assert!(Taken(0b100).has(2) && !Taken(0b100).has(1) && !Taken(u32::MAX).has(40));
     }
 
     #[test]

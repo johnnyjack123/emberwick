@@ -8,10 +8,12 @@ import { Icon, IconButton, Card, Badge } from "@fluent/widgets.slint";
 import { NeedsState, ModuleLineView } from "needs.slint";
 
 // kind: 0 section, 1 switch, 2 choice, 3 text, 4 multi-line text, 5 number,
-// 6 hotkey, 7 model, 8 sub-section, 9 API key card, 10 price, 11 voice (a choice
+// 7 model, 8 sub-section, 9 API key card, 10 price, 11 voice (a choice
 // with a button to hear it), 12 provider list, 13 the local language model's state line
 // (`NeedsState.llm`, the provider "Auf diesem Gerät"), 14 a button that does something
-// with the values above (text = its label, busy while it runs, note = what it found).
+// with the values above (text = its label, busy while it runs, note = what it found),
+// 15 a shortcut of an app (text = the keys, choices/choice = tap or hold, checked = the
+// Copilot key; key = "<app>.shortcuts.<index>").
 // A key card uses key = whose key, checked = key stored, text = masked key,
 // help = status line, note = result of the last action, unit = "no-check" for
 // keys without a free check.
@@ -64,10 +66,15 @@ export global SettingsState {
     in property <[SettingRow]> screen-rows;
     in property <[SettingRow]> sources-rows;
     in property <[SettingRow]> background-rows;
-    in property <[SettingRow]> shortcuts-rows;
     in property <[SettingRow]> look-rows;
+    // The top of each app's page: switch and shortcuts.
+    in property <[SettingRow]> assistant-head-rows;
+    in property <[SettingRow]> screen-head-rows;
+    in property <[SettingRow]> launcher-head-rows;
     in property <bool> dirty;
     in property <bool> has-errors;
+    // What is wrong, if it may be on another page (a shortcut used twice).
+    in property <string> error-summary;
     in property <string> problems;
     in property <string> save-error;
 
@@ -83,6 +90,9 @@ export global SettingsState {
     callback reset-defaults();
     // Turns a key press into "Strg+Alt+K"; empty while only modifiers are down.
     pure callback chord-from-key(string, bool, bool, bool, bool) -> string;
+    // A shortcut field records (true) or stopped (false): the background process lets
+    // the keys through meanwhile.
+    callback recording(bool);
 
     // Model picker.
     in property <[ModelRow]> models;
@@ -104,17 +114,27 @@ export global SettingsState {
     callback provider-add(int);
 }
 
-component HotkeyField inherits HorizontalLayout {
+// Keys, tap or hold, record, remove. While recording, the Copilot key can be picked:
+// Windows hands that key to the app chosen for it, never to a window.
+component ShortcutField inherits HorizontalLayout {
     in property <SettingRow> entry;
     property <bool> recording;
-    spacing: 6px;
+    spacing: 8px;
+    alignment: start;
+
+    function stop() {
+        recording = false;
+        SettingsState.recording(false);
+    }
 
     Rectangle {
-        width: 180px;
+        min-width: 170px;
+        max-width: 260px;
+        horizontal-stretch: 1;
         height: 32px;
         border-radius: Theme.radius;
         border-width: 1px;
-        border-color: recording ? Theme.accent : Theme.divider;
+        border-color: recording ? Theme.accent : entry.error != "" ? Theme.critical : Theme.divider;
         background: Theme.dark ? #ffffff0f : #ffffffb3;
         accessible-role: text;
         accessible-label: entry.label + ": " + (entry.text == "" ? @tr("kein Kürzel") : entry.text);
@@ -130,7 +150,7 @@ component HotkeyField inherits HorizontalLayout {
             enabled: recording;
             key-pressed(event) => {
                 if (event.text == Key.Escape) {
-                    recording = false;
+                    stop();
                     return accept;
                 }
                 if (event.text == Key.Tab) {
@@ -138,27 +158,56 @@ component HotkeyField inherits HorizontalLayout {
                 }
                 let chord = SettingsState.chord-from-key(event.text, event.modifiers.control, event.modifiers.alt, event.modifiers.shift, event.modifiers.meta);
                 if (chord != "") {
+                    // Stopped first: the edit may rebuild this row.
+                    stop();
                     SettingsState.edited(entry.key, chord);
-                    recording = false;
                 }
                 accept
             }
-            focus-lost(reason) => { recording = false; }
+            focus-lost(reason) => {
+                if (recording) {
+                    stop();
+                }
+            }
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        ComboBox {
+            width: 180px;
+            model: entry.choices;
+            current-index: entry.choice;
+            enabled: !recording && entry.text != "";
+            selected(value) => { SettingsState.chosen(entry.key, self.current-index); }
+            accessible-label: entry.label + ", " + @tr("Auslösen");
         }
     }
     Button {
         text: recording ? @tr("Abbrechen") : @tr("Aufnehmen");
         clicked => {
-            recording = !recording;
             if (recording) {
+                stop();
+            } else {
+                recording = true;
+                SettingsState.recording(true);
                 keys.focus();
             }
+        }
+    }
+    // A touch area takes no focus, so the recording field keeps it until this is clicked.
+    if recording: IconButton {
+        glyph: Glyph.keyboard;
+        text: @tr("Copilot-Taste");
+        height: 32px;
+        clicked => {
+            stop();
+            SettingsState.edited(entry.key, "copilot");
         }
     }
     IconButton {
         glyph: Glyph.delete;
         tooltip: @tr("Kürzel entfernen");
-        enabled: entry.text != "";
+        enabled: entry.text != "" && !recording;
         width: 32px;
         clicked => { SettingsState.edited(entry.key, ""); }
     }
@@ -751,13 +800,6 @@ export component SettingCard inherits Card {
                         vertical-alignment: center;
                     }
                 }
-                if entry.kind == 6: VerticalLayout {
-                    alignment: center;
-                    horizontal-stretch: 0;
-                    HotkeyField {
-                        entry: root.entry;
-                    }
-                }
                 if entry.kind == 14: VerticalLayout {
                     alignment: center;
                     horizontal-stretch: 0;
@@ -776,6 +818,12 @@ export component SettingCard inherits Card {
                         vision: entry.unit == "vision";
                     }
                 }
+            }
+        }
+        if entry.kind == 15: HorizontalLayout {
+            padding-left: 36px;
+            ShortcutField {
+                entry: root.entry;
             }
         }
         if entry.kind == 4: HorizontalLayout {
@@ -805,7 +853,7 @@ export component SaveBar inherits Rectangle {
         padding-right: 32px;
         spacing: 8px;
         Text {
-            text: SettingsState.save-error != "" ? SettingsState.save-error : SettingsState.has-errors ? @tr("Bitte zuerst die markierten Eingaben korrigieren.") : @tr("Es gibt ungespeicherte Änderungen.");
+            text: SettingsState.save-error != "" ? SettingsState.save-error : SettingsState.error-summary != "" ? SettingsState.error-summary : SettingsState.has-errors ? @tr("Bitte zuerst die markierten Eingaben korrigieren.") : @tr("Es gibt ungespeicherte Änderungen.");
             color: SettingsState.save-error != "" || SettingsState.has-errors ? Theme.critical : Theme.text-secondary;
             vertical-alignment: center;
             wrap: word-wrap;

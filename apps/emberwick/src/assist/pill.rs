@@ -1543,7 +1543,9 @@ impl<'a> Pill<'a> {
             }
             Command::OpenCircle
             | Command::OpenLauncher
-            | Command::QueryLauncherHotkey
+            | Command::QueryShortcuts(_)
+            | Command::PauseShortcuts
+            | Command::ResumeShortcuts
             | Command::ShowApp
             | Command::WorkerReady(_)
             | Command::WorkerLeaving(_) => {}
