@@ -110,6 +110,10 @@ pub mod method {
     pub const WAKEWORD_SCORE: &str = "wakeword.score";
     /// Notification: listening started, paused or stopped, and why.
     pub const WAKEWORD_STATE: &str = "wakeword.state";
+    /// Starts the local language model if needed; the address to send chat requests to.
+    pub const LLM_ENDPOINT: &str = "llm.endpoint";
+    /// Notification: a step of a running `llm.endpoint` (starting Foundry, loading).
+    pub const LLM_PROGRESS: &str = "llm.progress";
 }
 
 /// What [`LineBuffer::push`] found.

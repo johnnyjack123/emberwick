@@ -16,8 +16,10 @@ Client ──(Named Pipe \\.\pipe\Emberwick.Runtime.<h>, JSON-RPC 2.0, eine Zeil
    └─ startet die Laufzeit, wenn die Pipe fehlt                                                    ├─ Modul stt
                                                                                                   ├─ Modul embed
                                                                                                   ├─ Modul index
+                                                                                                  ├─ Modul photos
                                                                                                   ├─ Modul tts
-                                                                                                  └─ Modul wakeword
+                                                                                                  ├─ Modul wakeword
+                                                                                                  └─ Modul llm ──► Foundry Local
 ```
 
 - Die Laufzeit ist ein eigenes Produkt und braucht die Apps von Emberwick (Bildschirmsuche, Assistent) nicht. Sie läuft als
@@ -29,10 +31,11 @@ Client ──(Named Pipe \\.\pipe\Emberwick.Runtime.<h>, JSON-RPC 2.0, eine Zeil
 - **Eine Instanz:** Eine Sperre (Mutex `Local\Emberwick.Runtime.<h>`, `<h>` wie im [Pipe-Namen](#pipe-name)) sorgt
   für genau eine Laufzeit pro Benutzer.
   Starten mehrere Clients gleichzeitig eine, beenden sich alle bis auf die erste.
-- Die Laufzeit besteht aus **Modulen** (`ocr`, `stt`, `embed`, `index`, `tts`, `wakeword`). Jedes lädt sein
-  Modell beim ersten Aufruf und gibt es nach einer eigenen Leerlaufzeit wieder frei (Standard: OCR 60 s,
+- Die Laufzeit besteht aus **Modulen** (`ocr`, `stt`, `embed`, `index`, `photos`, `tts`, `wakeword`, `llm`). Jedes
+  lädt sein Modell beim ersten Aufruf und gibt es nach einer eigenen Leerlaufzeit wieder frei (Standard: OCR 60 s,
   Spracherkennung 120 s, Einbettungen 180 s, Suchvektoren 300 s, Sprachausgabe 30 s nach dem Ende des Vorlesens,
-  Weckwort 30 s nach dem letzten Abo).
+  Weckwort 30 s nach dem letzten Abo). Das Sprachmodell (`llm`) hält nicht die Laufzeit, sondern Foundry Local; es
+  beendet sich nach 10 Minuten ohne Anfrage ([Sprachmodell](#sprachmodell-llm)).
 - **Hintergrundarbeit:** Solange ein Ordner für die semantische Suche freigegeben ist, startet eine geplante Aufgabe
   die Laufzeit alle 15 Minuten (nur am Netzteil), damit sie die Indizes abgleicht; danach beendet sie sich wieder
   ([Semantische Suche](#semantische-suche-index)).
@@ -224,11 +227,12 @@ Ein Modul ist ein Dienst mit eigenem Lebenszyklus:
   Weckwort; Deinstallieren lässt sie liegen), seine Datenordner (`%LOCALAPPDATA%\Emberwick\modules\<id>`) und die
   Standard-Leerlaufzeit. Kein Paket gehört zwei Modulen.
 - Programme prüfen damit, ob die Module, die sie brauchen, installiert und eingeschaltet sind (ein Diktat-Plugin
-  braucht `stt`, eine semantische Suche `embed` und `index`, eine Fotosuche `photos` und `index`, der Assistent
-  optional `wakeword`).
+  braucht `stt`, eine semantische Suche `embed` und `index`, eine Fotosuche `photos` und `index`, ein Chat-Plugin
+  `llm`, der Assistent optional `wakeword`).
 - Die Einstellungen (`%APPDATA%\Emberwick\config.toml`, Abschnitte `[runtime.ocr]`, `[runtime.stt]`,
   `[runtime.embed]` (dazu `model = "gemma"` oder `"e5"`), `[runtime.index]` (dazu `speed = "eco"` oder `"fast"`),
-  `[runtime.photos]`, `[runtime.tts]` und `[runtime.wakeword]`, jeweils mit `enabled` und `idle_s`) liest die
+  `[runtime.photos]`, `[runtime.tts]`, `[runtime.wakeword]` und `[runtime.llm]` (`idle_s` dort in ganzen Minuten),
+  jeweils mit `enabled` und `idle_s`) liest die
   Laufzeit bei jeder Modell-Anfrage und jedem `runtime.status` neu; Änderungen wirken ohne Neustart. Ein
   abgeschaltetes Modul gibt sein Modell dann sofort frei.
 - `speed` bestimmt, wie neue Notizen und Fotos eingelesen werden (immer nur am Netzteil): `eco` (Standard) rechnet
@@ -241,7 +245,9 @@ Ein Modul ist ein Dienst mit eigenem Lebenszyklus:
   neu, die Vektoren bleiben.
 - Die Schalter gelten für alle Programme. Bildschirmsuche und Assistent laden dieselben Modelle zwar selbst,
   beachten `[runtime.ocr]` und `[runtime.stt]` aber ebenso und zeigen sonst einen Hinweis mit dem Weg in die
-  Verwaltung (`emberwick-runtime-manager --page ocr` bzw. `--page stt`).
+  Verwaltung (`emberwick-runtime-manager --page ocr` bzw. `--page stt`). Das Sprachmodell lässt der Assistent wie
+  jedes Programm von der Laufzeit starten (`llm.endpoint`); ist `[runtime.llm]` aus, zeigt er den Hinweis mit
+  `--page sprachmodell`.
 
 ## Nachrichten
 
@@ -284,7 +290,8 @@ Stellt den Client vor (für das Log) und prüft die Protokollversion. Optional, 
   "modules":{
     "ocr":{"state":"idle","methods":["ocr.recognize"],"notifications":[]},
     "stt":{"state":"loaded","methods":["stt.transcribe"],"notifications":["stt.segment"]},
-    "tts":{"state":"idle","methods":["tts.voices","tts.speak", …],"notifications":["tts.segment","tts.done"]}
+    "tts":{"state":"idle","methods":["tts.voices","tts.speak", …],"notifications":["tts.segment","tts.done"]},
+    "llm":{"state":"idle","methods":["llm.endpoint"],"notifications":["llm.progress"]}
   },
   "limits":{"max_message_bytes":67108864,"max_image_pixels":40000000,"max_audio_ms":3600000}
 }}
@@ -354,6 +361,16 @@ herunterladen.“). Ein Modul, das bereit ist, hat kein Feld `problem`.
 zuerst; abgelehnte Aufrufe zählen mit. Ein Programm ist wie bei den Freigaben sein Name aus `runtime.hello` mit dem
 Ordner seiner Programmdatei. `last_ms` ist die Unix-Zeit des letzten Aufrufs, `connected`, ob es gerade verbunden ist.
 Die Liste steht nur im Speicher und beginnt mit jedem Start der Laufzeit leer; Methoden `runtime.*` zählen nicht.
+
+Das Sprachmodell hat eine eigene Form, denn sein Modell hält Foundry Local:
+
+```json
+"llm":{"name":"Sprachmodell","state":"running","enabled":true,"server":"foundry-local",
+       "base_url":"http://127.0.0.1:5273/v1","running":true,"idle_unload_s":600}
+```
+
+`state` ist hier `disabled`, `idle` (Foundry Local läuft nicht) oder `running` (es läuft; ob es das Modell geladen
+hat, sagt erst `llm.endpoint`). `runtime.status` fragt dafür nur, ob der Port antwortet, und startet nichts.
 
 `memory` sind die privaten Bytes und das Working Set der Laufzeit. `packages` sind alle Modellpakete des Moduls;
 `required` sagt, ob es mit den aktuellen Einstellungen gebraucht wird (Spracherkennung: Silero VAD und entweder
@@ -1135,6 +1152,54 @@ freigegeben, `-32014` nicht im Index.
 Die Fotos, die einem Foto im Index am ähnlichsten sind (`path`, `k` 1–100, Standard 20), aus allen Fotoordnern des
 Programms, ohne das Foto selbst: `{"path":…,"results":[…],"timing_ms":{"search":4}}`. Braucht kein Modell. Ein Foto,
 das noch nicht eingelesen ist, ergibt `-32014` mit `data.state` (`pending` oder `skipped`).
+
+## Sprachmodell (`llm`)
+
+Ein Sprachmodell auf diesem Gerät für jedes Programm: Phi-4-mini, bereitgestellt von **Foundry Local** (Microsoft,
+OpenAI-kompatible Chat-Schnittstelle). Die Laufzeit startet Foundry Local, lädt das Modell und sagt, wohin die
+Fragen gehen; die Fragen selbst schickt das Programm direkt an Foundry Local (`POST {base_url}/chat/completions`,
+Streaming wie bei OpenAI). So braucht kein Programm die Befehlszeile von Foundry, und der Schalter des Moduls gilt
+für alle, auch für den Assistenten.
+
+- **Zugriff:** offen, ohne Zustimmung. Foundry Local fragt selbst nicht nach Freigaben: Solange es läuft, erreicht
+  es jedes Programm auf diesem Gerät unter `http://127.0.0.1:5273/v1`. Eine Zustimmung in der Laufzeit würde also
+  nichts schützen. `runtime.status` zeigt trotzdem, welche Programme `llm.endpoint` gerufen haben.
+- **Installieren** nur in der Verwaltung (Seite „Modelle“, Foundry Local über winget, das Modell über Foundry). Die
+  Laufzeit lädt nie etwas herunter.
+- **Arbeitsspeicher:** Das Modell hält rund 4 GB, aber im Prozess von Foundry Local, nicht in der Laufzeit. Foundry
+  beendet sich nach `[runtime.llm] idle_s` ohne Anfrage (ganze Minuten, Standard 10); die Laufzeit beendet sich
+  unabhängig davon wie gewohnt. „Jetzt entladen“ auf der Seite „Sprachmodell“ der Verwaltung beendet Foundry sofort.
+
+### `llm.endpoint`
+
+| Feld | Typ | |
+|---|---|---|
+| `model` | Text, optional | Alias oder Kennung eines Modells, das Foundry Local schon heruntergeladen hat (Buchstaben, Ziffern, `.-_:`); Standard `phi-4-mini` |
+
+```json
+{"jsonrpc":"2.0","id":7,"method":"llm.endpoint"}
+```
+
+Läuft Foundry Local nicht, startet die Laufzeit es (`foundry server start`, rund 3 s) und lädt das Modell (rund 8 s).
+Dabei kommen Notifications `llm.progress` mit einem Text für die Oberfläche:
+
+```json
+{"jsonrpc":"2.0","method":"llm.progress","params":{"message":"Foundry Local wird gestartet …"}}
+{"jsonrpc":"2.0","method":"llm.progress","params":{"message":"Modell wird geladen …"}}
+```
+
+```json
+{"jsonrpc":"2.0","id":7,"result":{"base_url":"http://127.0.0.1:5273/v1","api":"openai-chat-completions",
+  "model":"Phi-4-mini-instruct-generic-gpu:5","server":"foundry-local","idle_unload_s":600}}
+```
+
+`model` ist die Kennung, die in die Anfragen gehört (nicht der Alias). Hält Foundry das Modell schon, kostet die
+Antwort eine Frage an Foundry (~0,3 s). Mehrere Programme gleichzeitig starten Foundry nur einmal. Legt das Programm
+während des Starts auf, bricht die Laufzeit ab.
+
+Fehler: `-32008` Modul aus; `-32001` mit `data: {"module":"llm"}`, wenn Foundry Local oder das Modell fehlt (die
+Nachricht sagt, was); `-32002`, wenn Foundry nicht startet oder das Modell nicht lädt; `-32602` bei einem `model`, das
+kein Modellname ist.
 
 ## Freigaben und Zustimmung
 

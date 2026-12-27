@@ -1479,7 +1479,6 @@ name = "emberwick-net"
 version = "0.1.3"
 dependencies = [
  "emberwick-core",
- "emberwick-models",
  "serde",
  "serde_json",
  "ureq",

@@ -533,7 +533,11 @@ fn modules_follow_their_switches() {
         .iter()
         .map(|m| m["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, ["ocr", "stt", "embed", "index", "photos", "tts", "wakeword"]);
+    assert_eq!(ids, ["ocr", "stt", "embed", "index", "photos", "tts", "wakeword", "llm"]);
+    // The language model: Foundry Local, which the runtime starts for every program.
+    let llm = &list["modules"][7];
+    assert_eq!((llm["methods"][0].as_str(), llm["enabled"].as_bool()), (Some("llm.endpoint"), Some(true)));
+    assert_eq!(status["modules"]["llm"]["base_url"], "http://127.0.0.1:5273/v1");
     let stt = &list["modules"][1];
     assert_eq!(stt["name"]["de"], "Spracherkennung");
     assert!(

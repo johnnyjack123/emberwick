@@ -275,6 +275,28 @@ pub static MODULES: &[Module] = &[
         idle_s: |c| c.runtime.wakeword.idle_s,
         default_idle_s: 30,
     },
+    // Foundry Local serves the model and holds it, not the runtime: it needs no package
+    // of the runtime, `llm.endpoint` names what is missing (Foundry or the model, both
+    // downloaded on the page Models), and Foundry stops itself after the idle time.
+    // Open like Foundry itself, which answers every program on this computer.
+    Module {
+        id: "llm",
+        name_de: "Sprachmodell",
+        name_en: "Language model",
+        description_de: "Beantwortet Fragen und schreibt Texte mit Phi-4-mini auf diesem Gerät, über Foundry Local (OpenAI-kompatibel). Die Laufzeit startet es für jedes Programm.",
+        description_en: "Answers questions and writes text with Phi-4-mini on this device, through Foundry Local (OpenAI-compatible). The runtime starts it for every program.",
+        methods: &["llm.endpoint"],
+        notifications: &["llm.progress"],
+        packages: &[],
+        uses: &[],
+        required: |_| Vec::new(),
+        optional: |_| Vec::new(),
+        data: &[],
+        access: Access::Open,
+        enabled: |c| c.runtime.llm.enabled,
+        idle_s: |c| c.runtime.llm.idle_s,
+        default_idle_s: 600,
+    },
 ];
 
 /// Shortest idle time before a model is dropped; shorter values would reload
@@ -312,6 +334,14 @@ impl Module {
                 "Off: no program can use the module, {app} included; the {assistant} then reads aloud with the Windows voices. Models and data stay.",
                 app = app,
                 assistant = emberwick_core::app::ASSISTANT.get()
+            ),
+            // Foundry answers on its own port whatever the switch says; the runtime only
+            // stops starting it.
+            "llm" => tr!(
+                "Aus: {runtime} startet das Sprachmodell für kein Programm mehr, auch für {app} nicht. Foundry Local und das Modell bleiben installiert.",
+                "Off: {runtime} no longer starts the language model for any program, {app} included. Foundry Local and the model stay installed.",
+                runtime = emberwick_core::app::RUNTIME_DISPLAY_NAME,
+                app = app
             ),
             _ => tr!(
                 "Aus: Kein Programm kann das Modul nutzen, auch {app} nicht. Modelle und Daten bleiben.",
@@ -388,6 +418,7 @@ impl Module {
             "tts" => "\u{E767}",
             "wakeword" => "\u{EA8F}",
             "photos" => "\u{E91B}",
+            "llm" => "\u{E99A}",
             _ => "\u{E721}",
         }
     }

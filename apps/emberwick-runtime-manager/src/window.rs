@@ -1088,6 +1088,15 @@ fn users(m: &Module, seen: &Seen) -> Vec<String> {
     out
 }
 
+/// Who called the language model through the runtime since it started, as [`users`]
+/// says it for the other modules.
+fn llm_callers(c: &Ctl) -> Vec<String> {
+    let status = c.snapshot.status.as_ref().and_then(|r| r.as_ref().ok());
+    let used = programs::users(status);
+    let seen = Seen { status: status.map(|s| &s["modules"][llm::ID]), folders: &[], phrases: None, used: &used };
+    Module::by_id(llm::ID).map(|m| users(m, &seen)).unwrap_or_default()
+}
+
 /// The models of a module with these settings and whether they are there, one per line:
 /// "Parakeet TDT 0.6B v3 (int8) · installiert · 662 MB".
 fn model_text(m: &Module, config: &Config, scans: &Scans, index_bytes: u64) -> String {
@@ -1402,6 +1411,7 @@ fn idle_help(m: &Module) -> String {
             "So lange, nachdem das letzte Programm aufgehört hat zuzuhören, bleiben die Modelle im Arbeitsspeicher (rund 5 MB).",
             "How long the models stay in memory after the last program stopped listening (about 5 MB)."
         ),
+        llm::ID => llm::idle_help(),
         _ => "",
     }
     .to_string()
@@ -1504,6 +1514,7 @@ fn module_switch<'a>(config: &'a mut Config, id: &str) -> Option<&'a mut bool> {
         "tts" => &mut r.tts.enabled,
         "wakeword" => &mut r.wakeword.enabled,
         "photos" => &mut r.photos.enabled,
+        llm::ID => &mut r.llm.enabled,
         _ => return None,
     })
 }

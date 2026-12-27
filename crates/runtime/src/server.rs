@@ -14,7 +14,7 @@ use emberwick_runtime_client::protocol::{
 };
 
 use super::rpc::{self, Params, Request, RpcError};
-use super::{State, embed, index, modules, ocr, photos, pipe, stt, tts, usage, wakeword};
+use super::{State, embed, index, llm, modules, ocr, photos, pipe, stt, tts, usage, wakeword};
 use crate::handle::OwnedHandle;
 use crate::index::registry::App;
 
@@ -205,7 +205,8 @@ fn handle_line(conn: &Arc<Conn>, state: &Arc<State>, line: &[u8]) {
         | method::WAKEWORD_ADD_SAMPLES
         // Both may wait for the user's answer.
         | method::WAKEWORD_REQUEST
-        | method::WAKEWORD_SUBSCRIBE => spawn_model_request(conn, state, req),
+        | method::WAKEWORD_SUBSCRIBE
+        | method::LLM_ENDPOINT => spawn_model_request(conn, state, req),
         method::WAKEWORD_CHECK => conn.reply(&req.id, wakeword::check(&req.params)),
         method::WAKEWORD_PHRASES => conn.reply(&req.id, wakeword::phrases(conn, state)),
         method::WAKEWORD_UPDATE => conn.reply(&req.id, wakeword::update(conn, state, &req.params)),
@@ -316,6 +317,7 @@ fn spawn_model_request(conn: &Arc<Conn>, state: &Arc<State>, req: Request) {
                 method::WAKEWORD_SUBSCRIBE => wakeword::subscribe(&conn, &state, p),
                 method::WAKEWORD_APPROVALS => wakeword::manager_list(&conn, &state),
                 method::WAKEWORD_REVOKE => wakeword::manager_revoke(&conn, &state, p),
+                method::LLM_ENDPOINT => llm::endpoint(&conn, &state, p),
                 _ => stt_transcribe(&conn, &state, &req),
             };
             let ms = started.elapsed().as_millis();
@@ -395,6 +397,7 @@ fn hello(conn: &Conn, state: &State, params: &Map<String, Value>) -> Result<Valu
             "tts": modules::summary(&state.tts.service, &cfg),
             "wakeword": modules::summary(&state.wakeword.service, &cfg),
             "photos": state.photos.summary(&cfg),
+            "llm": llm::summary(&cfg),
         },
         "limits": {
             "max_message_bytes": MAX_MESSAGE_BYTES,
@@ -427,6 +430,7 @@ pub fn status(state: &State) -> Value {
             "tts": modules::status(&state.tts.service, &cfg, "onecore"),
             "wakeword": wakeword_status(state, &cfg),
             "photos": state.photos.status(&cfg),
+            "llm": llm::status(&cfg),
         },
     })
 }

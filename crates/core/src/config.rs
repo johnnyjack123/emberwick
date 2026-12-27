@@ -852,13 +852,16 @@ pub struct RuntimePhotos {
     pub idle_s: u32,
 }
 
-/// Lokales Sprachmodell (Foundry Local).
-/// en: Local language model (Foundry Local).
-// Not a runtime module yet: Foundry Local serves it, and the assistant starts it. The
-// table sits under `[runtime]` because that is where it belongs once it is one.
+/// Modul Sprachmodell (Foundry Local).
+/// en: Language model module (Foundry Local).
+// Foundry Local serves the model; the runtime starts it and loads the model for every
+// program (`llm.endpoint`), and Foundry stops itself after the idle time.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RuntimeLlm {
+    /// Programme dürfen das lokale Sprachmodell über die Laufzeit starten lassen.
+    /// en: Programs may have the runtime start the local language model.
+    pub enabled: bool,
     /// Foundry Local beendet sich nach so vielen Sekunden ohne Anfrage und gibt den Arbeitsspeicher frei (auf ganze Minuten aufgerundet).
     /// en: Foundry Local stops after this many seconds without a request and frees the memory (rounded up to whole minutes).
     pub idle_s: u32,
@@ -867,7 +870,10 @@ pub struct RuntimeLlm {
 impl Default for RuntimeLlm {
     fn default() -> Self {
         // Loading takes ~8 s and holds ~4 GB: a conversation's follow-ups come within minutes.
-        Self { idle_s: 600 }
+        Self {
+            enabled: true,
+            idle_s: 600,
+        }
     }
 }
 
@@ -1634,6 +1640,7 @@ mod tests {
         assert!(c.runtime.photos.enabled && c.launcher.photos);
         assert_eq!(c.runtime.photos.idle_s, 180);
         assert_eq!(c.runtime.llm.idle_s, 600);
+        assert!(c.runtime.llm.enabled);
     }
 
     #[test]

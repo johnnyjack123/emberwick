@@ -26,6 +26,7 @@ mod embed;
 mod handle;
 mod image;
 mod index;
+mod llm;
 mod memory;
 mod modules;
 mod ocr;

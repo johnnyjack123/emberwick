@@ -12,8 +12,9 @@ use emberwick_net::chat::DataCollection;
 use emberwick_net::web::{Engine, SearxngAuth, WebConfig, WebTools};
 use emberwick_net::{
     ApiKey, ChatRequest, Client, ClientConfig, EncodedImage, Message, Model, ModelCatalog, Prepare,
-    ProviderKind, ProviderPrefs, ReasoningOpts, ToolMode,
+    Prepared, Progress, ProviderKind, ProviderPrefs, ReasoningOpts, ToolMode,
 };
+use emberwick_runtime_client::protocol::method;
 use emberwick_store::secrets;
 use emberwick_store::{AnswerMeta, CostSource, Tariff, TariffSource, Usage};
 
@@ -150,7 +151,14 @@ impl Backend {
             return None;
         }
         match self.provider.local_server() {
-            LocalServer::Foundry => emberwick_net::foundry::prepare(&self.provider.base_url, model),
+            LocalServer::Foundry => {
+                emberwick_models::foundry::loopback_port(&self.provider.base_url)?;
+                Some(foundry_prepare(
+                    self.provider.base_url.clone(),
+                    provider_kind(self.provider.kind),
+                    model.to_string(),
+                ))
+            }
             LocalServer::None => None,
         }
     }
@@ -160,8 +168,41 @@ impl Backend {
     pub fn is_local(&self) -> bool {
         self.provider.local_server() != LocalServer::None
             || (self.provider.kind == AiService::OpenAi
-                && emberwick_net::foundry::loopback_port(&self.provider.base_url).is_some())
+                && emberwick_models::foundry::loopback_port(&self.provider.base_url).is_some())
     }
+}
+
+/// Has the runtime start Foundry Local and load `model` (module `llm`), so one place starts
+/// it for every program and its switch counts for the assistant too; the steps show as the
+/// pill's status. Should the runtime serve Foundry on another address than the provider's,
+/// the request goes there.
+fn foundry_prepare(base_url: String, kind: ProviderKind, model: String) -> Prepare {
+    Box::new(move |p: &Progress| {
+        let fail = |e: emberwick_runtime_client::Error| {
+            emberwick_net::Error::LocalServer(match e {
+                emberwick_runtime_client::Error::Rpc { message, .. } => message,
+                e => e.to_string(),
+            })
+        };
+        let mut runtime = emberwick_runtime_client::Client::connect().map_err(fail)?;
+        let _ = runtime.hello(emberwick_core::app::RUNTIME_CLIENT_NAME);
+        let started = std::time::Instant::now();
+        let result = runtime
+            .call_with(method::LLM_ENDPOINT, serde_json::json!({ "model": model }), &mut |n| {
+                if n.method == method::LLM_PROGRESS
+                    && let Some(text) = n.params.get("message").and_then(serde_json::Value::as_str)
+                {
+                    p.status(text);
+                }
+            })
+            .map_err(fail)?;
+        let served = result["base_url"].as_str().unwrap_or(&base_url).to_string();
+        let id = result["model"].as_str().map(str::to_string);
+        info!("Lokales Sprachmodell bereit nach {} ms: {served}", started.elapsed().as_millis());
+        let same = served.trim_end_matches('/').eq_ignore_ascii_case(base_url.trim_end_matches('/'));
+        let client = (!same).then(|| Client::new(ClientConfig::for_service(kind, &served, None)));
+        Ok(Prepared { client, model: id })
+    })
 }
 
 /// The question's language (`de`, `en`), else the UI's.

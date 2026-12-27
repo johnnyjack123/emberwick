@@ -1,11 +1,11 @@
-// Sprachmodell: the local language model (Foundry Local) as a page like a module's, so it
-// keeps its place once the runtime serves it. Its download stays on the page Models; here
-// is whether it holds memory, unloading it now, and when Foundry Local unloads by itself.
+// Sprachmodell: the runtime's module `llm`, served by Foundry Local. A module page with its
+// switch, but its own: the download stays on the page Models, and here is whether it holds
+// memory, unloading it now, and when Foundry Local unloads by itself.
 
-import { ScrollView, Button, ProgressIndicator, LineEdit } from "std-widgets.slint";
+import { ScrollView, Button, Switch, ProgressIndicator, LineEdit } from "std-widgets.slint";
 import { Theme, Glyph } from "@fluent/theme.slint";
 import { IconButton, Card, SectionTitle, PageTitle } from "@fluent/widgets.slint";
-import { ManagerState, ModelsState, LlmState } from "state.slint";
+import { ManagerState, ModelsState, ModulesState, LlmState } from "state.slint";
 import { Tone, PageLink, FactRow } from "common.slint";
 import { Divider, Help, SettingLine } from "module.slint";
 
@@ -24,14 +24,32 @@ export component LlmPage inherits ScrollView {
                 clicked => { ManagerState.go(ManagerState.page-overview); }
             }
         }
-        PageTitle {
-            text: LlmState.row.name;
-            wrap: word-wrap;
+        HorizontalLayout {
+            spacing: 16px;
+            PageTitle {
+                text: LlmState.row.name;
+                horizontal-stretch: 1;
+                wrap: word-wrap;
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                Switch {
+                    text: ModulesState.switch-label;
+                    checked: LlmState.row.enabled;
+                    enabled: !root.busy;
+                    toggled => { ModulesState.set-enabled(LlmState.row.id, self.checked); }
+                }
+            }
         }
         Text {
             text: LlmState.row.description;
             color: Theme.text-secondary;
             wrap: word-wrap;
+        }
+        Help {
+            text: LlmState.row.switch-help;
+            color: Theme.text-tertiary;
         }
         Card {
             VerticalLayout {

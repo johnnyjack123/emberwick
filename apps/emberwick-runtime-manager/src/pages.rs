@@ -77,13 +77,16 @@ mod tests {
 
     #[test]
     fn every_module_has_a_page() {
-        for m in emberwick_models::modules::MODULES {
+        // The language model has a page of its own, after the others (its download stays
+        // on Models, its state is Foundry's).
+        for m in emberwick_models::modules::MODULES.iter().filter(|m| m.id != "llm") {
             let page = module(m.id).unwrap_or_else(|| panic!("{} has no page", m.id));
             assert_eq!(module_at(page), Some(m.id));
             assert!(page > OVERVIEW && page < LLM);
         }
+        assert_eq!(parse("llm"), Some(LLM));
         const { assert!(LLM < MODELS, "listed with the modules") };
-        assert_eq!(MODULE_ORDER.len(), emberwick_models::modules::MODULES.len());
+        assert_eq!(MODULE_ORDER.len() + 1, emberwick_models::modules::MODULES.len());
         assert_eq!(module_at(OVERVIEW), None);
         assert_eq!(module_at(MODELS), None);
     }

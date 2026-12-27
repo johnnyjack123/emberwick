@@ -26,7 +26,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{VK_BACK, VK_DELETE, VK_ESCAPE,
 use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
 use windows::core::Result;
 
-use emberwick_core::config::{Config, ReadAloud as ReadMode, ScreenContext};
+use emberwick_core::config::{Config, LocalServer, ReadAloud as ReadMode, ScreenContext};
 use emberwick_core::i18n::Text;
 use emberwick_core::ipc::{Command, WorkerMode};
 use emberwick_core::tr;
@@ -996,6 +996,15 @@ impl<'a> Pill<'a> {
             self.set_banner(BannerKind::Error, why, Some(BannerAction::OpenSettings));
             return;
         };
+        // The local model starts through the runtime, whose switch counts here too (B9).
+        if self.backend.provider.local_server() == LocalServer::Foundry
+            && let Some(hint) = modules::off_hint(&self.config, "llm")
+        {
+            info!("Frage: das Sprachmodell ist in der Laufzeit ausgeschaltet");
+            self.field.set_text(&q);
+            self.show_banner(Banner::off(hint));
+            return;
+        }
         if self.attachment.as_ref().is_some_and(|a| a.pending) {
             // Sent as soon as the OCR or encoding is done.
             self.field.set_text(&q);

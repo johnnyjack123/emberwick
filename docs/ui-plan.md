@@ -360,8 +360,8 @@ unverändert.
 │   ├── Einbettungen
 │   ├── Notizsuche      bisher „Semantische Suche“/„Index“; die Ordner aller Programme.
 │   ├── Fotosuche
-│   └── Sprachmodell    Foundry Local: Zustand, „Jetzt entladen“, Leerlaufzeit (7.7). Steht schon bei den
-│                       Modulen, weil es eines wird, sobald die Laufzeit es bedient (Q3).
+│   └── Sprachmodell    Modul `llm` (Foundry Local): Schalter, Zustand, „Jetzt entladen“, Leerlaufzeit (7.7, Q3).
+│                       Eigene Seite, weil Foundry den Zustand hält und der Download unter Modelle bleibt.
 ├── Modelle             Der einzige Ort für Download, Prüfen, Entfernen und die Wahl von Varianten und Sprachen,
 │                       auch für das lokale Sprachmodell.
 ├── Programme           Wer die Laufzeit nutzt und was er darf (Ordner, Weckwörter); ersetzt „Freigaben“ und die
@@ -946,8 +946,9 @@ zum Download auf.
   bleibt, wo der Assistent es braucht.
 - **Im Assistenten:** Der Anbieter „Auf diesem Gerät“ zeigt beim Modell die Zustandszeile aus 5.5 („▲ Nicht
   installiert [In {Runtime} laden ↗]“). Die SetupCard und `foundry_setup.rs` entfallen.
-- **Später, optional (Q3):** ein Laufzeit-Modul „Textgenerierung“ mit `llm.endpoint`, damit auch das Obsidian-Plugin
-  das lokale Modell bekommt und die Laufzeit Foundry startet statt jeder Client selbst.
+- **Umgesetzt (Q3, 27.12.):** das Laufzeit-Modul `llm` („Sprachmodell“) mit `llm.endpoint`: Die Laufzeit startet
+  Foundry und lädt das Modell für jedes Programm, auch für den Assistenten; `ensure` sitzt jetzt in
+  `emberwick-models` und wird nur noch von der Laufzeit gerufen.
 
 ### 7.7 Seite „Sprachmodell“ in {Runtime} (Nachtrag 26.12.)
 Nach dem e2e-Test: Man konnte nicht einstellen, wann Foundry Local entladen wird, und nicht von Hand entladen. Beim
@@ -966,7 +967,7 @@ Wechsel auf einen anderen Anbieter blieb das Modell bis zum Leerlauf im Speicher
   laufender Server wird nach seinen Modellen gefragt (`foundry model list --loaded`), höchstens alle 10 s, mit Modell
   alle 60 s. Nichts davon startet Foundry.
 - **Entladen** heißt `foundry server stop`: `foundry model unload` gibt den Speicher nicht frei (gemessen, siehe
-  `crates/net/src/foundry.rs`). Ohne Rückfrage, die nächste Frage lädt es wieder.
+  `PLAN.md`, „Foundry Local“). Ohne Rückfrage, die nächste Frage lädt es wieder.
 - **Leerlaufzeit** `[runtime.llm] idle_s` (Standard 600). Foundry rechnet in ganzen Minuten (aufgerundet, mindestens
   1), deshalb zeigt die Seite Minuten. Sie gilt ab dem nächsten Start (`foundry server start --idle-timeout`); das
   Einrichten schreibt sie auch in Foundrys eigene Einstellungen.
@@ -975,8 +976,11 @@ Wechsel auf einen anderen Anbieter blieb das Modell bis zum Leerlauf im Speicher
   nie auf.
 - **In {App}:** Die Zeile „Lokales Sprachmodell“ unter Antworten öffnet diese Seite (`--page sprachmodell`) und nennt
   die eingestellte Zeit.
-- **Später (Q3):** Bedient die Laufzeit das Modell selbst, wird die Seite zur Modulseite mit Schalter; die Leerlaufzeit
-  kann dann sekundengenau werden, weil die Laufzeit Foundry selbst beendet.
+- **Modul (Q3, umgesetzt 27.12.):** Die Laufzeit bedient das Modell (`llm.endpoint`), die Seite hat jetzt den
+  Modulschalter wie die anderen und den Zustand „Aus“; „Genutzt von“ nennt die Programme, die es über die Laufzeit
+  gestartet haben, dazu den Assistenten. Die Leerlaufzeit bleibt Foundrys eigene in ganzen Minuten: Würde die Laufzeit
+  Foundry selbst beenden, müsste sie dafür wach bleiben, und der Ruhezustand kostete wieder Arbeitsspeicher.
+  Zugriff bleibt offen, ohne Zustimmung, weil Foundry jedes Programm auf dem Gerät ohnehin bedient.
 
 ### 7.6 Aus {App} heraus installieren
 - „Installieren …“ in einer Modulzeile der App startet {Runtime} mit `--install <modul>`. Ein offenes Fenster bekommt
@@ -1175,7 +1179,7 @@ Am Hintergrundprozess ändert sich nichts. Die Grenze von 5 MB im Leerlauf ist n
 |---|---|---|
 | Q1 | Soll es für Programme ohne Stimmwahl eine Standardstimme als Einstellung geben? | **Nein.** Automatisch die erste eigene Stimme je Sprache, sonst Windows. Eine zweite Stimmauswahl neben der des Assistenten würde genau die Frage „welche gilt?“ wieder aufwerfen. |
 | Q2 | Whisper ausblenden oder ganz entfernen? | **Ausblenden**, solange nicht einkompiliert: Paket, `speech.engine` und `speech.language`. Ob es ganz entfällt, ist eine eigene Entscheidung (`PLAN.md`, offener Punkt). |
-| Q3 | Lokales Sprachmodell als echtes Laufzeit-Modul (`llm.endpoint`)? | **Später.** Zuerst nur der Download unter Modelle (Phase 6). Als Modul erst, wenn das Obsidian-Plugin oder ein anderes Programm es nutzen soll. |
+| Q3 | Lokales Sprachmodell als echtes Laufzeit-Modul (`llm.endpoint`)? | **Ja, umgesetzt 27.12.** Zuerst nur der Download unter Modelle (Phase 6), dann das Modul `llm`: offen wie Foundry selbst, ohne Zustimmung; der Schalter gilt auch für den Assistenten (wie B9). |
 | Q4 | Soll der Modulschalter bei Texterkennung und Spracherkennung auch die eigenen Apps abschalten? | **Ja (B9)**, dann bedeutet „Aus“ überall dasselbe. Werte bleiben bei der Migration; wer sie unter dem alten Text „Für andere Programme freigeben“ ausgeschaltet hat, sieht in der App einen klaren Hinweis mit „Öffnen“. Umgesetzt mit B9, der Ausnahmetext (5.3) ist entfallen. |
 | Q5 | `speech.silence_ms`/`send_after_ms` nach `[assistant]` umbenennen? | **Nein, vorerst nicht.** Nur die Oberfläche verschieben. Die Stimmen dagegen schon (B4), weil sie das Verhalten der Laufzeit ändern. |
 | Q6 | Darf die App selbst herunterladen, oder nur verweisen? | **Nur verweisen**, über `--install <modul>`. Ein Klick in der App, Bestätigung und Fortschritt an einem Ort, eine Warteschlange. |

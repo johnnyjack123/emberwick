@@ -22,7 +22,7 @@ Plan, Entscheidungen und Messergebnisse stehen in `PLAN.md`; die Prototypen und 
   Alt+Leertaste); `--runtime` und `--rpc` reichen an `emberwick-runtime` weiter.
 - `apps/emberwick-app`: Client-App (Slint).
 - `apps/emberwick-runtime-manager`: Laufzeit-Verwaltung „Emberwick Runtime“ (Slint): Übersicht, eine Seite je Modul,
-  Sprachmodell (Foundry Local: Zustand, Entladen, Leerlaufzeit), Modelle (der einzige Ort für Downloads, auch Foundry
+  Sprachmodell (Modul `llm`, Foundry Local: Schalter, Zustand, Entladen, Leerlaufzeit), Modelle (der einzige Ort für Downloads, auch Foundry
   Local), Programme, Info; mit `--consent <id>` der
   Zustimmungsdialog, den die Laufzeit startet. Die App verlinkt mit `--page <modul|seite>`, `--install <modul>` und
   `--record` (Weckwort aufnehmen); ein zweiter Start reicht sie an das offene Fenster weiter. Ohne Laufzeit ansehen:

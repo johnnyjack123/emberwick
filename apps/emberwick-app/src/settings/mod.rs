@@ -462,7 +462,7 @@ fn provider_rows(row: &mut SettingRow, form: &Form) {
                 detail.push(p.chat_model().to_string());
             }
             if p.local_server() != emberwick_core::config::LocalServer::None
-                || (p.kind.has_base_url() && emberwick_net::foundry::loopback_port(&p.base_url).is_some())
+                || (p.kind.has_base_url() && emberwick_models::foundry::loopback_port(&p.base_url).is_some())
             {
                 detail.push(tr!("auf diesem Gerät", "on this device").to_string());
             }

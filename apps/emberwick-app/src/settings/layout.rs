@@ -93,7 +93,7 @@ pub fn home(path: &str) -> Home {
         "speech.language" => return Home::Runtime("stt"),
         "runtime.index.speed" => return Home::Runtime("index"),
         // Foundry Local's idle time, next to unloading it.
-        "runtime.llm" | "runtime.llm.idle_s" => return Home::Runtime("sprachmodell"),
+        "runtime.llm" | "runtime.llm.enabled" | "runtime.llm.idle_s" => return Home::Runtime("sprachmodell"),
         "general.autostart" => return Home::Block(Block::Background),
         "general.language" | "ui.theme" => return Home::Block(Block::Look),
         "launcher.enabled" | "launcher.hotkey" => return Home::Block(Block::Shortcuts),
@@ -240,6 +240,7 @@ mod tests {
         assert_eq!(at("runtime.embed.model"), Home::Runtime("modelle"));
         assert_eq!(at("runtime.index.speed"), Home::Runtime("index"));
         assert_eq!(at("runtime.llm.idle_s"), Home::Runtime("sprachmodell"));
+        assert_eq!(at("runtime.llm.enabled"), Home::Runtime("sprachmodell"));
         assert_eq!(at("runtime.photos.enabled"), Home::Runtime("photos"));
         assert_eq!(at("runtime.wakeword.idle_s"), Home::Runtime("wakeword"));
         assert_eq!(at("runtime.stt.enabled"), Home::Runtime("stt"));

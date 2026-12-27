@@ -90,6 +90,10 @@ struct Llm {
     asked: Option<Instant>,
     /// The assistant answers through it (its active provider runs on Foundry Local).
     assistant: bool,
+    /// The module's switch is off: the runtime starts it for no program.
+    off: bool,
+    /// Who asked the runtime for it since the runtime started (`runtime.status`).
+    callers: Vec<String>,
 }
 
 thread_local! {
@@ -185,6 +189,18 @@ pub fn page_shown(ui: &ManagerWindow) {
 }
 
 /// Whether the assistant answers through Foundry Local.
+/// "Genutzt von": who asked the runtime for it, then the assistant if it answers through
+/// it (it may not have asked since the runtime started).
+fn users(l: &Llm) -> String {
+    let mut out = l.callers.clone();
+    let assistant = tr!("{app} ({assistant})", "{app} ({assistant})", app = app::DISPLAY_NAME, assistant = app::ASSISTANT.get());
+    // "Emberwick (verbunden)" already names Emberwick.
+    if l.assistant && !out.iter().any(|o| o == app::DISPLAY_NAME || o.starts_with(&format!("{} (", app::DISPLAY_NAME))) {
+        out.push(assistant);
+    }
+    out.join(", ")
+}
+
 fn assistant_uses(config: &Config) -> bool {
     config
         .assistant
@@ -341,10 +357,16 @@ fn look(ui: &ManagerWindow, full: bool) {
 }
 
 fn show(ui: &ManagerWindow) {
-    let idle_s = super::with(|c| c.config.runtime.llm.idle_s).unwrap_or_else(|| Config::default().runtime.llm.idle_s);
+    let (idle_s, off, callers) = super::with(|c| {
+        let llm = &c.config.runtime.llm;
+        (llm.idle_s, !llm.enabled, super::llm_callers(c))
+    })
+    .unwrap_or_else(|| (Config::default().runtime.llm.idle_s, false, Vec::new()));
     let minutes = foundry::idle_minutes(idle_s);
     let ((status, tone, help, action, busy, cancellable), page) = LLM.with(|l| {
-        let l = l.borrow();
+        let mut l = l.borrow_mut();
+        l.off = off;
+        l.callers = callers;
         (state_of(&l), page_of(&l, minutes))
     });
     let state = ui.global::<ModelsState>();
@@ -362,13 +384,15 @@ fn show(ui: &ManagerWindow) {
     llm.set_can_unload(page.can_unload);
     llm.set_unloading(page.unloading);
     llm.set_idle_min(minutes as i32);
-    llm.set_idle_help(
-        tr!(
-            "So lange ohne Anfrage bleibt das Modell im Arbeitsspeicher (rund 4 GB), dann beendet sich Foundry Local. In ganzen Minuten; eine neue Zeit gilt ab dem nächsten Start.",
-            "How long the model stays in memory without a request (about 4 GB); then Foundry Local stops. In whole minutes; a new time applies from the next start."
-        )
-        .into(),
-    );
+    llm.set_idle_help(idle_help().into());
+}
+
+/// Under the setting "Aus dem Arbeitsspeicher nehmen nach".
+pub fn idle_help() -> &'static str {
+    tr!(
+        "So lange ohne Anfrage bleibt das Modell im Arbeitsspeicher (rund 4 GB), dann beendet sich Foundry Local. In ganzen Minuten; eine neue Zeit gilt ab dem nächsten Start.",
+        "How long the model stays in memory without a request (about 4 GB); then Foundry Local stops. In whole minutes; a new time applies from the next start."
+    )
 }
 
 /// Under the group on the page Models.
@@ -422,6 +446,16 @@ fn page_of(l: &Llm, minutes: u32) -> Page {
             install_help
         };
         (install_status, install_tone, help)
+    } else if l.off {
+        (
+            tr!("Aus", "Off").into(),
+            NEUTRAL,
+            tr!(
+                "{runtime} startet es für kein Programm, bis du es wieder einschaltest.",
+                "{runtime} doesn't start it for any program until you turn it back on.",
+                runtime = app::RUNTIME_DISPLAY_NAME
+            ),
+        )
     } else if running {
         (
             tr!("Bereit", "Ready").into(),
@@ -449,8 +483,9 @@ fn page_of(l: &Llm, minutes: u32) -> Page {
         id: ID.into(),
         name: tr!("Sprachmodell", "Language model").into(),
         description: tr!(
-            "Beantwortet Fragen auf diesem Gerät, ohne Internet: Phi-4-mini über Foundry Local von Microsoft. Der {assistant} nutzt es mit dem Anbieter „Foundry Local“, andere Programme über die OpenAI-kompatible Adresse.",
-            "Answers questions on this device, without the internet: Phi-4-mini through Foundry Local from Microsoft. The {assistant} uses it with the provider \"Foundry Local\", other programs through the OpenAI-compatible address.",
+            "Beantwortet Fragen auf diesem Gerät, ohne Internet: Phi-4-mini über Foundry Local von Microsoft. {runtime} startet es für jedes Programm, das fragt; der {assistant} nutzt es mit dem Anbieter „Foundry Local“.",
+            "Answers questions on this device, without the internet: Phi-4-mini through Foundry Local from Microsoft. {runtime} starts it for every program that asks; the {assistant} uses it with the provider \"Foundry Local\".",
+            runtime = app::RUNTIME_DISPLAY_NAME,
             assistant = app::ASSISTANT.get()
         )
         .into(),
@@ -466,19 +501,16 @@ fn page_of(l: &Llm, minutes: u32) -> Page {
         .into(),
         access: tr!("Alle Programme", "All programs").into(),
         access_help: tr!(
-            "Foundry Local fragt nicht nach Freigaben: Jedes Programm auf diesem Gerät erreicht es unter http://127.0.0.1:{port}/v1.",
-            "Foundry Local doesn't ask for approvals: every program on this device reaches it at http://127.0.0.1:{port}/v1.",
+            "Programme lassen es von {runtime} starten und schicken ihre Fragen dann an http://127.0.0.1:{port}/v1. Foundry Local fragt nicht nach Freigaben; jedes Programm auf diesem Gerät erreicht es dort, solange es läuft.",
+            "Programs have {runtime} start it and then send their questions to http://127.0.0.1:{port}/v1. Foundry Local doesn't ask for approvals; every program on this device reaches it there while it runs.",
+            runtime = app::RUNTIME_DISPLAY_NAME,
             port = FOUNDRY_PORT
         )
         .into(),
-        users: if l.assistant {
-            tr!("{app} ({assistant})", "{app} ({assistant})", app = app::DISPLAY_NAME, assistant = app::ASSISTANT.get())
-        } else {
-            String::new()
-        }
-        .into(),
+        users: users(l).into(),
         installed,
-        enabled: true,
+        enabled: !l.off,
+        switch_help: emberwick_models::modules::Module::by_id(ID).map(|m| m.switch_help()).unwrap_or_default().into(),
         downloadable: !busy && !l.looking && !loaded && matches!(action, 1 | 3 | 4),
         install_text: if action == 3 {
             tr!("Foundry installieren …", "Install Foundry…")
@@ -689,7 +721,7 @@ pub fn setup(ui: &ManagerWindow) {
                     toast(&ui, tr!("Abgebrochen.", "Cancelled."), NEUTRAL);
                     look(&ui, false);
                 }
-                Err(foundry::Error::Failed(why)) => {
+                Err(foundry::Error::Failed(why) | foundry::Error::Missing(why)) => {
                     warn!("Lokales Sprachmodell: {why}");
                     LLM.with(|l| l.borrow_mut().failed = Some(why.clone()));
                     toast(&ui, &why, CRITICAL);
@@ -819,6 +851,18 @@ mod tests {
         assert_eq!(page.row.users, "", "nobody known");
         let used = Llm { assistant: true, ..installed(Some(Run::Stopped)) };
         assert!(page_of(&used, 10).row.users.contains(app::ASSISTANT.get()));
+        // Who asked the runtime comes first; the assistant's program is named once.
+        let callers = vec![format!("{} (verbunden)", app::DISPLAY_NAME), "Obsidian".into()];
+        let asked = Llm { callers, ..used };
+        assert_eq!(page_of(&asked, 10).row.users, format!("{} (verbunden), Obsidian", app::DISPLAY_NAME));
+        // Switched off: the runtime starts it for nobody, but a loaded model still counts.
+        let off = Llm { off: true, ..installed(Some(Run::Stopped)) };
+        let page = page_of(&off, 10);
+        assert_eq!((page.row.status.as_str(), page.row.enabled), ("Aus", false));
+        assert!(page.row.switch_help.contains("startet das Sprachmodell für kein Programm"), "{}", page.row.switch_help);
+        let off_loaded = Llm { off: true, ..installed(Some(Run::Running { loaded: true })) };
+        assert!(page_of(&off_loaded, 10).can_unload);
+        assert_eq!(page_of(&off_loaded, 10).row.status, "Aktiv · im Arbeitsspeicher");
         for lang in Lang::ALL {
             let _l = scoped(lang);
             let row = page_of(&installed(Some(Run::Stopped)), 10).row;

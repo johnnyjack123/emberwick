@@ -33,7 +33,6 @@ mod b64;
 pub mod chat;
 pub mod client;
 pub mod error;
-pub mod foundry;
 pub mod image;
 pub mod lens;
 #[cfg(test)]

@@ -3,8 +3,7 @@
 //! removing it again, and whether it holds the model and stopping it. The user sees the
 //! model in the runtime manager on the page Models (group "Lokales Sprachmodell") and on
 //! its page Sprachmodell; that it runs through Foundry is a detail. Starting Foundry and
-//! loading the model when the assistant asks stays with the assistant
-//! (`emberwick_net::foundry::ensure`).
+//! loading the model for a program is [`ensure`], which the runtime's module `llm` calls.
 //!
 //! [`setup`] runs the same commands a user would type, with fixed arguments and no shell,
 //! skipping what is already done. Everything goes through [`Cli`], so the flows are
@@ -56,6 +55,8 @@ pub const LICENSE_URL: &str = "https://github.com/microsoft/Foundry-Local/blob/m
 pub enum Error {
     /// A command is missing, failed or took too long; the text is for the user.
     Failed(String),
+    /// Foundry Local or the model is not installed; the text says which and where to get it.
+    Missing(String),
     /// The user stopped a command before it finished.
     Cancelled,
 }
@@ -63,7 +64,7 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::Failed(text) => f.write_str(text),
+            Error::Failed(text) | Error::Missing(text) => f.write_str(text),
             Error::Cancelled => f.write_str(tr!("Abgebrochen.", "Cancelled.")),
         }
     }
@@ -257,11 +258,96 @@ pub fn loaded(cli: &dyn Cli, model: &str, cancel: &dyn Fn() -> bool) -> Result<b
 }
 
 /// Stops Foundry's server, which is the only way to free the model's memory:
-/// `foundry model unload` keeps it (see `emberwick_net::foundry`). The next question
-/// of the assistant starts it again.
+/// `foundry model unload` keeps it (see [`ensure`]). The next question of the
+/// assistant starts it again.
 pub fn stop(cli: &dyn Cli) -> Result<(), Error> {
     cli.run(FOUNDRY, &["server", "stop"], Duration::from_secs(60), &|| false)
         .map(|_| emberwick_core::info!("Foundry Local beendet"))
+}
+
+#[derive(Deserialize)]
+struct Started {
+    #[serde(default)]
+    port: Option<u16>,
+}
+
+/// Starts Foundry on `port` with `idle_minutes` if nothing listens there, loads `model` if
+/// it is not loaded, and returns the id the API expects. A server that runs already keeps
+/// the idle time it was started with. `status` hears each step for the user. Never
+/// downloads: Foundry or a model that is not there is [`Error::Missing`].
+///
+/// Measured on a Snapdragon X Elite (Foundry Local 0.14, Phi-4-mini on the GPU): the
+/// server is up 1.8 s after `foundry server start`; loading the model takes about 6 s,
+/// also when the file is still in the OS cache. A chat request does not load a model by
+/// itself ("must be loaded before inference"), and the API only knows model ids
+/// (`Phi-4-mini-instruct-generic-gpu:5`), not aliases (`phi-4-mini`). Hence: start, load
+/// through the CLI, and ask the CLI for the id. Only stopping the server frees the
+/// model's memory (about 3.6 GB): `foundry model unload` keeps it.
+pub fn ensure(
+    cli: &dyn Cli,
+    port: u16,
+    idle_minutes: u32,
+    model: &str,
+    status: &dyn Fn(&str),
+    cancel: &dyn Fn() -> bool,
+) -> Result<String, Error> {
+    let model = model.trim();
+    if model.is_empty() {
+        return Err(Error::Failed(
+            tr!("Für Foundry Local ist kein Modell eingetragen.", "No model is set for Foundry Local.").into(),
+        ));
+    }
+    if !listening(port) {
+        if !installed(cli, cancel) {
+            return Err(Error::Missing(tr!(
+                "Foundry Local ist nicht installiert. Herunterladen in {runtime} unter „Modelle“.",
+                "Foundry Local isn't installed. Download it in {runtime} under Models.",
+                runtime = emberwick_core::app::RUNTIME_DISPLAY_NAME
+            )));
+        }
+        status(tr!("Foundry Local wird gestartet …", "Starting Foundry Local …"));
+        let started = Instant::now();
+        let (p, idle) = (port.to_string(), idle_minutes.to_string());
+        let args = ["server", "start", "--port", &p, "--idle-timeout", &idle, "-o", "json"];
+        let out = cli.run(FOUNDRY, &args, Duration::from_secs(60), cancel)?;
+        // Already running on another port (started by hand with `auto`): this address
+        // would never answer.
+        let running_on = serde_json::from_str::<Started>(out.trim()).ok().and_then(|s| s.port);
+        if let Some(other) = running_on.filter(|&o| o != port) {
+            return Err(Error::Failed(tr!(
+                "Foundry Local läuft schon auf Port {other} statt {port}. Bitte „foundry server stop“ ausführen.",
+                "Foundry Local is already running on port {other} instead of {port}. Please run \"foundry server stop\".",
+                other = other,
+                port = port
+            )));
+        }
+        emberwick_core::info!("Foundry Local gestartet in {} ms", started.elapsed().as_millis());
+    }
+    let list = || cli.run(FOUNDRY, &["model", "list", "--loaded", "-o", "json"], Duration::from_secs(30), cancel);
+    if let Some(id) = find_model(&list()?, model) {
+        return Ok(id);
+    }
+    // `model load` of a model that is not in the cache might fetch gigabytes; downloads
+    // happen on the page Models, with the user's go-ahead.
+    if !cached(cli, model, cancel)? {
+        return Err(Error::Missing(tr!(
+            "„{model}“ ist nicht heruntergeladen. Herunterladen in {runtime} unter „Modelle“.",
+            "\"{model}\" isn't downloaded. Download it in {runtime} under Models.",
+            model = model,
+            runtime = emberwick_core::app::RUNTIME_DISPLAY_NAME
+        )));
+    }
+    status(tr!("Modell wird geladen …", "Loading the model …"));
+    let started = Instant::now();
+    cli.run(FOUNDRY, &["model", "load", model, "-o", "json"], Duration::from_secs(300), cancel)?;
+    emberwick_core::info!("Foundry-Modell {model} geladen in {} ms", started.elapsed().as_millis());
+    find_model(&list()?, model).ok_or_else(|| {
+        Error::Failed(tr!(
+            "Foundry Local hat „{model}“ nicht geladen.",
+            "Foundry Local didn't load \"{model}\".",
+            model = model
+        ))
+    })
 }
 
 /// Whether Foundry's service runs; listing or removing starts it.
@@ -478,6 +564,104 @@ fn download(
 mod tests {
     use super::*;
     use std::sync::Mutex;
+
+    /// Answers like Foundry 0.14 does for starting and loading; records the calls.
+    struct Server {
+        calls: Mutex<Vec<String>>,
+        loaded: Mutex<bool>,
+        cached: bool,
+        start_port: u16,
+    }
+
+    impl Server {
+        fn new(loaded: bool, start_port: u16) -> Self {
+            Server { calls: Mutex::default(), loaded: Mutex::new(loaded), cached: true, start_port }
+        }
+    }
+
+    impl Cli for Server {
+        fn run(&self, _: &str, args: &[&str], _: Duration, _: &dyn Fn() -> bool) -> Result<String, Error> {
+            self.calls.lock().unwrap().push(args.join(" "));
+            let loaded = *self.loaded.lock().unwrap();
+            const PHI: &str = r#"{"models":[{"alias":"phi-4-mini","id":"Phi-4-mini-instruct-generic-gpu:5","device":"Gpu"}]}"#;
+            Ok(match args {
+                ["--version"] => "0.14.0".into(),
+                ["server", "start", ..] => {
+                    format!(r#"{{"running":true,"webUrls":["http://127.0.0.1:{0}"],"port":{0}}}"#, self.start_port)
+                }
+                ["model", "list", ..] if loaded => PHI.into(),
+                ["cache", "list", ..] if self.cached => PHI.into(),
+                ["model", "list", ..] | ["cache", "list", ..] => r#"{"models":[]}"#.into(),
+                ["model", "load", ..] => {
+                    *self.loaded.lock().unwrap() = true;
+                    r#"{"success":true,"message":"Loaded"}"#.into()
+                }
+                _ => String::new(),
+            })
+        }
+    }
+
+    fn free_port() -> u16 {
+        std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+    }
+
+    fn ensure_on(cli: &dyn Cli, port: u16, idle: u32, model: &str) -> (Result<String, Error>, Vec<String>) {
+        let said = Mutex::new(Vec::new());
+        let r = ensure(cli, port, idle, model, &|s| said.lock().unwrap().push(s.to_string()), &|| false);
+        (r, said.into_inner().unwrap())
+    }
+
+    #[test]
+    fn a_stopped_server_is_started_and_the_model_loaded() {
+        let port = free_port();
+        let cli = Server::new(false, port);
+        let (id, said) = ensure_on(&cli, port, 3, "phi-4-mini");
+        assert_eq!(id.unwrap(), "Phi-4-mini-instruct-generic-gpu:5");
+        assert_eq!(
+            *cli.calls.lock().unwrap(),
+            [
+                "--version".to_string(),
+                format!("server start --port {port} --idle-timeout 3 -o json"),
+                "model list --loaded -o json".into(),
+                "cache list -o json".into(),
+                "model load phi-4-mini -o json".into(),
+                "model list --loaded -o json".into(),
+            ]
+        );
+        assert_eq!(said, ["Foundry Local wird gestartet …", "Modell wird geladen …"]);
+    }
+
+    #[test]
+    fn a_running_server_with_the_model_costs_one_question() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let cli = Server::new(true, port);
+        let (id, said) = ensure_on(&cli, port, 10, "Phi-4-mini-instruct-generic-gpu:5");
+        assert_eq!(id.unwrap(), "Phi-4-mini-instruct-generic-gpu:5");
+        assert_eq!(*cli.calls.lock().unwrap(), ["model list --loaded -o json"]);
+        assert!(said.is_empty());
+    }
+
+    #[test]
+    fn what_is_missing_is_named_and_nothing_is_downloaded() {
+        let port = free_port();
+        let mut cli = Server::new(false, port);
+        cli.cached = false;
+        let (r, _) = ensure_on(&cli, port, 10, "phi-4-mini");
+        assert!(matches!(&r, Err(Error::Missing(t)) if t.contains("phi-4-mini") && t.contains("Modelle")), "{r:?}");
+        assert!(!cli.calls.lock().unwrap().iter().any(|c| c.starts_with("model load") || c.contains("download")));
+
+        let (r, _) = ensure_on(&Machine::default(), free_port(), 10, "phi-4-mini");
+        assert!(matches!(&r, Err(Error::Missing(t)) if t.contains("Foundry Local ist nicht installiert")), "{r:?}");
+    }
+
+    #[test]
+    fn a_server_on_another_port_is_reported() {
+        let port = free_port();
+        let cli = Server::new(true, 62799);
+        let (r, _) = ensure_on(&cli, port, 10, "phi-4-mini");
+        assert!(r.unwrap_err().to_string().contains("62799"));
+    }
 
     /// A machine as the setup finds it; records `program args`.
     #[derive(Default)]

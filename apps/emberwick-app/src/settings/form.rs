@@ -792,7 +792,7 @@ impl Form {
         if p.local_server() != LocalServer::Foundry {
             return (String::new(), 0);
         }
-        match emberwick_net::foundry::loopback_port(&p.base_url) {
+        match emberwick_models::foundry::loopback_port(&p.base_url) {
             // {Runtime} sets this port when it installs the model (7.5).
             Some(port) if port == emberwick_core::config::FOUNDRY_PORT => (
                 tr!(
