@@ -385,7 +385,12 @@ impl Form {
         if index >= entries.len() {
             return;
         }
-        entries.remove(index);
+        let gone = entries.remove(index);
+        // Without it, nobody would answer offline.
+        let gone_id = gone.get("id").and_then(toml::Value::as_str).unwrap_or("").to_string();
+        if !gone_id.is_empty() && self.str_value("assistant.offline_provider") == gone_id {
+            set(&mut self.work, "assistant.offline_provider", toml::Value::String(String::new()));
+        }
         // Typed text belongs to an index that may now be another provider's.
         self.raw.retain(|path, _| !path.starts_with("assistant.providers."));
         if was_active {
@@ -478,8 +483,26 @@ impl Form {
                     set(&mut self.work, path, toml::Value::String(id));
                 }
             }
+            Some(Control::LocalProvider) => {
+                if let Some((id, _)) = self.local_options().into_iter().nth(index) {
+                    set(&mut self.work, path, toml::Value::String(id));
+                }
+            }
             _ => {}
         }
+    }
+
+    /// What "Ohne Internet" offers: no switch, then the providers of the list that run on
+    /// this computer.
+    pub fn local_options(&self) -> Vec<(String, String)> {
+        let mut out = vec![(String::new(), tr!("Nicht wechseln", "Don't switch").to_string())];
+        out.extend(
+            self.providers()
+                .into_iter()
+                .filter(emberwick_assist::backend::runs_here)
+                .map(|p| (p.id.clone(), p.display_name().to_string())),
+        );
+        out
     }
 
     /// Applies typed text. Invalid input is remembered with its error instead.
@@ -533,6 +556,9 @@ impl Form {
     pub fn is_shown(&self, item: &Item) -> bool {
         let key = match item {
             Item::Section { .. } | Item::Providers => return true,
+            Item::WebTest => {
+                return self.value("assistant.web.enabled").and_then(toml::Value::as_bool) == Some(true);
+            }
             Item::LocalModel => {
                 return self
                     .editing_provider()
@@ -649,6 +675,13 @@ impl Form {
                     );
                     row.note_kind = 2;
                 }
+                return row;
+            }
+            Control::LocalProvider => {
+                let current = value.and_then(|v| v.as_str()).unwrap_or("").trim();
+                let options = self.local_options();
+                row.choice = options.iter().position(|(id, _)| id == current).map_or(0, |i| i as i32);
+                (row.note, row.note_kind) = self.offline_note(current, options.len() > 1);
                 return row;
             }
             Control::Switch => {}
@@ -781,6 +814,41 @@ impl Form {
                 .into(),
                 2,
             ),
+        }
+    }
+
+    /// Under "Ohne Internet": how to get a choice, or why the chosen one would not answer.
+    fn offline_note(&self, current: &str, any_local: bool) -> (String, i32) {
+        if !any_local {
+            return (
+                tr!(
+                    "Dafür oben einen Anbieter hinzufügen, der auf diesem Gerät läuft: Foundry Local, LM Studio oder Ollama.",
+                    "For this, add a provider above that runs on this device: Foundry Local, LM Studio or Ollama."
+                )
+                .to_string(),
+                0,
+            );
+        }
+        let chosen = self.providers().into_iter().find(|p| p.id == current);
+        let llm_on = self.value("runtime.llm.enabled").and_then(toml::Value::as_bool) != Some(false);
+        match chosen {
+            Some(p) if p.local_server() == LocalServer::Foundry && !llm_on => (
+                tr!(
+                    "Das Sprachmodell ist in {runtime} ausgeschaltet; ohne Internet antwortet so niemand.",
+                    "The language model is off in {runtime}; without internet, nobody answers then.",
+                    runtime = emberwick_core::app::RUNTIME_DISPLAY_NAME
+                ),
+                2,
+            ),
+            None if !current.is_empty() => (
+                tr!(
+                    "Der gewählte Anbieter ist nicht mehr in der Liste; es wird nicht gewechselt.",
+                    "The chosen provider is no longer in the list; there is no switch."
+                )
+                .to_string(),
+                2,
+            ),
+            _ => (String::new(), 0),
         }
     }
 

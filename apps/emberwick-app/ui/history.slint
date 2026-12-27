@@ -28,6 +28,8 @@ export struct ChatMsg {
     details: string,
     // Empty when the message is complete.
     status: string,
+    // Still being written: the status is no warning.
+    growing: bool,
 }
 
 export struct AttachmentRow {
@@ -51,6 +53,19 @@ export global HistoryState {
     in property <string> error;
     // The section "Einstellungen" above the panes is open.
     in-out property <bool> settings-open;
+    // Continuing the open conversation (reply.rs).
+    in-out property <string> reply-text;
+    // An answer is streaming, here or into another conversation.
+    in property <bool> sending;
+    // It streams into the open one: the view stays at its end.
+    in property <bool> following;
+    // "Sucht im Web …", or that a local model answers without internet.
+    in property <string> reply-status;
+    in property <string> reply-error;
+    // Why the conversation can't be continued; empty if it can.
+    in property <string> reply-blocked;
+    // The model wants to open this address, which no search result named.
+    in property <string> reply-confirm;
 
     callback search(string);
     callback select(int);
@@ -62,6 +77,9 @@ export global HistoryState {
     callback copy-text(string);
     callback open-link(string);
     callback open-attachment(int);
+    callback send-reply(string);
+    callback stop-reply();
+    callback allow-url(bool);
 }
 
 component ConvItem inherits Rectangle {
@@ -171,7 +189,7 @@ component MessageView inherits VerticalLayout {
         if msg.status != "": Text {
             text: msg.status;
             font-size: 12px;
-            color: Theme.caution;
+            color: msg.growing ? Theme.text-secondary : Theme.caution;
             vertical-alignment: center;
         }
         Text {
@@ -370,6 +388,12 @@ export component HistoryPage inherits VerticalLayout {
                 }
                 list := ListView {
                     vertical-stretch: 1;
+                    // While an answer grows, its end stays in view.
+                    changed content-height => {
+                        if HistoryState.following {
+                            self.content-y = min(0px, self.visible-height - self.content-height);
+                        }
+                    }
                     for m in HistoryState.messages: HorizontalLayout {
                         padding-left: 32px;
                         padding-right: 32px;
@@ -403,6 +427,63 @@ export component HistoryPage inherits VerticalLayout {
                             height: 32px;
                             clicked => { HistoryState.open-attachment(a.id); }
                         }
+                    }
+                }
+                Rectangle {
+                    height: 1px;
+                    background: Theme.divider;
+                }
+                VerticalLayout {
+                    padding-left: 24px;
+                    padding-right: 24px;
+                    padding-top: 12px;
+                    padding-bottom: 16px;
+                    spacing: 8px;
+                    if HistoryState.reply-blocked != "": InfoBar {
+                        severity: 2;
+                        message: HistoryState.reply-blocked;
+                    }
+                    if HistoryState.reply-error != "": InfoBar {
+                        severity: 3;
+                        message: HistoryState.reply-error;
+                        closable: true;
+                        closed => { HistoryState.reply-error = ""; }
+                    }
+                    if HistoryState.reply-confirm != "": InfoBar {
+                        severity: 2;
+                        title: @tr("Adresse öffnen?");
+                        message: @tr("Das Modell möchte {} öffnen, eine Adresse, die in keinem Suchergebnis stand.", HistoryState.reply-confirm);
+                        action: @tr("Erlauben");
+                        closable: true;
+                        action-clicked => { HistoryState.allow-url(true); }
+                        closed => { HistoryState.allow-url(false); }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        reply := LineEdit {
+                            horizontal-stretch: 1;
+                            placeholder-text: @tr("Unterhaltung fortsetzen …");
+                            accessible-label: @tr("Unterhaltung fortsetzen");
+                            enabled: HistoryState.reply-blocked == "" && !HistoryState.sending;
+                            text <=> HistoryState.reply-text;
+                            accepted(text) => { HistoryState.send-reply(text); }
+                        }
+                        if !HistoryState.sending: Button {
+                            text: @tr("Senden");
+                            primary: true;
+                            enabled: HistoryState.reply-blocked == "" && HistoryState.reply-text != "";
+                            clicked => { HistoryState.send-reply(HistoryState.reply-text); }
+                        }
+                        if HistoryState.sending: Button {
+                            text: @tr("Stopp");
+                            clicked => { HistoryState.stop-reply(); }
+                        }
+                    }
+                    if HistoryState.reply-status != "": Text {
+                        text: HistoryState.reply-status;
+                        font-size: 12px;
+                        color: Theme.text-secondary;
+                        wrap: word-wrap;
                     }
                 }
             }

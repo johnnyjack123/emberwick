@@ -135,7 +135,7 @@ pub fn blocks(item: &Item) -> &'static [Block] {
         Item::Section { .. } => return &[],
         Item::SubSection { key, .. } => key.as_str(),
         Item::Field(f) => f.path.as_str(),
-        Item::ApiKey(_) | Item::Providers | Item::LocalModel => return &[Block::Answers],
+        Item::ApiKey(_) | Item::Providers | Item::LocalModel | Item::WebTest => return &[Block::Answers],
     };
     match home(key) {
         Home::Block(block) => block_slice(block),

@@ -32,6 +32,27 @@ msgstr "History is turned off. New conversations aren't saved."
 msgid "Weitere laden"
 msgstr "Load more"
 
+msgid "Adresse öffnen?"
+msgstr "Open address?"
+
+msgid "Das Modell möchte {} öffnen, eine Adresse, die in keinem Suchergebnis stand."
+msgstr "The model wants to open {}, an address that wasn't in any search result."
+
+msgid "Erlauben"
+msgstr "Allow"
+
+msgid "Unterhaltung fortsetzen …"
+msgstr "Continue the conversation…"
+
+msgid "Unterhaltung fortsetzen"
+msgstr "Continue the conversation"
+
+msgid "Senden"
+msgstr "Send"
+
+msgid "Stopp"
+msgstr "Stop"
+
 msgid "Wähle links eine Unterhaltung aus."
 msgstr "Select a conversation on the left."
 
@@ -361,3 +382,6 @@ msgstr "Photo folders"
 
 msgid "Fotos in diesen Ordnern findet die Schnellsuche nach dem, was sie zeigen („Hund am Strand“), und nach Schlagwörtern. Die Fotos werden nur gelesen, nie verändert, und verlassen dieses Gerät nie; neue werden am Netzteil eingelesen, die neuesten zuerst."
 msgstr "Quick search finds photos in these folders by what they show (\"dog on the beach\") and by tags. The photos are only read, never changed, and never leave this device; new ones are read while plugged in, the newest first."
+
+msgid "Läuft …"
+msgstr "Running…"

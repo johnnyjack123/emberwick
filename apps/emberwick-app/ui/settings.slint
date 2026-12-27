@@ -10,7 +10,8 @@ import { NeedsState, ModuleLineView } from "needs.slint";
 // kind: 0 section, 1 switch, 2 choice, 3 text, 4 multi-line text, 5 number,
 // 6 hotkey, 7 model, 8 sub-section, 9 API key card, 10 price, 11 voice (a choice
 // with a button to hear it), 12 provider list, 13 the local language model's state line
-// (`NeedsState.llm`, the provider "Auf diesem Gerät").
+// (`NeedsState.llm`, the provider "Auf diesem Gerät"), 14 a button that does something
+// with the values above (text = its label, busy while it runs, note = what it found).
 // A key card uses key = whose key, checked = key stored, text = masked key,
 // help = status line, note = result of the last action, unit = "no-check" for
 // keys without a free check.
@@ -75,6 +76,8 @@ export global SettingsState {
     callback chosen(string, int);
     // Speaks a sample sentence with the voice of the row.
     callback preview-voice(string);
+    // A button row (kind 14) was pressed.
+    callback action(string);
     callback save();
     callback discard();
     callback reset-defaults();
@@ -753,6 +756,16 @@ export component SettingCard inherits Card {
                     horizontal-stretch: 0;
                     HotkeyField {
                         entry: root.entry;
+                    }
+                }
+                if entry.kind == 14: VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 0;
+                    Button {
+                        text: entry.busy ? @tr("Läuft …") : entry.text;
+                        enabled: !entry.busy;
+                        clicked => { SettingsState.action(entry.key); }
+                        accessible-label: entry.label;
                     }
                 }
                 if entry.kind == 7: VerticalLayout {

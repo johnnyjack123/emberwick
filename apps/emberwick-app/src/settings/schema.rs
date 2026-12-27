@@ -80,6 +80,8 @@ pub enum Item {
     /// Where the local language model of the entry being edited stands (Foundry Local);
     /// it is installed in {Runtime}.
     LocalModel,
+    /// "Verbindung testen" below the search engine's fields.
+    WebTest,
 }
 
 pub fn find_struct(name: &str) -> Option<&'static StructDef> {
@@ -158,6 +160,9 @@ fn push_fields(def: &StructDef, prefix: &str, out: &mut Vec<Item>) {
                 title,
             });
             push_fields(nested, &path, out);
+            if path == "assistant.web" {
+                out.push(Item::WebTest);
+            }
             continue;
         }
         let ov = overrides::field(&path);
@@ -321,7 +326,8 @@ mod tests {
                 | Control::Model { .. }
                 | Control::Language
                 | Control::Price
-                | Control::Voice(_) => value.is_str(),
+                | Control::Voice(_)
+                | Control::LocalProvider => value.is_str(),
             };
             assert!(
                 ok,
@@ -521,7 +527,7 @@ mod tests {
             Item::Section { title, help, .. } => (title.clone(), help.clone()),
             Item::SubSection { title, .. } => (title.clone(), String::new()),
             Item::Field(f) => (f.label.clone(), f.help.clone()),
-            Item::ApiKey(_) | Item::Providers | Item::LocalModel => (String::new(), String::new()),
+            Item::ApiKey(_) | Item::Providers | Item::LocalModel | Item::WebTest => (String::new(), String::new()),
         };
         let mut same = Vec::new();
         for (d, e) in de.iter().zip(&en) {

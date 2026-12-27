@@ -406,6 +406,13 @@ impl History {
         })
     }
 
+    /// Changes whenever another connection commits (the pill, the screen search, the
+    /// writer thread of a continued conversation): a check that costs no table read,
+    /// so a page can ask often and reload only then.
+    pub fn data_version(&self) -> Result<i64> {
+        Ok(self.conn.query_row("PRAGMA data_version", [], |r| r.get(0))?)
+    }
+
     /// Whether search uses the full-text index (otherwise a slower LIKE scan).
     pub fn has_full_text_search(&self) -> bool {
         self.fts
@@ -1156,6 +1163,21 @@ mod tests {
         h.append_message(id, &NewMessage::new(Role::Assistant, answer))
             .unwrap();
         id
+    }
+
+    #[test]
+    fn writes_of_other_connections_change_the_data_version() {
+        let dir = TempDir::new("data-version");
+        let reader = dir.open();
+        let writer = dir.open();
+        let before = reader.data_version().unwrap();
+        assert_eq!(reader.data_version().unwrap(), before, "nothing happened");
+        conversation_with(&writer, "Eins", "Frage", "Antwort");
+        let after = reader.data_version().unwrap();
+        assert_ne!(after, before);
+        // Its own writes don't count: the page knows about them.
+        conversation_with(&reader, "Zwei", "Frage", "Antwort");
+        assert_eq!(reader.data_version().unwrap(), after);
     }
 
     #[test]

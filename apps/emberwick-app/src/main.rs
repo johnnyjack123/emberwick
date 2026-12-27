@@ -16,6 +16,7 @@ mod instance;
 mod local_model;
 mod markdown;
 mod needs;
+mod reply;
 mod open_with;
 mod script;
 mod search_page;
@@ -321,6 +322,7 @@ fn main() {
         config.history.enabled,
         config.assistant.extended_metadata,
     );
+    reply::init(&ui);
     needs::init(&ui, !options.development());
     search_page::init(&ui, options.search_demo);
     info::init(&ui, &renderer);
@@ -381,6 +383,7 @@ fn main() {
     if let Err(e) = slint::run_event_loop() {
         emberwick_core::error!("Ereignisschleife beendet mit Fehler: {e}");
     }
+    reply::shutdown();
     let _ = ui.hide();
 }
 

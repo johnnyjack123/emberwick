@@ -35,6 +35,8 @@ pub enum Control {
     Price,
     /// One of the installed voices of a language, or empty for the default one.
     Voice(Lang),
+    /// The id of a provider that runs on this computer, or empty for none.
+    LocalProvider,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -393,6 +395,20 @@ pub fn field(path: &str) -> FieldOverride {
                 ..o()
             }
         }
+        "assistant.offline_provider" => FieldOverride {
+            label: Some(t("Ohne Internet", "Without internet")),
+            help: Some(t(
+                "Welcher Anbieter antwortet, solange der Computer offline ist. Zur Wahl stehen \
+                 die Anbieter der Liste, die auf diesem Gerät laufen. Offline gibt es keine \
+                 Websuche, und vom Bildschirm geht nur der erkannte Text mit.",
+                "Which provider answers while the computer is offline. You can choose the \
+                 providers of the list that run on this device. Offline there is no web search, \
+                 and only the recognized text of the screen goes along.",
+            )),
+            glyph: GLOBE,
+            control: Some(Control::LocalProvider),
+            ..o()
+        },
         "assistant.extended_metadata" => FieldOverride {
             label: Some(t("Erweiterte Metadaten", "Extended metadata")),
             help: Some(t(

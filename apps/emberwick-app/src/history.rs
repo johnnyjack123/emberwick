@@ -1,5 +1,6 @@
 //! History page: conversations grouped by date, full-text search, the conversation
-//! view, export and deletion.
+//! view, export and deletion. The page follows the database: what the pill, the screen
+//! search or a continued conversation ([`crate::reply`]) write shows up within a second.
 //!
 //! The SQLite connection is not `Send`, so it lives on the UI thread; every query
 //! here is a single indexed lookup and takes milliseconds.
@@ -15,7 +16,7 @@ use emberwick_store::{
     Attachment, AttachmentKind, ConversationSummary, Cursor, History, Message, MessageStatus, Role,
     Source,
 };
-use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 
 use crate::markdown;
 use crate::ui::{self, Severity};
@@ -23,6 +24,13 @@ use crate::{AppWindow, AttachmentRow, ChatMsg, ConvRow, HistoryState};
 
 const PAGE: u32 = 60;
 const SEARCH_LIMIT: u32 = 100;
+/// How often the page asks whether another program wrote; a question to SQLite that
+/// reads no table.
+const POLL: Duration = Duration::from_secs(1);
+/// While an answer streams into the open conversation.
+const POLL_LIVE: Duration = Duration::from_millis(250);
+/// An answer written to this recently is still growing.
+const GROWING_MS: i64 = 30_000;
 
 struct Ctl {
     db: Option<History>,
@@ -32,8 +40,14 @@ struct Ctl {
     query: String,
     selected: Option<i64>,
     messages: Vec<Message>,
+    /// The rows of the open conversation, updated in place so the view keeps its scroll
+    /// position while an answer grows.
+    chat: Rc<VecModel<ChatMsg>>,
     attachments: Vec<Attachment>,
     search_timer: Timer,
+    /// `PRAGMA data_version` when the page last read.
+    version: i64,
+    poll: Timer,
     /// "Erweiterte Metadaten": provider, tariff and tokens under answers.
     extended: bool,
 }
@@ -51,6 +65,8 @@ pub fn init(ui: &AppWindow, enabled: bool, extended: bool) {
     state.set_disabled(!enabled);
     let rows = Rc::new(VecModel::<ConvRow>::default());
     state.set_rows(ModelRc::from(rows.clone()));
+    let chat = Rc::new(VecModel::<ChatMsg>::default());
+    state.set_messages(ModelRc::from(chat.clone()));
     let db = match History::open_default() {
         Ok(db) => Some(db),
         Err(e) => {
@@ -75,12 +91,16 @@ pub fn init(ui: &AppWindow, enabled: bool, extended: bool) {
             query: String::new(),
             selected: None,
             messages: Vec::new(),
+            chat,
             attachments: Vec::new(),
             search_timer: Timer::default(),
             extended,
+            version: 0,
+            poll: Timer::default(),
         })
     });
     reload(ui);
+    follow(ui, false);
 
     let w = ui.as_weak();
     state.on_search(move |query| {
@@ -206,6 +226,10 @@ pub fn set_extended(ui: &AppWindow, extended: bool) {
     let reselect = with(|c| {
         let changed = c.extended != extended;
         c.extended = extended;
+        if changed {
+            // Every row is drawn anew.
+            c.messages.clear();
+        }
         c.selected.filter(|_| changed)
     })
     .flatten();
@@ -217,7 +241,11 @@ pub fn set_extended(ui: &AppWindow, extended: bool) {
 /// Shows the page in the current language after it changed.
 pub fn relabel(ui: &AppWindow) {
     reload(ui);
-    let selected = with(|c| c.selected).flatten();
+    let selected = with(|c| {
+        c.messages.clear();
+        c.selected
+    })
+    .flatten();
     if let Some(id) = selected {
         select(ui, id);
     }
@@ -230,9 +258,12 @@ pub fn reload(ui: &AppWindow) {
         let Some(db) = &c.db else {
             return Ok((Vec::new(), 0, false));
         };
+        c.version = db.data_version().map_err(|e| e.to_string())?;
         let total = db.conversation_count().map_err(|e| e.to_string())?;
         if c.query.is_empty() {
-            let page = db.list(None, PAGE).map_err(|e| e.to_string())?;
+            // Pages loaded with "Weitere laden" stay loaded.
+            let want = (c.loaded.len() as u32).clamp(PAGE, 500);
+            let page = db.list(None, want).map_err(|e| e.to_string())?;
             c.loaded = page.items;
             c.next = page.next;
             Ok((
@@ -270,7 +301,7 @@ pub fn reload(ui: &AppWindow) {
     match result {
         Ok((rows, total, searching)) => {
             let empty = rows.is_empty();
-            with(|c| c.rows.set_vec(rows));
+            with(|c| emberwick_fluent::rows::update_eq(&c.rows, rows));
             state.set_total(total.min(i32::MAX as u64) as i32);
             state.set_empty_text(
                 if !empty {
@@ -322,8 +353,7 @@ fn load_more(ui: &AppWindow) {
         let page = db.list(Some(next), PAGE).map_err(|e| e.to_string())?;
         c.loaded.extend(page.items);
         c.next = page.next;
-        c.rows
-            .set_vec(list_rows(&c.loaded, c.next.is_some(), &LocalTime::now()));
+        emberwick_fluent::rows::update_eq(&c.rows, list_rows(&c.loaded, c.next.is_some(), &LocalTime::now()));
         Ok(())
     });
     state.set_busy(false);
@@ -433,8 +463,67 @@ fn short_time(ms: i64, now: &LocalTime) -> String {
     }
 }
 
-/// Title, meta line, messages and attachments of one conversation.
-type Loaded = (String, String, Vec<ChatMsg>, Vec<AttachmentRow>);
+/// Title, meta line and attachments of one conversation.
+type Loaded = (String, String, Vec<AttachmentRow>);
+
+/// Asks the database whether another program wrote, and if so reads the list and the
+/// open conversation again. `live`: an answer streams into the open conversation.
+pub fn follow(ui: &AppWindow, live: bool) {
+    let w = ui.as_weak();
+    with(|c| {
+        c.poll.start(TimerMode::Repeated, if live { POLL_LIVE } else { POLL }, move || {
+            if let Some(ui) = w.upgrade() {
+                poll(&ui);
+            }
+        })
+    });
+}
+
+fn poll(ui: &AppWindow) {
+    let changed = with(|c| match &c.db {
+        Some(db) => db.data_version().is_ok_and(|v| v != c.version),
+        None => false,
+    })
+    .unwrap_or(false);
+    if !changed {
+        return;
+    }
+    reload(ui);
+    if let Some(id) = with(|c| c.selected).flatten() {
+        select(ui, id);
+    }
+}
+
+/// A question or answer of a conversation; a question with the screen text that went with it.
+pub type Turn = (Role, String, Option<String>);
+
+/// The open conversation, for continuing it: its id and its turns.
+pub fn open_conversation() -> Option<(i64, Vec<Turn>)> {
+    with(|c| {
+        let id = c.selected?;
+        let db = c.db.as_ref()?;
+        let turns = c
+            .messages
+            .iter()
+            .filter(|m| matches!(m.role, Role::User | Role::Assistant) && !m.content.trim().is_empty())
+            .map(|m| {
+                let screen = (m.role == Role::User)
+                    .then(|| {
+                        let a = c
+                            .attachments
+                            .iter()
+                            .find(|a| a.message_id == Some(m.id) && a.kind == AttachmentKind::OcrText)?;
+                        let path = db.attachment_path(&a.path).ok()?;
+                        emberwick_core::files::read_to_string(path).ok()
+                    })
+                    .flatten();
+                (m.role, m.content.clone(), screen)
+            })
+            .collect();
+        Some((id, turns))
+    })
+    .flatten()
+}
 
 fn select(ui: &AppWindow, id: i64) {
     let state = ui.global::<HistoryState>();
@@ -452,11 +541,28 @@ fn select(ui: &AppWindow, id: i64) {
             meta.push_str(" · ");
             meta.push_str(model);
         }
-        let chat: Vec<ChatMsg> = messages
-            .iter()
-            .filter(|m| m.role != Role::System)
-            .map(|m| chat_message(m, c.extended))
-            .collect();
+        let shown: Vec<Message> = messages.iter().filter(|m| m.role != Role::System).cloned().collect();
+        // Rows of messages that did not change stay, so the view neither flickers nor
+        // jumps while an answer grows.
+        let before: Vec<Message> = if c.selected == Some(id) {
+            c.messages.iter().filter(|m| m.role != Role::System).cloned().collect()
+        } else {
+            Vec::new()
+        };
+        for (i, m) in shown.iter().enumerate() {
+            if before.get(i) == Some(m) && i < c.chat.row_count() {
+                continue;
+            }
+            let row = chat_message(m, c.extended);
+            if i < c.chat.row_count() {
+                c.chat.set_row_data(i, row);
+            } else {
+                c.chat.push(row);
+            }
+        }
+        while c.chat.row_count() > shown.len() {
+            c.chat.remove(c.chat.row_count() - 1);
+        }
         let files: Vec<AttachmentRow> = attachments
             .iter()
             .enumerate()
@@ -469,14 +575,16 @@ fn select(ui: &AppWindow, id: i64) {
         c.selected = Some(id);
         c.messages = messages;
         c.attachments = attachments;
-        Ok(Some((title_of(&conv.title), meta, chat, files)))
+        Ok(Some((title_of(&conv.title), meta, files)))
     });
     match loaded.unwrap_or(Ok(None)) {
-        Ok(Some((title, meta, chat, files))) => {
+        Ok(Some((title, meta, files))) => {
+            if state.get_selected_id() != id as i32 {
+                crate::reply::conversation_changed(ui);
+            }
             state.set_selected_id(id as i32);
             state.set_title(title.into());
             state.set_meta(meta.into());
-            state.set_messages(ModelRc::new(VecModel::from(chat)));
             state.set_attachments(ModelRc::new(VecModel::from(files)));
         }
         Ok(None) => clear_selection(ui),
@@ -498,12 +606,13 @@ fn clear_selection(ui: &AppWindow) {
     with(|c| {
         c.selected = None;
         c.messages.clear();
+        c.chat.set_vec(Vec::new());
         c.attachments.clear();
     });
     let state = ui.global::<HistoryState>();
     state.set_selected_id(-1);
-    state.set_messages(ModelRc::default());
     state.set_attachments(ModelRc::default());
+    crate::reply::conversation_changed(ui);
 }
 
 /// The line under a message (model, cost, time) and, for answers with
@@ -531,8 +640,12 @@ fn chat_message(m: &Message, extended: bool) -> ChatMsg {
         markdown::blocks(&m.content)
     };
     let (meta, details) = meta_lines(m, extended);
+    // A program still writes it (the pill, or this window); one that stopped long ago
+    // ended without saying so.
+    let growing = m.status == MessageStatus::Streaming && time::now_ms() - m.updated_at < GROWING_MS;
     let status = match m.status {
         MessageStatus::Done => "",
+        MessageStatus::Streaming if growing => tr!("Antwortet …", "Answering…"),
         MessageStatus::Streaming => tr!("Antwort unvollständig", "Answer incomplete"),
         MessageStatus::Error => tr!("Fehler bei der Antwort", "Answer failed"),
         MessageStatus::Cancelled => tr!("Abgebrochen", "Cancelled"),
@@ -544,6 +657,7 @@ fn chat_message(m: &Message, extended: bool) -> ChatMsg {
         meta: meta.into(),
         details: details.into(),
         status: status.into(),
+        growing,
     }
 }
 

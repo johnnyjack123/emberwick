@@ -36,6 +36,9 @@ struct Ctl {
     /// Development runs leave the user's runtime alone.
     ask_runtime: bool,
     reading_voices: bool,
+    /// "Verbindung testen": running, and what the last test said (text, note kind).
+    web_testing: bool,
+    web_test: Option<(String, i32)>,
 }
 
 thread_local! {
@@ -86,6 +89,8 @@ pub fn init(ui: &AppWindow, loaded: &emberwick_core::config::Loaded, ask_runtime
             picker: (String::new(), false),
             ask_runtime,
             reading_voices: false,
+            web_testing: false,
+            web_test: None,
         })
     });
     rebuild(ui);
@@ -103,12 +108,24 @@ pub fn init(ui: &AppWindow, loaded: &emberwick_core::config::Loaded, ask_runtime
     });
     let w = ui.as_weak();
     state.on_edited(move |key, text| {
-        with(|c| c.form.set_text(&key, &text));
+        with(|c| {
+            c.form.set_text(&key, &text);
+            forget_web_test(c, &key);
+        });
         refresh(&w.unwrap());
     });
     let w = ui.as_weak();
+    state.on_action(move |key| {
+        if key == WEB_TEST {
+            test_web(&w.unwrap());
+        }
+    });
+    let w = ui.as_weak();
     state.on_chosen(move |key, index| {
-        with(|c| c.form.set_choice(&key, index.max(0) as usize));
+        with(|c| {
+            c.form.set_choice(&key, index.max(0) as usize);
+            forget_web_test(c, &key);
+        });
         let ui = w.unwrap();
         if key == "ui.theme" {
             preview_theme(&ui);
@@ -177,6 +194,84 @@ pub fn init(ui: &AppWindow, loaded: &emberwick_core::config::Loaded, ask_runtime
     state.on_refresh_models(move || load_catalog(&w.unwrap(), true));
 
     crate::apikey::init(ui);
+}
+
+/// Key of the "Verbindung testen" row.
+const WEB_TEST: &str = "assistant.web.test";
+
+/// A result is about the values it was found with.
+fn forget_web_test(c: &mut Ctl, key: &str) {
+    if key.starts_with("assistant.web.") && !c.web_testing {
+        c.web_test = None;
+    }
+}
+
+/// Searches once with the search engine as currently entered, unsaved values included;
+/// keys come from the Credential Manager, where their cards store them at once.
+fn test_web(ui: &AppWindow) {
+    let start = with(|c| {
+        if c.web_testing {
+            return None;
+        }
+        let web = c.form.config().ok()?.assistant.web;
+        c.web_testing = true;
+        c.web_test = Some((tr!("Teste die Verbindung …", "Testing the connection…").to_string(), 0));
+        Some(web)
+    })
+    .flatten();
+    let Some(web) = start else { return };
+    show_web_test(ui);
+    let weak = ui.as_weak();
+    let spawned = std::thread::Builder::new().name("web-test".into()).spawn(move || {
+        let result = emberwick_assist::web::test(&web, &emberwick_net::web::SearchOptions::default());
+        let shown = match result {
+            Ok(t) => (t.message(), if t.hits > 0 { 1 } else { 2 }),
+            Err(e) => (e, 2),
+        };
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            with(|c| {
+                c.web_testing = false;
+                c.web_test = Some(shown);
+            });
+            show_web_test(&ui);
+        });
+    });
+    if spawned.is_err() {
+        with(|c| c.web_testing = false);
+    }
+}
+
+fn web_test_row(row: &mut SettingRow, c: &Ctl) {
+    row.kind = 14;
+    row.key = WEB_TEST.into();
+    row.label = tr!("Verbindung testen", "Test the connection").into();
+    row.help = tr!(
+        "Sucht einmal mit den Angaben oben, auch ungespeicherten. Bei Brave und Tavily zählt das als eine Suchanfrage.",
+        "Searches once with the details above, unsaved ones included. With Brave and Tavily it counts as one search."
+    )
+    .into();
+    row.glyph = "\u{E774}".into();
+    row.text = tr!("Testen", "Test").into();
+    row.busy = c.web_testing;
+    let (note, kind) = c.web_test.clone().unwrap_or_default();
+    row.note = note.into();
+    row.note_kind = kind;
+}
+
+fn show_web_test(ui: &AppWindow) {
+    with(|c| {
+        for (_, rows) in &c.lists {
+            for i in 0..rows.row_count() {
+                let Some(mut row) = rows.row_data(i) else { continue };
+                if row.kind != 14 {
+                    continue;
+                }
+                web_test_row(&mut row, c);
+                rows.set_row_data(i, row);
+            }
+        }
+    });
+    update_flags(ui);
 }
 
 /// Shows a block's rows on its page.
@@ -334,7 +429,8 @@ pub fn is_dirty() -> bool {
     with(|c| c.form.is_dirty()).unwrap_or(false)
 }
 
-fn row_for(item: &Item, form: &Form, models: &dyn ModelInfo) -> SettingRow {
+fn row_for(item: &Item, c: &Ctl) -> SettingRow {
+    let (form, models) = (&c.form, &c.catalog as &dyn ModelInfo);
     let mut row = SettingRow::default();
     match item {
         Item::Section { key, title, help } => {
@@ -369,6 +465,7 @@ fn row_for(item: &Item, form: &Form, models: &dyn ModelInfo) -> SettingRow {
         Item::Providers => provider_rows(&mut row, form),
         // The line itself is `NeedsState.llm` (local_model.rs).
         Item::LocalModel => row.kind = 13,
+        Item::WebTest => web_test_row(&mut row, c),
         Item::Field(field) => {
             let field = &form.field(&form.concrete(&field.path)).unwrap_or_else(|| field.clone());
             row.key = form.concrete(&field.path).into();
@@ -418,6 +515,12 @@ fn row_for(item: &Item, form: &Form, models: &dyn ModelInfo) -> SettingRow {
                     row.kind = 10;
                     row.unit = tr!("$ / Mio.", "$ / M").into();
                     row.placeholder = tr!("unbekannt", "unknown").into();
+                }
+                Control::LocalProvider => {
+                    row.kind = 2;
+                    let labels: Vec<SharedString> =
+                        form.local_options().into_iter().map(|(_, label)| SharedString::from(label)).collect();
+                    row.choices = ModelRc::new(VecModel::from(labels));
                 }
                 Control::Voice(lang) => {
                     row.kind = 11;
@@ -490,11 +593,12 @@ fn apply(row: &mut SettingRow, state: &form::RowState) {
 
 /// The rows of one block: its items in schema order. A share block starts with a
 /// heading that says what its switch does, instead of the module's sub-section.
-fn block_rows(block: Block, form: &Form, models: &dyn ModelInfo) -> Vec<SettingRow> {
-    form.items
+fn block_rows(block: Block, c: &Ctl) -> Vec<SettingRow> {
+    c.form
+        .items
         .iter()
-        .filter(|item| form.is_shown(item) && layout::blocks(item).contains(&block))
-        .map(|item| row_for(item, form, models))
+        .filter(|item| c.form.is_shown(item) && layout::blocks(item).contains(&block))
+        .map(|item| row_for(item, c))
         .collect()
 }
 
@@ -503,7 +607,7 @@ fn block_rows(block: Block, form: &Form, models: &dyn ModelInfo) -> Vec<SettingR
 fn rebuild(ui: &AppWindow) {
     with(|c| {
         for (block, rows) in &c.lists {
-            rows.set_vec(block_rows(*block, &c.form, &c.catalog));
+            rows.set_vec(block_rows(*block, c));
         }
     });
     update_flags(ui);
@@ -747,6 +851,7 @@ fn save(ui: &AppWindow) {
             notify_daemon(ui);
             crate::history::set_enabled(ui, config.history.enabled);
             crate::history::set_extended(ui, config.assistant.extended_metadata);
+            crate::reply::blocked(ui);
             crate::search_page::config_saved(ui);
         }
         Some(Err(e)) => state.set_save_error(e.into()),
