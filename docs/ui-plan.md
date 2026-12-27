@@ -1223,6 +1223,194 @@ Abhängigkeiten zwischen den Phasen:
 
 ---
 
+## 14. Nachtrag 27.12.: Apps ein- und ausschalten, Tastenkürzel je App, Verlauf fortsetzen
+
+Anlass, Wünsche des Nutzers nach dem Test von 0.1.3:
+- Jede App bekommt ganz oben einen Schalter, mit dem sie ein- und ausgeschaltet wird.
+- Der Abschnitt „Tastenkürzel“ in Allgemein löst sich auf. Jede App bekommt dasselbe Feld für ihr Tastenkürzel. Dort
+  ist auch die Copilot-Taste wählbar, und für jede Taste und Kombination gilt „kurz drücken“ oder „gedrückt halten“.
+- Im Verlauf lässt sich eine Unterhaltung mit einem normalen Eingabefeld fortsetzen, und der Verlauf folgt neuen
+  Unterhaltungen sofort, nicht erst nach einem Neustart der App.
+- Websuche: „Verbindung testen“. Nach jeder Antwort mit Websuche eine Quellenliste.
+- Ohne Internet antwortet der Assistent auf Wunsch mit dem lokalen Sprachmodell.
+
+Diese Entscheidung ersetzt 4.2 („Die Tastenkürzel bleiben zentral in Allgemein“) und die Zeile „Tastenkürzel“ in
+4.3.5. Der Grund von damals, dass Copilot-Taste und zusätzliches Kürzel Aktionen auf mehrere Apps verteilen und
+Konflikte nur im Ganzen sichtbar sind, entfällt: Jedes Kürzel gehört genau einer App, und ein Konflikt wird an dem Feld
+gezeigt, das ihn verursacht.
+
+### 14.1 Inventar (betroffen)
+
+| Element | Ort heute | Backend |
+|---|---|---|
+| Copilot-Taste an/aus, Kurz drücken, Gedrückt halten, Ersatz-Hook, zusätzliches Kürzel samt Aktion | Allgemein › Tastenkürzel (`overrides.rs` `hotkeys.*`) | `[hotkeys]`; Hintergrundprozess `daemon/mod.rs`: Fast Path, Hook, `press.rs` (Tippen/Halten für das zusätzliche Kürzel) |
+| Schnellsuche an/aus und ihr Kürzel, Warnung „Tastenkürzel belegt“ | Allgemein › Tastenkürzel | `launcher.enabled`, `launcher.hotkey`; `QueryLauncherHotkey` |
+| „Öffnen mit: …  Ändern ›“ | Antworten, Bildschirmsuche, Schnellsuche (`open_with.rs`) | – |
+| Tray-Einträge Assistent, Bildschirmsuche | `daemon/tray.rs` | – |
+| „Assistent fragen“ in der Schnellsuche | `launcher/view.rs` | `launcher.ask_assistant` |
+| Explorer-Eintrag „Mit {App} durchsuchen“ | `emberwick-shell` | liest die Einstellungen schon (Sprache) |
+| Weckwort öffnet den Assistenten | Hintergrundprozess `daemon/wake.rs` | `wakeword.enabled` |
+| Setup: ohne Copilot-Taste ein freies Kürzel „wie die Copilot-Taste“; Abschlusstext | `emberwick-setup` `install.rs`, `ui.rs` | `hotkeys.*` |
+| Verlauf: Liste, Unterhaltung; liest nur beim Start und bei einer Suche | `history.slint`, `src/history.rs` | Verlaufsdatenbank |
+| Websuche: Dienst, SearXNG-Felder, Schlüsselkarten | Antworten | `assistant.web.*`, Anmeldeinformationsverwaltung |
+| Quellen unter der Antwort, nur wenn die Antwort selbst keinen Link enthält | Pille (`sources_block`) | `ChatEvent::Source` |
+
+### 14.2 Begriffe
+
+- **Tastenkürzel**: eine Taste oder Kombination, die eine App öffnet; die Copilot-Taste ist eine davon.
+- **Kurz drücken / Gedrückt halten**: die Art des Drückens, als Auswahl direkt neben der Taste (ohne eigene
+  Beschriftung). Bei Kombinationen gilt ab 0,3 s ein Druck als Halten; bei der Copilot-Taste entscheidet Windows
+  (Fast Path) bzw. der Hook (0,4 s).
+- **Ein/Aus** einer App: Aus heißt, nichts öffnet sie mehr und nichts lauscht für sie (Kürzel, Weckwort samt
+  Mikrofon, Tray, „Assistent fragen“ in der Schnellsuche, „Fragen“ in der Bildschirmsuche, Explorer-Eintrag, Eingabefeld
+  im Verlauf). Ihre Einstellungen bleiben; ihre Kürzel zählen weiter für Konflikte, damit das Einschalten nie
+  kollidiert. Die Ordner der Notizsuche gehören dem Modul und werden weiter abgeglichen.
+
+### 14.3 Zielstruktur
+
+```
+Assistent › Antworten   ┌ ⏻ Assistent                                         [Ein] ┐   (assistant.enabled)
+                        │ Tastenkürzel                                               │   (assistant.shortcuts)
+                        │   [Copilot-Taste    ] [Gedrückt halten ▾] [Aufnehmen] [🗑] │
+                        │   + Weiteres Tastenkürzel                                  │
+                        │   ⓘ nur wenn eine andere App dieselbe Taste fürs Halten hat:│
+                        │     „Gedrückt halten öffnet die Bildschirmsuche; Zuhören,  │
+                        │     solange du hältst, gibt es so nicht.“                  │
+                        └ Außerdem öffnet ihn das Weckwort „Hey Jarvis“.    Ändern › ┘   (→ Assistent › Weckwort)
+                        Benötigte Module … (wie bisher), dann die Antwort-Einstellungen
+Bildschirmsuche         ⏻ Bildschirmsuche [Ein] · Tastenkürzel [Copilot-Taste] · Auslösen [Kurz drücken]
+Schnellsuche            ⏻ Schnellsuche [Ein] · Tastenkürzel [Alt+Leertaste] · Auslösen [Kurz drücken]
+                        ▲ Tastenkürzel belegt (nur wenn ein anderes Programm es hat)
+Allgemein › Hintergrund {App} im Hintergrund · Beim Anmelden starten · Copilot-Taste direkt abfangen (bisher Ersatz-Hook)
+Allgemein › Tastenkürzel  entfällt
+```
+
+Das Feld „Tastenkürzel“ ist für jede App dasselbe:
+- „Aufnehmen“ nimmt eine Kombination auf; die Art des Drückens bleibt, wie sie war (aus der Dauer geraten würde ein
+  schneller Druck das Zuhören beim Halten unbemerkt abschalten). Während der Aufnahme pausiert der Hintergrundprozess
+  seine Kürzel, sonst öffnete Alt+Leertaste die Schnellsuche statt aufgenommen zu werden; nach 30 s ohne Ende nimmt er
+  sie von selbst wieder auf.
+- Während der Aufnahme bietet das Feld „Copilot-Taste“ an: Windows reicht diese Taste nicht an ein Fenster weiter,
+  sondern an die App, die in den Windows-Einstellungen für sie gewählt ist.
+- Gespeichert wird eine Liste je App (`shortcuts`), meist mit einem Eintrag; so geht bei der Migration kein Kürzel
+  verloren. Die Copilot-Taste heißt in der Datei `copilot`, Kombinationen stehen wie bisher deutsch.
+- Mit der Copilot-Taste zeigt das Feld: „{App} muss in den Windows-Einstellungen als App für die Copilot-Taste gewählt
+  sein.“
+- Hat eine andere App dieselbe Taste mit derselben Art des Drückens, ist das ein Fehler an beiden Feldern („Schon
+  für die Bildschirmsuche vergeben“), Speichern ist gesperrt, und die Leiste zum Speichern nennt den Konflikt mit
+  der Seite, weil er auf einer anderen Seite stehen kann. Dieselbe Taste mit kurz und halten für zwei Apps ist erlaubt
+  (Standard); jedes der beiden Felder nennt dann die andere App.
+
+Ab Werk wie bisher: Assistent mit Copilot-Taste gedrückt halten (Zuhören, solange gehalten), Bildschirmsuche mit
+Copilot-Taste kurz drücken, Schnellsuche mit Alt+Leertaste kurz drücken.
+
+Zustände eines Kürzels:
+
+| Zustand | Was der Nutzer sieht | Weiter mit |
+|---|---|---|
+| Kein Kürzel | „Kein Kürzel“ | Aufnehmen |
+| Doppelt vergeben | Fehler am Feld, Speichern gesperrt | anderes Kürzel oder andere Art des Auslösens |
+| Von einem anderen Programm belegt | Warnung über dem Feld (wie heute bei der Schnellsuche, jetzt für jede App) | anderes Kürzel |
+| App aus | Schalter „Aus“; Kürzel bleibt sichtbar und änderbar | einschalten |
+| Hintergrundprozess läuft nicht | Zustand in Allgemein › Hintergrund, Toast beim Speichern (4.3.6) | Starten |
+
+### 14.4 Verhalten des Hintergrundprozesses
+
+Die Art des Drückens entscheidet nur, welche App den Druck bekommt, wenn zwei Apps dieselbe Taste haben. Je Taste
+gibt es höchstens ein Ziel für „kurz“ und eines für „halten“ (nur eingeschaltete Apps):
+- Ein einziges Ziel bekommt den echten Druck: Bildschirmsuche und Schnellsuche öffnen sofort, der Assistent öffnet beim
+  Tippen und hört beim Halten zu, bis losgelassen wird, gleich ob „kurz“ oder „halten“ eingestellt ist.
+- Zwei Ziele: Der Prozess wartet bis zum Loslassen oder bis zur Schwelle; Tippen startet das Ziel für „kurz“, Halten
+  das Ziel für „halten“ (der Assistent hört dann zu).
+- Der Hinweis zum Zuhören erscheint deshalb nur, wenn der Assistent „kurz“ hat und eine andere eingeschaltete App
+  dieselbe Taste fürs Halten.
+
+Bei der Copilot-Taste unterscheidet Windows selbst zwischen Tippen und Halten (Fast Path), sonst der Hook.
+
+### 14.5 Verlauf
+
+- Unter einer geöffneten Unterhaltung steht ein Eingabefeld „Unterhaltung fortsetzen …“ mit „Senden“. Die Antwort
+  erscheint in der Unterhaltung, während sie entsteht, mit „Stopp“. Es antwortet der aktive Anbieter (ohne Internet der
+  lokale, wenn eingestellt) mit Websuche wie in der Pille; Bildschirm und Vorlesen gibt es hier nicht. Bei
+  Unterhaltungen der Bildschirmsuche geht nur der Text mit.
+- Zustände: kein Schlüssel oder Anbieterfehler (Meldung unter der Antwort, wie in der Pille), Assistent aus (Feld
+  gesperrt, Hinweis mit Link zu Antworten), Verlauf aus (Feld gesperrt, der bekannte Hinweis), Fenster wird während
+  einer Antwort geschlossen (die Antwort wird als abgebrochen gespeichert). Die Pille schreibt nie in alte
+  Unterhaltungen, also schreiben nie zwei Programme in dieselbe.
+- Die Quellen stehen als Teil der Antwort in der Datenbank; Verlauf und Export zeigen sie also auch.
+- Liste und offene Unterhaltung folgen Änderungen aus Pille und Bildschirmsuche innerhalb einer Sekunde, ohne die
+  Scrollposition zu verlieren.
+
+Dafür ziehen Anbieterwahl, Schlüssel, Websuche, Anfrage und Verlaufsschreiber aus `apps/emberwick/src/assist/` in die
+Bibliothek `crates/assist` (`emberwick-assist`); Pille und App nutzen sie beide.
+
+### 14.6 Websuche und lokales Modell
+
+- Antworten › Websuche bekommt nach den Feldern des Dienstes die Zeile „Verbindung testen“ mit Ergebnis darunter
+  („Verbunden mit SearXNG: 5 Treffer in 0,8 s“ oder der genaue Fehler: Adresse, Anmeldung, JSON-Format von SearXNG,
+  Kontingent). Sie nimmt die Werte des Formulars, auch ungespeicherte, und die gespeicherten Schlüssel; bei Brave und
+  Tavily kostet der Test eine Suchanfrage, das steht in der Hilfe. Die Schlüsselkarten dieser Dienste haben keine
+  eigene Prüfung (sie wäre ebenso eine bezahlte Suche), es bleibt also eine Handlung.
+- Neue Einstellung „Ohne Internet“ (`assistant.offline_provider`, ab Werk leer = aus, wie vom Nutzer gewünscht) bei
+  den Anbietern: eine Auswahl aus „Nicht wechseln“ und den Anbietern der Liste, die auf diesem Gerät laufen. Ohne
+  Internet antwortet der gewählte, und Pille bzw. Verlauf sagen das. Ob Internet da ist, sagt Windows
+  (`GetNetworkConnectivityHint`, ohne Anfrage; ein Captive Portal zählt als offline). Gibt es keinen lokalen Anbieter,
+  sagt die Zeile, wie man einen hinzufügt. Ist Foundry Local in {Runtime} ausgeschaltet, gilt es nicht als
+  verfügbar. Offline gibt es keine Websuche und kein Bildschirmbild, nur den erkannten Text.
+- Quellen: Nach jeder Antwort, für die gesucht wurde, steht die Liste der gelesenen Seiten, sonst der Suchtreffer, auch
+  wenn die Antwort selbst Links enthält.
+
+### 14.7 Vorausschau
+
+- Eine weitere App (etwa ein Diktat) bekommt denselben Kopf: Schalter, Tastenkürzel, Auslösen.
+- Ein zweites Kürzel je App passt später als Liste in denselben Kopf; die Einstellung wäre dann eine Liste von
+  Kürzeln, das Feld bleibt gleich.
+- Weitere Arten des Auslösens (Doppeltippen) wären weitere Werte von „Auslösen“.
+
+### 14.8 Zuordnung alt → neu
+
+| Alt | Neu | Warum |
+|---|---|---|
+| `hotkeys.copilot_key`, `tap_action`, `hold_action` | `assistant.shortcut`, `circle.shortcut` mit `keys = "Copilot"` und `press` | Kürzel gehören der App |
+| `hotkeys.extra_hotkey`, `extra_hotkey_action` | Kürzel der Apps, die es auslöste | ebenso |
+| `hotkeys.hook_fallback` | bleibt, Allgemein › Hintergrund | gilt für die Taste, nicht für eine App |
+| `launcher.hotkey` | `launcher.shortcut` (`press = "tap"`) | einheitlich |
+| `launcher.enabled` | bleibt, Kopf der Schnellsuche | – |
+| – | `assistant.enabled`, `circle.enabled` | neue Schalter |
+| – | `assistant.offline_provider` | neu |
+| „Öffnen mit“ | Kopf jeder App; beim Assistenten bleibt eine Zeile für das Weckwort | – |
+| Allgemein › Tastenkürzel | entfällt | – |
+
+Migration Schema 3 → 4, ohne Verlust: Mit `copilot_key = true` bekommt eine App die Copilot-Taste mit der Art, für
+die sie eingetragen war (halten vor tippen, wenn beides); mit `false` keine. Das zusätzliche Kürzel kommt dazu, für
+jede App, die es auslöste: „Wie die Copilot-Taste“ übernimmt deren Verteilung, „Assistent“ wird „gedrückt halten“,
+„Bildschirmsuche“ „kurz drücken“. `launcher.hotkey` wird ein Eintrag mit „kurz“. Installierte Version und
+Entwicklerstand teilen die Datei; eine ältere Version liest die neuen Schlüssel nicht und nimmt ihre Standardwerte.
+Das Setup setzt auf Rechnern ohne Copilot-Taste statt der Copilot-Taste ein freies Kürzel ein, für Assistent (halten)
+und Bildschirmsuche (kurz) dasselbe.
+
+### 14.10 Nach dem Review (27.12.) entschieden
+
+- Kopf je App als eigener Block (`Block::Head(App)`), damit der Test „jede Einstellung hat genau einen Ort“ auch
+  künftige Apps abdeckt; `hotkeys.hook_fallback` zieht nach Allgemein › Hintergrund, `Block::Shortcuts` entfällt.
+- Der Kopf des Assistenten bleibt auf Antworten. Verlauf, Sprache und Weckwort zeigen, solange er aus ist, oben
+  „Der Assistent ist ausgeschaltet.“ mit „Einschalten ›“ (führt zu Antworten); die Weckwort-Seite zusätzlich den
+  Zustand „aus, weil der Assistent aus ist“.
+- Der Hintergrundprozess meldet je App, ob ihre Kombinationen registriert sind; „belegt“ steht dann an jedem
+  betroffenen Feld, nicht nur bei der Schnellsuche. Die Zeile „Copilot-Taste direkt abfangen“ gilt nur, wenn eine
+  eingeschaltete App die Copilot-Taste hat; das Feld mit der Copilot-Taste verweist darauf und auf die
+  Windows-Einstellungen.
+
+### 14.9 Phasen
+
+1. Einstellungen, Migration, Hintergrundprozess, Setup (ohne neue Oberfläche bleibt die App bedienbar, weil die
+   alten Zeilen bis Schritt 2 durch die neuen ersetzt werden).
+2. Köpfe der drei Apps, Allgemein ohne Tastenkürzel, Tray, „Assistent fragen“, Explorer-Eintrag.
+3. `crates/assist`, Verlauf fortsetzen, Verlauf live.
+4. Verbindung testen, Quellen, lokales Modell ohne Internet.
+
+---
+
 ## Anhang A: Antworten auf Nebenfragen des Nutzers
 
 ### A.1 Sind die Ergebnisse der Fotoverschlagwortung in der Schnellsuche enthalten?
