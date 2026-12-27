@@ -328,6 +328,25 @@ mod tests {
         assert!(command.contains("AppListEntry=\"none\""));
     }
 
+    /// emberwick-runtime.exe runs as emberwick.exe's application: an application every
+    /// package version has (Windows refuses to start an exe naming one the registered
+    /// package lacks), the package's microphone switch, and not the Explorer command's.
+    #[test]
+    fn the_runtime_runs_as_emberwick_exes_application() {
+        let attr = |text: &str, name: &str| {
+            text.split(&format!("{name}=\""))
+                .nth(1)
+                .and_then(|rest| rest.split('"').next())
+                .map(str::to_owned)
+        };
+        let exe = include_str!("../../emberwick/app.manifest");
+        let runtime = include_str!("../../../crates/runtime/res/emberwick-runtime.manifest");
+        for name in ["publisher", "packageName", "applicationId"] {
+            assert_eq!(attr(runtime, name), attr(exe, name), "{name}");
+        }
+        assert!(attr(runtime, "applicationId").is_some());
+    }
+
     fn installed(version: &str, external: &str, dev_mode: bool) -> Installed {
         Installed {
             full_name: "Emberwick.App_x".into(),

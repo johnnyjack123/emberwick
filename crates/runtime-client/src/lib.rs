@@ -30,4 +30,5 @@ mod start;
 pub use client::{Client, Error, Notification};
 pub use start::{
     manager_exe, registered_path, runtime_exe, spawn_manager, spawn_program, start_runtime,
+    start_runtime_at,
 };

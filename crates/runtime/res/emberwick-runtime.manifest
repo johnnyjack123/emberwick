@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
+  <assemblyIdentity version="0.1.0.0" name="Emberwick.Runtime" type="win32" processorArchitecture="arm64" />
+  <!-- Runs as the sparse package's application "App", as the runtime did inside
+       emberwick.exe: Windows' microphone switch of the package covers the wake word, and
+       the Explorer command's container (application "ContextMenu") never concerns it. An
+       application of its own would need every registered package to know it: Windows
+       refuses to start an exe that names an application the package lacks, even outside
+       its folder (tried 27.12. with 0.1.3 installed). Without a package it runs normally. -->
+  <msix xmlns="urn:schemas-microsoft-com:msix.v1"
+        publisher="CN=Emberwick"
+        packageName="Emberwick.App"
+        applicationId="App" />
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+    <security>
+      <requestedPrivileges>
+        <requestedExecutionLevel level="asInvoker" uiAccess="false" />
+      </requestedPrivileges>
+    </security>
+  </trustInfo>
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>
+    </windowsSettings>
+  </application>
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+    <application>
+      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}" />
+    </application>
+  </compatibility>
+</assembly>

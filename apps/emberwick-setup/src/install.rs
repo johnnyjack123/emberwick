@@ -627,11 +627,11 @@ fn set_autostart(env: &Env, on: bool) -> Result<(), String> {
 }
 
 /// Tells clients of the local AI runtime how to start it: the program in `Path`
-/// (`emberwick.exe --runtime` until the runtime ships as its own exe) or, for clients
-/// that may not start programs, the link `emberwick-runtime:`. `Pipe` says where to
-/// connect, for clients that would rather read the name than compute it.
+/// (`emberwick-runtime.exe --runtime`) or, for clients that may not start programs, the
+/// link `emberwick-runtime:`. `Pipe` says where to connect, for clients that would
+/// rather read the name than compute it.
 fn register_runtime(env: &Env) -> Result<(), String> {
-    let program = env.layout.daemon_exe();
+    let program = env.layout.runtime_exe();
     let exe = program.display().to_string();
     env.change(
         &format!("KI-Laufzeit: HKCU\\{RUNTIME_REG_KEY} {RUNTIME_REG_PATH} = {exe}"),

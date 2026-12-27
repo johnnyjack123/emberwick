@@ -19,7 +19,9 @@ und spielt Explorer nach:
   shell   das Ordner-Kontextmenü von Windows (Shell.Application) muss den Eintrag zeigen
           (siehe -RequireShellMenu).
 
-Nach jedem Szenario muss der Hintergrundprozess noch laufen. Exit-Code 1, wenn etwas fehlschlägt.
+Nach jedem Szenario muss der Hintergrundprozess noch laufen. Davor prüft es, dass emberwick-runtime.exe
+(-RuntimeExe) als Anwendung „App“ des Pakets läuft (`runtime.status`, Feld `identity`). Exit-Code 1, wenn etwas
+fehlschlägt.
 
 Ändert das System (Zertifikat in LocalMachine\TrustedPeople, Paket Emberwick.App) und läuft deshalb
 nur unter GitHub Actions; am Ende räumt es beides wieder ab.
@@ -30,8 +32,9 @@ powershell -ExecutionPolicy Bypass -File packaging\check-explorer-command.ps1 -A
 param(
     [ValidateSet('arm64', 'x64')]
     [string]$Arch = $(if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }),
-    # emberwick.exe und emberwick_shell.dll. Standard: Release-Build dieses Checkouts für den Runner.
+    # emberwick.exe, emberwick-runtime.exe und emberwick_shell.dll. Standard: Release-Build dieses Checkouts für den Runner.
     [string]$Exe,
+    [string]$RuntimeExe,
     [string]$Dll,
     # Paketmanifest. Standard: packaging\AppxManifest.xml.
     [string]$Manifest,
@@ -50,9 +53,10 @@ if ($env:GITHUB_ACTIONS -ne 'true') {
 }
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 if (-not $Exe) { $Exe = Join-Path $repo 'target\release\emberwick.exe' }
+if (-not $RuntimeExe) { $RuntimeExe = Join-Path $repo 'target\release\emberwick-runtime.exe' }
 if (-not $Dll) { $Dll = Join-Path $repo 'target\shell\emberwick_shell.dll' }
 if (-not $Manifest) { $Manifest = Join-Path $PSScriptRoot 'AppxManifest.xml' }
-foreach ($f in @($Exe, $Dll, $Manifest) + @($UpdateFrom | Where-Object { $_ })) { if (-not (Test-Path $f)) { throw "nicht gefunden: $f" } }
+foreach ($f in @($Exe, $RuntimeExe, $Dll, $Manifest) + @($UpdateFrom | Where-Object { $_ })) { if (-not (Test-Path $f)) { throw "nicht gefunden: $f" } }
 $hostArch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
 $sdk = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\10.*\$hostArch\makeappx.exe" |
     Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1
@@ -187,6 +191,7 @@ $app = Join-Path $work 'app'
 $stage = Join-Path $work 'package'
 New-Item -ItemType Directory -Force $app, $stage | Out-Null
 Copy-Item $Exe (Join-Path $app 'emberwick.exe')
+Copy-Item $RuntimeExe (Join-Path $app 'emberwick-runtime.exe')
 Copy-Item $Dll (Join-Path $app 'emberwick_shell.dll')
 Copy-Item -Recurse (Join-Path $PSScriptRoot 'Public') $app
 $exePath = Join-Path $app 'emberwick.exe'
@@ -350,7 +355,24 @@ try {
     $index = @(Get-ChildItem "Registry::HKEY_CLASSES_ROOT\PackagedCom\ClassIndex\{$clsid}" -ErrorAction SilentlyContinue | ForEach-Object PSChildName)
     if ($index -notcontains $installed.PackageFullName) { throw "Klasse {$clsid} nicht über das Paket registriert: $($index -join ', ')" }
 
-    # 2. The scenarios.
+    # 2. The runtime runs as the package's application "App", like emberwick.exe: the
+    # microphone switch is the package's, and the Explorer command's container
+    # (application ContextMenu) never concerns it. --rpc starts it from the same folder,
+    # as clients do.
+    $runtimeExe = Join-Path $app 'emberwick-runtime.exe'
+    $expected = "$($installed.PackageFamilyName)!App"
+    try {
+        $status = (& $runtimeExe --rpc runtime.status | Out-String)
+        $identity = ($status | ConvertFrom-Json).identity
+        $row = [pscustomobject]@{ Scenario = 'runtime'; Ok = ($identity -eq $expected); Result = "identity '$identity' (expected '$expected')"; Daemon = ''; Launcher = '' }
+    } catch {
+        $row = [pscustomobject]@{ Scenario = 'runtime'; Ok = $false; Result = "runtime.status failed (exit code $LASTEXITCODE): $($_.Exception.Message)"; Daemon = ''; Launcher = '' }
+    }
+    $results.Add($row)
+    Write-Host "runtime: $($row.Result)"
+    Get-CimInstance Win32_Process -Filter "Name='emberwick-runtime.exe'" | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+
+    # 3. The scenarios.
     foreach ($k in $Scenarios) {
         $r = Test-Scenario $k
         $results.Add($r)
@@ -361,6 +383,7 @@ try {
     Stop-Daemon $daemon
     Get-Launchers | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
     Get-Surrogates | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    Get-CimInstance Win32_Process -Filter "Name='emberwick-runtime.exe'" | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
     Get-AppxPackage -Name $packageName | Remove-AppxPackage
     if ($cert) {
         Get-ChildItem Cert:\LocalMachine\TrustedPeople | Where-Object Thumbprint -eq $cert.Thumbprint | Remove-Item
@@ -385,7 +408,7 @@ $md.Add('```')
 if ($env:GITHUB_STEP_SUMMARY) { $md -join "`n" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY }
 $md -join "`n"
 $failed = @($results | Where-Object { -not $_.Ok })
-if ($failed -or $results.Count -ne $Scenarios.Count) {
-    Write-Host "::error::Explorer-Kommando: $($failed.Count) von $($Scenarios.Count) Szenarien fehlgeschlagen"
+if ($failed -or $results.Count -ne $Scenarios.Count + 1) {
+    Write-Host "::error::Explorer-Kommando: $($failed.Count) von $($Scenarios.Count + 1) Prüfungen fehlgeschlagen"
     exit 1
 }

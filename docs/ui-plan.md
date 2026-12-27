@@ -828,7 +828,12 @@ die Sprachausgabe ergänzt wie bisher, dass der {Assistent} dann mit den Stimmen
   sicher ist; für den Rest bleibt die Erkennung im Fehlerfall (`SpeechError::MicrophoneAccessDenied`). Der Versuch aus
   dem ersten Entwurf (Schalter aus, dann `IAudioClient::Initialize`) steht noch aus und gehört auf einen Testrechner.
   `emberwick-app.exe` und `emberwick-runtime-manager.exe` haben keine Identität; für sie gelten Gerät, „Desktop-Apps“
-  und ihr Schlüssel unter `NonPackaged`.
+  und ihr Schlüssel unter `NonPackaged`. Seit 27.12. läuft die Laufzeit als `emberwick-runtime.exe`, mit derselben
+  Anwendung `App` desselben Pakets wie `emberwick.exe` (geprüft: `runtime.status` meldet `…!App`). Für das Weckwort gilt
+  also weiter derselbe Schalter wie für den Assistenten (`Subject::emberwick()`). Eine eigene Anwendung ging nicht:
+  Windows startet eine exe, deren `<msix>` eine Anwendung nennt, die das registrierte Paket nicht kennt, gar nicht
+  („Datei nicht gefunden“), auch außerhalb des Programmordners, also bei jedem Entwickler mit älterem Paket und im
+  Update zwischen dem Kopieren der Dateien und dem neuen Paket.
 
   Die Laufzeit prüft vor dem Öffnen und meldet beim Weckwort `wakeword.state` `error` mit
   `reason: "microphone_denied"` und `blocker`; `runtime.status` meldet unter `modules.wakeword.listening.microphone`

@@ -422,6 +422,9 @@ pub fn status(state: &State) -> Value {
             "private_bytes": memory.map(|m| m.private_bytes),
             "working_set": memory.map(|m| m.working_set),
         },
+        // The package application it runs as, so a check sees whether Windows' switches
+        // for the package (microphone) concern it.
+        "identity": emberwick_core::privacy::current_app_id(),
         "modules": {
             "ocr": modules::status(&state.ocr, &cfg, "paddle"),
             "stt": modules::status(&state.stt, &cfg, stt::engine_kind(&cfg).id()),

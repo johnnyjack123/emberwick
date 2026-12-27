@@ -41,6 +41,9 @@ tokenizers = { version = "=1.0.0", default-features = false, features = [
     "regex",
 ] }
 
+[build-dependencies]
+embed-resource = "3"
+
 [dependencies.windows]
 version = "0.101"
 features = [

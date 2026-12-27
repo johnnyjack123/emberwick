@@ -88,7 +88,7 @@ fn program_of(line: &str) -> Option<PathBuf> {
 mod tests {
     use super::*;
 
-    const EXE: &str = r"C:\Users\Jörg Müller\AppData\Local\Programs\Emberwick\emberwick.exe";
+    const EXE: &str = r"C:\Users\Jörg Müller\AppData\Local\Programs\Emberwick\emberwick-runtime.exe";
 
     #[test]
     fn the_link_starts_the_runtime_without_passing_itself_on() {

@@ -88,16 +88,22 @@ pub fn registered_path(name: &str) -> Option<PathBuf> {
 /// moment the next client found it gone.
 pub fn start_runtime() -> Result<(), Error> {
     let exe = runtime_exe().ok_or(Error::NotInstalled)?;
-    // Breaking away fails in jobs that forbid it; then the runtime lives with
-    // the client's job.
-    let pid = spawn(&exe, CREATE_BREAKAWAY_FROM_JOB)
-        .or_else(|_| spawn(&exe, PROCESS_CREATION_FLAGS(0)))
-        .map_err(|e| Error::Start(format!("{}: {e}", exe.display())))?;
+    let pid = start_runtime_at(&exe)?;
     emberwick_core::info!(
         "Laufzeit lief nicht, gestartet: {} (PID {pid})",
         exe.display()
     );
     Ok(())
+}
+
+/// Starts `exe --runtime` as [`start_runtime`] does, out of the caller's job if it may.
+/// Returns the process id.
+pub fn start_runtime_at(exe: &Path) -> Result<u32, Error> {
+    // Breaking away fails in jobs that forbid it; then the runtime lives with
+    // the client's job.
+    spawn(exe, CREATE_BREAKAWAY_FROM_JOB)
+        .or_else(|_| spawn(exe, PROCESS_CREATION_FLAGS(0)))
+        .map_err(|e| Error::Start(format!("{}: {e}", exe.display())))
 }
 
 /// `CreateProcessW` without handle inheritance: `std::process::Command` passes on

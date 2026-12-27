@@ -19,7 +19,10 @@ Plan, Entscheidungen und Messergebnisse stehen in `PLAN.md`; die Prototypen und 
   (`emberwick-runtime-client`): lokale KI-Laufzeit für andere Programme, ein eigenes Produkt ohne UI-Code. Clients starten
   sie bei Bedarf; Protokoll in `docs/runtime-api.md`.
 - `apps/emberwick`: ein Programm für Hintergrundprozess, `--circle`, `--assist` und `--launcher` (Suchfenster auf
-  Alt+Leertaste); `--runtime` und `--rpc` reichen an `emberwick-runtime` weiter.
+  Alt+Leertaste); `--runtime` startet `emberwick-runtime.exe` daneben (nur ohne sie die Laufzeit im eigenen Prozess),
+  `--rpc` und `--index-sync` sind Clients aus `emberwick-runtime`. Die Laufzeit läuft wie `emberwick.exe` als Anwendung
+  `App` des Pakets (`crates/runtime/res/emberwick-runtime.manifest`; eine Anwendung, die das registrierte Paket nicht
+  kennt, lässt Windows gar nicht starten).
 - `apps/emberwick-app`: Client-App (Slint).
 - `apps/emberwick-runtime-manager`: Laufzeit-Verwaltung „Emberwick Runtime“ (Slint): Übersicht, eine Seite je Modul,
   Sprachmodell (Modul `llm`, Foundry Local: Schalter, Zustand, Entladen, Leerlaufzeit), Modelle (der einzige Ort für Downloads, auch Foundry

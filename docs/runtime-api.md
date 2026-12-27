@@ -23,7 +23,8 @@ Client ──(Named Pipe \\.\pipe\Emberwick.Runtime.<h>, JSON-RPC 2.0, eine Zeil
 ```
 
 - Die Laufzeit ist ein eigenes Produkt und braucht die Apps von Emberwick (Bildschirmsuche, Assistent) nicht. Sie läuft als
-  `emberwick-runtime.exe` oder als `emberwick.exe --runtime`.
+  `emberwick-runtime.exe`; `emberwick.exe --runtime` startet diese und beendet sich (nur ohne sie daneben läuft die
+  Laufzeit in `emberwick.exe` selbst).
 - **Start bei Bedarf:** Fehlt die Pipe, startet der Client die Laufzeit (als Programm oder über den Link
   `emberwick-runtime:`) und verbindet sich, sobald die Pipe da ist (Kaltstart bis zur ersten Antwort gemessen ~30 ms).
 - **Ende ohne Bedarf:** Ohne Clients und ohne geladene Modelle beendet sich die Laufzeit nach etwa 10 s. Im Leerlauf
@@ -60,9 +61,10 @@ Was der Installer in die Registry des Benutzers einträgt:
 | Wert | `Pipe` (REG_SZ): vollständiger Pipe-Name, z. B. `\\.\pipe\Emberwick.Runtime.754cd07360a89ac4`; derselbe, den ein Client [berechnet](#pipe-name) |
 | Aufruf | `"<Path>" --runtime`, ohne Fenster, ohne auf das Ende zu warten |
 
-Der Installer trägt die Werte ein (heute `…\Programs\Emberwick\emberwick.exe`) und entfernt sie beim Deinstallieren.
-Der Rust-Client sucht außerdem `EMBERWICK_RUNTIME_EXE` (Umgebungsvariable, für Entwicklung) und `emberwick-runtime.exe` bzw.
-`emberwick.exe` neben dem eigenen Programm.
+Der Installer trägt die Werte ein (`…\Programs\Emberwick\emberwick-runtime.exe`; bis 0.1.3 `emberwick.exe`, das
+weiterhin an `emberwick-runtime.exe` weiterreicht) und entfernt sie beim Deinstallieren. Der Rust-Client sucht
+außerdem `EMBERWICK_RUNTIME_EXE` (Umgebungsvariable, für Entwicklung) und `emberwick-runtime.exe` bzw. `emberwick.exe`
+neben dem eigenen Programm.
 
 - Den Prozess losgelöst starten (Node: `spawn(path, ["--runtime"], {detached: true, stdio: "ignore"}).unref()`),
   damit er andere Clients weiter bedienen kann, wenn der startende Client endet.
@@ -132,7 +134,7 @@ Laufzeit. In Electron `shell.openExternal("emberwick-runtime:")`; in Obsidian ö
 |---|---|
 | (Standard) | `URL:Emberwick Runtime (lokale KI-Laufzeit starten)` bzw. `URL:Emberwick Runtime (start the local AI runtime)` |
 | `URL Protocol` | leer (macht den Schlüssel zum Link-Typ) |
-| `shell\open\command`, (Standard) | `"<Programmordner>\emberwick.exe" --runtime`, also derselbe Aufruf wie `Path` |
+| `shell\open\command`, (Standard) | `"<Programmordner>\emberwick-runtime.exe" --runtime`, also derselbe Aufruf wie `Path` |
 
 - **Kein `%1`:** Der Link erreicht das Programm nie. Was hinter `emberwick-runtime:` steht, ist bedeutungslos, und
   ein präparierter Link kann keine Argumente einschleusen. Selbst ein angehängter Link bliebe wirkungslos, denn das
@@ -146,8 +148,9 @@ Laufzeit. In Electron `shell.openExternal("emberwick-runtime:")`; in Obsidian ö
   startet nicht. Ohne Registrierung fragt Windows, mit welcher App es den Link öffnen soll; ob der Installer da war,
   kann ein Client vorher an `%LOCALAPPDATA%\Programs\Emberwick\emberwick.exe` sehen (Standard-Programmordner).
 - **Paket-Identität:** Der Link ist ein klassischer Eintrag, kein Teil des Sparse-Pakets; er wirkt mit und ohne
-  Paket. Ist das Paket registriert, bekommt `emberwick.exe` seine Identität, egal wer es startet: die Laufzeit über
-  den Link also genauso wie über einen Client (Einzelheiten in `packaging/README.md`, „Link für die Laufzeit“).
+  Paket. Ist das Paket registriert, läuft `emberwick-runtime.exe` als dessen Anwendung `App`, egal wer es startet:
+  über den Link also genauso wie über einen Client (`runtime.status` nennt sie unter `identity`; Einzelheiten in
+  `packaging/README.md`, „Link für die Laufzeit“).
 - Die Deinstallation entfernt den Schlüssel, wenn sein Befehl in den eigenen Programmordner zeigt.
 
 ## Transport
@@ -317,6 +320,7 @@ Zustand der Laufzeit und ihrer Module. Lädt nichts.
      "modules":["wakeword","tts"],"last_ms":1766580000123,"connected":true}
   ],
   "memory":{"private_bytes":1851392,"working_set":11091968},
+  "identity":"Emberwick.App_ka8g0gt6d0c2y!App",
   "modules":{
     "ocr":{
       "name":"Texterkennung","state":"idle","installed":true,"enabled":true,"loaded":false,
@@ -372,7 +376,9 @@ Das Sprachmodell hat eine eigene Form, denn sein Modell hält Foundry Local:
 `state` ist hier `disabled`, `idle` (Foundry Local läuft nicht) oder `running` (es läuft; ob es das Modell geladen
 hat, sagt erst `llm.endpoint`). `runtime.status` fragt dafür nur, ob der Port antwortet, und startet nichts.
 
-`memory` sind die privaten Bytes und das Working Set der Laufzeit. `packages` sind alle Modellpakete des Moduls;
+`memory` sind die privaten Bytes und das Working Set der Laufzeit. `identity` ist die Anwendung des Sparse-Pakets, als
+die sie läuft (`null` ohne registriertes Paket); für sie gilt der Mikrofon-Schalter des Pakets in Windows.
+`packages` sind alle Modellpakete des Moduls;
 `required` sagt, ob es mit den aktuellen Einstellungen gebraucht wird (Spracherkennung: Silero VAD und entweder
 Parakeet oder Whisper). `requires` nennt die Pakete, ohne die ein Paket nicht läuft: Parakeet, Whisper und das Weckwort
 brauchen Silero VAD (`vad`), die Stimmen je Sprache den gemeinsamen Audio-Decoder (`tts-pocket-mimi`). Ein

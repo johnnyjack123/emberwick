@@ -21,7 +21,8 @@
 //!   (`HKLM\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy`).
 //!
 //! A value is `Allow`, `Deny` or `Prompt` (Windows asks on first use). `emberwick.exe`
-//! runs with the identity of the sparse package, so its package family's switch applies;
+//! and `emberwick-runtime.exe` run with the identity of the sparse package (both as its
+//! application `App`), so its package family's switch applies to both;
 //! the other programs have no identity (`docs/ui-plan.md`, 6.2, says what was verified
 //! and what is assumed).
 
@@ -29,7 +30,8 @@ use std::path::{Path, PathBuf};
 
 use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, WIN32_ERROR};
 use windows::Win32::Storage::Packaging::Appx::{
-    GetCurrentPackageFamilyName, GetPackagesByPackageFamily, PACKAGE_ID, PackageFamilyNameFromId,
+    GetCurrentApplicationUserModelId, GetCurrentPackageFamilyName, GetPackagesByPackageFamily,
+    PACKAGE_ID, PackageFamilyNameFromId,
 };
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_ROUTINE_FLAGS, RRF_RT_REG_DWORD,
@@ -323,6 +325,21 @@ fn decide(r: &Reading, subject: &Subject) -> Microphone {
         Switch::Prompt => Microphone::Ask,
         Switch::Allow | Switch::Unset => Microphone::Allowed,
     }
+}
+
+/// The application this process runs as (`Emberwick.App_ka8g0gt6d0c2y!App`), if it
+/// has package identity.
+pub fn current_app_id() -> Option<String> {
+    let mut len = 0u32;
+    // SAFETY: the first call only reports the length.
+    let rc = unsafe { GetCurrentApplicationUserModelId(&mut len, None) };
+    if rc != ERROR_INSUFFICIENT_BUFFER || len == 0 {
+        return None;
+    }
+    let mut buf = vec![0u16; len as usize];
+    // SAFETY: `buf` holds `len` characters.
+    let rc = unsafe { GetCurrentApplicationUserModelId(&mut len, Some(PWSTR(buf.as_mut_ptr()))) };
+    (rc == ERROR_SUCCESS).then(|| from_wide(&buf))
 }
 
 /// Package family name of this process, if it has package identity.

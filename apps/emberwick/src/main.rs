@@ -7,8 +7,9 @@
 //! - `emberwick.exe --quit`: stops the running daemon.
 //! - `emberwick.exe --send <circle|assist|reload|app|quit>`: sends a command to the running
 //!   daemon (scripts, shortcuts, tests).
-//! - `emberwick.exe --runtime`: the local AI runtime for other programs (`emberwick_runtime`); its
-//!   clients start it. Independent of the daemon.
+//! - `emberwick.exe --runtime`: the local AI runtime for other programs. Hands over to
+//!   `emberwick-runtime.exe` next to it (see [`runtime`]), else runs it in this process.
+//!   Independent of the daemon.
 //! - `emberwick.exe --rpc <method> [params]`: calls the local runtime and prints the JSON result.
 //! - `--for <seconds>`: hidden debug flag, the daemon exits by itself.
 
@@ -133,6 +134,22 @@ impl Launch {
     }
 }
 
+/// `--runtime`: the installed runtime is `emberwick-runtime.exe`, with an application of
+/// its own in the package. Older links, registry values and programs that start
+/// `emberwick.exe --runtime` get that one too, so one runtime with one identity serves
+/// everybody. Without it (a build of this crate alone) the runtime runs here.
+fn runtime() -> i32 {
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join(app::RUNTIME_EXE_NAME)));
+    if let Some(exe) = beside.filter(|p| emberwick_core::files::probe(p).is_some())
+        && emberwick_runtime_client::start_runtime_at(&exe).is_ok()
+    {
+        return 0;
+    }
+    emberwick_runtime::run()
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let code = match Launch::parse(&args) {
@@ -143,7 +160,7 @@ fn main() {
             Err(ipc::IpcError::NotRunning) if cmd == Command::Quit => 0,
             Err(_) => 1,
         },
-        Launch::Runtime => emberwick_runtime::run(),
+        Launch::Runtime => runtime(),
         Launch::Rpc(args) => emberwick_runtime::cli::run(&args),
         Launch::IndexSync => emberwick_runtime::cli::index_sync(),
         Launch::Daemon {

@@ -32,7 +32,8 @@ if ($devMode -ne 1) {
 if (-not $NoBuild) {
     # cargo reports progress on stderr, which Windows PowerShell 5.1 turns into a
     # terminating error under 'Stop'; let cmd merge the streams instead.
-    cmd /c "cargo build --release -p emberwick --manifest-path `"$(Join-Path $repo 'Cargo.toml')`" 2>&1"
+    # emberwick-runtime.exe too: clients start it, with the package's identity like emberwick.exe.
+    cmd /c "cargo build --release -p emberwick -p emberwick-runtime --manifest-path `"$(Join-Path $repo 'Cargo.toml')`" 2>&1"
     if ($LASTEXITCODE -ne 0) { throw 'cargo build fehlgeschlagen' }
 }
 $exe = Join-Path $ExternalLocation 'emberwick.exe'

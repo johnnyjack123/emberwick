@@ -166,7 +166,8 @@ starten die KI-Laufzeit, indem sie den Link `emberwick-runtime:` öffnen; den Pi
 und `USERNAME` aus (`docs/runtime-api.md`, „Pipe-Name“ und „Start über den Link“). Das Setup registriert den Link
 pro Benutzer unter `HKCU\Software\Classes\emberwick-runtime`: (Standard) „URL:Emberwick Runtime (lokale
 KI-Laufzeit starten)“ bzw. „… (start the local AI runtime)“, `URL Protocol` leer, `shell\open\command` =
-`"<Programmordner>\emberwick.exe" --runtime`. Einen älteren Eintrag löscht es vorher samt Unterschlüsseln, damit
+`"<Programmordner>\emberwick-runtime.exe" --runtime` (bis 0.1.3 `emberwick.exe`, das seitdem an
+`emberwick-runtime.exe` weiterreicht). Einen älteren Eintrag löscht es vorher samt Unterschlüsseln, damit
 nichts anderes (ein `DelegateExecute`, ein weiteres Verb) bestimmt, was der Link tut. `uninstall.exe` entfernt den
 Schlüssel, wenn sein Befehl in den Programmordner zeigt; `--dry-run` protokolliert beides nur.
 
@@ -177,14 +178,19 @@ Schlüssel, wenn sein Befehl in den Programmordner zeigt; `--dry-run` protokolli
 - **Warum nicht im Paket:** Ein zweites `windows.protocol` neben `emberwick-copilotkey` gäbe es nur mit registriertem
   Paket, also nur mit vertrautem Zertifikat, und Windows reicht bei Paket-Protokollen den Link als Argument an das
   Programm (so kommt `emberwick-copilotkey://?state=Tap` an). Der klassische Eintrag gilt immer, mit festem Befehl.
-- **Paket-Identität:** Sie hängt an der Programmdatei, nicht am Startweg. `emberwick.exe` trägt das `<msix>`-Element;
-  ist das Paket registriert, bekommt jeder Start aus dem Programmordner die Identität `Emberwick.App`, ob ein Client
-  es per `CreateProcess` startet, die geplante Aufgabe über `--index-sync` oder Windows über den Link
-  (`ShellExecute`). Ohne Paket hat keiner sie. Der Pipe-Name hängt nicht davon ab: Das Paket läuft mit `mediumIL`
+- **Paket-Identität:** Sie hängt an der Programmdatei, nicht am Startweg. `emberwick-runtime.exe` trägt das
+  `<msix>`-Element mit derselben Anwendung `App` wie `emberwick.exe` (`crates/runtime/res/emberwick-runtime.manifest`):
+  Eine eigene Anwendung müsste jedes registrierte Paket kennen, sonst startet Windows die exe gar nicht („Datei nicht
+  gefunden“, auch außerhalb des Programmordners; geprüft am 27.12. mit installierter 0.1.3). Ist das Paket registriert,
+  bekommt jeder Start die Identität `Emberwick.App`, ob ein Client die Laufzeit per `CreateProcess` startet, die
+  geplante Aufgabe über `--index-sync` oder Windows über den Link (`ShellExecute`), und zwar auch eine exe außerhalb
+  des Programmordners (ein Entwicklerstand in `target\debug` meldete `…!App`). Ohne Paket hat keiner sie. Dasselbe Paket heißt: Für Assistent und Weckwort gilt in
+  Windows derselbe Mikrofon-Schalter. Die CI prüft die Identität mit `runtime.status` (`identity`) in
+  `check-explorer-command.ps1`. Der Pipe-Name hängt nicht davon ab: Das Paket läuft mit `mediumIL`
   und `runFullTrust`, nicht in einem AppContainer, also liegen Pipe und Sperre (`Local\…`) im normalen Namensraum
   der Sitzung; `unvirtualizedResources` leitet weder Registry noch Dateien um; und den Namen nimmt die Laufzeit aus
   ihrem Token, nicht aus der geerbten Umgebung.
-- **Container:** Der „Vorfall 24.12.“ oben traf eine über den Link gestartete Laufzeit genauso, denn auch sie läuft
+- **Container:** Der „Vorfall 24.12.“ oben traf eine über den Link gestartete Laufzeit genauso, denn auch sie lief
   als Anwendung `App`. Seit das Explorer-Kommando eine eigene Anwendung hat, berührt das Ende seines Containers sie
   nicht mehr. Ein Client, der keine Pipe findet, öffnet den Link trotzdem erneut.
 - **Entwicklerstand:** `register-dev.ps1` und `register-signed.ps1` biegen nur das Paket um; der Link zeigt weiter
@@ -288,8 +294,8 @@ powershell -ExecutionPolicy Bypass -File packaging\build-setup.ps1 -Arch x64  # 
 ```
 
 In einem Worktree zusätzlich `-OnnxRuntime <Pfad zur onnxruntime.dll im Haupt-Checkout>` angeben.
-Das Skript baut `emberwick.exe`, `emberwick-app.exe`, `emberwick-runtime-manager.exe` und `emberwick-setup.exe`
-(Release) sowie `emberwick_shell.dll` (Profil `shell`), stempelt das Manifest mit
+Das Skript baut `emberwick.exe`, `emberwick-runtime.exe`, `emberwick-app.exe`, `emberwick-runtime-manager.exe` und
+`emberwick-setup.exe` (Release) sowie `emberwick_shell.dll` (Profil `shell`), stempelt das Manifest mit
 Architektur und Version (`0.1.<Tage seit 2025-01-01>.<Minute des Tages, UTC>`, damit jedes neue Setup
 das installierte Paket an Ort und Stelle aktualisieren kann), packt und signiert das Paket mit dem
 Zertifikat aus dem Benutzerspeicher (wie `register-signed.ps1`) und hängt Programme, ONNX Runtime,
@@ -314,7 +320,7 @@ Alles für den angemeldeten Nutzer und ohne Adminrechte, außer dem Zertifikat (
 
 1. beendet einen laufenden Hintergrundprozess (`Command::Quit` wie `emberwick.exe --quit`) und wartet darauf;
    ist die Client-App oder die Laufzeit-Verwaltung offen, bittet es, sie zu schließen (und macht von selbst weiter),
-2. entpackt `emberwick.exe`, `emberwick-app.exe`, `emberwick-runtime-manager.exe`, `emberwick_shell.dll`,
+2. entpackt `emberwick.exe`, `emberwick-runtime.exe`, `emberwick-app.exe`, `emberwick-runtime-manager.exe`, `emberwick_shell.dll`,
    `onnxruntime.dll` und `Public\` nach `%LOCALAPPDATA%\Programs\Emberwick\` und legt sich selbst ohne Nutzlast als
    `uninstall.exe` dazu (eine laufende oder von Explorer geladene Datei weicht als `.old`, `.1.old` … aus),
 3. legt im Startmenü „Emberwick.lnk“ für die Client-App und „Emberwick Runtime.lnk“ für die Laufzeit-Verwaltung an,
@@ -329,7 +335,7 @@ Alles für den angemeldeten Nutzer und ohne Adminrechte, außer dem Zertifikat (
    Tastenkürzel (`Strg+Alt+Leertaste`, sonst die nächste Alternative aus `DEFAULT_EXTRA_HOTKEYS`;
    ein vorhandenes bleibt) in `%APPDATA%\Emberwick\config.toml`,
 6. setzt den Autostart `HKCU\…\Run\Emberwick` (derselbe Wert, den `emberwick.exe` selbst schreibt), trägt die
-   KI-Laufzeit unter `HKCU\Software\Emberwick\Runtime` ein (`Path` = `emberwick.exe`, `Pipe`, `Manager` =
+   KI-Laufzeit unter `HKCU\Software\Emberwick\Runtime` ein (`Path` = `emberwick-runtime.exe`, `Pipe`, `Manager` =
    `emberwick-runtime-manager.exe`, die einzige Verwaltung, die Freigaben erteilen darf), registriert den Link
    `emberwick-runtime:` (siehe „Link für die Laufzeit“) und schreibt den Deinstallationseintrag
    `HKCU\…\Uninstall\Emberwick`,

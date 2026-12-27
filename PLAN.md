@@ -178,7 +178,8 @@ Programm des Nutzers verwenden kann (eigene Apps, Skripte, später ein Obsidian-
     Verwaltung gälte. Fehlt `config.toml`, legt die Verwaltung sie nicht an (ihre Rolle darf nur ändern; das Setup
     legt sie an). Der Zustimmungsdialog hat keine Skriptschritte (`--do`), getestet ist er über `ConsentQueue`
     gegen eine Attrappe und gegen die echte Laufzeit.
-- **Offen:** Installer liefert noch kein eigenes `emberwick-runtime.exe` und trägt `emberwick.exe` ein; Updates warten, solange
+- **Offen:** ~~Installer liefert noch kein eigenes `emberwick-runtime.exe` und trägt `emberwick.exe` ein~~ (erledigt 27.12.:
+  `emberwick-runtime.exe` als Anwendung `App` des Pakets wie zuvor, `emberwick.exe --runtime` reicht weiter); Updates warten, solange
   eine Laufzeit läuft (der Installer wartet 5 s auf Prozesse im Installationsordner); ~~bei mehreren angemeldeten
   Benutzern gehört die Pipe dem ersten~~ (erledigt: Pipe je Benutzer); Whisper ist in `emberwick` nicht einkompiliert (Laufzeit
   nimmt dann Parakeet); Bilddekodierung (WIC) doppelt sich mit der App; ~~Oberfläche zum Deinstallieren von

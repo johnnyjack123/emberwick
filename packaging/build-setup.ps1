@@ -3,7 +3,8 @@
 Baut emberwick-setup.exe: Programme, ONNX Runtime, signiertes Sparse-Paket und Zertifikat in einer Datei.
 
 .DESCRIPTION
-  1. baut emberwick.exe, emberwick-app.exe, emberwick-runtime-manager.exe und emberwick-setup.exe (Release) und
+  1. baut emberwick.exe, emberwick-runtime.exe, emberwick-app.exe, emberwick-runtime-manager.exe und
+     emberwick-setup.exe (Release) und
      emberwick_shell.dll (Explorer-Kontextmenü, Profil shell) für die gewählte Architektur und emberwick-pack.exe
      für diesen Rechner,
   2. stempelt das Paketmanifest mit Architektur und Build-Version (Datum und Uhrzeit, damit jedes
@@ -75,12 +76,12 @@ $release = if ($Arch -eq $hostArch) { $hostRelease } else { Join-Path $repo "tar
 $shell = if ($Arch -eq $hostArch) { Join-Path $repo 'target\shell' } else { Join-Path $repo "target\$triple\shell" }
 if (-not $NoBuild) {
     $targetArg = if ($Arch -eq $hostArch) { '' } else { "--target $triple" }
-    Invoke-Cargo "build --release -p emberwick -p emberwick-app -p emberwick-runtime-manager -p emberwick-setup --bin emberwick --bin emberwick-app --bin emberwick-runtime-manager --bin emberwick-setup $targetArg"
+    Invoke-Cargo "build --release -p emberwick -p emberwick-runtime -p emberwick-app -p emberwick-runtime-manager -p emberwick-setup --bin emberwick --bin emberwick-runtime --bin emberwick-app --bin emberwick-runtime-manager --bin emberwick-setup $targetArg"
     Invoke-Cargo "build --profile shell -p emberwick-shell --lib $targetArg"
     Invoke-Cargo 'build --release -p emberwick-setup --bin emberwick-pack'
 }
 $pack = Join-Path $hostRelease 'emberwick-pack.exe'
-foreach ($exe in (Join-Path $release 'emberwick.exe'), (Join-Path $release 'emberwick-app.exe'), (Join-Path $release 'emberwick-runtime-manager.exe'), (Join-Path $release 'emberwick-setup.exe'), (Join-Path $shell 'emberwick_shell.dll'), $pack) {
+foreach ($exe in (Join-Path $release 'emberwick.exe'), (Join-Path $release 'emberwick-runtime.exe'), (Join-Path $release 'emberwick-app.exe'), (Join-Path $release 'emberwick-runtime-manager.exe'), (Join-Path $release 'emberwick-setup.exe'), (Join-Path $shell 'emberwick_shell.dll'), $pack) {
     if (-not (Test-Path $exe)) { throw "nicht gefunden: $exe" }
 }
 
@@ -90,6 +91,8 @@ $name = if ($Arch -eq 'arm64') { 'emberwick-setup' } else { "emberwick-setup-$Ar
 # The Public folder must also exist next to emberwick.exe.
 $payload = @(
     "app/emberwick.exe=$(Join-Path $release 'emberwick.exe')",
+    # The runtime as clients start it: the package gives it an application of its own.
+    "app/emberwick-runtime.exe=$(Join-Path $release 'emberwick-runtime.exe')",
     "app/emberwick-app.exe=$(Join-Path $release 'emberwick-app.exe')",
     "app/emberwick-runtime-manager.exe=$(Join-Path $release 'emberwick-runtime-manager.exe')",
     # Also in an unsigned setup: a package an earlier signed setup registered may name it.

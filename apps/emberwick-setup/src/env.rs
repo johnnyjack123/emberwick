@@ -85,6 +85,11 @@ impl Layout {
         self.install_dir.join(emberwick_core::app::EXE_NAME)
     }
 
+    /// The local AI runtime that clients start.
+    pub fn runtime_exe(&self) -> PathBuf {
+        self.install_dir.join(emberwick_core::app::RUNTIME_EXE_NAME)
+    }
+
     pub fn client_exe(&self) -> PathBuf {
         self.install_dir.join(emberwick_core::app::CLIENT_EXE_NAME)
     }
@@ -158,6 +163,8 @@ mod tests {
         assert_eq!(l.config_file(), emberwick_core::paths::config_file());
         assert!(l.models_dir.starts_with(&l.data_dir));
         assert!(l.daemon_exe().ends_with("emberwick.exe"));
+        assert_eq!(l.runtime_exe().parent(), Some(l.install_dir.as_path()));
+        assert!(l.runtime_exe().ends_with("emberwick-runtime.exe"));
     }
 
     #[test]
