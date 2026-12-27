@@ -1,6 +1,7 @@
-//! Writes the pill's conversation to the history on a background thread, so
-//! a busy database (the client app writing at the same time) never stalls a
-//! frame. Also runs the retention purge once per start.
+//! Writes a conversation to the history on a background thread, so a busy database
+//! (another program writing at the same time) never stalls a frame. The pill starts new
+//! conversations; the client app continues one from the history. Also runs the retention
+//! purge once per start.
 
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
@@ -45,7 +46,13 @@ pub struct Writer {
 }
 
 impl Writer {
+    /// For a new conversation, created with the first question.
     pub fn start(cfg: &config::History) -> Writer {
+        Writer::start_in(cfg, None)
+    }
+
+    /// Questions and answers go to `conversation`, or to a new one if `None`.
+    pub fn start_in(cfg: &config::History, conversation: Option<i64>) -> Writer {
         let (tx, rx) = mpsc::channel::<Op>();
         let (done_tx, done) = mpsc::channel::<()>();
         let enabled = cfg.enabled;
@@ -53,7 +60,7 @@ impl Writer {
         let spawned = std::thread::Builder::new()
             .name("emberwick-history".into())
             .spawn(move || {
-                run(enabled, days, rx);
+                run(enabled, days, conversation, rx);
                 drop(done_tx);
             });
         if let Err(e) = spawned {
@@ -80,7 +87,7 @@ impl Writer {
     }
 }
 
-fn run(enabled: bool, days: u32, rx: Receiver<Op>) {
+fn run(enabled: bool, days: u32, initial: Option<i64>, rx: Receiver<Op>) {
     let exists = emberwick_core::files::is_file(emberwick_core::paths::history_db());
     // A disabled history is not created just to purge it.
     let history = if enabled || exists {
@@ -106,7 +113,7 @@ fn run(enabled: bool, days: u32, rx: Receiver<Op>) {
     let Some(history) = history.filter(|_| enabled) else {
         return;
     };
-    let mut conversation: Option<i64> = None;
+    let mut conversation: Option<i64> = initial;
     let mut answer: Option<i64> = None;
     for op in rx {
         if let Err(e) = apply(&history, op, &mut conversation, &mut answer) {

@@ -6,7 +6,7 @@
 //! list load in the background, and only then is the window created.
 
 mod chat;
-mod history;
+use emberwick_assist::history;
 mod image;
 mod jobs;
 mod mock;
@@ -122,9 +122,9 @@ pub fn run(ipc: &Ipc, via: &str) -> i32 {
 
     let history = Some(history::Writer::start(&config.history));
     let backend = if opts.mock_llm {
-        chat::Backend::mock(&opts, &config.assistant)
+        chat::mock_backend(&opts, &config.assistant)
     } else {
-        chat::Backend::from_config(&config.assistant)
+        chat::Backend::for_question(&config)
     };
     let images = chat::image_support(&backend.provider, &opts, wake.clone());
 

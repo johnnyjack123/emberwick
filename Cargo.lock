@@ -1392,6 +1392,7 @@ name = "emberwick"
 version = "0.1.3"
 dependencies = [
  "embed-resource",
+ "emberwick-assist",
  "emberwick-core",
  "emberwick-markdown",
  "emberwick-models",
@@ -1413,6 +1414,7 @@ name = "emberwick-app"
 version = "0.1.3"
 dependencies = [
  "embed-resource",
+ "emberwick-assist",
  "emberwick-core",
  "emberwick-fluent",
  "emberwick-markdown",
@@ -1430,6 +1432,20 @@ dependencies = [
  "slint",
  "slint-build",
  "toml",
+ "windows 0.101.0",
+]
+
+[[package]]
+name = "emberwick-assist"
+version = "0.1.3"
+dependencies = [
+ "emberwick-core",
+ "emberwick-models",
+ "emberwick-net",
+ "emberwick-runtime-client",
+ "emberwick-store",
+ "emberwick-tts",
+ "serde_json",
  "windows 0.101.0",
 ]
 

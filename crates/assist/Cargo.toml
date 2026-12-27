@@ -1,0 +1,25 @@
+[package]
+name = "emberwick-assist"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "The assistant's backend, shared by the pill and the client app: provider and key, the local model without internet, web tools, requests and the history writer"
+
+[dependencies]
+emberwick-core = { path = "../core" }
+# `loopback_port`: whether a provider runs on this computer.
+emberwick-models = { path = "../models" }
+emberwick-net = { path = "../net" }
+# Foundry Local starts through the runtime's module `llm`.
+emberwick-runtime-client = { path = "../runtime-client" }
+emberwick-store = { path = "../store" }
+# Language detection of a question, for search and the language hint.
+emberwick-tts = { path = "../tts" }
+serde_json = "1"
+windows = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_Networking_WinSock",
+] }

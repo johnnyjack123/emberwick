@@ -52,7 +52,7 @@ use emberwick_ui::widgets::{
 use emberwick_ui::window;
 
 use super::chat::{self, Backend, Context, ImageRoute, ImageSupport};
-use super::history::{self, HistAttachment, Op, Writer};
+use emberwick_assist::history::{self, HistAttachment, Op, Writer};
 use super::image::{self, Pixels};
 use super::jobs::{JobEvent, Jobs, ScreenInput};
 use super::options::{Options, ScreenChoice};
@@ -479,13 +479,11 @@ impl<'a> Pill<'a> {
         }
         let mut sims = s.opts.simulate.clone();
         sims.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let banner = s.backend.problem.as_ref().map(|p| {
-            Banner::new(
-                BannerKind::Error,
-                p.clone(),
-                Some(BannerAction::OpenSettings),
-            )
-        });
+        let banner = match (&s.backend.problem, s.backend.offline_note()) {
+            (Some(p), _) => Some(Banner::new(BannerKind::Error, p.clone(), Some(BannerAction::OpenSettings))),
+            (None, Some(note)) => Some(Banner::new(BannerKind::Info, note, None)),
+            (None, None) => None,
+        };
         let read = ReadAloud::new(s.opts.tts_silent, s.wake.clone());
         let mut pill = Pill {
             ipc: s.ipc,
@@ -802,7 +800,30 @@ impl<'a> Pill<'a> {
     // ------------------------------------------------------------ screen
 
     fn image_route(&self) -> ImageRoute {
+        // Offline a small local model answers: the recognized text only (14.6).
+        if let Some(note) = self.backend.offline_note() {
+            return ImageRoute::Unavailable(note);
+        }
         chat::image_route(&self.backend.provider, self.image_support.as_ref())
+    }
+
+    /// Without internet the provider picked for that answers, back online the chosen one
+    /// again (`assistant.offline_provider`). Checked per question: the pill stays open
+    /// while the network changes.
+    fn repick_backend(&mut self) {
+        if self.backend.is_fixed()
+            || (self.config.assistant.offline_provider.trim().is_empty() && self.backend.offline_instead_of.is_none())
+        {
+            return;
+        }
+        let fresh = Backend::for_question(&self.config);
+        if fresh.provider.id == self.backend.provider.id {
+            return;
+        }
+        // What OpenRouter said about the models was about the other provider.
+        self.image_support = None;
+        self.images = None;
+        self.backend = fresh;
     }
 
     fn open_choice(&mut self, cx: &mut Cx) {
@@ -990,6 +1011,7 @@ impl<'a> Pill<'a> {
             return;
         }
         self.take_over_dictation();
+        self.repick_backend();
         let Some(client) = self.backend.client.clone() else {
             self.field.set_text(&q);
             let why = self.backend.problem.clone().unwrap_or_default();
@@ -1042,7 +1064,7 @@ impl<'a> Pill<'a> {
                 None,
             );
         } else {
-            self.banner = None;
+            self.banner = self.backend.offline_note().map(|n| Banner::new(BannerKind::Info, n, None));
         }
         if let Some(a) = attachment.as_mut()
             && !use_image
@@ -1089,7 +1111,8 @@ impl<'a> Pill<'a> {
             ..SessionOptions::default()
         };
         let web = &self.config.assistant.web;
-        if web.enabled {
+        // Without internet there is nothing to search.
+        if web.enabled && self.backend.offline_instead_of.is_none() {
             let screen = attachment.as_ref().and_then(|a| a.text.as_deref()).unwrap_or("");
             let tools = chat::web_tools(web, lang, self.backend.is_local(), &[&q, screen]);
             options.tools = Some(std::sync::Arc::new(tools));
@@ -1206,15 +1229,7 @@ impl<'a> Pill<'a> {
                     info!("Status: {text}");
                     s.status = Some(text);
                 }
-                ChatEvent::Source(src) => {
-                    if !s.sources.iter().any(|x| x.url == src.url) {
-                        s.sources.push(src);
-                    } else if src.read
-                        && let Some(x) = s.sources.iter_mut().find(|x| x.url == src.url)
-                    {
-                        x.read = true;
-                    }
-                }
+                ChatEvent::Source(src) => emberwick_assist::sources::add(&mut s.sources, src),
                 ChatEvent::Confirm { id, url } => {
                     info!("Modell will eine nicht freigegebene Adresse öffnen");
                     s.status = Some(
@@ -1290,7 +1305,7 @@ impl<'a> Pill<'a> {
             self.banner = None;
         }
         if status == MessageStatus::Done
-            && let Some(list) = sources_block(&s.answer, &s.sources)
+            && let Some(list) = emberwick_assist::sources::block(&s.answer, &s.sources)
         {
             self.scroll.content.push(&list);
             s.answer.push_str(&list);
@@ -2630,33 +2645,6 @@ fn is_typing(e: &Input) -> bool {
 }
 
 /// Backslash-escapes Markdown punctuation, so a question shows literally.
-/// A list of sources under an answer that names none itself: the pages
-/// read, else the first search results. `None` when the answer links already
-/// or nothing was searched.
-pub fn sources_block(answer: &str, sources: &[WebSource]) -> Option<String> {
-    if sources.is_empty() || answer.trim().is_empty() || answer.contains("http") {
-        return None;
-    }
-    let read: Vec<&WebSource> = sources.iter().filter(|s| s.read).collect();
-    let list: Vec<&WebSource> = if read.is_empty() {
-        sources.iter().take(3).collect()
-    } else {
-        read
-    };
-    let links: Vec<String> = list
-        .iter()
-        .map(|s| {
-            let title = s.title.replace(['[', ']'], "");
-            format!("[{}](<{}>)", title.trim(), s.url.replace('>', "%3E"))
-        })
-        .collect();
-    Some(format!(
-        "\n\n{} {}",
-        tr!("**Quellen:**", "**Sources:**"),
-        links.join(" · ")
-    ))
-}
-
 pub fn escape_md(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -2685,34 +2673,6 @@ pub fn close_fences(md: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn answers_without_links_get_their_sources() {
-        let src = |t: &str, u: &str, read: bool| WebSource {
-            title: t.into(),
-            url: u.into(),
-            read,
-        };
-        let hits = [
-            src("Canberra", "https://de.wikipedia.org/wiki/Canberra", false),
-            src("Australien", "https://de.wikipedia.org/wiki/Australien", true),
-        ];
-        let _de = emberwick_core::i18n::scoped(emberwick_core::i18n::Lang::De);
-        assert_eq!(
-            sources_block("Canberra hat 460 000 Einwohner.", &hits).as_deref(),
-            Some("\n\n**Quellen:** [Australien](<https://de.wikipedia.org/wiki/Australien>)")
-        );
-        assert_eq!(
-            sources_block("Siehe [Canberra](https://de.wikipedia.org/wiki/Canberra).", &hits),
-            None
-        );
-        assert_eq!(sources_block("Ohne Suche.", &[]), None);
-        let unread = [src("A [1]", "https://a.example/", false)];
-        assert_eq!(
-            sources_block("x", &unread).as_deref(),
-            Some("\n\n**Quellen:** [A 1](<https://a.example/>)")
-        );
-    }
 
     #[test]
     fn questions_are_escaped_for_markdown() {

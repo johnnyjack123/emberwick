@@ -205,6 +205,9 @@ pub struct Assistant {
     /// Erweiterte Metadaten. Unter jeder Antwort auch Anbieter, Tarif und alle Token-Zahlen zeigen.
     /// en: Extended metadata. Also show provider, pricing and all token counts under every answer.
     pub extended_metadata: bool,
+    /// Ohne Internet. Welcher Anbieter antwortet, solange der Computer offline ist: einer, der auf diesem Gerät läuft (Foundry Local, LM Studio, Ollama). Leer = nicht wechseln.
+    /// en: Without internet. Which provider answers while the computer is offline: one that runs on this device (Foundry Local, LM Studio, Ollama). Empty = don't switch.
+    pub offline_provider: String,
     /// Recherche im Web.
     /// en: Web research.
     pub web: Web,
@@ -246,6 +249,7 @@ impl Default for Assistant {
             speech_rate: 100,
             extended_metadata: false,
             web: Web::default(),
+            offline_provider: String::new(),
         }
     }
 }
