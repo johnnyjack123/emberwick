@@ -388,3 +388,15 @@ msgstr "Nothing opens it until you switch it back on."
 
 msgid "Einschalten ›"
 msgstr "Switch on ›"
+
+msgid "Diktieren"
+msgstr "Dictate"
+
+msgid "Diktat beenden"
+msgstr "Stop dictation"
+
+msgid "Ich höre zu …"
+msgstr "Listening…"
+
+msgid "Vorlesen beenden"
+msgstr "Stop reading"

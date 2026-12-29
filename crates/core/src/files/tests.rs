@@ -46,7 +46,7 @@ fn every_role_gets_only_its_folders() {
     );
     assert_eq!(
         names(Role::App),
-        ["cache", "config", "data", "history", "logs", "models"]
+        ["cache", "config", "data", "history", "logs", "models", "onnxruntime"]
     );
     assert_eq!(
         names(Role::Runtime),

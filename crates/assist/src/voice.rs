@@ -1,5 +1,7 @@
-//! Dictation for the pill: one [`Voice`] per recording, polled by the UI
-//! after the waker fired.
+//! Dictation for the pill and the history's reply field: one [`Voice`] per recording,
+//! polled by the UI after `notify` fired. Recognition runs in the caller's process with
+//! the settings of `speech.*`; the models load in parallel to the microphone and are
+//! released when the dictation ends.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -10,10 +12,8 @@ use emberwick_core::config::{Speech, SpeechEngineKind};
 use emberwick_core::{info, warn};
 use emberwick_speech::{
     AudioInput, Dictation, DictationConfig, DictationEvent, DictationSettings, EngineChoice,
-    EngineKind, Mode, ModelPaths, OrtRuntime, SpeechError,
+    EngineKind, Mode, ModelPaths, OrtRuntime, PrefixLink, SpeechError,
 };
-
-use super::now_ms;
 
 /// Where the audio comes from.
 pub enum Source {
@@ -42,10 +42,8 @@ impl Source {
 /// What changed since the last poll.
 #[derive(Debug, PartialEq)]
 pub enum VoiceEvent {
-    /// The microphone records; `ms` since process start.
-    Listening {
-        ms: f64,
-    },
+    /// The microphone records.
+    Listening,
     Transcript,
     /// Dictation finished with this text; the models are already unloaded.
     Ready(String),
@@ -85,11 +83,14 @@ pub struct Voice {
 const SHORT_HOLD_MS: u128 = 1000;
 
 impl Voice {
-    /// Starts recording at once; the engine loads in parallel.
+    /// Starts recording at once; the engine loads in parallel. `prefix`: audio from
+    /// before the microphone opened (the pill after the wake word), only for the
+    /// microphone.
     pub fn start(
         cfg: &Speech,
         mode: Mode,
         source: Source,
+        prefix: Option<PrefixLink>,
         notify: Option<Arc<dyn Fn() + Send + Sync>>,
     ) -> Result<Voice, SpeechError> {
         let models = ModelPaths::new(emberwick_core::paths::models_dir());
@@ -113,7 +114,7 @@ impl Voice {
             OrtRuntime::Dll(emberwick_core::paths::ort_dll()),
         );
         if matches!(input, AudioInput::Microphone(_)) {
-            dc.prefix = super::wake::take_prefix();
+            dc.prefix = prefix;
         }
         dc.input = input;
         dc.notify = notify;
@@ -125,10 +126,7 @@ impl Voice {
             ..DictationSettings::default()
         };
         let (dictation, events) = Dictation::start(dc)?;
-        info!(
-            "Diktat gestartet ({kind}, {mode:?}) nach {:.0} ms",
-            now_ms()
-        );
+        info!("Diktat gestartet ({kind}, {mode:?})");
         Ok(Voice {
             dictation,
             events,
@@ -149,7 +147,7 @@ impl Voice {
             match ev {
                 DictationEvent::Listening { .. } => {
                     self.listening = true;
-                    out.push(VoiceEvent::Listening { ms: now_ms() });
+                    out.push(VoiceEvent::Listening);
                 }
                 DictationEvent::EngineReady { engine, load_ms } => {
                     info!("Spracherkennung {engine} geladen in {load_ms} ms");
@@ -252,7 +250,7 @@ pub fn start_error_text(e: &SpeechError) -> String {
     }
 }
 
-/// Hint for a microphone the pill cannot use, pointing to the keyboard.
+/// Hint for a microphone that can't be used, pointing to the keyboard.
 /// `None` for errors that are not about the microphone itself.
 pub fn mic_unavailable_text(e: &SpeechError) -> Option<String> {
     let text = match e {

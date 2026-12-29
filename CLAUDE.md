@@ -15,7 +15,7 @@ Plan, Entscheidungen und Messergebnisse stehen in `PLAN.md`; die Prototypen und 
 
 - `crates/*`: Bibliotheken (`emberwick-core`, `emberwick-store`, `emberwick-ui`, `emberwick-markdown`, `emberwick-ocr`, `emberwick-net`, `emberwick-speech`, `emberwick-tts`,
   `emberwick-models` für Modellkatalog, Downloads und Modul-Manifeste, `emberwick-assist` für das Backend des
-  Assistenten, das Pille und App teilen). Jede App hat einen Schalter und eine Liste von Tastenkürzeln
+  Assistenten, das Pille und App teilen: Anbieter, Websuche, Verlauf, Diktat, Vorlesen). Jede App hat einen Schalter und eine Liste von Tastenkürzeln
   (`{assistant,circle,launcher}.enabled`/`.shortcuts`, Schema 4); welche App eine Taste bekommt, sagt
   `emberwick_core::shortcut`.
 - `crates/runtime` (`emberwick-runtime`, Bibliothek und `emberwick-runtime.exe`) und `crates/runtime-client`

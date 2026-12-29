@@ -1,13 +1,15 @@
-//! Reading answers aloud in the pill (`assistant.read_aloud`). Reading starts with the
-//! first finished sentence while the answer still streams. Nothing is loaded until the
-//! pill reads; a pill that closes stops reading.
+//! Reading answers aloud (`assistant.read_aloud`), in the pill and in the history's
+//! reply field. Reading starts with the first finished sentence while the answer still
+//! streams. Nothing is loaded until something is read; dropping the [`ReadAloud`] (the
+//! pill closes) stops reading.
 //!
 //! The local voices (Pocket TTS) run only in the runtime, whose speech output module
-//! unloads them after a while: with them installed and the module on, the pill asks
-//! the runtime to read (`tts.speak`, `tts.append`). Otherwise, or if the runtime fails,
-//! it reads with Windows' voices in its own process, as before. A worker thread does
-//! either, so connecting or starting the runtime never holds the pill.
+//! unloads them after a while: with them installed and the module on, the runtime reads
+//! (`tts.speak`, `tts.append`). Otherwise, or if the runtime fails, Windows' voices read
+//! in the caller's process. A worker thread does either, so connecting or starting the
+//! runtime never holds the UI.
 
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -20,12 +22,15 @@ use emberwick_runtime_client::Client;
 use emberwick_runtime_client::protocol::method;
 use emberwick_tts::{Event, Prosody, Reason, Request, Speaker};
 
-use super::Wake;
+/// Wakes the UI thread to [`poll`](ReadAloud::poll).
+pub type Notify = Arc<dyn Fn() + Send + Sync>;
 
 pub struct ReadAloud {
-    /// Plays into nothing (`--tts-silent`, measurements).
+    /// Plays into nothing (`--tts-silent`, measurements, development runs).
     silent: bool,
-    wake: Wake,
+    /// Never asks the runtime (development runs leave the user's runtime alone).
+    no_runtime: bool,
+    notify: Notify,
     worker: Option<Sender<Cmd>>,
     tx: Sender<Event>,
     rx: Receiver<Event>,
@@ -62,17 +67,24 @@ enum Cmd {
 }
 
 impl ReadAloud {
-    pub fn new(silent: bool, wake: Wake) -> Self {
+    pub fn new(silent: bool, notify: Notify) -> Self {
         let (tx, rx) = channel();
         ReadAloud {
             silent,
-            wake,
+            no_runtime: false,
+            notify,
             worker: None,
             tx,
             rx,
             current: None,
             next_id: 1,
         }
+    }
+
+    /// Reads with Windows' voices only, never through the runtime.
+    pub fn without_runtime(mut self) -> Self {
+        self.no_runtime = true;
+        self
     }
 
     pub fn is_reading(&self) -> bool {
@@ -83,11 +95,11 @@ impl ReadAloud {
         if self.worker.is_none() {
             let (cmd_tx, cmd_rx) = channel();
             let events = self.tx.clone();
-            let wake = self.wake.clone();
-            let silent = self.silent;
+            let notify = self.notify.clone();
+            let (silent, no_runtime) = (self.silent, self.no_runtime);
             std::thread::Builder::new()
                 .name("read-aloud".into())
-                .spawn(move || worker(&cmd_rx, &events, &wake, silent))
+                .spawn(move || worker(&cmd_rx, &events, &notify, silent, no_runtime))
                 .map_err(|e| e.to_string())?;
             self.worker = Some(cmd_tx);
         }
@@ -110,6 +122,8 @@ impl ReadAloud {
         if let Some(u) = self.current.take() {
             self.send(Cmd::Stop(u.id, Reason::Replaced))?;
         }
+        // Silent readings never go to the runtime either: it would be heard.
+        let via_runtime = via_runtime && !self.no_runtime && !self.silent;
         let id = self.next_id;
         self.next_id += 1;
         self.send(Cmd::Start {
@@ -175,12 +189,9 @@ impl ReadAloud {
                 continue;
             };
             info!(
-                "Vorlesen fertig ({}) nach {} ms, Speicher {}",
+                "Vorlesen fertig ({}) nach {} ms",
                 reason.as_str(),
-                u.since.elapsed().as_millis(),
-                crate::process::memory()
-                    .map(|m| m.to_string())
-                    .unwrap_or_default()
+                u.since.elapsed().as_millis()
             );
             self.current = None;
             ended = Some(match reason {
@@ -195,7 +206,7 @@ impl ReadAloud {
     }
 }
 
-/// Where an utterance of the pill is being read.
+/// Where an utterance is being read.
 enum Target {
     /// The runtime's utterance (`u17`).
     Runtime(String),
@@ -205,31 +216,31 @@ enum Target {
 
 struct Worker<'a> {
     events: &'a Sender<Event>,
-    wake: &'a Wake,
+    notify: &'a Notify,
     silent: bool,
     client: Option<Client>,
-    /// Gave up on the runtime for this pill (it is not running and does not start, or
-    /// its speech output is off).
+    /// Gave up on the runtime (it is not running and does not start, or its speech
+    /// output is off), or must not ask it.
     no_runtime: bool,
     local: Option<Speaker>,
     /// The local speaker's news, with its own utterance ids.
     local_tx: Sender<Event>,
     local_rx: Receiver<Event>,
-    /// The pill's utterance ids and where they are read.
+    /// The caller's utterance ids and where they are read.
     live: Vec<(u64, Target)>,
 }
 
 /// How often the worker looks for `tts.done` from the runtime.
 const POLL: Duration = Duration::from_millis(100);
 
-fn worker(cmds: &Receiver<Cmd>, events: &Sender<Event>, wake: &Wake, silent: bool) {
+fn worker(cmds: &Receiver<Cmd>, events: &Sender<Event>, notify: &Notify, silent: bool, no_runtime: bool) {
     let (local_tx, local_rx) = channel();
     let mut w = Worker {
         events,
-        wake,
+        notify,
         silent,
         client: None,
-        no_runtime: false,
+        no_runtime,
         local: None,
         local_tx,
         local_rx,
@@ -239,7 +250,7 @@ fn worker(cmds: &Receiver<Cmd>, events: &Sender<Event>, wake: &Wake, silent: boo
         match cmds.recv_timeout(POLL) {
             Ok(cmd) => w.handle(cmd),
             Err(RecvTimeoutError::Timeout) => {}
-            // The pill closed: the speaker and the connection end with the worker,
+            // The owner went away: the speaker and the connection end with the worker,
             // which stops what they read.
             Err(RecvTimeoutError::Disconnected) => return,
         }
@@ -254,7 +265,7 @@ impl Worker<'_> {
             utterance: id,
             reason,
         });
-        self.wake.wake();
+        (self.notify)();
     }
 
     fn handle(&mut self, cmd: Cmd) {
@@ -376,7 +387,7 @@ impl Worker<'_> {
         }
     }
 
-    /// Hands the local speaker's ends to the pill, under the pill's ids.
+    /// Hands the local speaker's ends to the caller, under the caller's ids.
     fn poll_local(&mut self) {
         while let Ok(e) = self.local_rx.try_recv() {
             let Event::Done { utterance, reason } = e else {
@@ -393,7 +404,7 @@ impl Worker<'_> {
         }
     }
 
-    /// Hands the runtime's `tts.done` to the pill.
+    /// Hands the runtime's `tts.done` to the caller.
     fn poll_runtime(&mut self) {
         let Some(client) = self.client.as_mut() else {
             return;
@@ -442,8 +453,8 @@ impl Worker<'_> {
     }
 }
 
-/// Whether the pill reads through the runtime: only its local voices need it, and
-/// only if its speech output is on.
+/// Whether to read through the runtime: only its local voices need it, and only if its
+/// speech output is on.
 pub fn via_runtime(config: &Config) -> bool {
     config.runtime.tts.enabled
         && !emberwick_tts::pocket::voices(&emberwick_core::paths::models_dir()).is_empty()
@@ -467,8 +478,9 @@ pub fn request(config: &Config, question: &str) -> Request {
     }
 }
 
-/// `tts.speak` with the voices and rate of `req`, the same ones the Windows voices in this
-/// process read with. A voice left automatic goes as `null`, so the runtime chooses.
+/// `tts.speak` with the voices and rate of `req`, the same ones the Windows voices in the
+/// caller's process read with. A voice left automatic goes as `null`, so the runtime
+/// chooses.
 fn speak_params(text: &str, open: bool, req: &Request) -> serde_json::Value {
     json!({
         "text": text,
@@ -506,7 +518,7 @@ mod tests {
 
     #[test]
     fn nothing_is_loaded_until_something_is_read() {
-        let mut r = ReadAloud::new(true, Wake::default());
+        let mut r = ReadAloud::new(true, Arc::new(|| {}));
         r.append("Hallo.");
         r.finish();
         r.stop("Test");
@@ -517,7 +529,7 @@ mod tests {
 
     #[test]
     fn a_silent_reading_ends_with_done() {
-        let mut r = ReadAloud::new(true, Wake::default());
+        let mut r = ReadAloud::new(true, Arc::new(|| {}));
         // Silent readings never go to the runtime (it would be heard).
         r.start("Kurz.", false, request(&Config::default(), ""), true)
             .unwrap();

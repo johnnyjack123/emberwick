@@ -24,7 +24,7 @@ umbenennen und löschen nur zum Rotieren (`*.log` → `*.old.log`).
 | Bildschirmsuche (`--circle`) | Protokolle; Einstellungen L; Modelle L; `onnxruntime.dll` L; Übergabe an den Assistenten `handoff\` A Ä X; Lens-Seiten `%TEMP%\Emberwick\lens` L A X. Kein Verlauf |
 | Assistent (`--assist`) | Protokolle; Einstellungen L; Modelle L; `onnxruntime.dll` L; Verlauf `history\` L A Ä X; Übergabe L X; Cache `cache\` L A Ä |
 | Launcher (`--launcher`) | Protokolle; Einstellungen L; eigener Cache `cache\launcher\` L A Ä (nur die Liste der Programme im Startmenü, damit sie sofort da ist; das Startmenü aufzuzählen dauert ~0,35 s). Sonst kein Datenordner: Ein Ergebnis, das der Nutzer öffnet (Datei, Ordner, Notiz, Foto), bekommt vor dem Öffnen eine eigene Freigabe nur für sich (`files::grant_read`); ebenso ein Foto, dessen Vorschaubild die Shell liefert (`IShellItemImageFactory`, vorher `files::check`); ob über einer Notiz ein Obsidian-Tresor liegt, prüft `files::probe` (nur Metadaten) |
-| Client-App (`emberwick-app.exe`) | Datenordner L (Seite „Allgemein“); Protokolle (auch L); Einstellungen L A Ä; Verlauf L A Ä X; Modelle L A Ä U X; Cache L A Ä |
+| Client-App (`emberwick-app.exe`) | Datenordner L (Seite „Allgemein“); Protokolle (auch L); Einstellungen L A Ä; Verlauf L A Ä X; Modelle L A Ä U X; Cache L A Ä; `onnxruntime.dll` L (Diktat im Verlauf) |
 | Runtime (`emberwick-runtime.exe`, `--runtime`) | Protokolle; Einstellungen L; Modelle L; `onnxruntime.dll` L; `index\` L A Ä X (je Ordner `<index>.db` mit SQLite-Nebendateien, Freigaben in `folders.json`); `modules\` L A Ä X (Weckwort: `modules\wakeword\` mit den Merkmalen der Aufnahmen, den Zustimmungen der Programme und dem Auslöseprotokoll, kein Audio; Fotosuche: `modules\photos\tags-<hash>.bin`, die Vektoren der Schlagwörter); freigegebene Notiz- und Fotoordner nur L, solange ein Abgleich oder eine Suche läuft |
 | Laufzeit-Verwaltung (`emberwick-runtime-manager.exe`) | Protokolle; Einstellungen L Ä (Schalter der Module und Einbettungsmodell; die Datei legt das Setup an, die Verwaltung legt nichts daneben an); Modelle L A Ä U X (Downloads wie in der App, Deinstallieren eines Moduls löscht seine Modelldateien); `index\` und `modules\` nur X (Deinstallieren löscht die Datenordner eines Moduls, nachdem die Runtime die Freigaben widerrufen hat; gelesen oder geschrieben wird darin nichts) |
 | Zustimmungsdialog (`--consent <id>`) | Protokolle; Einstellungen L (Sprache, Farbschema); die Antwort geht über die Pipe |
@@ -119,10 +119,11 @@ Rechner fehl, auf dem ein Emberwick mit 0.1.0 Ordner angelegt hat. `files::marke
 
 - Die Named Pipe der Runtime (`runtime-client`, Test der Runtime; Hintergrundprozess, Assistent und Client-App für
   das Weckwort): keine Datei.
-- Weckwort: Mikrofon (WASAPI, in der Runtime und beim Aufnehmen auf der Seite „Weckwort“ der Client-App) und die
-  Registry-Einträge der Datenschutzeinstellungen (`CapabilityAccessManager\ConsentStore\microphone`, nur lesen, um
-  zu sehen, ob ein anderes Programm das Mikrofon nutzt) sind keine Dateien. Die Aufnahmen der Seite bleiben im
-  Arbeitsspeicher und gehen als PCM über die Pipe.
+- Weckwort und Diktat: Mikrofon (WASAPI, in der Runtime, beim Aufnehmen eines Weckworts in der Laufzeit-Verwaltung,
+  in der Pille und beim Diktat im Verlauf der Client-App) und die Registry-Einträge der Datenschutzeinstellungen
+  (`CapabilityAccessManager\ConsentStore\microphone`, nur lesen, um zu sehen, ob ein anderes Programm das Mikrofon
+  nutzt) sind keine Dateien. Aufnahmen bleiben im Arbeitsspeicher; die eines neuen Weckworts gehen als PCM über die
+  Pipe.
 - Test der semantischen Suche (`index::sync`): legt `.env`, `*.key`, `*.pem` und eine Junction im Testordner mit
   `std::fs` an und räumt sie so wieder ab, weil fsguard genau das verweigert, was der Test prüft.
 - Foundry Local: Der Assistent startet `foundry` aus dem `PATH` (`server start`, `model list`, `model load`), die

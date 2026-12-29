@@ -1443,6 +1443,7 @@ dependencies = [
  "emberwick-models",
  "emberwick-net",
  "emberwick-runtime-client",
+ "emberwick-speech",
  "emberwick-store",
  "emberwick-tts",
  "serde_json",

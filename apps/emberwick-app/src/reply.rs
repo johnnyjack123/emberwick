@@ -4,6 +4,7 @@
 //! shows it as it grows because it follows the database ([`crate::history::follow`]).
 //!
 //! Only this window writes to an old conversation: the pill always starts a new one.
+//! Dictation and reading the answer aloud are in [`crate::reply_voice`].
 
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -49,7 +50,11 @@ thread_local! {
 pub fn init(ui: &AppWindow) {
     let state = ui.global::<HistoryState>();
     let w = ui.as_weak();
-    state.on_send_reply(move |text| send(&w.unwrap(), text.trim()));
+    state.on_send_reply(move |text| {
+        let ui = w.unwrap();
+        crate::reply_voice::take_over(&ui);
+        send(&ui, text.trim(), false);
+    });
     let w = ui.as_weak();
     state.on_stop_reply(move || finish(&w.unwrap(), MessageStatus::Cancelled));
     let w = ui.as_weak();
@@ -91,6 +96,7 @@ pub fn blocked(ui: &AppWindow) {
 /// Another conversation was opened (or none): an answer for the previous one keeps
 /// streaming into it, but the field and its messages start fresh.
 pub fn conversation_changed(ui: &AppWindow) {
+    crate::reply_voice::take_over(ui);
     let state = ui.global::<HistoryState>();
     state.set_reply_error(SharedString::new());
     let open = state.get_selected_id();
@@ -99,7 +105,12 @@ pub fn conversation_changed(ui: &AppWindow) {
     state.set_following(live_here.is_some_and(|id| id == i64::from(open)));
 }
 
-fn send(ui: &AppWindow, text: &str) {
+/// Sends a dictated question; its answer is read aloud if `assistant.read_aloud` says so.
+pub fn send_spoken(ui: &AppWindow, text: &str) {
+    send(ui, text, true);
+}
+
+fn send(ui: &AppWindow, text: &str, by_voice: bool) {
     if text.is_empty() || LIVE.with(|l| l.borrow().is_some()) {
         return;
     }
@@ -185,6 +196,7 @@ fn send(ui: &AppWindow, text: &str) {
     state.set_sending(true);
     state.set_following(true);
     crate::history::follow(ui, true);
+    crate::reply_voice::answer_started(ui, &cfg, text, by_voice);
 }
 
 /// Wakes the UI thread for new events; one wake-up at a time, however fast they come.
@@ -227,6 +239,7 @@ fn poll(ui: &AppWindow) {
                     if live.answer.is_empty() {
                         state.set_reply_status(SharedString::new());
                     }
+                    crate::reply_voice::answer_chunk(&c);
                     live.answer.push_str(&c);
                 }
                 ChatEvent::Usage(u) => live.usage = Some(u),
@@ -260,6 +273,7 @@ fn finish(ui: &AppWindow, status: MessageStatus) {
     let Some(live) = LIVE.with(|l| l.borrow_mut().take()) else {
         return;
     };
+    crate::reply_voice::answer_ended(ui, status == MessageStatus::Done && live.error.is_none());
     let state = ui.global::<HistoryState>();
     state.set_sending(false);
     state.set_following(false);

@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish = false
-description = "The assistant's backend, shared by the pill and the client app: provider and key, the local model without internet, web tools, requests and the history writer"
+description = "The assistant's backend, shared by the pill and the client app: provider and key, the local model without internet, web tools, requests, the history writer, dictation and reading aloud"
 
 [dependencies]
 emberwick-core = { path = "../core" }
@@ -14,8 +14,10 @@ emberwick-models = { path = "../models" }
 emberwick-net = { path = "../net" }
 # Foundry Local starts through the runtime's module `llm`.
 emberwick-runtime-client = { path = "../runtime-client" }
+# Dictation (`voice`): microphone, voice activity detection and recognition.
+emberwick-speech = { path = "../speech" }
 emberwick-store = { path = "../store" }
-# Language detection of a question, for search and the language hint.
+# Language detection of a question, for search and the language hint; reading aloud.
 emberwick-tts = { path = "../tts" }
 serde_json = "1"
 windows = { version = "0.101", features = [

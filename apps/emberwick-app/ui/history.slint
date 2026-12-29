@@ -66,6 +66,14 @@ export global HistoryState {
     in property <string> reply-blocked;
     // The model wants to open this address, which no search result named.
     in property <string> reply-confirm;
+    // Dictating into the field and reading the answer aloud (reply_voice.rs).
+    in property <bool> listening;
+    // Input level while listening, 0 to 1.
+    in property <float> mic-level;
+    in property <bool> reading;
+    // A hint about dictation or reading; the action fixes it ("Installieren ›"), if any.
+    in-out property <string> voice-notice;
+    in property <string> voice-action;
 
     callback search(string);
     callback select(int);
@@ -80,6 +88,75 @@ export global HistoryState {
     callback send-reply(string);
     callback stop-reply();
     callback allow-url(bool);
+    // The microphone button: listen, or stop listening and send what was heard.
+    callback dictate();
+    callback stop-reading();
+    // The user typed: a running dictation ends and its words stay.
+    callback reply-edited();
+    callback voice-act();
+}
+
+// The reply field's microphone: subtle like the icon buttons next to it, filled with the
+// accent while it listens (as in the pill), and then framed by a halo that follows the
+// input level.
+component MicButton inherits Rectangle {
+    in property <bool> listening;
+    in property <float> level;
+    in property <bool> enabled: true;
+    callback clicked();
+    property <string> tip: listening ? @tr("Diktat beenden") : @tr("Diktieren");
+
+    width: 32px;
+    height: 32px;
+    accessible-role: button;
+    accessible-label: tip;
+    accessible-enabled: enabled;
+    accessible-action-default => { if enabled { clicked(); } }
+    forward-focus: focus;
+
+    if root.listening: Rectangle {
+        width: root.width + 10px * min(1, root.level * 2);
+        height: self.width;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        border-radius: Theme.radius + (self.width - root.width) / 2;
+        background: Theme.accent.with-alpha(0.3);
+        animate width { duration: 80ms; }
+    }
+    Rectangle {
+        border-radius: Theme.radius;
+        background: !root.enabled ? transparent
+            : root.listening ? (touch.has-hover ? Theme.accent.darker(0.1) : Theme.accent)
+            : touch.pressed ? Theme.subtle-pressed : touch.has-hover ? Theme.subtle-hover : transparent;
+    }
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == "\n") {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+    if focus.has-focus && focus.enabled: Rectangle {
+        border-radius: Theme.radius;
+        border-width: 2px;
+        border-color: Theme.text;
+    }
+    Icon {
+        glyph: Glyph.mic;
+        font-size: 14px;
+        color: !root.enabled ? Theme.text-disabled : root.listening ? Theme.accent-foreground : Theme.text;
+    }
+    Tooltip {
+        text: @markdown("\{root.tip}");
+    }
 }
 
 component ConvItem inherits Rectangle {
@@ -466,15 +543,39 @@ export component HistoryPage inherits VerticalLayout {
                         action-clicked => { HistoryState.allow-url(true); }
                         closed => { HistoryState.allow-url(false); }
                     }
+                    if HistoryState.voice-notice != "": InfoBar {
+                        severity: 0;
+                        message: HistoryState.voice-notice;
+                        action: HistoryState.voice-action;
+                        closable: true;
+                        action-clicked => { HistoryState.voice-act(); }
+                        closed => { HistoryState.voice-notice = ""; }
+                    }
                     HorizontalLayout {
                         spacing: 8px;
                         reply := LineEdit {
                             horizontal-stretch: 1;
-                            placeholder-text: @tr("Unterhaltung fortsetzen …");
+                            placeholder-text: HistoryState.listening ? @tr("Ich höre zu …") : @tr("Unterhaltung fortsetzen …");
                             accessible-label: @tr("Unterhaltung fortsetzen");
                             enabled: HistoryState.reply-blocked == "" && !HistoryState.sending;
                             text <=> HistoryState.reply-text;
                             accepted(text) => { HistoryState.send-reply(text); }
+                            edited(text) => { HistoryState.reply-edited(); }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            MicButton {
+                                listening: HistoryState.listening;
+                                level: HistoryState.mic-level;
+                                enabled: HistoryState.reply-blocked == "" && !HistoryState.sending;
+                                clicked => { HistoryState.dictate(); }
+                            }
+                        }
+                        if HistoryState.reading: IconButton {
+                            glyph: Glyph.speaker-off;
+                            tooltip: @tr("Vorlesen beenden");
+                            width: 32px;
+                            clicked => { HistoryState.stop-reading(); }
                         }
                         if !HistoryState.sending: Button {
                             text: @tr("Senden");

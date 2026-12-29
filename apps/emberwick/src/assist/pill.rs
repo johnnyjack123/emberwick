@@ -484,7 +484,7 @@ impl<'a> Pill<'a> {
             (None, Some(note)) => Some(Banner::new(BannerKind::Info, note, None)),
             (None, None) => None,
         };
-        let read = ReadAloud::new(s.opts.tts_silent, s.wake.clone());
+        let read = ReadAloud::new(s.opts.tts_silent, s.wake.shared());
         let mut pill = Pill {
             ipc: s.ipc,
             hwnd: s.hwnd,
@@ -667,6 +667,12 @@ impl<'a> Pill<'a> {
 
     fn poll_reading(&mut self, cx: &mut Cx) {
         if let Some(ended) = self.read.poll() {
+            info!(
+                "Speicher nach dem Vorlesen: {}",
+                crate::process::memory()
+                    .map(|m| m.to_string())
+                    .unwrap_or_default()
+            );
             if let Ended::Failed(e) = ended {
                 self.set_banner(BannerKind::Info, e, None);
             }
@@ -721,7 +727,7 @@ impl<'a> Pill<'a> {
         let mut no_speech = false;
         for ev in v.poll() {
             match ev {
-                VoiceEvent::Listening { ms } => info!("Mikrofon offen nach {ms:.0} ms"),
+                VoiceEvent::Listening => info!("Mikrofon offen nach {:.0} ms", now_ms()),
                 VoiceEvent::Transcript => transcript = true,
                 VoiceEvent::Ready(text) => ready = Some(super::wake::strip(&text, true)),
                 VoiceEvent::NoSpeech => {
@@ -2585,8 +2591,14 @@ pub fn start_voice(
         })?;
         Source::wav(&path, !opts.wav_fast).map_err(notice)?
     };
-    Voice::start(&config.speech, mode, source, Some(wake.shared()))
-        .map_err(|e| notice(voice::start_error_text(&e)))
+    // Only the microphone continues the audio from before it opened.
+    let prefix = matches!(source, Source::Microphone)
+        .then(super::wake::take_prefix)
+        .flatten();
+    let voice = Voice::start(&config.speech, mode, source, prefix, Some(wake.shared()))
+        .map_err(|e| notice(voice::start_error_text(&e)))?;
+    info!("Diktat läuft nach {:.0} ms", now_ms());
+    Ok(voice)
 }
 
 /// A word-wrapped layout `width` wide and its height.

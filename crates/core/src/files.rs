@@ -446,6 +446,8 @@ pub fn policy(role: &Role, l: &Layout) -> Vec<RootSpec> {
                 own_models,
             ),
             spec("cache", l.cache_dir(), perms(&[r, c, m]), true),
+            // Dictation in the history's reply field recognizes speech in this process.
+            ort,
         ],
         Role::Runtime => vec![
             logs,

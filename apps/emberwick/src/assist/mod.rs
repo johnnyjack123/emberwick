@@ -6,15 +6,13 @@
 //! list load in the background, and only then is the window created.
 
 mod chat;
-use emberwick_assist::history;
+use emberwick_assist::{history, read_aloud, voice};
 mod image;
 mod jobs;
 mod mock;
 mod options;
 mod pill;
-mod read_aloud;
 pub(crate) mod snapshot;
-mod voice;
 mod wake;
 
 use std::collections::VecDeque;

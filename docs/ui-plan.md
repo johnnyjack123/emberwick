@@ -1331,8 +1331,8 @@ Bei der Copilot-Taste unterscheidet Windows selbst zwischen Tippen und Halten (F
 
 - Unter einer geöffneten Unterhaltung steht ein Eingabefeld „Unterhaltung fortsetzen …“ mit „Senden“. Die Antwort
   erscheint in der Unterhaltung, während sie entsteht, mit „Stopp“. Es antwortet der aktive Anbieter (ohne Internet der
-  lokale, wenn eingestellt) mit Websuche wie in der Pille; Bildschirm und Vorlesen gibt es hier nicht. Bei
-  Unterhaltungen der Bildschirmsuche geht nur der Text mit.
+  lokale, wenn eingestellt) mit Websuche wie in der Pille; den Bildschirm gibt es hier nicht, Diktat und Vorlesen wie
+  in der Pille schon (14.12). Bei Unterhaltungen der Bildschirmsuche geht nur der Text mit.
 - Zustände: kein Schlüssel oder Anbieterfehler (Meldung unter der Antwort, wie in der Pille), Assistent aus (Feld
   gesperrt, Hinweis mit Link zu Antworten), Verlauf aus (Feld gesperrt, der bekannte Hinweis), Fenster wird während
   einer Antwort geschlossen (die Antwort wird als abgebrochen gespeichert). Die Pille schreibt nie in alte
@@ -1426,6 +1426,32 @@ Konflikt, der Aufnahme und dem Verlauf mit ausgeschaltetem Assistenten.
 - „Belegt“ fragt die App nach dem Start, beim Öffnen einer App-Seite und nach dem Speichern je App ab
   (`QueryShortcuts`); es gilt für die gespeicherten Kürzel.
 - Offen: Doppeltippen (14.7) und eine eigene Seite je weiterer App.
+
+### 14.12 Nachtrag 30.12.: Sprechen im Verlauf
+
+Platzprüfung: Mikrofon und „Vorlesen beenden“ gehören in die Zeile des Eingabefelds unter der offenen Unterhaltung
+(14.5), denn sie füllen dieses Feld bzw. betreffen die Antwort darauf. Eigene Einstellungen gibt es nicht: Es gelten
+die der Seite Sprache (Diktat-Zeiten, Vorlesen, Stimmen, Tempo), die deren einziger Ort bleibt.
+
+- Zeile: Feld · Mikrofon · „Vorlesen beenden“ (Symbol mit Tooltip wie in der Pille, nur, solange vorgelesen wird) ·
+  Senden bzw. Stopp.
+- Mikrofon wie in der Pille: Ein Klick hört zu (Knopf in der Akzentfarbe mit einem Rand, der dem Pegel folgt,
+  Platzhalter „Ich höre zu …“). Die erkannten Wörter erscheinen im Feld hinter dem, was schon getippt war; nach der
+  Pause (`speech.send_after_ms`) wird gesendet. Ein zweiter Klick beendet das Zuhören und sendet das Gehörte. Tippen,
+  Enter oder eine andere Unterhaltung beenden das Zuhören; das Gehörte bleibt im Feld.
+- Vorlesen nach `assistant.read_aloud` (ab Werk „Wenn die Frage gesprochen wurde“): beginnt mit dem ersten fertigen
+  Satz, über die Laufzeit mit ihren Stimmen oder mit den Windows-Stimmen, wie in der Pille. Wie dort beenden eine neue
+  Frage, eine abgebrochene oder fehlgeschlagene Antwort, ein neues Diktat und Tippen das Vorlesen.
+- Das Weckwort pausiert, solange das Feld zuhört oder vorliest, wie bei offener Pille.
+- Zustände, als schließbarer Hinweis über dem Feld: Spracherkennung in {Runtime} ausgeschaltet → „Öffnen“ (Modulseite,
+  wie in den anderen Programmen, B9); Modelle fehlen → „Installieren ›“; Mikrofon von Windows verweigert → „Windows-Einstellungen öffnen“;
+  kein Mikrofon oder belegt → Hinweis, Tippen geht weiter; Vorlesen fehlgeschlagen → Hinweis. Assistent aus, Verlauf
+  aus oder eine laufende Antwort sperren das Mikrofon wie das Feld.
+- Technik: `voice` und `read_aloud` ziehen aus der Pille in `crates/assist`, beide Programme nutzen denselben Code. Die
+  App erkennt die Sprache im eigenen Prozess (die Rolle App liest dafür `onnxruntime.dll`). Entwicklungsläufe lesen
+  stumm vor und fragen die Laufzeit nicht; `--dictate-wav <datei>` diktiert eine Testdatei statt des Mikrofons.
+- Vorausschau: „Vorlesen“ an jeder Antwort einer Unterhaltung (wie der Knopf der Pille) passt zu den Aktionen der
+  Nachricht neben „Kopieren“.
 
 ---
 

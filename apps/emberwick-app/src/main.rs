@@ -17,6 +17,7 @@ mod local_model;
 mod markdown;
 mod needs;
 mod reply;
+mod reply_voice;
 mod script;
 mod search_page;
 mod settings;
@@ -178,6 +179,9 @@ struct Options {
     wake_demo: bool,
     /// The local language model's line shows this state and never runs Foundry's CLI.
     llm_demo: Option<local_model::Look>,
+    /// The history's microphone button dictates this WAV (16 kHz mono) instead of
+    /// listening, so dictation can be tried without the user's voice.
+    dictate_wav: Option<PathBuf>,
 }
 
 impl Options {
@@ -225,6 +229,7 @@ fn parse_options() -> Options {
             "--search-demo" => o.search_demo = true,
             "--wake-demo" => o.wake_demo = true,
             "--llm-demo" => o.llm_demo = args.next().and_then(|v| local_model::Look::parse(&v)),
+            "--dictate-wav" => o.dictate_wav = args.next().map(PathBuf::from),
             // Read by `emberwick_core::i18n::init`.
             emberwick_core::i18n::ARG_LANG => {
                 args.next();
@@ -322,6 +327,7 @@ fn main() {
         config.assistant.extended_metadata,
     );
     reply::init(&ui);
+    reply_voice::init(&ui, options.development(), options.dictate_wav.clone());
     needs::init(&ui, !options.development());
     search_page::init(&ui, options.search_demo);
     info::init(&ui, &renderer);
