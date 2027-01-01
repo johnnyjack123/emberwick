@@ -10,11 +10,11 @@ use emberwick_core::app::{APP_ID, RUNTIME_REG_KEY, RUNTIME_REG_MANAGER, RUNTIME_
 use emberwick_core::files::{self, Kind, TreeOptions};
 use emberwick_core::ipc::{self, Command, IpcError};
 use emberwick_core::{info, tr, warn};
+use emberwick_setup::package;
 
 use crate::env::{Env, RUN_KEY, UNINSTALL_KEY};
 use crate::explorer;
 use crate::install;
-use crate::package;
 use crate::progress::Progress;
 use crate::protocol;
 use crate::system;
@@ -62,7 +62,7 @@ pub fn run(env: &Env, delete_data: bool, progress: &Progress) -> Result<(), Stri
                 .is_some_and(|e| system::is_inside(Path::new(e), &l.install_dir)) =>
         {
             env.change(&format!("Paket {} entfernen", i.full_name), || {
-                package::remove(&i.full_name)
+                package::unregister(&i, &mut |line| warn!("{line}"))
             })?;
         }
         Ok(Some(i)) => info!("Paket {} zeigt auf {:?}: bleibt", i.full_name, i.external),

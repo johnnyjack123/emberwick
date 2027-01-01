@@ -151,7 +151,11 @@ Ordner-Menü von Windows über `Shell.Application` (`shell`; nur der x64-Runner 
 verlangt den Eintrag dort mit `-RequireShellMenu`). Nach jedem Szenario muss der Hintergrundprozess laufen; die
 Ereignisse 210/211/217 stehen in der Zusammenfassung des Laufs. Mit `-UpdateFrom <älteres Manifest>` registriert es
 erst jenes und aktualisiert dann an Ort und Stelle, wie ein neues Setup über einer bestehenden Installation (so
-geprüft am 25.12. von 0.1.1 auf die eigene Anwendung). Außerhalb von GitHub Actions bricht das Skript ab.
+geprüft am 25.12. von 0.1.1 auf die eigene Anwendung). Zum Schluss aktualisiert und entfernt es das Paket mit dem
+Code des Setups (`emberwick-pack package-update`/`package-remove`, dieselben Funktionen wie Setup und
+Deinstallation), während der Surrogat ein Objekt hält; beides muss in 30 s gelingen, ohne Umweg über Entfernen, und
+den Surrogat selbst beenden (siehe „Was das Setup ändert“, Schritt 4). Außerhalb von GitHub Actions bricht das
+Skript ab.
 
 **Prüfen im Explorer** (nach einer Installation mit Paket, bei laufendem Hintergrundprozess): Rechtsklick auf einen
 Ordner → „Mit Emberwick durchsuchen“ direkt im Menü; dasselbe auf freier Fläche in einem offenen Ordner; „Weitere
@@ -327,7 +331,12 @@ Alles für den angemeldeten Nutzer und ohne Adminrechte, außer dem Zertifikat (
 4. nur mit Copilot-Taste: vertraut der Rechner dem Zertifikat noch nicht, startet es sich selbst mit
    `--trust-certificate` per UAC und trägt das Zertifikat aus der eigenen Nutzlast in
    `LocalMachine\TrustedPeople` ein (kein Pfad als Argument). Dann registriert es das Paket mit
-   `ExternalLocation` = Programmordner, als Aktualisierung an Ort und Stelle, falls es schon da ist. Ohne
+   `ExternalLocation` = Programmordner, als Aktualisierung an Ort und Stelle, falls es schon da ist. Vorher beendet
+   es jeden Prozess mit der Identität des Pakets (`emberwick_setup::package`), vor allem den COM-Surrogat des
+   Explorer-Menüs (`dllhost.exe`, Anwendung `ContextMenu`), der nach jedem Rechtsklick eine Weile läuft: Windows
+   wartete sonst rund 90 s auf ihn und lehnte das Aktualisieren dann ab (0x80073D02, so bei 0.1.5 auf diesem
+   Rechner: „Copilot-Taste wird eingerichtet“ dauerte 97 s); wer danach noch startet, beendet Windows
+   (`ForceTargetAppShutdown`). Das Entfernen beim Deinstallieren macht es genauso. Ohne
    Copilot-Taste registriert es das Paket nur, wenn das Zertifikat schon vertraut ist (ohne Rückfrage, für das
    Explorer-Kontextmenü), sonst entfernt es ein eigenes; danach richtet es den Explorer-Eintrag ein (Paket oder
    statischer Eintrag, siehe „Explorer-Kontextmenü“),

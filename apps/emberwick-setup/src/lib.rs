@@ -1,7 +1,9 @@
-//! Shared by the setup program and its build tool `emberwick-pack`: the payload format
-//! and the sparse package's manifest and version.
+//! Shared by the setup program and its build tool `emberwick-pack`: the payload format,
+//! the sparse package's manifest and version, and its registration (which the CI
+//! check drives through `emberwick-pack`).
 
 pub mod appx;
+pub mod package;
 pub mod payload;
 
 /// Payload names. `app/` goes to the install folder as is; `setup/` is only used

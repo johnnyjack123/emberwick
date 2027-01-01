@@ -20,8 +20,12 @@ und spielt Explorer nach:
           (siehe -RequireShellMenu).
 
 Nach jedem Szenario muss der Hintergrundprozess noch laufen. Davor prüft es, dass emberwick-runtime.exe
-(-RuntimeExe) als Anwendung „App“ des Pakets läuft (`runtime.status`, Feld `identity`). Exit-Code 1, wenn etwas
-fehlschlägt.
+(-RuntimeExe) als Anwendung „App“ des Pakets läuft (`runtime.status`, Feld `identity`).
+
+Zum Schluss aktualisiert und entfernt es das Paket mit dem Code des Setups (emberwick-pack package-update und
+package-remove, -Pack), während der Surrogat ein Objekt hält: Windows wartete sonst ~90 s auf ihn und lehnte
+das Aktualisieren dann ab (0x80073D02). Beides muss in 30 s ohne Umweg über Entfernen gelingen.
+Exit-Code 1, wenn etwas fehlschlägt.
 
 Ändert das System (Zertifikat in LocalMachine\TrustedPeople, Paket Emberwick.App) und läuft deshalb
 nur unter GitHub Actions; am Ende räumt es beides wieder ab.
@@ -36,6 +40,8 @@ param(
     [string]$Exe,
     [string]$RuntimeExe,
     [string]$Dll,
+    # emberwick-pack.exe für die Schritte des Setups. Standard: Release-Build dieses Checkouts.
+    [string]$Pack,
     # Paketmanifest. Standard: packaging\AppxManifest.xml.
     [string]$Manifest,
     [string[]]$Scenarios = @('menu', 'invoke', 'crash', 'shell'),
@@ -55,8 +61,9 @@ $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 if (-not $Exe) { $Exe = Join-Path $repo 'target\release\emberwick.exe' }
 if (-not $RuntimeExe) { $RuntimeExe = Join-Path $repo 'target\release\emberwick-runtime.exe' }
 if (-not $Dll) { $Dll = Join-Path $repo 'target\shell\emberwick_shell.dll' }
+if (-not $Pack) { $Pack = Join-Path $repo 'target\release\emberwick-pack.exe' }
 if (-not $Manifest) { $Manifest = Join-Path $PSScriptRoot 'AppxManifest.xml' }
-foreach ($f in @($Exe, $RuntimeExe, $Dll, $Manifest) + @($UpdateFrom | Where-Object { $_ })) { if (-not (Test-Path $f)) { throw "nicht gefunden: $f" } }
+foreach ($f in @($Exe, $RuntimeExe, $Dll, $Pack, $Manifest) + @($UpdateFrom | Where-Object { $_ })) { if (-not (Test-Path $f)) { throw "nicht gefunden: $f" } }
 $hostArch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
 $sdk = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\10.*\$hostArch\makeappx.exe" |
     Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1
@@ -318,6 +325,38 @@ function Test-Scenario([string]$kind) {
     [pscustomobject]$row
 }
 
+# A step of the setup through emberwick-pack while the surrogate holds an object, as after a
+# right-click shortly before an update. The step must end the surrogate itself.
+function Test-SetupStep([string]$kind, [string[]]$arguments, [scriptblock]$verify) {
+    $row = [ordered]@{ Scenario = $kind; Result = ''; Daemon = ''; Launcher = ''; Ok = $true }
+    $fail = { param($why) $row.Ok = $false; $row.Result = ($row.Result + " $why").Trim() }
+    # emberwick-pack reports errors on stderr; under 'Stop' the first line would throw.
+    $ErrorActionPreference = 'Continue'
+    try {
+        $null = [ExplorerCommandProbe]::Hold($clsid)
+        $held = @(Get-Surrogates | ForEach-Object ProcessId)
+        if (-not $held) { & $fail 'no surrogate' }
+        $watch = [Diagnostics.Stopwatch]::StartNew()
+        $out = @(& $Pack @arguments 2>&1 | ForEach-Object { "$_" })
+        $code = $LASTEXITCODE
+        $watch.Stop()
+        $seconds = [math]::Round($watch.Elapsed.TotalSeconds, 1)
+        $row.Result = "$seconds s: $(($out | Where-Object { $_ -notmatch '^\d+\.\d s$' }) -join ' / ')"
+        if ($code -ne 0) { & $fail "exit code $code" }
+        if ($seconds -gt 30) { & $fail 'took longer than 30 s' }
+        if ($out -match 'Aktualisieren abgelehnt') { & $fail 'update refused, fell back to remove and register' }
+        if ($held -and -not ($out -match 'dllhost')) { & $fail 'surrogate not ended by the setup' }
+        if (Get-Surrogates | Where-Object { $_.ProcessId -in $held }) { & $fail 'surrogate still running' }
+        $why = & $verify
+        if ($why) { & $fail $why }
+    } catch {
+        & $fail $_.Exception.Message
+    } finally {
+        [ExplorerCommandProbe]::ReleaseHeld()
+    }
+    [pscustomobject]$row
+}
+
 # Packs and signs a manifest, stamped for this runner, as <name>.msix.
 function New-Msix([xml]$xml, [string]$version, [string]$name) {
     $dir = Join-Path $stage $name
@@ -378,6 +417,20 @@ try {
         $results.Add($r)
         Write-Host ("{0,-7} {1}: {2}; daemon {3}{4}" -f $r.Scenario, $(if ($r.Ok) { 'ok' } else { 'FAILED' }), $r.Result, $r.Daemon, $(if ($r.Launcher) { "; launcher $($r.Launcher.Trim())" } else { '' }))
     }
+
+    # 4. Update and removal by the setup's own code, the surrogate running.
+    $next = New-Msix $m '0.0.2.0' 'update'
+    $steps = @(
+        @{ Kind = 'update'; Arguments = @('package-update', '--msix', $next, '--dir', $app, '--version', '0.0.2.0')
+           Verify = { $p = Get-AppxPackage -Name $packageName; if (@($p).Count -ne 1 -or $p.Version -ne '0.0.2.0') { "package is '$($p.PackageFullName -join ', ')'" } } },
+        @{ Kind = 'remove'; Arguments = @('package-remove')
+           Verify = { if (Get-AppxPackage -Name $packageName) { 'package still registered' } } }
+    )
+    foreach ($step in $steps) {
+        $r = Test-SetupStep $step.Kind $step.Arguments $step.Verify
+        $results.Add($r)
+        Write-Host ("{0,-7} {1}: {2}" -f $r.Scenario, $(if ($r.Ok) { 'ok' } else { 'FAILED' }), $r.Result)
+    }
 } finally {
     [ExplorerCommandProbe]::ReleaseHeld()
     Stop-Daemon $daemon
@@ -395,7 +448,7 @@ $events = @(Get-ContainerEvents $t0 | ForEach-Object { '{0:HH:mm:ss.fff} {1} {2}
 $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
 $md = [System.Collections.Generic.List[string]]::new()
 $md.Add("## Explorer command $Arch")
-$md.Add("Build $($cv.CurrentBuild).$($cv.UBR). The background process must outlive the COM surrogate and its Desktop AppX container.")
+$md.Add("Build $($cv.CurrentBuild).$($cv.UBR). The background process must outlive the COM surrogate and its Desktop AppX container; the setup must update and remove the package within 30 s while the surrogate runs.")
 $md.Add('')
 $md.Add('| Scenario | Result | Daemon | Launcher | |')
 $md.Add('|---|---|---|---|---|')
@@ -408,7 +461,9 @@ $md.Add('```')
 if ($env:GITHUB_STEP_SUMMARY) { $md -join "`n" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY }
 $md -join "`n"
 $failed = @($results | Where-Object { -not $_.Ok })
-if ($failed -or $results.Count -ne $Scenarios.Count + 1) {
-    Write-Host "::error::Explorer-Kommando: $($failed.Count) von $($Scenarios.Count + 1) Prüfungen fehlgeschlagen"
+# The runtime check, the scenarios and the two setup steps.
+$expected = $Scenarios.Count + 3
+if ($failed -or $results.Count -ne $expected) {
+    Write-Host "::error::Explorer-Kommando: $($failed.Count) von $expected Prüfungen fehlgeschlagen, $($results.Count) gelaufen"
     exit 1
 }

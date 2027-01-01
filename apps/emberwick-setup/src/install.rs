@@ -21,12 +21,12 @@ use emberwick_core::{info, tr, warn};
 use emberwick_models::{Package, State};
 use emberwick_setup::appx::{self, Installed, Plan, Version};
 use emberwick_setup::names;
+use emberwick_setup::package;
 use emberwick_setup::payload::{self, Payload};
 
 use crate::args::{Models, TRUST_CERTIFICATE};
 use crate::env::{Env, Layout, RUN_KEY, UNINSTALL_KEY, UNINSTALLER};
 use crate::explorer;
-use crate::package;
 use crate::progress::Progress;
 use crate::protocol;
 use crate::system::{self, Elevation};
@@ -522,24 +522,13 @@ fn register(env: &Env, payload: &Payload) -> Result<Option<String>, String> {
     // Windows reads the package itself; it gets only a file this process may read.
     files::check(files::Op::Read, &msix).map_err(|e| e.to_string())?;
     let result = env.change(&what, || {
-        if plan == Plan::Reinstall
-            && let Some(i) = &installed
-        {
-            package::remove(&i.full_name)?;
-        }
-        match (
-            package::register(&msix, &l.install_dir, plan == Plan::Downgrade),
-            &installed,
-        ) {
-            // Like register-signed.ps1: an update Windows refuses (for example a
-            // move to another folder) works as remove and register.
-            (Err(e), Some(i)) if matches!(plan, Plan::Update | Plan::Downgrade) => {
-                warn!("Aktualisieren abgelehnt ({e}), neu registrieren");
-                package::remove(&i.full_name)?;
-                package::register(&msix, &l.install_dir, false)
-            }
-            (result, _) => result,
-        }
+        package::apply(
+            plan,
+            installed.as_ref(),
+            &msix,
+            &l.install_dir,
+            &mut |line| warn!("{line}"),
+        )
     });
     if let Err(e) = files::remove_owned_dir(&l.scratch, files::TreeOptions::default()) {
         warn!("{}: {e}", l.scratch.display());
@@ -566,7 +555,7 @@ fn remove_own_package(env: &Env) -> Result<(), String> {
         return Ok(());
     }
     env.change(&format!("Paket {} entfernen", i.full_name), || {
-        package::remove(&i.full_name)
+        package::unregister(&i, &mut |line| warn!("{line}"))
     })
 }
 
