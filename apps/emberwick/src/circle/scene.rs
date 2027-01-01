@@ -24,7 +24,7 @@ use emberwick_ui::glow::GlowLayer;
 use emberwick_ui::host::{Presence, Scene};
 use emberwick_ui::metrics::ms_since_process_start;
 use emberwick_ui::text::{self, Label, icon};
-use emberwick_ui::theme::{Mode, Theme, mix, rgba, with_alpha};
+use emberwick_ui::theme::{Color, Mode, Theme, mix, rgba, with_alpha};
 use emberwick_ui::widget::{
     Action, Cursor, Cx, DrawCx, Input, Mods, PointerButton, Router, Widget, WidgetId,
 };
@@ -37,7 +37,7 @@ use windows_numerics::{Matrix3x2, Vector2};
 
 use super::gesture::{self, dist};
 use super::shot::{PxRect, Shot};
-use super::text::{Bounds, LineState, Pos, Selection, TextModel};
+use super::text::{Bounds, LineState, Oriented, Pos, Selection, TextModel};
 
 /// Corner radius of the circled region.
 const SEL_RADIUS: f32 = 18.0;
@@ -1322,24 +1322,53 @@ impl<'a> Overlay<'a> {
             if matches!(m.line(rank), LineState::NoText) {
                 continue;
             }
-            let r = inflate(self.dip_rect(&m.line_bounds(rank)), 2.0);
-            let near = 1.0 - ((r.center().y - sweep_y).abs() / 120.0).min(1.0);
+            let line = m.line_shape(rank);
+            let near = 1.0 - ((line.cy / self.ky - sweep_y).abs() / 120.0).min(1.0);
             let a = (base + 0.18 * near * near) * alpha;
-            gfx.fill_rrect(r, 4.0, with_alpha(tint, a));
+            self.fill_oriented(gfx, &line, 2.0, 4.0, with_alpha(tint, a));
         }
     }
 
-    fn draw_runs(&self, gfx: &Gfx, th: &Theme, runs: &[Bounds]) {
+    fn draw_runs(&self, gfx: &Gfx, th: &Theme, runs: &[Oriented]) {
         let c = th.c.selection_highlight;
-        let pad = 1.5;
-        for b in runs {
-            let r = self.dip_rect(b);
-            // Plain rectangles: cheapest geometry for the full-screen target.
-            gfx.fill_rect(
-                rect(r.left - pad, r.top - pad, r.right + pad, r.bottom + pad),
-                c,
-            );
+        for run in runs {
+            self.fill_oriented(gfx, run, 1.5, 0.0, c);
         }
+    }
+
+    /// Fills a box along its text, grown by `pad` DIPs on every side. Straight
+    /// text takes plain rectangles, the cheapest geometry for the full-screen
+    /// target; slanted text turns the rectangle with it.
+    fn fill_oriented(&self, gfx: &Gfx, o: &Oriented, pad: f32, radius: f32, c: Color) {
+        let fill = |r: Rect| {
+            if radius > 0.0 {
+                gfx.fill_rrect(r, radius, c);
+            } else {
+                gfx.fill_rect(r, c);
+            }
+        };
+        if o.is_straight() {
+            fill(inflate(self.dip_rect(&o.bounds()), pad));
+            return;
+        }
+        // The axes in DIPs (the shot may be scaled differently per axis).
+        let (ax, ay) = (o.ux / self.kx, o.uy / self.ky);
+        let (bx, by) = (-o.uy / self.kx, o.ux / self.ky);
+        let (la, lb) = ((ax * ax + ay * ay).sqrt(), (bx * bx + by * by).sqrt());
+        let (ux, uy) = (ax / la, ay / la);
+        let (hw, hh) = (o.hw * la + pad, o.hh * lb + pad);
+        let turn = Matrix3x2 {
+            m11: ux,
+            m12: uy,
+            m21: -uy,
+            m22: ux,
+            m31: o.cx / self.kx,
+            m32: o.cy / self.ky,
+        };
+        let old = get_transform(&gfx.dc);
+        unsafe { gfx.dc.SetTransform(&(turn * old)) };
+        fill(rect(-hw, -hh, hw, hh));
+        unsafe { gfx.dc.SetTransform(&old) };
     }
 
     fn stroke_alpha(&self, now: f64) -> f32 {

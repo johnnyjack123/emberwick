@@ -2,9 +2,10 @@
 //! offscreen (no window) in dark and light, for visual review.
 //!
 //! OCR runs once for real; its results are then replayed at fixed times so
-//! every snapshot is deterministic. A tooltip, which lives in a window of
-//! its own, is drawn where it would appear. The `ocr-off` states show the
-//! overlay while text recognition is turned off in the runtime.
+//! every snapshot is deterministic. `text.txt` holds what Ctrl+A, Ctrl+C
+//! would copy. A tooltip, which lives in a window of its own, is drawn where
+//! it would appear. The `ocr-off` states show the overlay while text
+//! recognition is turned off in the runtime.
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -23,7 +24,7 @@ use emberwick_ui::tooltip::{self, Bubble};
 
 use super::scene::{At, Feed, OcrFeed, Overlay, Step};
 use super::shot::{self, Pixels, Shot};
-use super::text::{Bounds, TextModel};
+use super::text::{Bounds, Selection, TextModel};
 use super::{Options, circle_steps, drag_steps, lasso_steps, wander_steps};
 
 pub fn run(opts: &Options, dir: &Path) -> i32 {
@@ -178,6 +179,7 @@ fn render(opts: &Options, dir: &Path) -> Result<(), Error> {
             );
         }
     }
+    emberwick_core::files::write(dir.join("text.txt"), model.selected_text(&Selection::All))?;
     emberwick_core::files::write(dir.join("snapshots.txt"), log)?;
     Ok(())
 }
